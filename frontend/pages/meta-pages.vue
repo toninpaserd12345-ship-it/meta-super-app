@@ -48,6 +48,7 @@ const permissionsOpen = ref(false)
 const selectedPermissions = ref<string[]>([])
 const optionalPermissions=[
   {value:'pages_manage_posts',label:'Manage posts',description:'Create and manage Page posts'},
+  {value:'pages_manage_engagement',label:'Manage engagement',description:'Reply to and manage Page comments'},
   {value:'read_insights',label:'Insights',description:'Read Page performance insights'},
   {value:'ads_management',label:'Manage ads',description:'Turn Campaigns, Ad Sets and Ads on or off from this workspace'},
 ]

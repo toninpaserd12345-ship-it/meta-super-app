@@ -650,7 +650,20 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 				}
 				_ = g.leadSink.CaptureLead(ctx, domain.LeadCapture{AccountID: accountID, PageID: entry.ID, SenderID: change.Value.From.ID, SourceType: "post", SourceID: change.Value.PostID, ProductID: productID})
 			}
-			if !found || isSpamming || busy || !pageFound {
+			if !found {
+				slog.Info("comment automation skipped: no active matching rule", "page_id", entry.ID, "post_id", change.Value.PostID, "comment_id", change.Value.CommentID, "comment_text", commentText)
+				continue
+			}
+			if isSpamming {
+				slog.Info("comment automation skipped: cooldown active", "page_id", entry.ID, "post_id", change.Value.PostID, "comment_id", change.Value.CommentID, "rule_id", rule.ID)
+				continue
+			}
+			if busy {
+				slog.Info("comment automation skipped: reply already in progress", "page_id", entry.ID, "post_id", change.Value.PostID, "comment_id", change.Value.CommentID, "rule_id", rule.ID)
+				continue
+			}
+			if !pageFound {
+				slog.Error("comment automation failed: connected page token not found", "page_id", entry.ID, "post_id", change.Value.PostID, "comment_id", change.Value.CommentID, "rule_id", rule.ID)
 				continue
 			}
 
@@ -1822,8 +1835,8 @@ func (g *GraphConnector) findPage(pageID string) (string, graphPage, bool) {
 }
 
 func (g *GraphConnector) AuthorizationURL(_ context.Context, userID, accountID string, requested []string) (string, error) {
-	allowed := map[string]bool{"pages_show_list": true, "pages_manage_metadata": true, "pages_read_engagement": true, "pages_messaging": true, "pages_manage_posts": true, "read_insights": true, "ads_read": true, "ads_management": true, "business_management": true, "whatsapp_business_management": true, "whatsapp_business_messaging": true}
-	base := []string{"pages_show_list", "pages_manage_metadata", "pages_read_engagement", "pages_messaging", "ads_read", "business_management", "whatsapp_business_management", "whatsapp_business_messaging"}
+	allowed := map[string]bool{"pages_show_list": true, "pages_manage_metadata": true, "pages_read_engagement": true, "pages_manage_engagement": true, "pages_messaging": true, "pages_manage_posts": true, "read_insights": true, "ads_read": true, "ads_management": true, "business_management": true, "whatsapp_business_management": true, "whatsapp_business_messaging": true}
+	base := []string{"pages_show_list", "pages_manage_metadata", "pages_read_engagement", "pages_manage_engagement", "pages_messaging", "ads_read", "business_management", "whatsapp_business_management", "whatsapp_business_messaging"}
 	seen := map[string]bool{}
 	scopes := make([]string, 0, len(base)+len(requested))
 	for _, scope := range append(base, requested...) {

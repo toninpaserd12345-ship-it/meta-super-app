@@ -131,6 +131,27 @@ func TestAuthorizationURLCopiesAccountIDBeforeRetainingOAuthState(t *testing.T) 
 	}
 }
 
+func TestAuthorizationURLRequestsPageCommentReplyPermission(t *testing.T) {
+	connector := NewGraphConnector(GraphConfig{AppID: "app", RedirectURI: "https://example.com/callback", Version: "v23.0"}, nil)
+
+	authorizationURL, err := connector.AuthorizationURL(context.Background(), "user-1", "account-1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := url.Parse(authorizationURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	permissions := strings.Split(parsed.Query().Get("scope"), ",")
+	for _, permission := range permissions {
+		if permission == "pages_manage_engagement" {
+			return
+		}
+	}
+	t.Fatalf("OAuth scope %q does not contain pages_manage_engagement", parsed.Query().Get("scope"))
+}
+
 func TestMatchesKeywords(t *testing.T) {
 	tests := []struct {
 		name     string
