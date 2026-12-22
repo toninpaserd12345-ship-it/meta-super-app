@@ -1,43 +1,49 @@
 import type { Permission } from '~/types/auth'
 
-export type NavigationSectionKey = 'sell' | 'operate' | 'grow' | 'manage'
-
 export interface NavigationItem {
   labelKey: string
   icon: string
   to: string
   claim?: Permission
-  sectionKey: NavigationSectionKey
-  mobilePrimary?: boolean
+  sectionKey?: 'core' | 'crm' | 'marketing' | 'commerce' | 'automation'
 }
 
 export interface NavigationSection {
-  key: NavigationSectionKey
-  title: { lo: string; th: string; en: string }
+  key: 'core' | 'crm' | 'marketing' | 'commerce' | 'automation'
+  titleKey: string
 }
 
 export const navigationSections: NavigationSection[] = [
-  { key: 'sell', title: { lo: 'ຂາຍ', th: 'ขาย', en: 'Sell' } },
-  { key: 'operate', title: { lo: 'ຈັດການຮ້ານ', th: 'จัดการร้าน', en: 'Operate' } },
-  { key: 'grow', title: { lo: 'ເຕີບໂຕ', th: 'เติบโต', en: 'Grow' } },
-  { key: 'manage', title: { lo: 'ຕັ້ງຄ່າ', th: 'ตั้งค่า', en: 'Manage' } },
+  { key: 'core', titleKey: 'nav.groups.core' },
+  { key: 'crm', titleKey: 'nav.groups.crm' },
+  { key: 'marketing', titleKey: 'nav.groups.marketing' },
+  { key: 'commerce', titleKey: 'nav.groups.commerce' },
+  { key: 'automation', titleKey: 'nav.groups.automation' },
 ]
 
 export const appNavigation: NavigationItem[] = [
-  { labelKey: 'nav.chat', icon: 'mdi-message-text-outline', to: '/live-chat', claim: 'pages:read', sectionKey: 'sell', mobilePrimary: true },
-  { labelKey: 'nav.orders', icon: 'mdi-receipt-text-outline', to: '/orders', claim: 'pages:read', sectionKey: 'sell', mobilePrimary: true },
+  // CORE
+  { labelKey: 'nav.overview', icon: 'mdi-view-dashboard-outline', to: '/', claim: 'dashboard:read', sectionKey: 'core' },
 
-  { labelKey: 'nav.products', icon: 'mdi-package-variant-closed', to: '/products', claim: 'pages:read', sectionKey: 'operate', mobilePrimary: true },
-  { labelKey: 'nav.warehouses', icon: 'mdi-warehouse', to: '/warehouses', claim: 'pages:read', sectionKey: 'operate' },
-  { labelKey: 'nav.replies', icon: 'mdi-message-flash-outline', to: '/replies', claim: 'pages:read', sectionKey: 'operate' },
-  { labelKey: 'nav.automation', icon: 'mdi-connection', to: '/auto-replies', claim: 'pages:read', sectionKey: 'operate', mobilePrimary: true },
+  // CRM & CHAT
+  { labelKey: 'nav.chat', icon: 'mdi-chat-processing-outline', to: '/live-chat', claim: 'pages:read', sectionKey: 'crm' },
+  { labelKey: 'nav.replies', icon: 'mdi-lightning-bolt-outline', to: '/replies', claim: 'pages:read', sectionKey: 'crm' },
+  { labelKey: 'nav.leads', icon: 'mdi-account-multiple-plus-outline', to: '/leads', claim: 'customers:read', sectionKey: 'crm' },
 
-  { labelKey: 'nav.overview', icon: 'mdi-view-dashboard-outline', to: '/', claim: 'dashboard:read', sectionKey: 'grow' },
-  { labelKey: 'nav.leads', icon: 'mdi-account-multiple-outline', to: '/leads', claim: 'customers:read', sectionKey: 'grow' },
-  { labelKey: 'nav.ads', icon: 'mdi-bullhorn-outline', to: '/ads', claim: 'pages:read', sectionKey: 'grow' },
-  { labelKey: 'nav.adsBattle', icon: 'mdi-chart-box-outline', to: '/ads-battle', claim: 'pages:read', sectionKey: 'grow' },
-  { labelKey: 'nav.adsStrategy', icon: 'mdi-chart-timeline-variant', to: '/ads-intelligence', claim: 'pages:read', sectionKey: 'grow' },
+  // MARKETING & ADS
+  { labelKey: 'nav.channels', icon: 'mdi-facebook', to: '/meta-pages', claim: 'pages:read', sectionKey: 'marketing' },
+  { labelKey: 'nav.ads', icon: 'mdi-bullhorn-outline', to: '/ads', claim: 'pages:read', sectionKey: 'marketing' },
+  { labelKey: 'nav.adsBattle', icon: 'mdi-scale-balance', to: '/ads-battle', claim: 'pages:read', sectionKey: 'marketing' },
+  { labelKey: 'nav.adsStrategy', icon: 'mdi-chart-timeline-variant-shimmer', to: '/ads-intelligence', claim: 'pages:read', sectionKey: 'marketing' },
+  { labelKey: 'nav.adsPlaybook', icon: 'mdi-book-open-page-variant', to: '/ads-playbook', claim: 'pages:read', sectionKey: 'marketing' },
 
-  { labelKey: 'nav.channels', icon: 'mdi-facebook', to: '/meta-pages', claim: 'pages:read', sectionKey: 'manage' },
-  { labelKey: 'nav.settings', icon: 'mdi-cog-outline', to: '/settings', claim: 'settings:read', sectionKey: 'manage' },
+  // COMMERCE & ORDERS
+  { labelKey: 'nav.products', icon: 'mdi-package-variant-closed', to: '/products', claim: 'pages:read', sectionKey: 'commerce' },
+  { labelKey: 'nav.orders', icon: 'mdi-clipboard-list-outline', to: '/orders', claim: 'pages:read', sectionKey: 'commerce' },
+  { labelKey: 'nav.warehouses', icon: 'mdi-warehouse', to: '/warehouses', claim: 'pages:read', sectionKey: 'commerce' },
+
+  // AUTOMATION & SYSTEM
+  { labelKey: 'nav.automation', icon: 'mdi-robot-happy-outline', to: '/auto-replies', claim: 'pages:read', sectionKey: 'automation' },
+  { labelKey: 'nav.guide', icon: 'mdi-book-open-page-variant-outline', to: '/automation-guide', claim: 'pages:read', sectionKey: 'automation' },
+  { labelKey: 'nav.settings', icon: 'mdi-cog-outline', to: '/settings', claim: 'settings:read', sectionKey: 'automation' },
 ]

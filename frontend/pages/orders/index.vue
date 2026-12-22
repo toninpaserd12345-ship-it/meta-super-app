@@ -131,8 +131,8 @@ function initSenderInfo(order?: Order | null) {
     const page = pages.value.find((p) => p.id === order.pageId)
     if (page?.name) {
       senderShopName.value = page.name
-      senderShopPhone.value = order.warehouse?.phone || savedPhone || ''
-      senderShopAddress.value = order.warehouse?.address || savedAddress || ''
+      senderShopPhone.value = order.warehouse?.phone || savedPhone || '020 5555 7777'
+      senderShopAddress.value = order.warehouse?.address || savedAddress || 'ນະຄອນຫຼວງວຽງຈັນ (Vientiane)'
       return
     }
   }
@@ -140,8 +140,8 @@ function initSenderInfo(order?: Order | null) {
   // 2. If order explicitly belongs to a Shop warehouse
   if (order?.warehouse?.type === 'shop' && order.warehouse.name) {
     senderShopName.value = order.warehouse.name
-    senderShopPhone.value = order.warehouse.phone || savedPhone || ''
-    senderShopAddress.value = order.warehouse.address || savedAddress || ''
+    senderShopPhone.value = order.warehouse.phone || savedPhone || '020 5555 7777'
+    senderShopAddress.value = order.warehouse.address || savedAddress || 'ນະຄອນຫຼວງວຽງຈັນ (Vientiane)'
     return
   }
 
@@ -149,24 +149,24 @@ function initSenderInfo(order?: Order | null) {
   if (pages.value.length > 0 && pages.value[0]?.name && !savedName) {
     senderShopName.value = pages.value[0].name
     const firstShop = warehouses.value.find((w) => w.type === 'shop')
-    senderShopPhone.value = firstShop?.phone || order?.warehouse?.phone || savedPhone || ''
-    senderShopAddress.value = firstShop?.address || order?.warehouse?.address || savedAddress || ''
+    senderShopPhone.value = firstShop?.phone || order?.warehouse?.phone || savedPhone || '020 5555 7777'
+    senderShopAddress.value = firstShop?.address || order?.warehouse?.address || savedAddress || 'ນະຄອນຫຼວງວຽງຈັນ (Vientiane)'
     return
   }
 
   // 4. If saved in localStorage previously
   if (savedName) {
     senderShopName.value = savedName
-    senderShopPhone.value = savedPhone || ''
-    senderShopAddress.value = savedAddress || ''
+    senderShopPhone.value = savedPhone || '020 5555 7777'
+    senderShopAddress.value = savedAddress || 'ນະຄອນຫຼວງວຽງຈັນ (Vientiane)'
     return
   }
 
   // 5. Fallback to first shop in warehouses list, or activeAccount, or warehouse
   const firstShop = warehouses.value.find((w) => w.type === 'shop')
-  senderShopName.value = firstShop?.name || activeAccount.value?.name || order?.warehouse?.name || ''
-  senderShopPhone.value = firstShop?.phone || order?.warehouse?.phone || ''
-  senderShopAddress.value = firstShop?.address || order?.warehouse?.address || ''
+  senderShopName.value = firstShop?.name || activeAccount.value?.name || order?.warehouse?.name || 'ຮ້ານຄ້າ (My Shop)'
+  senderShopPhone.value = firstShop?.phone || order?.warehouse?.phone || '020 5555 7777'
+  senderShopAddress.value = firstShop?.address || order?.warehouse?.address || 'ນະຄອນຫຼວງວຽງຈັນ (Vientiane)'
 }
 
 function saveSenderAsDefault() {
