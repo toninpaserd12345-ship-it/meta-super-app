@@ -264,6 +264,28 @@ watch(activeSender, () => {
   scrollToBottom()
 })
 
+const draftStorageKey = (senderId: string) => {
+  const workspaceId = String((user.value as any)?.accountId || (user.value as any)?.account_id || 'workspace')
+  return `meta-super-app:chat-draft:${workspaceId}:${senderId}`
+}
+
+watch(activeSender, (nextSender, previousSender) => {
+  if (typeof window === 'undefined') return
+  if (previousSender && inputMessage.value.trim()) {
+    window.localStorage.setItem(draftStorageKey(previousSender), inputMessage.value)
+  }
+  inputMessage.value = nextSender
+    ? window.localStorage.getItem(draftStorageKey(nextSender)) || ''
+    : ''
+})
+
+watch(inputMessage, (value) => {
+  if (typeof window === 'undefined' || !activeSender.value) return
+  const key = draftStorageKey(activeSender.value)
+  if (value.trim()) window.localStorage.setItem(key, value)
+  else window.localStorage.removeItem(key)
+})
+
 const activeChatMessages = computed(() => {
   if (!activeSender.value) return []
   return conversations.value[activeSender.value] || []
@@ -1488,6 +1510,9 @@ const formatTime = (ts: string) => {
             v-model="inputMessage"
             @keyup.enter="sendReply()"
             type="text"
+            inputmode="text"
+            enterkeyhint="send"
+            autocomplete="off"
             :aria-label="l({ lo: 'ພິມຂໍ້ຄວາມຕອບກັບ', th: 'พิมพ์ข้อความตอบกลับ', en: 'Type a message to reply' })"
             :placeholder="l({
               lo: 'ພິມຂໍ້ຄວາມ ຫຼື ໂຄ້ດຊຸດຂໍ້ຄວາມ (#P01, ຊຸດ1)...',
