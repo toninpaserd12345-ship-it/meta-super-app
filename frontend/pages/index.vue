@@ -22,10 +22,10 @@ interface Lead {
   createdAt: string
 }
 
-const { data: pageData, pending: pagePending, refresh: refreshPages } = await useApi<ItemsResponse<MetaPage>>('/proxy/api/v1/meta/pages')
-const { data: productData, refresh: refreshProducts } = await useApi<ItemsResponse<Product>>('/proxy/api/v1/products')
-const { data: replyData, refresh: refreshReplies } = await useApi<ReplySet[]>('/proxy/api/v1/replies')
-const { data: automationData, refresh: refreshAutomations } = await useApi<ItemsResponse<AutomationFlow>>('/proxy/api/v1/automations')
+const { data: pageData, pending: pagePending, error: pageError, refresh: refreshPages } = await useApi<ItemsResponse<MetaPage>>('/proxy/api/v1/meta/pages')
+const { data: productData, pending: productPending, error: productError, refresh: refreshProducts } = await useApi<ItemsResponse<Product>>('/proxy/api/v1/products')
+const { data: replyData, pending: replyPending, error: replyError, refresh: refreshReplies } = await useApi<ReplySet[]>('/proxy/api/v1/replies')
+const { data: automationData, pending: automationPending, error: automationError, refresh: refreshAutomations } = await useApi<ItemsResponse<AutomationFlow>>('/proxy/api/v1/automations')
 const { data: leadsData, refresh: refreshLeads } = await useApi<{ items: Lead[] }>('/proxy/api/v1/leads')
 
 const pages = computed(() => pageData.value?.items.filter(item => item.connected) || [])
@@ -35,6 +35,8 @@ const automations = computed(() => automationData.value?.items || [])
 const activeAutomations = computed(() => automations.value.filter(item => item.isActive))
 const leads = computed(() => leadsData.value?.items || [])
 
+const dashboardPending = computed(() => pagePending.value || productPending.value || replyPending.value || automationPending.value)
+const dashboardError = computed(() => pageError.value || productError.value || replyError.value || automationError.value)
 const justConnected = computed(() => route.query.meta === 'connected' && pages.value.length > 0)
 const readyCount = computed(() => [pages.value.length, products.value.length, replies.value.length, automations.value.length].filter(Boolean).length)
 
@@ -107,12 +109,15 @@ function openChat(senderId: string) {
         </button>
       </header>
 
+      <v-alert v-if="dashboardError" type="error" variant="tonal" class="mb-4">Some workspace data could not be loaded. <v-btn variant="text" @click="refreshAll">Retry</v-btn></v-alert>
+      <v-skeleton-loader v-if="dashboardPending" type="list-item-three-line, list-item-three-line"/>
+      <template v-else>
       <section class="readiness-strip" :aria-label="l({ lo: 'ຄວາມພ້ອມຂອງຮ້ານ', th: 'ความพร้อมของร้าน', en: 'Store readiness' })">
         <div class="readiness-copy">
-          <strong>{{ readyCount }}/4</strong>
+          <strong>{{ dashboardError ? "—" : readyCount + "/4" }}</strong>
           <span>{{ l({ lo: 'ສ່ວນຕັ້ງຄ່າແລ້ວ', th: 'ส่วนที่ตั้งค่าแล้ว', en: 'parts ready' }) }}</span>
         </div>
-        <div class="readiness-track"><span :style="{ width: `${readyCount * 25}%` }" /></div>
+        <div v-if="!dashboardError" class="readiness-track"><span :style="{ width: `${readyCount * 25}%` }" /></div>
       </section>
 
       <nav class="command-list" :aria-label="l({ lo: 'ຟັງຊັນຫຼັກ', th: 'ฟังก์ชันหลัก', en: 'Core functions' })">
@@ -138,7 +143,7 @@ function openChat(senderId: string) {
         </NuxtLink>
       </nav>
 
-      <section class="setup-section">
+      <section v-if="!dashboardError && readyCount < 4" class="setup-section">
         <div class="setup-heading">
           <h2>{{ l({ lo: 'ຕັ້ງຄ່າໃຫ້ພ້ອມໃຊ້', th: 'ตั้งค่าให้พร้อมใช้งาน', en: 'Finish setup' }) }}</h2>
           <span>{{ readyCount }}/4</span>
@@ -149,6 +154,7 @@ function openChat(senderId: string) {
           <v-icon icon="mdi-chevron-right" size="20" />
         </NuxtLink>
       </section>
+      </template>
     </main>
 
     <div class="legacy-dashboard" aria-hidden="true">

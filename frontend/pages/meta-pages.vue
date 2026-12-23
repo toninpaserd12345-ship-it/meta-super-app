@@ -96,6 +96,7 @@ if(route.query.meta==='connected'){messageType.value='success';pickerOpen.value=
 if(route.query.meta==='error'){messageType.value='error';message.value=String(route.query.reason||'Facebook authorization failed.');await navigateTo('/meta-pages',{replace:true})}
 function tokenExpiry(page:MetaPage){if(!page.tokenExpiresAt)return 'No fixed expiry reported';return `Expires ${new Intl.DateTimeFormat(undefined,{dateStyle:'medium'}).format(new Date(page.tokenExpiresAt*1000))}`}
 async function connectFacebook(){
+  if (!can('pages:connect') || authorizing.value) return
   authorizing.value=true
   try{
     const result=await $fetch<OAuthStart>('/api/proxy/api/v1/meta/oauth/start',{method:'POST',body:{permissions:selectedPermissions.value},timeout:10000})
@@ -112,6 +113,7 @@ function apiMessage(error:any,fallback:string){
   return msg || fallback
 }
 async function setPageEnabled(page:MetaPage,enabled:boolean){
+  if (!can('pages:connect') || toggling.value !== null) return
   if(enabled && activePages.value.length >= planMaxPages.value) {
     messageType.value='error'
     message.value=`ແພັກເກດປັດຈຸບັນຂອງທ່ານເຊື່ອມຕໍ່ໄດ້ສູງສຸດ ${planMaxPages.value} ເພຈເທົ່ານັ້ນ (ກະລຸນາປິດເພຈເກົ່າກ່ອນ ຫຼື ອັບເກຣດແພັກເກດເພື່ອເຊື່ອມຕໍ່ເພີ່ມ)`
@@ -151,7 +153,7 @@ function toggleSelectAll() {
   }
 }
 async function activateSelected(){
-  if(!selected.value.length)return
+  if(!selected.value.length || activating.value || !can('pages:connect'))return
   activating.value=true;message.value=''
   const chosen=[...selected.value]
   const results=await Promise.allSettled(chosen.map(pageId=>$fetch('/api/proxy/api/v1/meta/pages/connect',{method:'POST',body:{pageId}})))
@@ -285,11 +287,12 @@ const directWhatsAppOpen = ref(false)
 const directConnecting = ref(false)
 const directForm = ref({
   accessToken: '',
-  wabaId: '938451375791489',
+  wabaId: '',
   phoneNumberId: ''
 })
 
 async function submitDirectWhatsApp(){
+  if (directConnecting.value || !can('pages:connect')) return
   if(!directForm.value.accessToken.trim()){
     messageType.value='error'
     message.value='ກະລຸນາປ້ອນ WhatsApp Access Token / System User Token'
@@ -348,17 +351,17 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
       <v-chip :color="error ? 'error' : 'success'" variant="tonal" :prepend-icon="error ? 'mdi-alert-circle-outline' : 'mdi-access-point'">
         {{ error ? 'ການເຊື່ອມຕໍ່ຕ້ອງກວດສອບ' : 'ພ້ອມໃຊ້ງານ' }}
       </v-chip>
-      <v-btn v-if="inactivePages.length" variant="outlined" prepend-icon="mdi-checkbox-multiple-marked-outline" @click="search='';pickerOpen=true">
+      <v-btn v-if="inactivePages.length" :disabled="!can('pages:connect')" variant="outlined" prepend-icon="mdi-checkbox-multiple-marked-outline" @click="search='';pickerOpen=true">
         {{ l({ lo: 'ເລືອກບັນຊີ', th: 'เลือกบัญชี', en: 'Select accounts' }) }}
       </v-btn>
       <v-menu>
         <template #activator="{ props }">
-          <v-btn color="success" variant="flat" prepend-icon="mdi-whatsapp" :loading="whatsAppConnecting" :disabled="authorizing" v-bind="props">
+          <v-btn color="success" variant="flat" prepend-icon="mdi-whatsapp" :loading="whatsAppConnecting" :disabled="authorizing || !can('pages:connect')" v-bind="props">
             {{ whatsAppConnecting ? 'ກຳລັງລໍຖ້າ Meta…' : 'ເຊື່ອມຕໍ່ WhatsApp' }}
             <v-icon icon="mdi-menu-down" end />
           </v-btn>
         </template>
-        <v-list density="compact" min-width="290">
+        <v-list density="compact" max-width="min(320px, 90vw)">
           <v-list-item prepend-icon="mdi-key-variant" @click="directWhatsAppOpen=true">
             <v-list-item-title><strong>ເຊື່ອມຕໍ່ດ້ວຍ Token (ແນະນຳ)</strong></v-list-item-title>
             <v-list-item-subtitle>ເຊື່ອມຕໍ່ເບີ WABA ໂດຍກົງ ບໍ່ຕິດ Meta Block</v-list-item-subtitle>
@@ -370,7 +373,7 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
           </v-list-item>
         </v-list>
       </v-menu>
-      <v-btn color="primary" variant="flat" prepend-icon="mdi-facebook" :loading="authorizing" :disabled="whatsAppConnecting" @click="permissionsOpen=true">
+      <v-btn color="primary" variant="flat" prepend-icon="mdi-facebook" :loading="authorizing" :disabled="whatsAppConnecting || !can('pages:connect')" @click="permissionsOpen=true">
         {{ needsReconnect ? 'ເຊື່ອມ Facebook ໃໝ່' : 'ເຊື່ອມຕໍ່ Facebook' }}
       </v-btn>
     </div>
@@ -492,25 +495,26 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
     <v-alert v-else-if="!pending&&!visiblePages.length" type="info" variant="tonal">{{mainPlatformFilter==='whatsapp'?'No WhatsApp phone numbers were returned for this Meta account. Confirm the number belongs to an accessible Business Portfolio, then reconnect Facebook.':'No Pages match this filter.'}}</v-alert>
   </section>
 
-  <v-dialog v-model="directWhatsAppOpen" max-width="580" persistent>
+  <v-dialog class="core-dialog" v-model="directWhatsAppOpen" max-width="580" persistent scrollable>
     <v-card class="pa-4">
       <v-card-title class="d-flex align-center justify-space-between pb-1">
         <div class="d-flex align-center ga-2">
           <v-icon icon="mdi-whatsapp" color="success" size="26" />
           <span class="text-h6 font-weight-bold">ເຊື່ອມຕໍ່ WhatsApp ດ້ວຍ Token</span>
         </div>
-        <v-btn icon="mdi-close" variant="text" size="small" :disabled="directConnecting" @click="directWhatsAppOpen = false" />
+        <v-btn icon="mdi-close" aria-label="Close WhatsApp setup" variant="text" size="small" :disabled="directConnecting" @click="directWhatsAppOpen = false" />
       </v-card-title>
       <v-card-subtitle class="pb-3 text-wrap">
         ເຊື່ອມຕໍ່ WhatsApp Business ດ້ວຍ System User Token ຫຼື Permanent Token ໂດຍກົງ ເພື່ອຫຼີກລ່ຽງບັນຫາ Meta Popup Barrier.
       </v-card-subtitle>
       <v-card-text class="pt-1">
+        <v-alert v-if="message && messageType === 'error'" type="error" variant="tonal" class="mb-3">{{ message }}</v-alert>
         <v-alert type="info" variant="tonal" density="compact" class="mb-4">
           <div class="font-weight-bold mb-1">ວິທີເອົາ Token ຈາກ Meta Business Settings:</div>
           <div class="text-caption">
             1. ເຂົ້າ <strong>Meta Business Settings</strong> &gt; <strong>System Users (ຜູ້ໃຊ້ລະບົບ)</strong><br>
-            2. ເພີ່ມ Assets ໃຫ້ສິດ WABA <code>Nana shop</code> (Full Control)<br>
-            3. ກົດ <strong>Generate New Token</strong> ເລືອກແອັບ <code>1475667466743089</code><br>
+            2. ເພີ່ມ Assets ໃຫ້ສິດ WABA  (Full Control)<br>
+            3. ກົດ <strong>Generate New Token</strong> ເລືອກແອັບ Meta App<br>
             4. ຕິກເລືອກສິດ: <code>whatsapp_business_management</code> ແລະ <code>whatsapp_business_messaging</code><br>
             5. Copy Token ນັ້ນມາວາງໃສ່ຊ່ອງລຸ່ມນີ້
           </div>
@@ -530,11 +534,11 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
         <v-text-field
           v-model="directForm.wabaId"
           label="WhatsApp Business Account (WABA) ID"
-          placeholder="938451375791489"
+          placeholder="WhatsApp Business Account ID"
           variant="outlined"
           density="comfortable"
           class="mb-3"
-          hint="ID ບັນຊີ WhatsApp Business ຂອງທ່ານ (ຕົວຢ່າງ: 938451375791489)"
+          hint="ID ບັນຊີ WhatsApp Business ຂອງທ່ານ"
           persistent-hint
         />
         <v-text-field
@@ -549,12 +553,12 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
       </v-card-text>
       <v-card-actions class="justify-end ga-2 pt-2">
         <v-btn variant="text" :disabled="directConnecting" @click="directWhatsAppOpen = false">ຍົກເລີກ</v-btn>
-        <v-btn color="success" variant="flat" prepend-icon="mdi-check" :loading="directConnecting" @click="submitDirectWhatsApp">ເຊື່ອມຕໍ່ທັນທີ</v-btn>
+        <v-btn color="success" variant="flat" prepend-icon="mdi-check" :loading="directConnecting" :disabled="!directForm.accessToken.trim() || !can('pages:connect')" @click="submitDirectWhatsApp">ເຊື່ອມຕໍ່ທັນທີ</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>
 
-  <v-dialog v-model="permissionsOpen" max-width="620">
+  <v-dialog class="core-dialog" v-model="permissionsOpen" max-width="620">
     <v-card class="picker-card"><v-card-title class="picker-head"><div><small>FACEBOOK PERMISSIONS</small><h2>Choose features</h2></div><v-btn icon="mdi-close" variant="text" aria-label="Close permission settings" @click="permissionsOpen=false"/></v-card-title><v-card-text class="permission-body">
       <v-alert type="info" variant="tonal" density="compact">ສິດໃນການເຂົ້າເຖິງເພຈ ແລະ ການຮັບສົ່ງຂໍ້ຄວາມ ແມ່ນຖືກລວມໄວ້ແລ້ວອັດຕະໂນມັດ. ໃຫ້ທ່ານເລືອກສະເພາະສິດເພີ່ມເຕີມທີ່ຕ້ອງການໃຊ້ງານເທົ່ານັ້ນ.</v-alert>
       <v-checkbox v-for="item in optionalPermissions" :key="item.value" v-model="selectedPermissions" :value="item.value" color="primary" hide-details><template #label><span class="permission-label"><strong>{{item.label}}</strong><small>{{item.description}}</small></span></template></v-checkbox>
@@ -562,16 +566,17 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
     </v-card-text><v-card-actions class="picker-actions"><v-btn variant="text" @click="selectedPermissions=[]">Required only</v-btn><v-spacer/><v-btn color="primary" prepend-icon="mdi-facebook" :loading="authorizing" @click="permissionsOpen=false;connectFacebook()">Continue with Facebook</v-btn></v-card-actions></v-card>
   </v-dialog>
 
-    <v-dialog v-model="pickerOpen" max-width="1000" persistent scrollable>
+    <v-dialog class="core-dialog" v-model="pickerOpen" max-width="1000" persistent scrollable>
     <v-card class="picker-card pc-wrapper">
       <div class="pc-header">
         <h3 class="pc-title">ເພີ່ມການເຊື່ອມຕໍ່</h3>
         <v-btn icon="mdi-close" variant="text" size="small" aria-label="Close Page picker" :disabled="activating" @click="pickerOpen=false"/>
       </div>
       
+      <div v-if="message && messageType === 'error'" class="pa-3"><v-alert type="error" variant="tonal">{{ message }}</v-alert></div>
       <div class="pc-body">
         
-        <div class="pc-sidebar">
+        <div class="pc-sidebar" aria-hidden="true">
           <div class="pc-nav-item active">
             <v-icon color="warning" size="20">mdi-clock-outline</v-icon>
             <span>ລໍຖ້າການເປີດໃຊ້ງານ</span>
@@ -629,10 +634,10 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
           </div>
 
           <div class="pc-footer">
-            <div class="pc-footer-left" @click="toggleSelectAll">
+            <button type="button" class="pc-footer-left" @click="toggleSelectAll">
               <v-icon size="18" class="mr-2">mdi-checkbox-multiple-marked-outline</v-icon>
               <span>ເລືອກທັງໝົດ / ບໍ່ເລືອກທັງໝົດ</span>
-            </div>
+            </button>
             <v-btn color="primary" prepend-icon="mdi-lightning-bolt" size="large" :disabled="!selected.length" :loading="activating" class="text-none px-6" @click="activateSelected">ເປີດໃຊ້ງານ</v-btn>
           </div>
         </div>
@@ -702,6 +707,11 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
 .connection-summary{display:flex;gap:0;overflow-x:auto;margin:0 0 14px;border:1px solid var(--color-border);border-radius:14px;background:var(--color-surface);scrollbar-width:none}.connection-summary::-webkit-scrollbar{display:none}
 .connection-summary button{min-width:150px;min-height:68px;flex:1;border:0;border-right:1px solid var(--color-border-subtle);border-radius:0;background:transparent}.connection-summary button:last-child{border-right:0}.connection-summary button.active{background:var(--color-primary-soft)}
 .page-grid{gap:10px}.page-card{border-radius:15px;box-shadow:none}.page-action :deep(.v-btn){min-height:44px}.relation-summary>button{min-height:44px}
-@media(max-width:640px){.app-page-head{display:grid;align-items:stretch;padding:0 0 14px}.head-actions{display:grid;grid-template-columns:1fr 1fr}.head-actions :deep(.v-chip){grid-column:1/-1;width:max-content}.head-actions :deep(.v-btn){width:100%;padding-inline:10px}.connection-summary{margin-right:-14px;margin-left:-14px;border-right:0;border-left:0;border-radius:0}.connection-summary button{min-width:132px}.page-search{width:100%;min-width:0}.page-grid{margin:0 -14px}.page-card{grid-template-columns:52px minmax(0,1fr);gap:11px;padding:14px;border-right:0;border-left:0;border-radius:0}.page-info h3{font-size:15px;line-height:1.4}.page-info small{overflow-wrap:anywhere}.page-action{grid-column:1/-1}.page-toggle{min-height:52px}.relation-summary>button{display:grid;grid-template-columns:repeat(3,auto) 1fr;overflow-x:auto;text-align:left}.relation-summary>button>i:last-child{justify-self:end}.whatsapp-setup{margin-right:-14px;margin-left:-14px;border-right:0;border-left:0;border-radius:0}}
+@media(max-width:640px){.app-page-head{display:grid;align-items:stretch;padding:0 0 14px}.head-actions{display:grid;grid-template-columns:1fr 1fr}.head-actions :deep(.v-chip){grid-column:1/-1;width:max-content}.head-actions :deep(.v-btn){width:100%;padding-inline:10px}.connection-summary{margin-right:-14px;margin-left:-14px;border-right:0;border-left:0;border-radius:0}.connection-summary button{min-width:0}.page-search{width:100%;min-width:0}.page-grid{margin:0 -14px}.page-card{grid-template-columns:52px minmax(0,1fr);gap:11px;padding:14px;border-right:0;border-left:0;border-radius:0}.page-info h3{font-size:15px;line-height:1.4}.page-info small{overflow-wrap:anywhere}.page-action{grid-column:1/-1}.page-toggle{min-height:52px}.relation-summary>button{display:grid;grid-template-columns:repeat(3,auto) 1fr;overflow-wrap:anywhere;text-align:left}.relation-summary>button>i:last-child{justify-self:end}.whatsapp-setup{margin-right:-14px;margin-left:-14px;border-right:0;border-left:0;border-radius:0}}
 
+.pc-sidebar{display:none}
+.pc-footer-left{border:0;background:none;min-height:44px;text-align:start}
+.pc-main{min-width:0}
+.pc-search-box{width:100%;max-width:340px;min-width:0}
+.pc-search-box input{min-width:0;width:100%}
 </style>

@@ -210,7 +210,7 @@ async function uploadMedia(value: unknown, index: number) {
 }
 
 async function saveChanges() {
-  if (!replySet.value || !canSave.value) return
+  if (!replySet.value || !canSave.value || saving.value || uploadingIndex.value !== -1 || !can('pages:connect')) return
   saving.value = true
   notice.value = ''
   const formattedItems = items.value.map((item, index) => ({ ...item, orderIndex: index }))
@@ -243,15 +243,14 @@ async function saveChanges() {
 
     <section v-if="replySet" class="page-head">
       <div>
-        <p>AUTO REPLY SET</p>
-        <h2>{{ replySet.name }}</h2>
+        <h1>{{ replySet.name }}</h1>
         <span>{{ locale==='lo'?'ຈັດລຳດັບຂໍ້ຄວາມຕາມລຳດັບທີ່ຕ້ອງການໃຫ້ລູກຄ້າໄດ້ຮັບ':'Arrange messages in the exact order customers should receive them.' }}</span>
       </div>
       <div class="d-flex align-center gap-2">
         <v-btn variant="outlined" prepend-icon="mdi-eye-outline" @click="previewOpen = true">
           {{ locale==='lo'?'ເບິ່ງຕົວຢ່າງແຊັດ':'Preview Chat' }}
         </v-btn>
-        <v-btn color="primary" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="!can('pages:connect') || !canSave" @click="saveChanges">
+        <v-btn color="primary" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="!can('pages:connect') || !canSave || uploadingIndex !== -1" @click="saveChanges">
           {{ locale==='lo'?'ບັນທຶກຊຸດຂໍ້ຄວາມ':'Save changes' }}
         </v-btn>
       </div>
@@ -430,7 +429,7 @@ async function saveChanges() {
       </div>
 
       <!-- Live Preview Dialog -->
-      <v-dialog v-model="previewOpen" max-width="480">
+      <v-dialog class="core-dialog" v-model="previewOpen" max-width="480">
         <v-card rounded="xl" class="pa-4">
           <div class="d-flex align-center justify-between mb-3">
             <div class="d-flex align-center gap-2">
@@ -464,7 +463,7 @@ async function saveChanges() {
       </v-dialog>
 
       <!-- Media Viewer Dialog -->
-      <v-dialog v-model="viewerOpen" max-width="800">
+      <v-dialog class="core-dialog" v-model="viewerOpen" max-width="800">
         <v-card rounded="xl" class="overflow-hidden bg-black">
           <div class="d-flex align-center justify-space-between pa-2 bg-grey-darken-4">
             <span class="text-caption text-white font-weight-bold px-2">
@@ -472,7 +471,7 @@ async function saveChanges() {
             </span>
             <div class="d-flex align-center gap-1">
               <v-btn
-                icon="mdi-download"
+                icon="mdi-download" aria-label="Download media"
                 variant="text"
                 size="small"
                 color="white"
@@ -480,7 +479,7 @@ async function saveChanges() {
                 target="_blank"
                 download
               />
-              <v-btn icon="mdi-close" variant="text" size="small" color="white" @click="viewerOpen = false"/>
+              <v-btn icon="mdi-close" aria-label="Close media" variant="text" size="small" color="white" @click="viewerOpen = false"/>
             </div>
           </div>
           <div class="d-flex align-center justify-center pa-2" style="min-height: 280px; max-height: 80vh;">

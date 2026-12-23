@@ -201,3 +201,29 @@ func TestAutomationRejectsCrossAccountAccess(t *testing.T) {
 		t.Fatalf("cross-account delete changed rule: %v", err)
 	}
 }
+
+func TestPausedAutomationCannotReactivateOverlappingTarget(t *testing.T) {
+	ctx := context.Background()
+	service := usecase.NewAutomation(repository.NewMemory(""))
+	newFlow := func(name string) *domain.AutomationFlow {
+		return &domain.AutomationFlow{AccountID: "account-1", Name: name, PageID: "page-1", ProductID: "product-1", ReplySetID: "reply-1", FirstMessageOnly: true, Targets: []domain.AutomationTarget{{Type: "post", Value: "post-1"}}}
+	}
+	first := newFlow("first")
+	if err := service.CreateFlow(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SetFlowStatus(ctx, first.ID, "account-1", false); err != nil {
+		t.Fatal(err)
+	}
+	second := newFlow("second")
+	if err := service.CreateFlow(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SetFlowStatus(ctx, first.ID, "account-1", true); err != usecase.ErrAutomationRuleConflict {
+		t.Fatalf("expected activation conflict, got %v", err)
+	}
+	stored, err := service.GetFlow(ctx, first.ID, "account-1")
+	if err != nil || stored.IsActive {
+		t.Fatalf("conflicting rule must remain paused: %#v, %v", stored, err)
+	}
+}

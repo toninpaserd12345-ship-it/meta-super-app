@@ -367,3 +367,10 @@ type AdStrategySettingsModel struct {
 	CreatedAt            time.Time    `json:"createdAt"`
 	UpdatedAt            time.Time    `json:"updatedAt"`
 }
+
+// MetaWebhookEventModel records stable Meta event identifiers before processing.
+// The hashed key avoids storing customer text and prevents replay across restarts.
+type MetaWebhookEventModel struct {
+	Key       string    `gorm:"size:64;primaryKey"`
+	CreatedAt time.Time `gorm:"index;not null"`
+}

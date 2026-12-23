@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/meta-super-app/backend/internal/infrastructure/database"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"io"
 	"log/slog"
 	"net/http"
@@ -187,6 +188,12 @@ func (g *GraphConnector) cleanupRoutine() {
 			g.conversations = make(map[string]string)
 		}
 		g.mu.Unlock()
+
+		if g.db != nil {
+			if err := g.db.Where("created_at < ?", now.Add(-7*24*time.Hour)).Delete(&database.MetaWebhookEventModel{}).Error; err != nil {
+				slog.Warn("webhook replay cleanup failed", "error", err)
+			}
+		}
 
 		g.profileMu.Lock()
 		// userProfiles cache is also safe to clear periodically to prevent unlimited growth
@@ -446,6 +453,16 @@ func (g *GraphConnector) VerifyWebhook(token string) bool {
 	return g.cfg.WebhookVerifyToken != "" && hmac.Equal([]byte(token), []byte(g.cfg.WebhookVerifyToken))
 }
 
+func (g *GraphConnector) claimWebhookEvent(ctx context.Context, key string) (bool, error) {
+	if g.db == nil {
+		return true, nil
+	}
+	digest := sha256.Sum256([]byte(key))
+	record := database.MetaWebhookEventModel{Key: hex.EncodeToString(digest[:]), CreatedAt: time.Now()}
+	result := g.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&record)
+	return result.RowsAffected == 1, result.Error
+}
+
 func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signature string) error {
 	const prefix = "sha256="
 	if !strings.HasPrefix(signature, prefix) {
@@ -566,13 +583,6 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 						rule = &r
 					}
 				}
-				if rule == nil && g.db != nil {
-					var arm database.AutomationRuleModel
-					if err := g.db.WithContext(ctx).Where("(trigger_type = 'post' OR trigger_type = 'ad') AND trigger_value = ? AND is_active = ?", change.Value.PostID, true).First(&arm).Error; err == nil {
-						r := ruleModelToDomain(arm)
-						rule = &r
-					}
-				}
 			}
 			// 2. Keyword trigger match on comment text
 			if rule == nil && commentText != "" && g.automation != nil {
@@ -614,6 +624,10 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 					}
 				}
 			}
+			accountID, page, pageFound := g.findPage(entry.ID)
+			if rule != nil && (!pageFound || !page.Connected || rule.AccountID != accountID || rule.PageID != entry.ID || !rule.IsActive) {
+				rule = nil
+			}
 			found := rule != nil
 
 			replyKey := seenKey
@@ -621,7 +635,17 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 				replyKey += ":" + rule.FlowID
 			}
 			// Guard against duplicate processing of the exact same Facebook Comment ID
-			commentKey := "comment:" + change.Value.CommentID
+			commentKey := "comment:" + entry.ID + ":" + change.Value.CommentID
+			claimed, claimErr := g.claimWebhookEvent(ctx, commentKey)
+			if claimErr != nil {
+				g.mu.Lock()
+				delete(g.recentEvents, key)
+				g.mu.Unlock()
+				return fmt.Errorf("%w: %v", domain.ErrMetaWebhookRetry, claimErr)
+			}
+			if !claimed {
+				continue
+			}
 			g.mu.Lock()
 			if _, alreadyProcessed := g.recentEvents[commentKey]; alreadyProcessed {
 				g.mu.Unlock()
@@ -641,9 +665,7 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 				g.inFlight[replyKey] = true
 			}
 			g.mu.Unlock()
-			_, page, pageFound := g.findPage(entry.ID)
 			if pageFound && g.leadSink != nil {
-				accountID, _, _ := g.findPage(entry.ID)
 				productID := ""
 				if rule != nil {
 					productID = rule.ProductID
@@ -676,7 +698,7 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 			}
 			if len(items) == 0 && g.db != nil && rule.ReplySetID != "" {
 				var rm database.ReplySetModel
-				if err := g.db.WithContext(ctx).Preload("Items").Where("id = ?", rule.ReplySetID).First(&rm).Error; err == nil {
+				if err := g.db.WithContext(ctx).Preload("Items").Where("id = ? AND account_id = ?", rule.ReplySetID, rule.AccountID).First(&rm).Error; err == nil {
 					for _, it := range rm.Items {
 						items = append(items, domain.ReplyItem{
 							ID:         it.ID,
@@ -689,6 +711,7 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 					}
 				}
 			}
+			sort.SliceStable(items, func(i, j int) bool { return items[i].OrderIndex < items[j].OrderIndex })
 			items = g.resolveReplyItemsContext(ctx, rule, items)
 
 			// 1. Reply to comment publicly with polite confirmation or custom text
@@ -759,14 +782,11 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 				continue
 			}
 			accountID, page, pageFound := g.findPage(entry.ID)
-			if !pageFound {
+			if !pageFound || !page.Connected {
 				continue
 			}
 			if _, err := uuid.Parse(accountID); err != nil && g.db != nil {
-				var realAccount database.AccountModel
-				if err := g.db.First(&realAccount).Error; err == nil {
-					accountID = realAccount.ID
-				}
+				continue
 			}
 
 			customerID := message.Sender.ID
@@ -788,7 +808,17 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 
 			// 1. Deduplicate incoming messages by Meta Message ID (MID)
 			if message.Message.MID != "" {
-				midKey := "mid:" + message.Message.MID
+				midKey := "mid:" + entry.ID + ":" + message.Message.MID
+				claimed, claimErr := g.claimWebhookEvent(ctx, midKey)
+				if claimErr != nil {
+					g.mu.Lock()
+					delete(g.recentEvents, key)
+					g.mu.Unlock()
+					return fmt.Errorf("%w: %v", domain.ErrMetaWebhookRetry, claimErr)
+				}
+				if !claimed {
+					continue
+				}
 				g.mu.Lock()
 				if _, seen := g.recentEvents[midKey]; seen {
 					g.mu.Unlock()
@@ -797,6 +827,27 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 				}
 				g.recentEvents[midKey] = now.Add(24 * time.Hour)
 				g.mu.Unlock()
+			}
+
+			if strings.HasPrefix(message.Postback.Payload, "COMMENT_UNLOCK:") {
+				unlockKey := "unlock:" + entry.ID + ":" + customerID + ":" + message.Postback.Payload
+				claimed, claimErr := g.claimWebhookEvent(ctx, unlockKey)
+				if claimErr != nil {
+					g.mu.Lock()
+					delete(g.recentEvents, key)
+					g.mu.Unlock()
+					return fmt.Errorf("%w: %v", domain.ErrMetaWebhookRetry, claimErr)
+				}
+				if !claimed {
+					continue
+				}
+				g.mu.Lock()
+				_, alreadyProcessed := g.recentEvents[unlockKey]
+				g.recentEvents[unlockKey] = now.Add(24 * time.Hour)
+				g.mu.Unlock()
+				if alreadyProcessed {
+					continue
+				}
 			}
 
 			// 2. Deduplicate standalone referral events
@@ -1023,10 +1074,6 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 							r := ruleModelToDomain(arm)
 							return &r
 						}
-						if err := g.db.WithContext(ctx).Where("trigger_type = ? AND trigger_value = ? AND is_active = ?", tType, tVal, true).First(&arm).Error; err == nil {
-							r := ruleModelToDomain(arm)
-							return &r
-						}
 					}
 					return nil
 				}
@@ -1038,12 +1085,12 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 						foundRule, _ := g.automation.GetRule(ctx, targetRuleID, accountID)
 						if foundRule == nil && g.db != nil {
 							var arm database.AutomationRuleModel
-							if err := g.db.WithContext(ctx).Where("id = ?", targetRuleID).First(&arm).Error; err == nil {
+							if err := g.db.WithContext(ctx).Where("id = ? AND account_id = ? AND page_id = ? AND is_active = ?", targetRuleID, accountID, entry.ID, true).First(&arm).Error; err == nil {
 								r := ruleModelToDomain(arm)
 								foundRule = &r
 							}
 						}
-						if foundRule != nil {
+						if foundRule != nil && foundRule.IsActive && foundRule.AccountID == accountID && foundRule.PageID == entry.ID {
 							rule = foundRule
 							sourceType = "comment_unlock"
 							sourceID = targetRuleID
@@ -1193,6 +1240,9 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 				}
 			}
 
+			if rule != nil && (rule.AccountID != accountID || rule.PageID != entry.ID || !rule.IsActive) {
+				rule = nil
+			}
 			if rule != nil && resolvedKey == "" {
 				resolvedKey = bindingKey(entry.ID, rule.TriggerType, rule.TriggerValue)
 			}
@@ -1282,7 +1332,7 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 			}
 			if len(items) == 0 && g.db != nil && rule.ReplySetID != "" {
 				var rm database.ReplySetModel
-				if err := g.db.WithContext(ctx).Preload("Items").Where("id = ?", rule.ReplySetID).First(&rm).Error; err == nil {
+				if err := g.db.WithContext(ctx).Preload("Items").Where("id = ? AND account_id = ?", rule.ReplySetID, rule.AccountID).First(&rm).Error; err == nil {
 					for _, it := range rm.Items {
 						items = append(items, domain.ReplyItem{
 							ID:         it.ID,
@@ -1295,6 +1345,7 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 					}
 				}
 			}
+			sort.SliceStable(items, func(i, j int) bool { return items[i].OrderIndex < items[j].OrderIndex })
 			items = g.resolveReplyItemsContext(ctx, rule, items)
 
 			go func(rule *domain.AutomationRule, items []domain.ReplyItem, seenKey, resolvedKey, replyKey, pageID, recipientID, sourceType, sourceID, messageText string, hasImage bool) {
@@ -1601,7 +1652,7 @@ func (g *GraphConnector) resolveReplyItemsContext(ctx context.Context, rule *dom
 	}
 	if !found && g.db != nil {
 		var pm database.ProductModel
-		if err := g.db.WithContext(ctx).Where("id = ?", rule.ProductID).First(&pm).Error; err == nil {
+		if err := g.db.WithContext(ctx).Where("id = ? AND account_id = ?", rule.ProductID, rule.AccountID).First(&pm).Error; err == nil {
 			product = domain.Product{
 				ID:          pm.ID,
 				Name:        pm.Name,
@@ -3484,11 +3535,11 @@ func (g *GraphConnector) AdsInsights(ctx context.Context, _ string, accountID, a
 			Currency string `json:"currency"`
 			Timezone string `json:"timezone_name"`
 		}
-		rows        []graphInsightRow
-		entities    map[string]graphAdEntityDetails
-		accountRows   []graphInsightRow
-		daily         []graphInsightRow
-		dailyEntities []graphInsightRow
+		rows           []graphInsightRow
+		entities       map[string]graphAdEntityDetails
+		accountRows    []graphInsightRow
+		daily          []graphInsightRow
+		dailyEntities  []graphInsightRow
 		hourlyEntities []graphInsightRow
 		hourlyAccount  []graphInsightRow
 		placementRows  []graphInsightRow
@@ -4468,7 +4519,7 @@ func (g *GraphConnector) sendPrivateGenericTemplate(ctx context.Context, page gr
 			"attachment": map[string]any{
 				"type": "template",
 				"payload": map[string]any{
-					"template_type":       "generic",
+					"template_type":      "generic",
 					"image_aspect_ratio": "square",
 					"elements": []map[string]any{
 						element,

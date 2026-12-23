@@ -506,6 +506,9 @@ func (h *Handler) receiveMetaWebhook(c fiber.Ctx) error {
 	body := append([]byte(nil), c.Body()...)
 	if err := h.meta.ReceiveWebhook(ctx, body, c.Get("X-Hub-Signature-256")); err != nil {
 		slog.Warn("meta webhook rejected", "error", err)
+		if errors.Is(err, domain.ErrMetaWebhookRetry) {
+			return fail(c, fiber.StatusServiceUnavailable, "webhook_retry", "Webhook processing temporarily unavailable.")
+		}
 		return fail(c, fiber.StatusUnauthorized, "invalid_webhook", "Webhook signature or payload is invalid.")
 	}
 	return c.SendStatus(fiber.StatusOK)

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useNavDrawer } from '~/composables/useNavDrawer'
-const { user, activeAccount, switchAccount } = useAuth()
+const { user, activeAccount, switchAccount, can } = useAuth()
 const { locale, setLocale, t, l } = useLocale()
 const { toggle: toggleDrawer } = useNavDrawer()
 const membership = computed(() => user.value?.accounts.find(item => item.account.id === activeAccount.value?.id))
@@ -27,7 +27,7 @@ async function changeAccount(event: Event) {
 
     <div class="account-actions">
       <!-- Reply sets remain the only header shortcut in the current scope. -->
-      <NuxtLink to="/replies" class="header-quick-action reply-btn" :title="l({lo:'ຊຸດຂໍ້ຄວາມດ່ວນ',th:'ชุดข้อความด่วน',en:'Quick Replies'})">
+      <NuxtLink v-if="can('pages:read')" to="/replies" class="header-quick-action reply-btn" :title="l({lo:'ຊຸດຂໍ້ຄວາມດ່ວນ',th:'ชุดข้อความด่วน',en:'Quick Replies'})">
         <v-icon icon="mdi-lightning-bolt-outline" size="15"/>
         <span>{{ l({lo:'ໂຄ້ດ',th:'โค้ด',en:'Codes'}) }}</span>
       </NuxtLink>
@@ -272,11 +272,15 @@ async function changeAccount(event: Event) {
 }
 @media(max-width: 640px) {
   .app-header {
+    flex-wrap: wrap;
     gap: 8px;
     margin-bottom: 12px;
     padding: 2px 0;
   }
-  .mobile-drawer-toggle { display: grid; }
+  .mobile-drawer-toggle { display: grid; width:44px; height:44px; }
+  .account-actions { flex-wrap: wrap; min-width:0; }
+  .account-select-wrapper { display:flex; flex:1 1 100%; }
+  .account-select-wrapper select { min-width:0; max-width:100%; width:100%; height:44px; }
   /* Live Chat is already in bottom mobile bar */
   .header-quick-action.chat-btn { display: none !important; }
   
@@ -293,7 +297,7 @@ async function changeAccount(event: Event) {
   }
   .locale-switch button {
     min-width: 28px;
-    height: 26px;
+    height: 44px;
     font-size: 12px;
   }
   .avatar {

@@ -139,6 +139,15 @@ func (r *GormRepository) CreateFlow(ctx context.Context, flow *domain.Automation
 			if err := tx.Create(&model).Error; err != nil {
 				return err
 			}
+			// GORM applies default:true to zero-valued booleans on insert.
+			// Restore the explicit delivery/status values inside this transaction.
+			if !flow.IsActive || !flow.FirstMessageOnly {
+				if err := tx.Model(&model).Updates(map[string]interface{}{
+					"is_active": flow.IsActive, "first_message_only": flow.FirstMessageOnly,
+				}).Error; err != nil {
+					return err
+				}
+			}
 			if index == 0 {
 				flow.CreatedAt, flow.UpdatedAt = model.CreatedAt, model.UpdatedAt
 			}
@@ -238,6 +247,15 @@ func (r *GormRepository) UpdateFlow(ctx context.Context, flow *domain.Automation
 			}
 			if err := tx.Create(&model).Error; err != nil {
 				return err
+			}
+			// GORM applies default:true to zero-valued booleans on insert.
+			// Restore the explicit delivery/status values inside this transaction.
+			if !flow.IsActive || !flow.FirstMessageOnly {
+				if err := tx.Model(&model).Updates(map[string]interface{}{
+					"is_active": flow.IsActive, "first_message_only": flow.FirstMessageOnly,
+				}).Error; err != nil {
+					return err
+				}
 			}
 			if index == 0 {
 				flow.UpdatedAt = model.UpdatedAt

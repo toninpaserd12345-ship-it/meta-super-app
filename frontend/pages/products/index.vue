@@ -66,6 +66,7 @@ const productToDelete = ref<Product | null>(null)
 // Stock per warehouse dialog
 const stockDialog = ref(false)
 const stockLoading = ref(false)
+const stockError = ref(false)
 const stockSaving = ref(false)
 const selectedProductForStock = ref<Product | null>(null)
 const currentProductStocks = ref<WarehouseStock[]>([])
@@ -116,8 +117,10 @@ const filteredProducts = computed(() => {
   )
 })
 
-function copyCode(code: string, id: string) {
-  navigator.clipboard.writeText(`#${code}`)
+async function copyCode(code: string, id: string) {
+  try { await navigator.clipboard.writeText(`#${code}`) } catch {
+    noticeType.value = 'error'; notice.value = `Could not copy #${code}. Select and copy the code manually.`; return
+  }
   copiedCodeId.value = id
   noticeType.value = 'success'
   notice.value = l({
@@ -291,7 +294,7 @@ function requestDelete(product: Product) {
 }
 
 async function deleteProduct() {
-  if (!productToDelete.value || productAutomations(productToDelete.value.id).length) return
+  if (!productToDelete.value || deleting.value || !can('pages:connect') || productAutomations(productToDelete.value.id).length) return
   deleting.value = true
   notice.value = ''
   try {
@@ -305,7 +308,7 @@ async function deleteProduct() {
     notice.value = errorMessage(error, l({ lo: 'ລຶບສິນຄ້າບໍ່ສຳເລັດ', th: 'ไม่สามารถลบสินค้าได้', en: 'Unable to delete the product.' }))
   } finally {
     deleting.value = false
-    productToDelete.value = null
+    if (!deleteDialog.value) productToDelete.value = null
   }
 }
 
@@ -339,7 +342,7 @@ async function uploadProductImage(event: Event) {
 }
 
 async function saveProduct() {
-  if (!form.name.trim() || (form.salePrice == null && !form.price.trim())) return
+  if (saving.value || uploading.value || !can('pages:connect') || !form.name.trim() || (form.salePrice == null && !form.price.trim())) return
   saving.value = true
   notice.value = ''
   try {
@@ -389,6 +392,8 @@ async function saveProduct() {
 async function openWarehouseStock(product: Product) {
   selectedProductForStock.value = product
   stockDialog.value = true
+  stockError.value = false
+  currentProductStocks.value = []
   stockLoading.value = true
   try {
     const res = await $fetch<ItemsResponse<WarehouseStock>>(`/api/proxy/api/v1/products/${product.id}/stock`)
@@ -399,6 +404,7 @@ async function openWarehouseStock(product: Product) {
     stockForm.quantity = current ? current.quantity : 0
     stockForm.alertThreshold = current ? current.alertThreshold : 5
   } catch (err) {
+    stockError.value = true
     noticeType.value = 'error'
     notice.value = errorMessage(err, l({ lo: 'ໂຫຼດສະຕ໋ອກສິນຄ້າບໍ່ສຳເລັດ', th: 'โหลดสต็อกสินค้าไม่สำเร็จ', en: 'Failed to load product stock.' }))
   } finally {
@@ -413,7 +419,7 @@ function onWarehouseSelectChanged() {
 }
 
 async function saveWarehouseStock() {
-  if (!selectedProductForStock.value || !stockForm.warehouseId) return
+  if (!selectedProductForStock.value || !stockForm.warehouseId || stockLoading.value || stockError.value || stockSaving.value || !can('pages:connect') || !Number.isInteger(stockForm.quantity) || stockForm.quantity < 0 || !Number.isInteger(stockForm.alertThreshold) || stockForm.alertThreshold < 0) return
   stockSaving.value = true
   try {
     await $fetch(`/api/proxy/api/v1/products/${selectedProductForStock.value.id}/stock`, {
@@ -442,11 +448,14 @@ async function saveWarehouseStock() {
 async function openProductDetail(product: Product) {
   selectedProductForDetail.value = product
   detailDialog.value = true
+  stockError.value = false
+  currentProductStocks.value = []
   stockLoading.value = true
   try {
     const res = await $fetch<ItemsResponse<WarehouseStock>>(`/api/proxy/api/v1/products/${product.id}/stock`)
     currentProductStocks.value = res.items || []
   } catch {
+    stockError.value = true
     currentProductStocks.value = []
   } finally {
     stockLoading.value = false
@@ -590,7 +599,7 @@ function goToProductAds(productId: string) {
           :aria-label="l({ lo: 'ຄົ້ນຫາສິນຄ້າ', th: 'ค้นหาสินค้า', en: 'Search Products' })"
           :placeholder="l({ lo: 'ຄົ້ນຫາຊື່ສິນຄ້າ, ໂຄ້ດ (#P01), ບາໂຄ້ດ, ໝວດໝູ່...', th: 'ค้นหาชื่อสินค้า, โค้ด (#P01), บาร์โค้ด, หมวดหมู่...', en: 'Search product name, code (#P01), barcode, category...' })"
         />
-        <button v-if="searchQuery" class="clear-btn" @click="searchQuery = ''">
+        <button v-if="searchQuery" aria-label="Clear search" class="clear-btn" @click="searchQuery = ''">
           <v-icon icon="mdi-close" size="14"/>
         </button>
       </div>
@@ -615,7 +624,7 @@ function goToProductAds(productId: string) {
         </div>
         <div class="product-main-details">
           <div class="product-title-row">
-            <h3 class="product-title-link" @click="openProductDetail(product)">{{ product.name }}</h3>
+            <h3><button class="product-title-link record-link" @click="openProductDetail(product)">{{ product.name }}</button></h3>
             <span class="price-tag">{{ product.salePrice != null ? formatAmount(product.salePrice, product.currency) : product.price }}</span>
           </div>
 
@@ -724,20 +733,21 @@ function goToProductAds(productId: string) {
 
     <section v-else-if="!error" class="empty-state">
       <div><v-icon icon="mdi-package-variant-plus" size="30"/></div>
-      <h2>{{ l({ lo: 'ເພີ່ມສິນຄ້າທຳອິດ', th: 'เพิ่มสินค้าชิ้นแรก', en: 'Add the first product' }) }}</h2>
-      <p>{{ l({ lo: 'ສິນຄ້າຈະເກັບຊື່, ລາຄາ, ຮູບ ແລະ ລາຍລະອຽດທີ່ໃຊ້ໃນຊຸດຂໍ້ຄວາມ ແລະ ການຂຶ້ນອໍເດີ', th: 'สินค้าจะเก็บชื่อ ราคา รูปภาพ และรายละเอียดที่ใช้ในชุดข้อความและการสร้างออเดอร์', en: 'A product provides the name, price, image and details used in replies and orders.' }) }}</p>
-      <v-btn color="primary" prepend-icon="mdi-plus" :disabled="!can('pages:connect')" @click="openCreate">
+      <h2 v-if="searchQuery">No matching products</h2><h2 v-else>{{ l({ lo: 'ເພີ່ມສິນຄ້າທຳອິດ', th: 'เพิ่มสินค้าชิ้นแรก', en: 'Add the first product' }) }}</h2>
+      <p v-if="!searchQuery">{{ l({ lo: 'ສິນຄ້າຈະເກັບຊື່, ລາຄາ, ຮູບ ແລະ ລາຍລະອຽດທີ່ໃຊ້ໃນຊຸດຂໍ້ຄວາມ ແລະ ການຂຶ້ນອໍເດີ', th: 'สินค้าจะเก็บชื่อ ราคา รูปภาพ และรายละเอียดที่ใช้ในชุดข้อความและการสร้างออเดอร์', en: 'A product provides the name, price, image and details used in replies and orders.' }) }}</p>
+      <v-btn v-if="searchQuery" variant="outlined" @click="searchQuery = ''">Clear search</v-btn><v-btn v-else color="primary" prepend-icon="mdi-plus" :disabled="!can('pages:connect')" @click="openCreate">
         {{ l({ lo: 'ເພີ່ມສິນຄ້າ', th: 'เพิ่มสินค้า', en: 'Add product' }) }}
       </v-btn>
     </section>
 
     <!-- Create / Edit Product Dialog -->
-    <v-dialog v-model="dialog" max-width="640" scrollable>
+    <v-dialog class="core-dialog" v-model="dialog" max-width="640" scrollable>
       <v-card class="dialog-card">
         <v-card-title class="dialog-title">
           {{ form.id ? l({ lo: 'ແກ້ໄຂສິນຄ້າ', th: 'แก้ไขสินค้า', en: 'Edit product' }) : l({ lo: 'ເພີ່ມສິນຄ້າໃໝ່', th: 'เพิ่มสินค้าใหม่', en: 'Add product' }) }}
         </v-card-title>
         <v-card-text class="form">
+          <v-alert v-if="notice && noticeType === 'error'" type="error" variant="tonal" class="mb-3">{{ notice }}</v-alert>
           <div class="image-upload-wrapper mb-3">
             <div
               class="image-preview"
@@ -759,7 +769,7 @@ function goToProductAds(productId: string) {
                 <v-btn v-if="form.imageUrl" variant="text" size="small" color="primary" prepend-icon="mdi-eye" @click="viewFullProductImage(form.imageUrl)">
                   {{ l({ lo: 'ເບິ່ງຮູບ', th: 'ดูรูป', en: 'View' }) }}
                 </v-btn>
-                <v-btn v-if="form.imageUrl" variant="text" size="small" color="error" icon="mdi-close" density="compact" @click="form.imageUrl = ''" />
+                <v-btn v-if="form.imageUrl" variant="text" size="small" color="error" icon="mdi-close" aria-label="Remove image" density="compact" @click="form.imageUrl = ''" />
               </div>
               <input ref="fileInput" type="file" accept="image/*, .jpg, .jpeg, .png, .webp, .gif, .heic, .heif" hidden :aria-label="l({ lo: 'ອັບໂຫຼດຮູບ', th: 'อัปโหลดรูป', en: 'Upload image' })" @change="uploadProductImage"/>
               <div class="text-caption text-grey mt-1">{{ l({ lo: 'ຫຼືວາງ URL ດ້ານລຸ່ມ', th: 'หรือวาง URL ด้านล่าง', en: 'Or paste a URL below:' }) }}</div>
@@ -866,7 +876,7 @@ function goToProductAds(productId: string) {
               <div v-for="(v, idx) in variantsList" :key="idx" class="variant-table-row">
                 <input v-model="v.color" type="text" class="variant-input" :aria-label="l({ lo: 'ສີ', th: 'สี', en: 'Color' })" :placeholder="l({ lo: 'ສີ', th: 'สี', en: 'Color' })" @input="syncVariants"/>
                 <input v-model="v.size" type="text" class="variant-input" :aria-label="l({ lo: 'ເບີ', th: 'เบอร์', en: 'Size' })" :placeholder="l({ lo: 'ເບີ', th: 'เบอร์', en: 'Size' })" @input="syncVariants"/>
-                <input v-model.number="v.quantity" type="number" min="0" class="variant-input qty-box" :aria-label="l({ lo: 'ຈຳນວນ', th: 'จำนวน', en: 'Qty' })" @input="syncVariants"/>
+                <input placeholder="Qty" v-model.number="v.quantity" type="number" min="0" class="variant-input qty-box" :aria-label="l({ lo: 'ຈຳນວນ', th: 'จำนวน', en: 'Qty' })" @input="syncVariants"/>
                 <input v-model="v.sku" type="text" class="variant-input" aria-label="SKU" placeholder="SKU" @input="syncVariants"/>
                 <button type="button" class="btn-del-variant" @click="removeVariant(idx)" :title="l({ lo: 'ລຶບແຖວ', th: 'ลบแถว', en: 'Remove' })">
                   <v-icon icon="mdi-trash-can-outline" size="14"/>
@@ -890,7 +900,7 @@ function goToProductAds(productId: string) {
           <v-btn
             color="primary"
             :loading="saving"
-            :disabled="!form.name.trim() || (form.salePrice == null && !form.price.trim())"
+            :disabled="saving || uploading || !can('pages:connect') || !form.name.trim() || (form.salePrice == null && !form.price.trim())"
             @click="saveProduct"
           >
             {{ l({ lo: 'ບັນທຶກສິນຄ້າ', th: 'บันทึกสินค้า', en: 'Save product' }) }}
@@ -900,13 +910,14 @@ function goToProductAds(productId: string) {
     </v-dialog>
 
     <!-- Warehouse Stock Modal -->
-    <v-dialog v-model="stockDialog" max-width="540">
+    <v-dialog class="core-dialog" v-model="stockDialog" scrollable max-width="540">
       <v-card class="dialog-card">
         <v-card-title class="dialog-title">
           <v-icon icon="mdi-warehouse" class="mr-2" color="indigo"/>
           {{ l({ lo: 'ຈັດການສະຕ໋ອກແຍກສາງ / ໜ້າຮ້ານ', th: 'จัดการสต็อกแยกคลัง / หน้าร้าน', en: 'Stock per Warehouse/Shop' }) }}
         </v-card-title>
         <v-card-text v-if="selectedProductForStock">
+          <v-alert v-if="notice && noticeType === 'error'" type="error" class="mb-3" variant="tonal">{{ notice }}</v-alert>
           <div class="product-mini-bar mb-3">
             <strong class="text-primary">{{ selectedProductForStock.name }}</strong>
             <small v-if="selectedProductForStock.code">#{{ selectedProductForStock.code }}</small>
@@ -916,6 +927,8 @@ function goToProductAds(productId: string) {
             <v-progress-circular indeterminate color="primary"/>
           </div>
 
+          <v-alert v-else-if="stockError" type="error" variant="tonal">Stock could not be loaded. <v-btn variant="text" @click="openWarehouseStock(selectedProductForStock)">Retry</v-btn></v-alert>
+          <v-alert v-else-if="!warehouses.length" type="info" variant="tonal">No warehouse available.</v-alert>
           <div v-else class="warehouse-stocks-list mb-4">
             <div v-for="w in warehouses" :key="w.id" class="stock-location-item">
               <div class="location-info">
@@ -933,7 +946,7 @@ function goToProductAds(productId: string) {
           </div>
 
           <!-- Adjust Stock Section -->
-          <div class="adjust-box">
+          <div v-if="!stockLoading && !stockError && warehouses.length && can('pages:connect')" class="adjust-box">
             <h4 class="mb-2">{{ l({ lo: 'ປັບຍອດສະຕ໋ອກໃນສາງ', th: 'ปรับยอดสต็อกในคลัง', en: 'Adjust Location Stock' }) }}</h4>
             <v-select
               v-model="stockForm.warehouseId"
@@ -968,6 +981,7 @@ function goToProductAds(productId: string) {
               color="indigo"
               block
               :loading="stockSaving"
+              :disabled="!stockForm.warehouseId || !Number.isInteger(stockForm.quantity) || stockForm.quantity < 0 || !Number.isInteger(stockForm.alertThreshold) || stockForm.alertThreshold < 0"
               @click="saveWarehouseStock"
             >
               {{ l({ lo: 'ບັນທຶກສະຕ໋ອກສາງນີ້', th: 'บันทึกสต็อกคลังนี้', en: 'Update This Location Stock' }) }}
@@ -982,7 +996,7 @@ function goToProductAds(productId: string) {
     </v-dialog>
 
     <!-- Product Detail Modal -->
-    <v-dialog v-model="detailDialog" max-width="560">
+    <v-dialog class="core-dialog" v-model="detailDialog" scrollable max-width="560">
       <v-card v-if="selectedProductForDetail" class="dialog-card">
         <v-card-title class="dialog-title">
           <v-icon icon="mdi-information-outline" class="mr-2" color="teal"/>
@@ -1074,7 +1088,9 @@ function goToProductAds(productId: string) {
           <!-- Stock per warehouse list -->
           <div class="detail-stocks-section mb-3">
             <h4 class="mb-2">{{ l({ lo: 'ສະຕ໋ອກສິນຄ້າແຍກຕາມສາງ / ໜ້າຮ້ານ', th: 'สต็อกสินค้าแยกตามคลัง / หน้าร้าน', en: 'Stock Breakdown by Location' }) }}</h4>
-            <div class="stocks-table-mini">
+            <v-progress-linear v-if="stockLoading" indeterminate/>
+            <v-alert v-else-if="stockError" type="error" variant="tonal">Stock could not be loaded. <v-btn variant="text" @click="openProductDetail(selectedProductForDetail)">Retry</v-btn></v-alert>
+            <div v-else class="stocks-table-mini">
               <div v-for="w in warehouses" :key="w.id" class="stock-mini-row">
                 <span>
                   <v-icon :icon="w.type === 'shop' ? 'mdi-storefront' : 'mdi-warehouse'" size="14" class="mr-1"/>
@@ -1180,7 +1196,7 @@ function goToProductAds(productId: string) {
     </v-dialog>
 
     <!-- Product Ad Strategy Dialog -->
-    <v-dialog v-model="strategyDialog" max-width="680" scrollable>
+    <v-dialog class="core-dialog" v-model="strategyDialog" max-width="680" scrollable>
       <v-card v-if="selectedProductForStrategy" class="dialog-card">
         <v-card-title class="dialog-title d-flex align-center justify-space-between">
           <div class="d-flex align-center">
@@ -1454,10 +1470,11 @@ function goToProductAds(productId: string) {
     </v-dialog>
 
     <!-- Delete Confirmation Dialog -->
-    <v-dialog v-model="deleteDialog" max-width="500">
+    <v-dialog class="core-dialog" v-model="deleteDialog" max-width="500">
       <v-card class="dialog-card">
         <v-card-title>{{ l({ lo: 'ລຶບສິນຄ້າ?', th: 'ลบสินค้า?', en: 'Delete product?' }) }}</v-card-title>
         <v-card-text>
+          <v-alert v-if="notice && noticeType === 'error'" type="error" variant="tonal" class="mb-3">{{ notice }}</v-alert>
           <template v-if="productToDelete && productAutomations(productToDelete.id).length">
             <v-alert type="warning" variant="tonal" class="mb-3">
               {{ l({ lo: 'ຍັງລຶບບໍ່ໄດ້ ເພາະສິນຄ້ານີ້ຖືກໃຊ້ໃນ Automation', th: 'ยังลบไม่ได้ เพราะสินค้านี้ถูกใช้ใน Automation', en: 'This product cannot be deleted while an Automation uses it.' }) }}
@@ -1496,11 +1513,11 @@ function goToProductAds(productId: string) {
     </v-dialog>
 
     <!-- Fullscreen Product Image Dialog -->
-    <v-dialog v-model="fullImageModalOpen" max-width="640">
+    <v-dialog class="core-dialog" v-model="fullImageModalOpen" max-width="640">
       <v-card class="pa-2 bg-grey-darken-4 text-center">
         <div class="d-flex justify-space-between align-center px-2 py-1">
           <span class="text-subtitle-2 font-weight-bold text-white">{{ l({ lo: 'ຮູບພາບສິນຄ້າ', th: 'รูปภาพสินค้า', en: 'Product Image' }) }}</span>
-          <v-btn icon="mdi-close" variant="text" size="small" color="white" @click="fullImageModalOpen = false" />
+          <v-btn icon="mdi-close" aria-label="Close image" variant="text" size="small" color="white" @click="fullImageModalOpen = false" />
         </div>
         <img :src="fullImageModalUrl" alt="Product Image" style="max-height: 80vh; max-width: 100%; object-fit: contain; border-radius: 8px;" />
       </v-card>
@@ -2339,4 +2356,11 @@ function goToProductAds(productId: string) {
 .product-desc{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2}.inventory-row{margin-top:11px;padding-top:10px;border-top:1px solid var(--color-border-subtle)}
 .product-actions{display:grid;grid-template-columns:repeat(2,44px);gap:2px}.product-actions :deep(.v-btn){width:44px;height:44px}
 @media(max-width:640px){.products-page{width:100%}.app-page-head{display:grid;gap:14px;padding:0 0 14px}.head-actions{display:grid;grid-template-columns:1fr 1fr}.head-actions :deep(.v-btn){width:100%}.product-toolbar{margin:0 -14px!important;padding:9px 14px}.product-count-chip{display:none}.product-card{grid-template-columns:70px minmax(0,1fr);gap:11px;margin:0 -14px;padding:14px;border-right:0;border-left:0;border-radius:0}.product-icon{width:70px;height:70px}.product-actions{grid-column:1/-1;display:flex;justify-content:flex-end;border-top:1px solid var(--color-border-subtle);padding-top:7px}.product-tags-row{gap:4px}.inventory-row{grid-template-columns:repeat(3,1fr);gap:5px}.inventory-row span{min-width:0}.inventory-row strong{font-size:12px}.product-title-row{display:grid;gap:4px}.price-tag{width:max-content}.empty-state{margin:0 -14px;border-right:0;border-left:0;border-radius:0}}
+@media(max-width:640px){
+  .variant-table-header{display:none}
+  .variant-table-row{min-width:0;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:12px}
+  .variant-input{min-width:0;min-height:44px;font-size:14px}
+  .btn-del-variant{min-height:44px;min-width:44px;grid-column:2;justify-self:end}
+  .variant-matrix-table{overflow:visible}
+}
 </style>

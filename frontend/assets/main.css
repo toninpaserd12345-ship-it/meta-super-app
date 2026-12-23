@@ -566,3 +566,84 @@ input:not([type='checkbox']):not([type='radio']),select,textarea{border:1px soli
 .modal-overlay{background:rgba(23,32,51,.52)!important;backdrop-filter:none!important}.modal-content,.dialog,.drawer-panel{border:1px solid var(--color-border);border-radius:14px!important;background:var(--color-surface);box-shadow:var(--shadow-modal)!important}.empty-state,.loading-state,.error-state{min-height:180px;display:grid;place-items:center;padding:28px;text-align:center;color:var(--color-text-secondary)}
 @media(max-width:720px){.page-header,.app-page-head,.section-header,.header-row{display:grid;gap:12px}.app-kpi-grid,.stats-grid,.metrics-grid,.summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.app-kpi-card,.stat-card,.metric-card,.summary-card{border-bottom:1px solid var(--color-border)!important}.app-kpi-card:nth-child(2n),.stat-card:nth-child(2n),.metric-card:nth-child(2n),.summary-card:nth-child(2n){border-right:0!important}.panel,.app-panel,.content-card,.data-card,.chart-card,.form-card{padding:16px}.table-card,.members-table{overflow-x:auto;-webkit-overflow-scrolling:touch}th,td{white-space:nowrap}.page-actions,.head-actions,.header-actions{width:100%}.page-actions>*:only-child,.head-actions>*:only-child,.header-actions>*:only-child{width:100%}}
 @media(max-width:420px){.app-kpi-grid,.stats-grid,.metrics-grid,.summary-grid{grid-template-columns:1fr}.app-kpi-card,.stat-card,.metric-card,.summary-card{border-right:0!important}}
+
+/* Responsive workspace surfaces and touch controls for the core app. */
+.core-workspace {
+  --color-background: #f4f6fa;
+  --color-border: #dce2eb;
+  --color-text: #17243a;
+  --color-text-secondary: #52627a;
+  --radius-lg: 16px;
+}
+.core-workspace .content-container { max-width: 1320px; }
+.core-workspace .content-container .app-page-head,
+.core-workspace .content-container .page-head { align-items: flex-start; gap: 16px; margin-bottom: 20px; }
+.core-workspace .content-container .app-page-head h1,
+.core-workspace .content-container .page-head h1,
+.core-workspace .content-container .page-head h2 { font-size: clamp(24px, 3vw, 34px); font-weight: 750; letter-spacing: -.025em; overflow-wrap: anywhere; }
+.core-workspace .content-container .head-content, .core-workspace .content-container .head-actions,
+.core-workspace .content-container .product-main-details, .core-workspace .content-container .set-copy,
+.core-workspace .content-container .rule-main, .core-workspace .content-container .page-info,
+.core-workspace .content-container .message-editor, .core-workspace .content-container .builder-layout > *,
+.core-workspace .content-container .form-grid > *, .core-workspace .content-container .review > * { min-width: 0; }
+.core-workspace .content-container .product-card, .core-workspace .content-container .set-card,
+.core-workspace .content-container .page-card, .core-workspace .content-container .rules-panel,
+.core-workspace .content-container .wizard-card, .core-workspace .content-container .message-card {
+  background: white; border: 1px solid var(--color-border); border-radius: 16px;
+}
+.core-workspace .content-container .product-grid, .core-workspace .content-container .set-grid,
+.core-workspace .content-container .page-grid { gap: 12px; }
+.core-workspace .content-container .record-link { font: inherit; color: var(--color-text); text-align: start; text-decoration: none; background: none; border: 0; padding: 4px 0; cursor: pointer; overflow-wrap: anywhere; }
+.core-workspace .content-container .record-link:hover { color: var(--color-primary); text-decoration: underline; }
+.core-workspace .content-container .v-btn { min-height: 44px; max-width: 100%; }
+.core-workspace .content-container .v-btn--icon { min-width: 44px; min-height: 44px; }
+.core-workspace .content-container .v-chip { max-width: 100%; }
+.core-workspace .content-container .v-chip__content { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.core-workspace .content-container .product-title-row h3, .core-workspace .content-container .product-desc,
+.core-workspace .content-container .page-info, .core-workspace .content-container .set-copy,
+.core-workspace .content-container .flow-details, .core-workspace .content-container .review { overflow-wrap: anywhere; }
+.core-workspace .content-container .tag-pill { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.core-workspace .content-container .mobile-command { width: 100%; }
+.core-workspace .content-container .command-list { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; border: 0; background: none; }
+.core-workspace .content-container .command-list .command-row { border: 1px solid var(--color-border); border-radius: 16px; background: white; min-height: 88px; }
+.core-workspace .content-container .command-list .row-copy { min-width: 0; overflow-wrap: anywhere; }
+.core-workspace .content-container .readiness-strip { border-radius: 16px; padding: 20px; }
+@media (max-width: 640px) {
+  .core-workspace .content-container .app-page-head, .core-workspace .content-container .page-head { display: grid; padding: 0; margin-bottom: 16px; background: none; border: 0; }
+  .core-workspace .content-container .head-actions { display: flex; flex-wrap: wrap; }
+  .core-workspace .content-container .head-actions > * { flex: 1 1 140px; min-width: 0; }
+  .core-workspace .content-container .head-actions .v-btn__content { white-space: normal; text-align: center; }
+  .core-workspace .content-container .product-grid, .core-workspace .content-container .page-grid, .core-workspace .content-container .set-grid,
+  .core-workspace .content-container .product-toolbar, .core-workspace .content-container .connection-summary,
+  .core-workspace .content-container .wizard-card, .core-workspace .content-container .steps, .core-workspace .content-container .wizard-actions,
+  .core-workspace .content-container .rules-panel, .core-workspace .content-container .app-kpi-grid,
+  .core-workspace .content-container .empty-state, .core-workspace .content-container .command-list, .core-workspace .content-container .setup-section,
+  .core-workspace .content-container .product-card, .core-workspace .content-container .whatsapp-setup { margin-inline: 0 !important; }
+  .core-workspace .content-container .command-list { grid-template-columns: minmax(0,1fr); }
+  .core-workspace .content-container .command-list .command-row { min-height: 70px; padding: 12px; }
+  .core-workspace .content-container .readiness-strip { padding: 16px; }
+  .core-workspace .content-container .product-actions, .core-workspace .content-container .set-actions, .core-workspace .content-container .flow-actions { flex-wrap: wrap; gap: 4px; }
+  .core-workspace .content-container .product-card { grid-template-columns: 60px minmax(0,1fr); }
+  .core-workspace .content-container .product-icon { width: 60px; height: 60px; }
+  .core-workspace .content-container .inventory-row { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .core-workspace .content-container .set-actions { grid-column: 1/-1; }
+  .core-workspace .content-container .connection-summary { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .core-workspace .content-container .connection-summary button { min-width: 0; }
+  .core-workspace .content-container .steps { grid-template-columns: repeat(5,minmax(0,1fr)); overflow: visible; }
+  .core-workspace .content-container .steps button { min-width: 0; }
+  .core-workspace .content-container .wizard-actions { bottom: calc(76px + env(safe-area-inset-bottom)); }
+  .core-workspace .content-container .target-toggle { display: flex !important; flex-wrap: wrap; height: auto; }
+  .core-workspace .content-container .target-toggle .v-btn { flex: 1 1 100%; }
+  .core-workspace .content-container .message-card { grid-template-columns: minmax(0,1fr); }
+  .core-workspace .content-container .order-controls { display: flex; flex-direction: row; align-items: center; }
+  .core-workspace .content-container .message-title { flex-wrap: wrap; }
+  .core-workspace .content-container .message-actions { flex-wrap: wrap; }
+  .core-workspace .content-container .builder-layout .toolbox { min-width: 0; }
+  .core-workspace .content-container .page-head > .d-flex { flex-wrap: wrap; width: 100%; }
+  .core-dialog.v-dialog > .v-overlay__content { width: calc(100% - 24px) !important; max-width: calc(100% - 24px) !important; margin: 12px !important; max-height: calc(100dvh - 24px) !important; }
+  .core-dialog.v-dialog .v-card { min-width: 0; max-height: calc(100dvh - 24px); }
+  .core-dialog.v-dialog .v-card-text { min-width: 0; overflow-wrap: anywhere; }
+  .core-dialog.v-dialog .v-card-title { white-space: normal; overflow-wrap: anywhere; }
+  .core-dialog.v-dialog .v-card-actions { flex-wrap: wrap; gap: 8px; }
+  .core-dialog.v-dialog .v-btn { min-height: 44px; max-width: 100%; }
+}

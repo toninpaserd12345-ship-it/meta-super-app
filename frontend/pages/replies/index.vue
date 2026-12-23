@@ -31,8 +31,10 @@ const filteredSets = computed(() => {
   })
 })
 
-function copyTriggerCode(name: string) {
-  navigator.clipboard.writeText(`#${name}`)
+async function copyTriggerCode(name: string) {
+  try { await navigator.clipboard.writeText(`#${name}`) } catch {
+    noticeType.value = 'error'; notice.value = `Could not copy #${name}. Select and copy the code manually.`; return
+  }
   noticeType.value = 'success'
   notice.value = locale.value === 'lo' ? `ຄັດລອກລະຫັດ #${name} ສຳເລັດ! ພ້ອມນຳໄປພິມໃນແຊັດ.` : `คัดลอกรหัส #${name} สำเร็จ! พร้อมนำไปพิมพ์ในแชท.`
 }
@@ -57,7 +59,7 @@ function errorMessage(error: unknown, fallback: string) {
 
 async function createSet() {
   const name = newSetName.value.trim()
-  if (!name) return
+  if (!name || creating.value || !can('pages:connect')) return
   creating.value = true
   notice.value = ''
   try {
@@ -82,7 +84,7 @@ function requestDelete(set: ReplySet) {
 }
 
 async function deleteSet() {
-  if (!setToDelete.value) return
+  if (!setToDelete.value || deleting.value || !can('pages:connect')) return
   deleting.value = true
   notice.value = ''
   try {
@@ -96,7 +98,7 @@ async function deleteSet() {
     notice.value = errorMessage(error, 'Unable to delete the Reply Set.')
   } finally {
     deleting.value = false
-    setToDelete.value = null
+    if (!deleteDialog.value) setToDelete.value = null
   }
 }
 </script>
@@ -157,7 +159,7 @@ async function deleteSet() {
       <div class="set-icon"><v-icon icon="mdi-message-text-fast-outline"/></div>
       <div class="set-copy">
         <div class="d-flex align-center gap-2 flex-wrap mb-1">
-          <h3 class="mb-0">{{ set.name }}</h3>
+          <h3 class="mb-0"><NuxtLink class="record-link" :to="`/replies/${set.id}`" @click.stop>{{ set.name }}</NuxtLink></h3>
           <v-chip size="x-small" :color="set.source === 'admin' ? 'primary' : 'secondary'" variant="tonal">
             <v-icon start :icon="set.source === 'admin' ? 'mdi-shield-account-outline' : 'mdi-account-outline'" />
             {{ set.source === 'admin' ? 'Admin' : (locale==='lo'?'ຜູ້ໃຊ້':'User') }}
@@ -208,16 +210,17 @@ async function deleteSet() {
 
   <section v-else-if="!error" class="empty-state">
     <div><v-icon icon="mdi-message-plus-outline" size="30"/></div>
-    <h2>{{ search ? (locale==='lo'?'ບໍ່ພົບຊຸດຂໍ້ຄວາມທີ່ຄົ້ນຫາ':'No matching Reply Sets') : (locale==='lo'?'ສ້າງຊຸດຂໍ້ຄວາມທຳອິດຂອງທ່ານ':'Create your first Reply Set') }}</h2>
-    <p>{{ search ? (locale==='lo'?'ລອງປ່ຽນຄຳຄົ້ນຫາໃໝ່':'Try adjusting your search query') : (locale==='lo'?'ເພີ່ມຂໍ້ຄວາມ, ຮູບ, ວິດີໂອຕາມລຳດັບທີ່ຕ້ອງການສົ່ງໃຫ້ລູກຄ້າ':'Add text, images, video or audio in the exact order customers should receive them.') }}</p>
-    <v-btn v-if="!search" color="primary" prepend-icon="mdi-plus" :disabled="!can('pages:connect')" @click="openCreateDialog">{{ locale==='lo'?'ສ້າງຊຸດຂໍ້ຄວາມ':'Create Reply Set' }}</v-btn>
-    <v-btn v-else variant="outlined" @click="search=''">{{ locale==='lo'?'ລ້າງການຄົ້ນຫາ':'Clear search' }}</v-btn>
+    <h2>{{ (search || sourceFilter !== 'all') ? (locale==='lo'?'ບໍ່ພົບຊຸດຂໍ້ຄວາມທີ່ຄົ້ນຫາ':'No matching Reply Sets') : (locale==='lo'?'ສ້າງຊຸດຂໍ້ຄວາມທຳອິດຂອງທ່ານ':'Create your first Reply Set') }}</h2>
+    <p>{{ (search || sourceFilter !== 'all') ? (locale==='lo'?'ລອງປ່ຽນຄຳຄົ້ນຫາໃໝ່':'Try adjusting your search query') : (locale==='lo'?'ເພີ່ມຂໍ້ຄວາມ, ຮູບ, ວິດີໂອຕາມລຳດັບທີ່ຕ້ອງການສົ່ງໃຫ້ລູກຄ້າ':'Add text, images, video or audio in the exact order customers should receive them.') }}</p>
+    <v-btn v-if="!search && sourceFilter === 'all'" color="primary" prepend-icon="mdi-plus" :disabled="!can('pages:connect')" @click="openCreateDialog">{{ locale==='lo'?'ສ້າງຊຸດຂໍ້ຄວາມ':'Create Reply Set' }}</v-btn>
+    <v-btn v-else variant="outlined" @click="search=''; sourceFilter='all'">{{ locale==='lo'?'ລ້າງການຄົ້ນຫາ':'Clear search' }}</v-btn>
   </section>
 
-  <v-dialog v-model="createDialog" max-width="500">
+  <v-dialog class="core-dialog" v-model="createDialog" max-width="500">
     <v-card class="dialog-card">
       <v-card-title>Create Auto Reply Set</v-card-title>
       <v-card-text>
+        <v-alert v-if="notice && noticeType === 'error'" type="error" variant="tonal" class="mb-3">{{ notice }}</v-alert>
         <v-text-field v-model="newSetName" label="Set name" placeholder="Name this Reply Set" autofocus variant="outlined" maxlength="120" counter @keyup.enter="createSet"/>
         <p class="dialog-hint">Customers can send this exact name to receive the sequence automatically.</p>
       </v-card-text>
@@ -228,10 +231,10 @@ async function deleteSet() {
     </v-card>
   </v-dialog>
 
-  <v-dialog v-model="deleteDialog" max-width="430">
+  <v-dialog class="core-dialog" v-model="deleteDialog" max-width="430">
     <v-card class="dialog-card">
       <v-card-title>Delete Reply Set?</v-card-title>
-      <v-card-text>“{{ setToDelete?.name }}” will no longer be available for new Auto Replies. This action cannot be undone.</v-card-text>
+      <v-card-text><v-alert v-if="notice && noticeType === 'error'" type="error" variant="tonal" class="mb-3">{{ notice }}</v-alert>“{{ setToDelete?.name }}” will no longer be available for new Auto Replies. This action cannot be undone.</v-card-text>
       <v-card-actions>
         <v-btn variant="text" @click="deleteDialog=false">Cancel</v-btn><v-spacer/>
         <v-btn color="error" :loading="deleting" @click="deleteSet">Delete</v-btn>

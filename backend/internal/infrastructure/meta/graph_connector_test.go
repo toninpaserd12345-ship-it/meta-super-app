@@ -560,6 +560,17 @@ func TestCommentAutoReplyWithKeywordAndPostbackUnlock(t *testing.T) {
 		t.Errorf("missing private reply request: %v", urls)
 	}
 
+	replay := append([]byte(" "), customerCommentPayload...)
+	if err := g.ReceiveWebhook(context.Background(), replay, signPayload(appSecret, replay)); err != nil {
+		t.Fatal(err)
+	}
+	reqMu.Lock()
+	replayCount := len(requestedURLs)
+	reqMu.Unlock()
+	if replayCount != len(urls) {
+		t.Fatalf("replayed comment sent additional requests: %d vs %d", replayCount, len(urls))
+	}
+
 	// 3. Customer clicks button which triggers postback COMMENT_UNLOCK
 	postbackPayload := []byte(`{"object":"page","entry":[{"id":"page-1","messaging":[{"sender":{"id":"user-999"},"recipient":{"id":"page-1"},"timestamp":123456789,"postback":{"title":"📦 ເບິ່ງລາຍລະອຽດເຕັມ","payload":"COMMENT_UNLOCK:rule-100:c-cust-1"}}]}]}`)
 	if err := g.ReceiveWebhook(context.Background(), postbackPayload, signPayload(appSecret, postbackPayload)); err != nil {

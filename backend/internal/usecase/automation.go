@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/meta-super-app/backend/internal/domain"
 )
@@ -16,6 +17,7 @@ var (
 
 type Automation struct {
 	repo domain.AutomationRepository
+	mu   sync.Mutex
 }
 
 func NewAutomation(repo domain.AutomationRepository) *Automation {
@@ -23,6 +25,8 @@ func NewAutomation(repo domain.AutomationRepository) *Automation {
 }
 
 func (u *Automation) CreateRule(ctx context.Context, accountID, pageID, triggerType, triggerValue, triggerName, productID, replySetID string) (*domain.AutomationRule, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
 	accountID = strings.TrimSpace(accountID)
 	pageID = strings.TrimSpace(pageID)
 	triggerType = strings.ToLower(strings.TrimSpace(triggerType))
@@ -36,7 +40,7 @@ func (u *Automation) CreateRule(ctx context.Context, accountID, pageID, triggerT
 	if !validLegacyTriggerType(triggerType) {
 		return nil, fmt.Errorf("%w: unsupported triggerType", ErrInvalidAutomationRule)
 	}
-	existing, err := u.repo.GetRulesByPageAndTrigger(ctx, pageID, triggerType, triggerValue)
+	existing, err := u.activeRulesForTrigger(ctx, pageID, triggerType, triggerValue)
 	if err != nil {
 		return nil, err
 	}
@@ -80,6 +84,8 @@ func (u *Automation) GetRule(ctx context.Context, id string, accountID string) (
 }
 
 func (u *Automation) UpdateRule(ctx context.Context, id, accountID, triggerType, triggerValue, triggerName, productID, replySetID string, isActive bool) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
 	rule, err := u.GetRule(ctx, id, accountID)
 	if err != nil {
 		return err
@@ -96,7 +102,7 @@ func (u *Automation) UpdateRule(ctx context.Context, id, accountID, triggerType,
 		return fmt.Errorf("%w: unsupported triggerType", ErrInvalidAutomationRule)
 	}
 	if isActive {
-		existing, findErr := u.repo.GetRulesByPageAndTrigger(ctx, rule.PageID, triggerType, triggerValue)
+		existing, findErr := u.activeRulesForTrigger(ctx, rule.PageID, triggerType, triggerValue)
 		if findErr != nil {
 			return findErr
 		}
@@ -117,6 +123,8 @@ func (u *Automation) UpdateRule(ctx context.Context, id, accountID, triggerType,
 }
 
 func (u *Automation) DeleteRule(ctx context.Context, id string, accountID string) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
 	_, err := u.GetRule(ctx, id, accountID)
 	if err != nil {
 		return err
@@ -125,36 +133,32 @@ func (u *Automation) DeleteRule(ctx context.Context, id string, accountID string
 	return u.repo.DeleteRule(ctx, id)
 }
 
+func (u *Automation) activeRulesForTrigger(ctx context.Context, pageID, triggerType, triggerValue string) ([]domain.AutomationRule, error) {
+	values := []string{triggerValue}
+	if triggerType == "post" {
+		if strings.HasPrefix(triggerValue, pageID+"_") {
+			values = append(values, strings.TrimPrefix(triggerValue, pageID+"_"))
+		} else if pageID != "" && !strings.Contains(triggerValue, "_") {
+			values = append(values, pageID+"_"+triggerValue)
+		}
+	}
+	var result []domain.AutomationRule
+	for _, value := range values {
+		rules, err := u.repo.GetRulesByPageAndTrigger(ctx, pageID, triggerType, value)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, rules...)
+	}
+	return result, nil
+}
+
 func (u *Automation) FindActiveRuleForTrigger(ctx context.Context, pageID, triggerType, triggerValue string) (*domain.AutomationRule, error) {
-	rules, err := u.repo.GetRulesByPageAndTrigger(ctx, pageID, triggerType, triggerValue)
-	if err != nil {
+	rules, err := u.activeRulesForTrigger(ctx, pageID, triggerType, triggerValue)
+	if err != nil || len(rules) == 0 {
 		return nil, err
 	}
-
-	if len(rules) > 0 {
-		return &rules[0], nil
-	}
-
-	// For post triggers, check alternate post ID formats (with or without pageID prefix)
-	// Meta can send either "pageId_postId" OR raw "postId".
-	if triggerType == "post" {
-		var altValues []string
-		if strings.Contains(triggerValue, "_") {
-			parts := strings.Split(triggerValue, "_")
-			altValues = append(altValues, parts[len(parts)-1])
-		}
-		if pageID != "" && !strings.HasPrefix(triggerValue, pageID+"_") {
-			altValues = append(altValues, pageID+"_"+triggerValue)
-		}
-		for _, alt := range altValues {
-			altRules, altErr := u.repo.GetRulesByPageAndTrigger(ctx, pageID, triggerType, alt)
-			if altErr == nil && len(altRules) > 0 {
-				return &altRules[0], nil
-			}
-		}
-	}
-
-	return nil, nil
+	return &rules[0], nil
 }
 
 func (u *Automation) GetKeywordRules(ctx context.Context, pageID string) ([]domain.AutomationRule, error) {
@@ -178,6 +182,8 @@ func validLegacyTriggerType(value string) bool {
 }
 
 func (u *Automation) CreateFlow(ctx context.Context, flow *domain.AutomationFlow) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
 	if err := u.prepareFlow(ctx, flow, ""); err != nil {
 		return err
 	}
@@ -207,12 +213,16 @@ func (u *Automation) prepareFlow(ctx context.Context, flow *domain.AutomationFlo
 		if !validTriggerType(target.Type) || target.Value == "" {
 			return fmt.Errorf("%w: every target needs a valid type and value", ErrInvalidAutomationRule)
 		}
-		key := target.Type + ":" + target.Value
+		keyValue := target.Value
+		if target.Type == "post" {
+			keyValue = strings.TrimPrefix(keyValue, flow.PageID+"_")
+		}
+		key := target.Type + ":" + keyValue
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
-		existing, err := u.repo.GetRulesByPageAndTrigger(ctx, flow.PageID, target.Type, target.Value)
+		existing, err := u.activeRulesForTrigger(ctx, flow.PageID, target.Type, target.Value)
 		if err != nil {
 			return err
 		}
@@ -247,6 +257,8 @@ func (u *Automation) GetFlow(ctx context.Context, id, accountID string) (*domain
 }
 
 func (u *Automation) UpdateFlow(ctx context.Context, flow *domain.AutomationFlow) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
 	existing, err := u.repo.GetFlowByID(ctx, flow.ID)
 	if err != nil {
 		return err
@@ -264,6 +276,8 @@ func (u *Automation) UpdateFlow(ctx context.Context, flow *domain.AutomationFlow
 }
 
 func (u *Automation) SetFlowStatus(ctx context.Context, id, accountID string, active bool) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
 	flow, err := u.repo.GetFlowByID(ctx, id)
 	if err != nil {
 		return err
@@ -271,10 +285,29 @@ func (u *Automation) SetFlowStatus(ctx context.Context, id, accountID string, ac
 	if flow.AccountID != accountID {
 		return fmt.Errorf("unauthorized to access this automation")
 	}
+	if active {
+		for _, target := range flow.Targets {
+			existing, err := u.activeRulesForTrigger(ctx, flow.PageID, target.Type, target.Value)
+			if err != nil {
+				return err
+			}
+			for _, rule := range existing {
+				owner := rule.FlowID
+				if owner == "" {
+					owner = rule.ID
+				}
+				if owner != id {
+					return ErrAutomationRuleConflict
+				}
+			}
+		}
+	}
 	return u.repo.UpdateFlowStatus(ctx, id, active)
 }
 
 func (u *Automation) DeleteFlow(ctx context.Context, id, accountID string) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
 	flow, err := u.repo.GetFlowByID(ctx, id)
 	if err != nil {
 		return err

@@ -2,593 +2,424 @@
 import type { AutomationFlow, AutomationTarget, ItemsResponse, MetaAd, MetaAdAccount, MetaCampaign, MetaPage, MetaPost, Product, ReplySet } from '~/types/automation'
 
 definePageMeta({ middleware: 'auth' })
-const { can } = useAuth()
-const { locale, t } = useLocale()
-const { cachedFetch } = useApiClient()
-if (!can('pages:read')) throw createError({ statusCode: 403, statusMessage: 'You do not have permission to view Auto Replies.' })
+const { can, user, activeAccount } = useAuth()
+const { t, l } = useLocale()
+const tr = (lo: string, th: string, en: string) => l({ lo, th, en })
+if (!can('pages:read')) throw createError({ statusCode: 403, statusMessage: 'Access denied' })
 
-const { data: pageData } = await useApi<ItemsResponse<MetaPage>>('/proxy/api/v1/meta/pages')
-const { data: productData } = await useApi<ItemsResponse<Product>>('/proxy/api/v1/products')
-const { data: setData } = await useApi<ReplySet[]>('/proxy/api/v1/replies')
-const { data: flowData, refresh: refreshFlows } = await useApi<ItemsResponse<AutomationFlow>>('/proxy/api/v1/automations')
-const pages = computed(() => pageData.value?.items.filter(item => item.connected) || [])
+const { data: pageData, pending: pagePending, error: pageError, refresh: refreshPages } = await useApi<ItemsResponse<MetaPage & { category?: string; tokenReady?: boolean; pictureUrl?: string }>>('/proxy/api/v1/meta/pages')
+const { data: productData, pending: productPending, error: productError, refresh: refreshProducts } = await useApi<ItemsResponse<Product>>('/proxy/api/v1/products')
+const { data: setData, pending: setPending, error: setError, refresh: refreshSets } = await useApi<ReplySet[]>('/proxy/api/v1/replies')
+const { data: flowData, pending: flowPending, error: flowError, refresh: refreshFlows } = await useApi<ItemsResponse<AutomationFlow>>('/proxy/api/v1/automations')
+const pending = computed(() => pagePending.value || productPending.value || setPending.value || flowPending.value)
+const failed = computed(() => pageError.value || productError.value || setError.value || flowError.value)
+const reload = () => Promise.all([refreshPages(), refreshProducts(), refreshSets(), refreshFlows()])
+const pages = computed(() => pageData.value?.items || [])
+const connectedPages = computed(() => pages.value.filter(p => p.connected && p.tokenReady !== false && !p.category?.toLowerCase().includes('whatsapp')))
 const products = computed(() => productData.value?.items || [])
-const replySets = computed(() => setData.value || [])
+const sets = computed(() => setData.value || [])
 const flows = computed(() => flowData.value?.items || [])
-const usableSets = computed(() => {
-  if (replySets.value.length === 0) return []
-  const withItems = replySets.value.filter(set => set.items?.some(item => item.isEnabled && item.content.trim()))
-  return withItems.length > 0 ? withItems : replySets.value
-})
+const enabledMessages = (set?: ReplySet) => (set?.items || []).filter(item => item.isEnabled).sort((a, b) => a.orderIndex - b.orderIndex)
+const validSet = (set?: ReplySet) => enabledMessages(set).length > 0 && enabledMessages(set).every(item => !!item.content?.trim() && (item.type === 'text' || /^https:\/\//i.test(item.content.trim())))
+const mediaTypes = (set?: ReplySet) => [...new Set(enabledMessages(set).map(item => item.type))]
+const mediaLabel = (type: string) => ({ text: tr('ຂໍ້ຄວາມ', 'ข้อความ', 'Text'), image: tr('ຮູບ', 'รูปภาพ', 'Image'), video: tr('ວິດີໂອ', 'วิดีโอ', 'Video'), audio: tr('ສຽງ', 'เสียง', 'Voice') })[type] || type
+const mediaIcon = (type: string) => ({ text: 'mdi-text', image: 'mdi-image-outline', video: 'mdi-video-outline', audio: 'mdi-microphone-outline' })[type] || 'mdi-message-outline'
+const displayStatus = (value: string) => ({ ACTIVE: t('common.active'), PAUSED: tr('ຢຸດ', 'หยุด', 'Paused'), ARCHIVED: tr('ເກັບໄວ້', 'เก็บถาวร', 'Archived'), DELETED: tr('ລຶບແລ້ວ', 'ลบแล้ว', 'Deleted'), IN_PROCESS: tr('ກຳລັງດຳເນີນການ', 'กำลังดำเนินการ', 'Processing'), PENDING_REVIEW: tr('ລໍຖ້າກວດສອບ', 'รอตรวจสอบ', 'In review'), CAMPAIGN_PAUSED: tr('ແຄມເປນຢຸດ', 'แคมเปญหยุด', 'Campaign paused'), ADSET_PAUSED: tr('ຊຸດໂຄສະນາຢຸດ', 'ชุดโฆษณาหยุด', 'Ad set paused') })[value] || value
+const targetLabel = (type: string) => ({ post: tr('ໂພສ', 'โพสต์', 'Post'), campaign: tr('ແຄມເປນ', 'แคมเปญ', 'Campaign'), ad: tr('ໂຄສະນາ', 'โฆษณา', 'Ad'), adset: tr('ຊຸດໂຄສະນາ', 'ชุดโฆษณา', 'Ad set'), keyword: tr('ຄຳຄົ້ນ', 'คีย์เวิร์ด', 'Keyword') })[type] || type
+const pageName = (id: string) => pages.value.find(p => p.id === id)?.name || id
+const productName = (id: string) => products.value.find(p => p.id === id)?.name || tr('ບໍ່ພົບສິນຄ້າ', 'ไม่พบสินค้า', 'Missing product')
+const setName = (id: string) => sets.value.find(s => s.id === id)?.name || tr('ບໍ່ພົບຊຸດຂໍ້ຄວາມ', 'ไม่พบชุดข้อความ', 'Missing reply set')
+const shortTarget = (target: AutomationTarget) => (target.name || target.value).replace(/\s+/g, ' ').slice(0, 110)
+const keyOf = (target: AutomationTarget) => target.type + ':' + target.value
+const errorText = (error: unknown) => {
+  const e = error as { data?: { error?: string | { message?: string }; message?: string }; statusMessage?: string }
+  return (typeof e.data?.error === 'string' ? e.data.error : e.data?.error?.message) || e.data?.message || e.statusMessage || (error instanceof Error ? error.message : '') || tr('ກະລຸນາລອງໃໝ່', 'โปรดลองอีกครั้ง', 'Please try again.')
+}
 
-const view = ref<'dashboard' | 'wizard'>('dashboard')
+type Tab = 'post' | 'campaign' | 'ad'
+type Choice = AutomationTarget & { image?: string; status?: string; campaignId?: string; accountId?: string }
+type Draft = {
+  editingId: string; originalUpdatedAt?: string; name: string; pageId: string; productId: string; replySetId: string
+  targets: Choice[]; commentReplyText: string; firstMessageOnly: boolean; cooldownSeconds: number
+}
+const emptyDraft = (): Draft => ({ editingId: '', name: '', pageId: '', productId: '', replySetId: '', targets: [], commentReplyText: '', firstMessageOnly: true, cooldownSeconds: 0 })
+const draft = ref<Draft>(emptyDraft())
+const savedDraft = ref<Draft | null>(null)
+const view = ref<'list' | 'edit'>('list')
 const step = ref(1)
-const name = ref('')
-const pageId = ref('')
-const productId = ref('')
-const replySetId = ref('')
-const targetType = ref<'post' | 'campaign' | 'ad'>('post')
-const targets = ref<AutomationTarget[]>([])
+const search = ref('')
+const filter = ref<'all' | 'active' | 'paused'>('all')
+const expandedId = ref('')
+const notice = ref('')
+const noticeType = ref<'success' | 'error' | 'warning'>('success')
+const saving = ref(false)
+const busyId = ref('')
+const confirmation = ref<{ kind: 'activate' | 'status' | 'delete'; flow?: AutomationFlow } | null>(null)
+const preview = ref(false)
+const previewFlow = ref<AutomationFlow | null>(null)
+const savedStep = ref(1)
+const selectedOnly = ref(false)
+const tab = ref<Tab>('post')
+const targetQuery = ref('')
 const posts = ref<MetaPost[]>([])
 const adAccounts = ref<MetaAdAccount[]>([])
 const campaigns = ref<MetaCampaign[]>([])
-const adAccountId = useCookie('meta_ad_account_id', { default: () => '', maxAge: 2592000 })
-const selectedCampaignIdForAds = ref('')
-const campaignAds = ref<MetaAd[]>([])
-const loadingAds = ref(false)
-const adSearch = ref('')
-const manualAdId = ref('')
-const manualAdName = ref('')
-const commentReplyText = ref('')
-const firstMessageOnly = ref(true)
-const cooldownSeconds = ref(0)
-const loading = ref(false)
-const saving = ref(false)
-const deletingId = ref('')
-const editingId = ref('')
-const expandedId = ref('')
-const hydrating = ref(false)
-const search = ref('')
-const flowFilter = ref<'all' | 'active' | 'paused'>('all')
-const postSearch = ref('')
-const campaignSearch = ref('')
-const duplicatingId = ref('')
-const notice = ref('')
-const noticeType = ref<'success' | 'error' | 'warning'>('success')
+const ads = ref<MetaAd[]>([])
+const adAccount = ref('')
+const campaign = ref('')
+const targetLoading = ref(false)
+const targetError = ref('')
+let requestVersion = 0
+const picker = ref<'page' | 'product' | 'set' | null>(null)
+const pickerSearch = ref('')
+const workspaceId = activeAccount.value?.id
+const storageKey = 'packdee.auto-reply.draft.v1:' + user.value?.id + ':' + workspaceId
+const selectedPage = computed(() => connectedPages.value.find(p => p.id === draft.value.pageId))
+const selectedProduct = computed(() => products.value.find(p => p.id === draft.value.productId))
+const selectedSet = computed(() => sets.value.find(s => s.id === draft.value.replySetId))
+const messages = computed(() => enabledMessages(selectedSet.value))
+const testMessages = computed(() => previewFlow.value ? enabledMessages(sets.value.find(s => s.id === previewFlow.value?.replySetId)) : messages.value)
+const selectedKeys = computed(() => new Set(draft.value.targets.map(keyOf)))
+const filteredFlows = computed(() => flows.value.filter(f => {
+  const query = (search.value || '').trim().toLowerCase()
+  return (filter.value === 'all' || f.isActive === (filter.value === 'active')) &&
+    [f.name, pageName(f.pageId), productName(f.productId), setName(f.replySetId), ...f.targets.map(target => target.name || target.value)].some(value => value.toLowerCase().includes(query))
+}))
+const existingFlow = computed(() => flows.value.find(f => f.id === draft.value.editingId))
+const normalizedTarget = (target: AutomationTarget, pageId: string) => target.type === 'post' && target.value.startsWith(pageId + '_') ? 'post:' + target.value.slice(pageId.length + 1) : keyOf(target)
+const usedBy = (target: AutomationTarget, pageId = draft.value.pageId, except = draft.value.editingId) => flows.value.find(f => f.id !== except && f.isActive && f.pageId === pageId && f.targets.some(item => normalizedTarget(item, pageId) === normalizedTarget(target, pageId) || (item.type === 'campaign' && target.type === 'ad' && (target as Choice).campaignId === item.value)))
+const conflicts = computed(() => draft.value.targets.filter(target => usedBy(target)))
+const overlap = computed(() => draft.value.targets.some(target => target.type === 'ad' && target.campaignId && draft.value.targets.some(other => other.type === 'campaign' && other.value === target.campaignId)))
+const firstReady = computed(() => !!draft.value.name.trim() && !!selectedPage.value && !!draft.value.targets.length && !conflicts.value.length && !overlap.value)
+const secondReady = computed(() => !!selectedProduct.value && validSet(selectedSet.value) && Number.isInteger(draft.value.cooldownSeconds) && draft.value.cooldownSeconds >= 0 && draft.value.cooldownSeconds <= 86400)
+const ready = computed(() => firstReady.value && secondReady.value && !failed.value && !pending.value && can('pages:connect') && (!draft.value.editingId || !!existingFlow.value))
+const stepLabels = computed(() => [tr('ເມື່ອໃດ ແລະບ່ອນໃດ', 'เมื่อไหร่และที่ไหน', 'When & where'), tr('ຕອບຫຍັງ', 'ตอบอะไร', 'What to reply'), tr('ກວດ ແລະເປີດໃຊ້', 'ตรวจและเปิดใช้', 'Review & activate')])
+const choices = computed<Choice[]>(() => {
+  if (tab.value === 'post') return posts.value.map(post => ({ type: 'post', value: post.id, name: post.message || targetLabel('post'), image: post.pictureUrl, status: post.createdTime ? post.createdTime.slice(0, 10) : '' }))
+  if (tab.value === 'campaign') return campaigns.value.map(item => ({ type: 'campaign', value: item.id, name: item.name, status: displayStatus(item.effectiveStatus || item.status), accountId: adAccount.value }))
+  return ads.value.map(item => ({ type: 'ad', value: item.id, name: item.name, image: item.thumbnailUrl || item.imageUrl, status: displayStatus(item.effectiveStatus || item.status), accountId: adAccount.value, campaignId: campaign.value }))
+})
+const visibleChoices = computed(() => (selectedOnly.value ? draft.value.targets : choices.value).filter(item => (item.name + ' ' + item.value).toLowerCase().includes((targetQuery.value || '').trim().toLowerCase())))
+const pickerItems = computed(() => {
+  const items = picker.value === 'page' ? connectedPages.value.map(p => ({ id: p.id, name: p.name, image: p.pictureUrl, detail: '', disabled: false })) :
+    picker.value === 'product' ? products.value.map(p => ({ id: p.id, name: p.name, image: p.imageUrl, detail: p.price, disabled: false })) :
+    sets.value.map(s => ({ id: s.id, name: s.name, image: undefined, detail: enabledMessages(s).length + ' ' + tr('ຂໍ້ຄວາມ', 'ข้อความ', 'messages'), disabled: !validSet(s) }))
+  return items.filter(item => item.name.toLowerCase().includes(pickerSearch.value.trim().toLowerCase()))
+})
 
-const selectedProduct = computed(() => products.value.find(item => item.id === productId.value))
-const selectedSet = computed(() => replySets.value.find(item => item.id === replySetId.value))
-const selectedPage = computed(() => pages.value.find(item => item.id === pageId.value))
-const selectedIds = computed(() => new Set(targets.value.map(item => `${item.type}:${item.value}`)))
-const filteredFlows = computed(() => {
-  let list = flows.value
-  if (flowFilter.value === 'active') list = list.filter(f => f.isActive)
-  else if (flowFilter.value === 'paused') list = list.filter(f => !f.isActive)
-  const value = search.value.trim().toLowerCase()
-  if (!value) return list
-  return list.filter(flow => [flow.name, productName(flow.productId), setName(flow.replySetId), pageName(flow.pageId), ...flow.targets.map(item => item.name || item.value)].join(' ').toLowerCase().includes(value))
-})
-const filteredPosts = computed(() => {
-  const query = postSearch.value.trim().toLowerCase()
-  if (!query) return posts.value
-  return posts.value.filter(p => (p.message || '').toLowerCase().includes(query) || p.id.includes(query))
-})
-const filteredCampaigns = computed(() => {
-  const query = campaignSearch.value.trim().toLowerCase()
-  if (!query) return campaigns.value
-  return campaigns.value.filter(c => c.name.toLowerCase().includes(query) || c.id.includes(query))
-})
-const filteredCampaignAds = computed(() => {
-  const query = adSearch.value.trim().toLowerCase()
-  if (!query) return campaignAds.value
-  return campaignAds.value.filter(a => (a.name || '').toLowerCase().includes(query) || a.id.includes(query))
-})
-const stepReady = computed(() => step.value === 1 ? Boolean(name.value.trim() && pageId.value) : step.value === 2 ? targets.value.length > 0 : step.value === 3 ? Boolean(productId.value && replySetId.value) : true)
-
-function addManualAd() {
-  const id = manualAdId.value.trim()
-  if (!id) return
-  const adName = manualAdName.value.trim() || `Ad ${id}`
-  if (!targets.value.some(t => t.type === 'ad' && t.value === id)) {
-    targets.value.push({ type: 'ad', value: id, name: adName })
-  }
-  manualAdId.value = ''
-  manualAdName.value = ''
-}
-
-async function loadAdsForCampaign() {
-  campaignAds.value = []
-  if (!selectedCampaignIdForAds.value) return
-  loadingAds.value = true
+function persistDraft() {
+  if (!import.meta.client || !can('pages:connect') || view.value !== 'edit' || activeAccount.value?.id !== workspaceId) return false
   try {
-    campaignAds.value = (await $fetch<ItemsResponse<MetaAd>>(`/api/proxy/api/v1/meta/campaigns/${selectedCampaignIdForAds.value}/ads`)).items || []
-  } catch (error) {
-    noticeType.value = 'error'
-    notice.value = apiError(error, 'Could not load ads.')
-  } finally {
-    loadingAds.value = false
-  }
+    localStorage.setItem(storageKey, JSON.stringify({ draft: draft.value, step: step.value }))
+    savedDraft.value = JSON.parse(JSON.stringify(draft.value))
+    savedStep.value = step.value
+    return true
+  } catch { noticeType.value = 'warning'; notice.value = tr('ບັນທຶກຮ່າງໃນເຄື່ອງບໍ່ໄດ້', 'บันทึกร่างในเครื่องไม่ได้', 'Draft could not be stored on this device.'); return false }
 }
-watch(selectedCampaignIdForAds, loadAdsForCampaign)
-
-function selectAllAvailablePosts() {
-  const available = posts.value.filter(p => !isUsed('post', p.id))
-  targets.value = available.map(p => ({ type: 'post', value: p.id, name: p.message || 'Facebook Post' }))
-}
-function clearAllTargets() {
-  targets.value = []
-}
-
-async function duplicateFlow(flow: AutomationFlow) {
-  duplicatingId.value = flow.id
+function readDraft() {
   try {
-    await $fetch('/api/proxy/api/v1/automations', {
-      method: 'POST',
-      body: {
-        name: `${flow.name} (Copy)`,
-        pageId: flow.pageId,
-        productId: flow.productId,
-        replySetId: flow.replySetId,
-        firstMessageOnly: flow.firstMessageOnly,
-        cooldownSeconds: flow.cooldownSeconds,
-        commentReplyText: flow.commentReplyText || '',
-        targets: flow.targets.map(t => ({ type: t.type, value: t.value, name: t.name })),
-      },
-    })
-    await refreshFlows()
-    noticeType.value = 'success'
-    notice.value = locale.value === 'lo' ? `ຄັດລອກ “${flow.name}” ສຳເລັດ!` : `Duplicated "${flow.name}" successfully!`
-  } catch (error) {
-    noticeType.value = 'error'
-    notice.value = apiError(error, 'Could not duplicate automation.')
-  } finally {
-    duplicatingId.value = ''
-  }
+    const raw = localStorage.getItem(storageKey)
+    if (!raw) return
+    const value = JSON.parse(raw)
+    if (value.draft && Array.isArray(value.draft.targets)) { savedDraft.value = value.draft; savedStep.value = [1, 2, 3].includes(value.step) ? value.step : 1 }
+  } catch { /* malformed or unavailable storage */ }
 }
-
-function productName(id: string) { return products.value.find(item => item.id === id)?.name || 'No product' }
-function productImage(id: string) { return products.value.find(item => item.id === id)?.imageUrl || '' }
-function setLabel(set?: ReplySet) { return set?.name || 'Missing Reply Set' }
-function setName(id: string) { return setLabel(replySets.value.find(item => item.id === id)) }
-function pageName(id: string) { return pages.value.find(item => item.id === id)?.name || id }
-function getFlowMediaTypes(flow: AutomationFlow): string[] {
-  const set = replySets.value.find(s => s.id === flow.replySetId)
-  if (!set || !set.items) return []
-  const types = new Set<string>()
-  for (const it of set.items) {
-    if (it.isEnabled && it.content?.trim()) types.add(it.type)
-  }
-  return Array.from(types)
+function clearDraft() {
+  try { localStorage.removeItem(storageKey) } catch { /* storage disabled */ }
+  savedDraft.value = null
 }
-function apiError(error: unknown, fallback: string) {
-  const value = error as { data?: { error?: string | { message?: string }; message?: string }; statusMessage?: string }
-  const dataError = value.data?.error
-  return (typeof dataError === 'string' ? dataError : dataError?.message) || value.data?.message || value.statusMessage || fallback
+onMounted(readDraft)
+watch([draft, step], persistDraft, { deep: true })
+function report(message: string, type: 'success' | 'error' | 'warning' = 'success') { notice.value = message; noticeType.value = type }
+function openEditor(flow?: AutomationFlow, duplicate = false) {
+  if (!can('pages:connect')) return
+  if (savedDraft.value && !confirm(tr('ແທນຮ່າງເກົ່າ?', 'แทนที่ร่างเดิม?', 'Replace the existing local draft?'))) return
+  draft.value = flow ? { editingId: duplicate ? '' : flow.id, originalUpdatedAt: duplicate ? undefined : flow.updatedAt, name: duplicate ? flow.name + ' ' + tr('(ສຳເນົາ)', '(สำเนา)', '(Copy)') : flow.name, pageId: flow.pageId, productId: flow.productId, replySetId: flow.replySetId, targets: flow.targets.map(target => ({ ...target })), commentReplyText: flow.commentReplyText || '', firstMessageOnly: flow.firstMessageOnly, cooldownSeconds: flow.cooldownSeconds } : emptyDraft()
+  notice.value = ''
+  view.value = 'edit'; step.value = 1; tab.value = 'post'; selectedOnly.value = false; targetQuery.value = ''
+  persistDraft()
+  void loadTargets()
 }
-function startWizard() {
-  editingId.value = ''
-  name.value = ''; pageId.value = pages.value[0]?.id || ''; productId.value = products.value[0]?.id || ''; replySetId.value = usableSets.value[0]?.id || ''
-  targetType.value = 'post'; targets.value = []; commentReplyText.value = ''; firstMessageOnly.value = true; cooldownSeconds.value = 0; step.value = 1; notice.value = ''; view.value = 'wizard'
+function resumeDraft() {
+  if (!savedDraft.value || !can('pages:connect')) return
+  draft.value = JSON.parse(JSON.stringify(savedDraft.value))
+  step.value = savedStep.value === 3 && firstReady.value && secondReady.value ? 3 : savedStep.value >= 2 && firstReady.value ? 2 : 1; view.value = 'edit'; selectedOnly.value = false; tab.value = 'post'
+  void loadTargets()
 }
-async function editFlow(flow: AutomationFlow) {
-  hydrating.value = true
-  editingId.value = flow.id; name.value = flow.name; pageId.value = flow.pageId; productId.value = flow.productId; replySetId.value = flow.replySetId
-  commentReplyText.value = flow.commentReplyText || ''
-  targetType.value = flow.targets[0]?.type === 'campaign' ? 'campaign' : flow.targets[0]?.type === 'ad' ? 'ad' : 'post'; targets.value = flow.targets.map(({ type, value, name }) => ({ type, value, name }))
-  firstMessageOnly.value = flow.firstMessageOnly; cooldownSeconds.value = flow.cooldownSeconds; step.value = 1; notice.value = ''; view.value = 'wizard'
-  await nextTick()
-  hydrating.value = false
-  if (targetType.value === 'post') await loadPosts(); else await loadAdAccounts()
+function saveDraft() {
+  if (!persistDraft()) return
+  view.value = 'list'
+  report(tr('ບັນທຶກຮ່າງໃນເຄື່ອງນີ້ແລ້ວ', 'บันทึกร่างในอุปกรณ์นี้แล้ว', 'Draft saved on this device.'))
 }
-function toggleTarget(target: AutomationTarget) {
-  const key = `${target.type}:${target.value}`
-  targets.value = selectedIds.value.has(key) ? targets.value.filter(item => `${item.type}:${item.value}` !== key) : [...targets.value, target]
+function navigateStep(value: number) {
+  if (saving.value) return
+  step.value = value
+  if (import.meta.client) window.scrollTo({ top: 0, behavior: 'instant' })
 }
-function isSelected(type: string, value: string) { return selectedIds.value.has(`${type}:${value}`) }
-function isUsed(type: string, value: string) { return flows.value.some(flow => flow.id !== editingId.value && flow.pageId === pageId.value && flow.targets.some(target => target.type === type && target.value === value)) }
-function next() { if (stepReady.value && step.value < 5) step.value++ }
-function back() { if (step.value > 1) step.value--; else view.value = 'dashboard' }
-
-async function loadPosts() {
-  if (!pageId.value) return
-  loading.value = true
-  try { posts.value = (await cachedFetch<ItemsResponse<MetaPost>>(`/api/proxy/api/v1/meta/pages/${pageId.value}/posts`, 120_000)).items }
-  catch (error) { noticeType.value = 'error'; notice.value = apiError(error, 'Could not load Facebook posts.') }
-  finally { loading.value = false }
+function openPicker(type: typeof picker.value) { pickerSearch.value = ''; picker.value = type }
+function pick(id: string) {
+  if (picker.value === 'page' && draft.value.pageId !== id) {
+    if (draft.value.targets.length && !confirm(tr('ປ່ຽນເພຈ ແລະລ້າງເປົ້າໝາຍເກົ່າ?', 'เปลี่ยนเพจและล้างเป้าหมายเดิม?', 'Change page and clear the existing targets?'))) return
+    draft.value.pageId = id; draft.value.targets = []; selectedOnly.value = false; void loadTargets()
+  } else if (picker.value === 'product') draft.value.productId = id
+  else if (picker.value === 'set') draft.value.replySetId = id
+  picker.value = null
 }
-async function loadAdAccounts() {
-  if (adAccounts.value.length) {
-    if (!campaigns.value.length && adAccountId.value) {
-      await loadCampaigns()
+function toggleTarget(item: Choice) {
+  if (selectedKeys.value.has(keyOf(item))) draft.value.targets = draft.value.targets.filter(target => keyOf(target) !== keyOf(item))
+  else if (!usedBy(item)) draft.value.targets.push({ ...item })
+}
+async function fetchItems<T>(path: string) { return (await $fetch<ItemsResponse<T>>('/api/proxy/api/v1/meta/' + path)).items || [] }
+async function loadTargets() {
+  const version = ++requestVersion
+  targetError.value = ''; targetLoading.value = true
+  posts.value = []; campaigns.value = []; ads.value = []
+  try {
+    if (!selectedPage.value) return
+    if (tab.value === 'post') {
+      const result = await fetchItems<MetaPost>('pages/' + encodeURIComponent(draft.value.pageId) + '/posts')
+      if (version === requestVersion) posts.value = result
+      return
     }
-    return
-  }
-  loading.value = true
-  try {
-    adAccounts.value = (await cachedFetch<ItemsResponse<MetaAdAccount>>('/api/proxy/api/v1/meta/ad-accounts', 300_000)).items || []
-    if (!adAccountId.value || !adAccounts.value.some(a => a.id === adAccountId.value)) {
-      adAccountId.value = adAccounts.value[0]?.id || ''
-    } else {
-      await loadCampaigns()
+    const accounts = await fetchItems<MetaAdAccount>('ad-accounts')
+    if (version !== requestVersion) return
+    adAccounts.value = accounts
+    if (!accounts.some(a => a.id === adAccount.value)) adAccount.value = accounts[0]?.id || ''
+    if (!adAccount.value) return
+    const result = await fetchItems<MetaCampaign>('ad-accounts/' + encodeURIComponent(adAccount.value) + '/campaigns')
+    if (version !== requestVersion) return
+    campaigns.value = result
+    if (!result.some(c => c.id === campaign.value)) campaign.value = result[0]?.id || ''
+    if (tab.value === 'ad' && campaign.value) {
+      const result = await fetchItems<MetaAd>('campaigns/' + encodeURIComponent(campaign.value) + '/ads')
+      if (version === requestVersion) ads.value = result
     }
-  }
-  catch (error) { noticeType.value = 'error'; notice.value = apiError(error, 'Could not load Ad Accounts. Reconnect Facebook with ads_read permission.') }
-  finally { loading.value = false }
+  } catch (error) { if (version === requestVersion) targetError.value = errorText(error) }
+  finally { if (version === requestVersion) targetLoading.value = false }
 }
-async function loadCampaigns() {
-  campaigns.value = []
-  if (!adAccountId.value) return
-  loading.value = true
+function changeTab(value: Tab) { tab.value = value; selectedOnly.value = false; targetQuery.value = ''; void loadTargets() }
+function renderedContent(content: string, flow?: AutomationFlow | null) {
+  const p = flow ? products.value.find(p => p.id === flow.productId) : selectedProduct.value
+  if (!p) return content
+  const values: Record<string, string> = { name: p.name, price: p.price, sale_price: String(p.salePrice ?? ''), cost: String(p.cost ?? ''), quantity: String(p.quantity ?? ''), currency: p.currency || '', description: p.description }
+  return content.replace(/\{\{product\.(\w+)\}\}/g, (original, key: string) => values[key] ?? original)
+}
+async function activate() {
+  if (saving.value || !ready.value || activeAccount.value?.id !== workspaceId) return
+  saving.value = true; confirmation.value = null; notice.value = ''
   try {
-    campaigns.value = (await $fetch<ItemsResponse<MetaCampaign>>(`/api/proxy/api/v1/meta/ad-accounts/${adAccountId.value}/campaigns`)).items || []
-    if (campaigns.value.length) {
-      if (!selectedCampaignIdForAds.value || !campaigns.value.some(c => c.id === selectedCampaignIdForAds.value)) {
-        selectedCampaignIdForAds.value = campaigns.value[0]?.id || ''
-      } else if (targetType.value === 'ad' && !campaignAds.value.length) {
-        await loadAdsForCampaign()
-      }
+    await reload()
+    if (!ready.value || activeAccount.value?.id !== workspaceId) throw new Error(tr('ຂໍ້ມູນປ່ຽນແປງ ກະລຸນາກວດຄືນ', 'ข้อมูลเปลี่ยนแปลง กรุณาตรวจอีกครั้ง', 'Data changed. Review your selections.'))
+    const { editingId, originalUpdatedAt, targets, ...fields } = draft.value
+    if (editingId && originalUpdatedAt && existingFlow.value?.updatedAt !== originalUpdatedAt) throw new Error(tr('ກົດຖືກແກ້ໄຂຈາກບ່ອນອື່ນ ກວດຄືນກ່ອນ', 'กฎถูกแก้ไขจากที่อื่น กรุณาตรวจอีกครั้ง', 'The live rule changed since this draft was created. Reopen it to review.'))
+    const body = { ...fields, name: fields.name.trim(), commentReplyText: fields.commentReplyText.trim(), targets: targets.map(({ type, value, name }) => ({ type, value, name })), targetScopes: Object.fromEntries(targets.filter(t => t.accountId).map(t => [keyOf(t), { accountId: t.accountId, campaignId: t.campaignId }])) }
+    const url = '/api/proxy/api/v1/automations' + (editingId ? '/' + encodeURIComponent(editingId) : '')
+    const result = await $fetch<AutomationFlow>(url, { method: editingId ? 'PUT' : 'POST', body })
+    if (editingId && !result.isActive) {
+      draft.value.originalUpdatedAt = result.updatedAt
+      // Retain the saved rule ID if activation fails, so retry updates it rather than creating another.
+      await $fetch(url + '/status', { method: 'PATCH', body: { isActive: true } })
     }
-  }
-  catch (error) { noticeType.value = 'error'; notice.value = apiError(error, 'Could not load campaigns.') }
-  finally { loading.value = false }
-}
-async function saveFlow() {
-  saving.value = true; notice.value = ''
-  try {
-    const url = editingId.value ? `/api/proxy/api/v1/automations/${editingId.value}` : '/api/proxy/api/v1/automations'
-    await $fetch(url, { method: editingId.value ? 'PUT' : 'POST', body: { name: name.value, pageId: pageId.value, productId: productId.value, replySetId: replySetId.value, commentReplyText: commentReplyText.value, firstMessageOnly: firstMessageOnly.value, cooldownSeconds: cooldownSeconds.value, targets: targets.value } })
-    const wasEditing = Boolean(editingId.value)
-    await refreshFlows(); noticeType.value = 'success'; notice.value = wasEditing ? (locale.value === 'lo' ? 'ບັນທຶກ Automation ແລ້ວ' : 'Automation updated.') : (locale.value === 'lo' ? 'ສ້າງ Automation ແລ້ວ' : 'Automation created.'); view.value = 'dashboard'; editingId.value = ''
-  } catch (error) { noticeType.value = 'error'; notice.value = apiError(error, 'Could not create the automation.') }
+    view.value = 'list'; clearDraft(); await refreshFlows()
+    report(tr('ເປີດໃຊ້ງານແລ້ວ', 'เปิดใช้งานแล้ว', 'Automation is active.'))
+  } catch (error) { report(error instanceof Error && !('data' in error) ? error.message : errorText(error), 'error') }
   finally { saving.value = false }
 }
-async function setStatus(flow: AutomationFlow, active: boolean) {
-  try { await $fetch(`/api/proxy/api/v1/automations/${flow.id}/status`, { method: 'PATCH', body: { isActive: active } }); await refreshFlows() }
-  catch (error) { noticeType.value = 'error'; notice.value = apiError(error, 'Could not update this automation.') }
+async function changeStatus(flow: AutomationFlow, active: boolean) {
+  if (busyId.value || !can('pages:connect')) return
+  busyId.value = flow.id; confirmation.value = null
+  try {
+    if (active) {
+      await reload()
+      const fresh = flows.value.find(item => item.id === flow.id)
+      if (!fresh || fresh.updatedAt !== flow.updatedAt) throw new Error(tr('ກົດນີ້ຖືກປ່ຽນແລ້ວ ກວດຄືນກ່ອນ', 'กฎนี้ถูกแก้ไขแล้ว กรุณาตรวจอีกครั้ง', 'This rule changed. Review it again.'))
+      flow = fresh
+      if (failed.value || !connectedPages.value.some(p => p.id === flow.pageId) || !products.value.some(p => p.id === flow.productId) || !validSet(sets.value.find(s => s.id === flow.replySetId)) || flow.targets.some(target => usedBy(target, flow.pageId, flow.id))) throw new Error(tr('ກວດເພຈ, ສິນຄ້າ, ຂໍ້ຄວາມ ແລະເປົ້າໝາຍກ່ອນ', 'ตรวจเพจ สินค้า ข้อความ และเป้าหมายก่อน', 'Review the page, product, reply set and conflicting targets first.'))
+    }
+    await $fetch('/api/proxy/api/v1/automations/' + encodeURIComponent(flow.id) + '/status', { method: 'PATCH', body: { isActive: active } })
+    await refreshFlows()
+    report(active ? tr('ເປີດໃຊ້ແລ້ວ', 'เปิดใช้งานแล้ว', 'Activated') : tr('ຢຸດຊົ່ວຄາວແລ້ວ', 'หยุดชั่วคราวแล้ว', 'Paused'))
+  } catch (error) { report(errorText(error), 'error') }
+  finally { busyId.value = '' }
 }
 async function deleteFlow(flow: AutomationFlow) {
-  if (!confirm(locale.value === 'lo' ? `ລຶບ “${flow.name}” ແລະ ${flow.targets.length} ເປົ້າໝາຍທັງໝົດບໍ?` : `Delete “${flow.name}” and all ${flow.targets.length} targets?`)) return
-  deletingId.value = flow.id
-  try { await $fetch(`/api/proxy/api/v1/automations/${flow.id}`, { method: 'DELETE' }); await refreshFlows(); noticeType.value = 'success'; notice.value = 'Automation deleted.' }
-  catch (error) { noticeType.value = 'error'; notice.value = apiError(error, 'Could not delete this automation.') }
-  finally { deletingId.value = '' }
+  if (busyId.value || !can('pages:connect')) return
+  busyId.value = flow.id; confirmation.value = null
+  try {
+    await $fetch('/api/proxy/api/v1/automations/' + encodeURIComponent(flow.id), { method: 'DELETE' })
+    await refreshFlows(); report(tr('ລຶບແລ້ວ', 'ลบแล้ว', 'Deleted'))
+  } catch (error) { report(errorText(error), 'error') }
+  finally { busyId.value = '' }
 }
-
-watch(pageId, () => { if (hydrating.value) return; targets.value = []; if (targetType.value === 'post') loadPosts() })
-watch(targetType, async value => {
-  if (hydrating.value) return
-  if (value === 'post') {
-    await loadPosts()
-  } else {
-    await loadAdAccounts()
-    if (value === 'ad' && selectedCampaignIdForAds.value && !campaignAds.value.length) {
-      await loadAdsForCampaign()
-    }
-  }
-})
-watch(adAccountId, loadCampaigns)
+function confirmAction() {
+  const action = confirmation.value
+  if (action?.kind === 'activate') void activate()
+  else if (action?.kind === 'status' && action.flow) void changeStatus(action.flow, true)
+  else if (action?.kind === 'delete' && action.flow) void deleteFlow(action.flow)
+}
 </script>
 
 <template>
-  <section class="app-page-head">
-    <div class="head-content">
-      <h1>{{ view === 'dashboard' ? t('auto.title') : editingId ? t('auto.editTitle') : t('auto.newTitle') }}</h1>
-      <p>{{ t('auto.subtitle') }}</p>
-    </div>
-    <div class="head-actions">
-      <v-btn v-if="view==='dashboard'" color="primary" variant="flat" prepend-icon="mdi-plus" :disabled="!can('pages:connect')" @click="startWizard">{{ t('auto.new') }}</v-btn>
-    </div>
-  </section>
-  <v-alert v-if="notice" :type="noticeType" variant="tonal" closable class="mb-4" @click:close="notice=''">{{ notice }}</v-alert>
+  <div class="automation-app">
+    <header class="titlebar">
+      <div>
+        <h1>{{ view === 'list' ? t('auto.title') : draft.editingId ? t('auto.editTitle') : t('auto.newTitle') }}</h1>
+        <p v-if="view === 'list'">{{ flows.filter(f => f.isActive).length }} {{ t('common.active') }} · {{ flows.length }} {{ tr('ກົດທັງໝົດ', 'กฎทั้งหมด', 'rules') }}</p>
+      </div>
+      <v-btn v-if="view === 'list' && can('pages:connect')" color="primary" variant="flat" prepend-icon="mdi-plus" :disabled="pending || !!failed" @click="savedDraft ? resumeDraft() : openEditor()">{{ savedDraft ? tr('ສືບຕໍ່ຮ່າງ', 'ทำร่างต่อ', 'Resume draft') : tr('ສ້າງໃໝ່', 'สร้างใหม่', 'New rule') }}</v-btn>
+      <v-btn v-else-if="view === 'edit'" variant="text" icon="mdi-close" :aria-label="t('common.close')" :disabled="saving" @click="saveDraft"/>
+    </header>
+    <v-alert v-if="notice" :type="noticeType" variant="tonal" closable class="mb-3" @click:close="notice = ''">{{ notice }}</v-alert>
+    <v-alert v-if="failed" type="error" variant="tonal" class="mb-3">{{ tr('ໂຫຼດຂໍ້ມູນບໍ່ສຳເລັດ', 'โหลดข้อมูลไม่สำเร็จ', 'Unable to load workspace data.') }} <v-btn variant="text" @click="reload">{{ t('common.retry') }}</v-btn></v-alert>
 
-  <template v-if="view==='dashboard'">
-    <section class="app-kpi-grid mb-4">
-      <article class="app-kpi-card accent-primary">
-        <div class="kpi-header">
-          <span class="kpi-label">{{ t('auto.list') }}</span>
-          <span class="kpi-icon"><v-icon icon="mdi-robot-happy-outline" size="16"/></span>
-        </div>
-        <strong class="kpi-value">{{ flows.length }}</strong>
-        <div class="kpi-sub"><span>Flows ທັງໝົດ</span></div>
-      </article>
-
-      <article class="app-kpi-card accent-info">
-        <div class="kpi-header">
-          <span class="kpi-label">{{ t('auto.connected') }}</span>
-          <span class="kpi-icon"><v-icon icon="mdi-target" size="16"/></span>
-        </div>
-        <strong class="kpi-value">{{ flows.reduce((sum,item)=>sum+item.targets.length,0) }}</strong>
-        <div class="kpi-sub"><span>ໂພສ / Campaign ທີ່ຜູກແລ້ວ</span></div>
-      </article>
-
-      <article class="app-kpi-card accent-success">
-        <div class="kpi-header">
-          <span class="kpi-label">{{ t('common.active') }}</span>
-          <span class="kpi-icon"><v-icon icon="mdi-check-circle-outline" size="16"/></span>
-        </div>
-        <strong class="kpi-value text-success">{{ flows.filter(item=>item.isActive).length }}</strong>
-        <div class="kpi-sub"><span>ພ້ອມຕອບກັບລູກຄ້າ</span></div>
-      </article>
-    </section>
-    <v-alert v-if="!products.length || !usableSets.length || !pages.length" type="info" variant="tonal" class="mb-4">{{ t('auto.setupNeeded') }}</v-alert>
-    <section class="rules-panel">
-      <div class="panel-head flex-wrap gap-2">
-        <div><small>LIVE CONFIGURATION</small><h3>{{ t('auto.list') }}</h3></div>
-        <div class="d-flex align-center gap-2 flex-wrap">
-          <v-btn-toggle v-model="flowFilter" mandatory density="compact" color="primary" variant="outlined">
-            <v-btn value="all" size="small">{{ locale==='lo'?'ທັງໝົດ':'All' }} ({{ flows.length }})</v-btn>
-            <v-btn value="active" size="small" color="success">{{ locale==='lo'?'ເປີດຢູ່':'Active' }} ({{ flows.filter(f => f.isActive).length }})</v-btn>
-            <v-btn value="paused" size="small">{{ locale==='lo'?'ປິດຢູ່':'Paused' }} ({{ flows.filter(f => !f.isActive).length }})</v-btn>
-          </v-btn-toggle>
-          <v-text-field v-model="search" :label="t('auto.search')" density="compact" variant="outlined" prepend-inner-icon="mdi-magnify" hide-details clearable style="min-width: 200px;"/>
+    <template v-if="view === 'list'">
+      <div v-if="savedDraft && can('pages:connect')" class="draft-banner">
+        <v-icon icon="mdi-file-document-edit-outline"/><div><strong>{{ savedDraft.name || tr('ຮ່າງໃໝ່', 'ร่างใหม่', 'Untitled draft') }}</strong><small>{{ tr('ຮ່າງຢູ່ໃນເຄື່ອງນີ້', 'ร่างในอุปกรณ์นี้', 'Draft on this device') }}</small></div>
+        <v-btn variant="text" @click="resumeDraft">{{ t('common.edit') }}</v-btn><v-btn variant="text" @click="openEditor()">{{ tr('ໃໝ່', 'ใหม่', 'New') }}</v-btn><v-btn icon="mdi-close" variant="text" :aria-label="tr('ລຶບຮ່າງ', 'ลบร่าง', 'Discard draft')" @click="clearDraft"/>
+      </div>
+      <div class="list-tools">
+        <v-text-field v-model="search" :label="t('auto.search')" prepend-inner-icon="mdi-magnify" clearable variant="outlined" density="comfortable" hide-details/>
+        <div class="segments">
+          <button v-for="item in (['all', 'active', 'paused'] as const)" :key="item" :class="{ chosen: filter === item }" :aria-pressed="filter === item" @click="filter = item">{{ item === 'all' ? tr('ທັງໝົດ', 'ทั้งหมด', 'All') : item === 'active' ? t('common.active') : tr('ຢຸດຊົ່ວຄາວ', 'หยุดชั่วคราว', 'Paused') }}</button>
         </div>
       </div>
-      <div v-if="filteredFlows.length" class="rule-list">
-        <div v-for="flow in filteredFlows" :key="flow.id" class="flow-block">
-          <article class="flow-row">
-            <div class="flow-icon"><v-icon icon="mdi-robot-happy-outline"/></div>
-            <div class="rule-main">
-              <strong>{{ flow.name }}</strong>
-              <span>{{ productName(flow.productId) }} → {{ setName(flow.replySetId) }}</span>
-              <small>{{ pageName(flow.pageId) }} · {{ flow.targets.length }} {{ t('common.targets') }} · {{ flow.firstMessageOnly ? t('auto.firstOnly') : t('auto.everyMatch') }}</small>
-              <div class="chips">
-                <v-chip v-for="target in flow.targets.slice(0,3)" :key="target.id || `${target.type}:${target.value}`" size="x-small" variant="tonal">{{ target.type }} · {{ target.name || target.value }}</v-chip>
-                <v-chip v-if="flow.targets.length>3" size="x-small">+{{ flow.targets.length-3 }}</v-chip>
-                <v-chip
-                  v-for="mType in getFlowMediaTypes(flow)"
-                  :key="mType"
-                  size="x-small"
-                  :color="mType === 'audio' ? 'error' : mType === 'video' ? 'purple' : mType === 'image' ? 'info' : 'default'"
-                  variant="flat"
-                >
-                  <v-icon :icon="mType === 'audio' ? 'mdi-microphone' : mType === 'video' ? 'mdi-video' : mType === 'image' ? 'mdi-image' : 'mdi-text'" size="11" class="mr-1"/>
-                  {{ mType === 'audio' ? 'ສຽງ (Voice)' : mType === 'video' ? 'ວິດີໂອ (Video)' : mType === 'image' ? 'ຮູບພາບ' : 'ຂໍ້ຄວາມ' }}
-                </v-chip>
-              </div>
+      <v-skeleton-loader v-if="pending" type="list-item-three-line, list-item-three-line"/>
+      <div v-else-if="filteredFlows.length" class="rules">
+        <article v-for="flow in filteredFlows" :key="flow.id" class="rule">
+          <div class="rule-top">
+            <button class="rule-name" :aria-expanded="expandedId === flow.id" @click="expandedId = expandedId === flow.id ? '' : flow.id">
+              <strong>{{ flow.name }}</strong><span>{{ pageName(flow.pageId) }}</span>
+              <small>{{ flow.targets.length }} {{ t('common.targets') }} · {{ mediaTypes(sets.find(s => s.id === flow.replySetId)).map(mediaLabel).join(' · ') || tr('ບໍ່ມີຂໍ້ຄວາມ', 'ไม่มีข้อความ', 'No messages') }}</small>
+            </button>
+            <div class="rule-controls">
+              <span class="status" :class="{ active: flow.isActive }">{{ flow.isActive ? t('common.active') : tr('ຢຸດ', 'หยุด', 'Paused') }}</span>
+              <v-switch :model-value="flow.isActive" :aria-label="flow.name + ' ' + t('common.active')" color="success" hide-details density="compact" :disabled="!can('pages:connect') || !!busyId" @update:model-value="active => active ? confirmation = { kind: 'status', flow } : changeStatus(flow, false)"/>
+              <v-menu>
+                <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-vertical" variant="text" :aria-label="t('common.more')"/></template>
+                <v-list>
+                  <v-list-item :disabled="!can('pages:connect') || !!busyId" prepend-icon="mdi-pencil-outline" :title="t('common.edit')" @click="openEditor(flow)"/>
+                  <v-list-item :disabled="!can('pages:connect') || !!busyId" prepend-icon="mdi-content-copy" :title="tr('ສຳເນົາ', 'ทำสำเนา', 'Duplicate')" @click="openEditor(flow, true)"/>
+                  <v-list-item prepend-icon="mdi-eye-outline" :title="tr('ເບິ່ງຕົວຢ່າງ', 'ดูตัวอย่าง', 'Preview')" @click="previewFlow = flow; preview = true"/>
+                  <v-list-item prepend-icon="mdi-chevron-down" :title="t('common.details')" @click="expandedId = expandedId === flow.id ? '' : flow.id"/>
+                  <v-list-item :disabled="!can('pages:connect') || !!busyId" prepend-icon="mdi-delete-outline" :title="t('common.delete')" @click="confirmation = { kind: 'delete', flow }"/>
+                </v-list>
+              </v-menu>
             </div>
-            <v-switch :model-value="flow.isActive" color="success" hide-details density="compact" :aria-label="t('common.active')" :disabled="!can('pages:connect')" @update:model-value="setStatus(flow,Boolean($event))"/>
-            <div class="flow-actions">
-              <v-btn icon="mdi-content-copy" :aria-label="locale==='lo'?'ຄັດລອກ':'Duplicate'" :title="locale==='lo'?'ຄັດລອກ Automation':'Duplicate'" variant="text" size="small" :loading="duplicatingId===flow.id" :disabled="!can('pages:connect')" @click.stop="duplicateFlow(flow)"/>
-              <v-btn icon="mdi-pencil-outline" :aria-label="t('common.edit')" variant="text" size="small" :disabled="!can('pages:connect')" @click="editFlow(flow)"/>
-              <v-btn :icon="expandedId===flow.id?'mdi-chevron-up':'mdi-chevron-down'" :aria-label="t('common.details')" variant="text" size="small" @click="expandedId=expandedId===flow.id?'':flow.id"/>
-              <v-btn icon="mdi-delete-outline" :aria-label="t('common.delete')" variant="text" size="small" color="error" :loading="deletingId===flow.id" :disabled="!can('pages:connect')" @click="deleteFlow(flow)"/>
-            </div>
-          </article>
-          <section v-if="expandedId===flow.id" class="flow-details">
-            <div><span>{{ t('auto.page') }}</span><strong>{{ pageName(flow.pageId) }}</strong></div>
-            <div><span>{{ t('auto.product') }}</span><strong>{{ productName(flow.productId) }}</strong></div>
-            <div><span>{{ t('auto.replySet') }}</span><strong>{{ setName(flow.replySetId) }}</strong></div>
-            <div><span>{{ t('auto.cooldown') }}</span><strong>{{ flow.cooldownSeconds }}s</strong></div>
-            <div v-if="flow.commentReplyText" style="grid-column: 1 / -2;">
-              <span>{{ locale==='lo' ? 'ຂໍ້ຄວາມຕອບໜ້າຄອມເມັ້ນ (Public Comment Reply)' : 'Public Comment Reply' }}</span>
-              <strong class="text-body-2" style="white-space: normal;">“{{ flow.commentReplyText }}”</strong>
-            </div>
-            <div class="detail-targets">
-              <span>{{ t('common.targets') }}</span>
-              <div class="chips">
-                <v-chip v-for="target in flow.targets" :key="target.id || `${target.type}:${target.value}`" size="small" color="primary" variant="tonal">{{ target.type }} · {{ target.name || target.value }}</v-chip>
-              </div>
-            </div>
-            <div class="d-flex align-center gap-2 flex-wrap">
-              <v-btn color="primary" variant="tonal" prepend-icon="mdi-pencil-outline" :disabled="!can('pages:connect')" @click="editFlow(flow)">{{ t('common.edit') }}</v-btn>
-              <v-btn color="secondary" variant="tonal" prepend-icon="mdi-message-text-outline" :to="`/replies/${flow.replySetId}`">{{ locale==='lo'?'ແກ້ໄຂຊຸດຂໍ້ຄວາມ':'Reply Set' }}</v-btn>
-            </div>
-          </section>
-        </div>
+          </div>
+          <div v-if="expandedId === flow.id" class="detail">
+            <div class="detail-pair"><span>{{ t('auto.product') }}</span><strong>{{ productName(flow.productId) }}</strong></div>
+            <div class="detail-pair"><span>{{ t('auto.replySet') }}</span><NuxtLink :to="'/replies/' + flow.replySetId">{{ setName(flow.replySetId) }}</NuxtLink></div>
+            <div class="detail-pair"><span>{{ t('auto.cooldown') }}</span><strong>{{ flow.cooldownSeconds }}s · {{ flow.firstMessageOnly ? t('auto.firstOnly') : t('auto.everyMatch') }}</strong></div>
+            <div v-for="target in flow.targets" :key="keyOf(target)" class="detail-target"><span>{{ targetLabel(target.type) }}</span><strong>{{ shortTarget(target) }}</strong></div>
+          </div>
+        </article>
       </div>
-      <div v-else class="empty"><v-icon icon="mdi-robot-happy-outline" size="38"/><h3>{{ t('auto.empty') }}</h3><p>{{ t('auto.emptyHelp') }}</p><v-btn color="primary" prepend-icon="mdi-plus" :disabled="!products.length || !usableSets.length || !pages.length" @click="startWizard">{{ t('auto.new') }}</v-btn><v-btn variant="text" to="/automation-guide">{{ t('auto.guide') }}</v-btn></div>
-    </section>
-  </template>
+      <div v-else-if="!failed" class="empty-content"><v-icon icon="mdi-robot-outline" size="32"/><h2>{{ flows.length ? tr('ບໍ່ພົບກົດ', 'ไม่พบกฎ', 'No matching rules') : t('auto.empty') }}</h2><v-btn v-if="flows.length" variant="text" @click="search = ''; filter = 'all'">{{ tr('ລ້າງຕົວກອງ', 'ล้างตัวกรอง', 'Clear filters') }}</v-btn></div>
+    </template>
 
-  <template v-else>
-    <nav class="steps"><button v-for="item in [{n:1,label:t('auto.step.setup')},{n:2,label:t('auto.step.trigger')},{n:3,label:t('auto.step.response')},{n:4,label:t('auto.step.behavior')},{n:5,label:t('auto.step.review')}]" :key="item.n" :class="{active:step===item.n,done:step>item.n}" :disabled="item.n>step" @click="step=item.n"><span>{{ step>item.n?'✓':item.n }}</span><b>{{ item.label }}</b></button></nav>
-    <section class="wizard-card">
-      <template v-if="step===1"><div class="section-title"><small>STEP 1</small><h3>{{ t('auto.setupTitle') }}</h3><p>{{ t('auto.setupHelp') }}</p></div><div class="form-grid"><v-text-field v-model="name" :label="t('auto.name')" :placeholder="t('auto.nameExample')" variant="outlined"/><v-select v-model="pageId" :items="pages" item-title="name" item-value="id" :label="t('auto.page')" variant="outlined"/></div></template>
-      <template v-else-if="step===2">
-        <div class="section-title"><small>STEP 2</small><h3>{{ t('auto.triggerTitle') }}</h3><p>{{ t('auto.triggerHelp') }}</p></div>
-        <v-btn-toggle v-model="targetType" mandatory color="primary" class="target-toggle mb-3">
-          <v-btn value="post" prepend-icon="mdi-post-outline">
-            {{ t('auto.posts') }}
-            <v-badge v-if="targets.filter(t=>t.type==='post').length" :content="targets.filter(t=>t.type==='post').length" color="primary" inline class="ml-1"/>
-          </v-btn>
-          <v-btn value="campaign" prepend-icon="mdi-bullhorn-outline">
-            {{ t('auto.campaigns') }}
-            <v-badge v-if="targets.filter(t=>t.type==='campaign').length" :content="targets.filter(t=>t.type==='campaign').length" color="success" inline class="ml-1"/>
-          </v-btn>
-          <v-btn value="ad" prepend-icon="mdi-bullhorn">
-            {{ locale==='lo' ? 'ໂຄສະນາ (Ad ID)' : 'Ads (Ad ID)' }}
-            <v-badge v-if="targets.filter(t=>t.type==='ad').length" :content="targets.filter(t=>t.type==='ad').length" color="purple" inline class="ml-1"/>
-          </v-btn>
-        </v-btn-toggle>
-
-        <!-- Selected targets summary bar across all tabs -->
-        <div v-if="targets.length" class="mb-3 d-flex align-center gap-2 flex-wrap pa-2" style="background: var(--color-surface-soft); border-radius: 10px; border: 1px solid var(--color-border-subtle);">
-          <span class="text-caption font-weight-bold ml-1">
-            {{ locale==='lo' ? `ເລືອກແລ້ວທັງໝົດ (${targets.length}):` : `Total Selected (${targets.length}):` }}
-          </span>
-          <v-chip
-            v-for="t in targets"
-            :key="`${t.type}:${t.value}`"
-            size="small"
-            closable
-            :color="t.type === 'post' ? 'primary' : t.type === 'campaign' ? 'success' : 'purple'"
-            variant="tonal"
-            @click:close="toggleTarget(t)"
-          >
-            <v-icon :icon="t.type === 'post' ? 'mdi-post' : t.type === 'campaign' ? 'mdi-bullhorn-outline' : 'mdi-bullhorn'" size="13" class="mr-1"/>
-            {{ t.type }} · {{ (t.name || t.value).length > 28 ? (t.name || t.value).slice(0, 28) + '…' : (t.name || t.value) }}
-          </v-chip>
-          <v-btn size="x-small" variant="text" color="error" class="ml-auto" @click="clearAllTargets">
-            {{ locale==='lo' ? 'ລ້າງທັງໝົດ' : 'Clear all' }}
-          </v-btn>
+    <template v-else>
+      <nav class="progress-steps" :aria-label="t('auto.title')">
+        <button v-for="(label, index) in stepLabels" :key="index" :disabled="index + 1 > step || saving" :class="{ current: step === index + 1, done: step > index + 1 }" :aria-current="step === index + 1 ? 'step' : undefined" @click="navigateStep(index + 1)"><span>{{ index + 1 }}</span>{{ label }}</button>
+      </nav>
+      <section v-if="step === 1" class="editor-section">
+        <div class="surface">
+          <h2>{{ stepLabels[0] }}</h2>
+          <v-text-field v-model="draft.name" :label="t('auto.name')" variant="outlined" maxlength="120" hide-details="auto"/>
+          <button class="select-row" @click="openPicker('page')"><v-icon icon="mdi-facebook"/><span><small>{{ t('auto.page') }}</small><strong>{{ selectedPage?.name || (draft.pageId ? pageName(draft.pageId) + ' · ' + tr('ຕ້ອງເຊື່ອມໃໝ່', 'ต้องเชื่อมใหม่', 'Reconnect required') : tr('ເລືອກເພຈ', 'เลือกเพจ', 'Select a page')) }}</strong></span><v-icon icon="mdi-chevron-right"/></button>
+          <p v-if="!connectedPages.length" class="help"><NuxtLink to="/meta-pages">{{ tr('ເຊື່ອມເພຈກ່ອນ', 'เชื่อมเพจก่อน', 'Connect a Facebook Page first') }}</NuxtLink></p>
+          <div class="trigger-info"><v-icon icon="mdi-comment-processing-outline"/><div><strong>{{ tr('ເມື່ອລູກຄ້າຄອມເມັນ ຫຼືເລີ່ມແຊັດຈາກເປົ້າໝາຍ', 'เมื่อลูกค้าคอมเมนต์หรือเริ่มแชตจากเป้าหมาย', 'When customers comment or start a chat from a target') }}</strong><small>{{ tr('ການຈັບຄູ່ຕາມໂພສ ແລະໂຄສະນາ', 'จับคู่ตามโพสต์และโฆษณา', 'Matches posts and ad referrals') }}</small></div></div>
         </div>
-
-        <div v-if="loading" class="loading"><v-progress-circular indeterminate color="primary"/></div>
-        <div v-else-if="targetType==='post'">
-          <div class="d-flex align-center gap-2 mb-3 flex-wrap">
-            <v-text-field v-model="postSearch" :label="locale==='lo'?'ຄົ້ນຫາໂພສ...':'Search posts...'" density="compact" variant="outlined" prepend-inner-icon="mdi-magnify" hide-details clearable style="max-width: 360px; min-width: 200px;"/>
-            <v-btn size="small" variant="tonal" color="primary" prepend-icon="mdi-checkbox-multiple-marked-outline" @click="selectAllAvailablePosts">{{ locale==='lo'?'ເລືອກທຸກໂພສທີ່ວ່າງ':'Select all available' }}</v-btn>
-            <v-btn size="small" variant="text" :disabled="!targets.filter(t=>t.type==='post').length" @click="targets = targets.filter(t=>t.type!=='post')">{{ locale==='lo'?'ລ້າງໂພສ':'Clear posts' }}</v-btn>
-            <v-spacer/>
-            <span class="text-caption text-medium-emphasis">{{ targets.filter(t=>t.type==='post').length }} {{ locale==='lo'?'ໂພສຖືກເລືອກ':'posts selected' }}</span>
+        <section class="surface targets-panel">
+          <div class="section-head"><h2>{{ t('common.targets') }}</h2><button class="count-button" :class="{ chosen: selectedOnly }" :aria-pressed="selectedOnly" @click="selectedOnly = !selectedOnly">{{ draft.targets.length }} {{ tr('ເລືອກແລ້ວ', 'เลือกแล้ว', 'selected') }} <v-icon :icon="selectedOnly ? 'mdi-close' : 'mdi-chevron-down'" size="17"/></button></div>
+          <div v-if="!selectedOnly" class="segments targets-tabs">
+            <button v-for="type in (['post','campaign','ad'] as const)" :key="type" :class="{ chosen: tab === type }" :aria-pressed="tab === type" @click="changeTab(type)">{{ targetLabel(type) }} <small v-if="draft.targets.some(t => t.type === type)">{{ draft.targets.filter(t => t.type === type).length }}</small></button>
           </div>
-          <div class="target-list">
-            <button v-for="post in filteredPosts" :key="post.id" :disabled="isUsed('post',post.id)" :class="{selected:isSelected('post',post.id),disabled:isUsed('post',post.id)}" @click="toggleTarget({type:'post',value:post.id,name:post.message || 'Facebook Post'})">
-              <v-checkbox-btn :model-value="isSelected('post',post.id)"/>
-              <img v-if="post.pictureUrl" :src="post.pictureUrl" :alt="post.message || 'Facebook post'" loading="lazy" class="target-image">
-              <div><strong>{{ post.message || 'Facebook Post' }}</strong><span>{{ post.id }}</span><small v-if="isUsed('post',post.id)">{{ t('auto.alreadyUsed') }}</small></div>
+          <p v-if="tab === 'campaign' && !selectedOnly" class="help">{{ tr('ແຄມເປນຄອບຄຸມທຸກໂຄສະນາປັດຈຸບັນ ແລະໃໝ່ພາຍໃນແຄມເປນ', 'แคมเปญครอบคลุมโฆษณาปัจจุบันและใหม่ทั้งหมดในแคมเปญ', 'Campaigns cover current and future ads in that campaign.') }}</p>
+          <template v-if="!selectedOnly && tab !== 'post'"><v-autocomplete v-model="adAccount" :items="adAccounts" item-title="name" item-value="id" :label="t('auto.adAccount')" variant="outlined" hide-details @update:model-value="loadTargets"/><v-autocomplete v-if="tab === 'ad'" v-model="campaign" :items="campaigns" item-title="name" item-value="id" :label="targetLabel('campaign')" variant="outlined" hide-details @update:model-value="loadTargets"/></template>
+          <v-text-field v-model="targetQuery" :label="tr('ຄົ້ນຫາເປົ້າໝາຍ', 'ค้นหาเป้าหมาย', 'Search targets')" prepend-inner-icon="mdi-magnify" variant="outlined" density="comfortable" hide-details clearable/>
+          <v-alert v-if="conflicts.length || overlap" type="warning" variant="tonal">{{ tr('ມີເປົ້າໝາຍຊ້ຳ ຫຼືໂຄສະນາຢູ່ໃນແຄມເປນທີ່ເລືອກແລ້ວ', 'มีเป้าหมายซ้ำหรือโฆษณาอยู่ในแคมเปญที่เลือกแล้ว', 'Conflicting targets or an ad inside a selected campaign. Remove the overlap.') }}</v-alert>
+          <div v-if="!selectedOnly && targetLoading" class="loading-row"><v-progress-circular indeterminate size="24" color="primary"/></div>
+          <v-alert v-else-if="!selectedOnly && targetError" type="error" variant="tonal">{{ targetError }}<v-btn variant="text" @click="loadTargets">{{ t('common.retry') }}</v-btn></v-alert>
+          <div v-else-if="visibleChoices.length" class="target-list">
+            <button v-for="item in visibleChoices" :key="keyOf(item)" class="target-row" :class="{ picked: selectedKeys.has(keyOf(item)) }" :aria-pressed="selectedKeys.has(keyOf(item))" :disabled="!selectedKeys.has(keyOf(item)) && !!usedBy(item)" @click="toggleTarget(item)">
+              <div class="thumb"><img v-if="item.image" :src="item.image" :alt="shortTarget(item)" loading="lazy"/><v-icon v-else :icon="item.type === 'post' ? 'mdi-post-outline' : 'mdi-bullhorn-outline'"/></div>
+              <div class="target-copy"><strong>{{ shortTarget(item) }}</strong><small>{{ targetLabel(item.type) }} · {{ usedBy(item) ? t('auto.alreadyUsed') : item.status || item.value }}</small></div>
+              <v-icon :icon="selectedKeys.has(keyOf(item)) ? (selectedOnly ? 'mdi-close-circle-outline' : 'mdi-check-circle') : 'mdi-circle-outline'" :color="selectedKeys.has(keyOf(item)) ? 'primary' : undefined"/>
             </button>
           </div>
+          <p v-else class="help">{{ selectedOnly ? tr('ຍັງບໍ່ເລືອກເປົ້າໝາຍ', 'ยังไม่ได้เลือกเป้าหมาย', 'No selected targets') : tr('ບໍ່ພົບເປົ້າໝາຍ', 'ไม่พบเป้าหมาย', 'No targets found') }}</p>
+        </section>
+      </section>
+
+      <section v-else class="editor-section">
+        <div class="surface">
+          <div class="section-head"><h2>{{ step === 2 ? stepLabels[1] : stepLabels[2] }}</h2><v-btn v-if="step === 3" variant="text" :disabled="saving" @click="navigateStep(1)">{{ t('common.edit') }}</v-btn></div>
+          <template v-if="step === 3"><div class="detail-pair"><span>{{ t('auto.name') }}</span><strong>{{ draft.name }}</strong></div><div class="detail-pair"><span>{{ t('auto.page') }}</span><strong>{{ selectedPage?.name || draft.pageId }}</strong></div><div v-for="target in draft.targets" :key="keyOf(target)" class="detail-target"><span>{{ targetLabel(target.type) }}</span><strong>{{ shortTarget(target) }}</strong></div><div class="detail-pair"><span>{{ tr('ການສົ່ງ', 'การส่ง', 'Delivery') }}</span><strong>{{ draft.firstMessageOnly ? t('auto.firstOnly') : t('auto.everyMatch') }} · {{ draft.cooldownSeconds }}s</strong></div></template>
+          <template v-else>
+            <button class="select-row" @click="openPicker('product')"><v-icon icon="mdi-package-variant-closed"/><span><small>{{ t('auto.product') }}</small><strong>{{ selectedProduct?.name || tr('ເລືອກສິນຄ້າ', 'เลือกสินค้า', 'Select product') }}</strong></span><v-icon icon="mdi-chevron-right"/></button>
+            <button class="select-row" @click="openPicker('set')"><v-icon icon="mdi-message-text-outline"/><span><small>{{ t('auto.replySet') }}</small><strong>{{ selectedSet?.name || tr('ເລືອກຊຸດຂໍ້ຄວາມ', 'เลือกชุดข้อความ', 'Select reply set') }}</strong></span><v-icon icon="mdi-chevron-right"/></button>
+            <p v-if="!validSet(selectedSet)" class="help">{{ tr('ເລືອກຊຸດທີ່ມີຂໍ້ຄວາມໃຊ້ງານໄດ້', 'เลือกชุดที่มีข้อความพร้อมใช้งาน', 'Choose a reply set with valid enabled messages.') }} <NuxtLink to="/replies">{{ t('nav.replies') }}</NuxtLink></p>
+            <h3>{{ tr('ຕອບຄອມເມັນສາທາລະນະ', 'ตอบคอมเมนต์สาธารณะ', 'Public comment reply') }}</h3>
+            <v-textarea v-model="draft.commentReplyText" :label="tr('ຂໍ້ຄວາມຕອບ', 'ข้อความตอบกลับ', 'Comment text')" :hint="tr('ປະວ່າງເພື່ອໃຊ້ຂໍ້ຄວາມມາດຕະຖານ', 'เว้นว่างเพื่อใช้ข้อความมาตรฐาน', 'Blank uses the default reply.')" persistent-hint variant="outlined" rows="3"/>
+            <details class="advanced"><summary>{{ tr('ຕັ້ງຄ່າຂັ້ນສູງ', 'ตั้งค่าขั้นสูง', 'Advanced settings') }}</summary><v-switch v-model="draft.firstMessageOnly" color="primary" :label="t('auto.firstLabel')" hide-details/><v-text-field v-model.number="draft.cooldownSeconds" type="number" min="0" max="86400" :label="t('auto.cooldown')" :hint="t('auto.cooldownHelp')" persistent-hint variant="outlined"/></details>
+          </template>
         </div>
-        <div v-else-if="targetType==='campaign'">
-          <div class="d-flex align-center gap-2 mb-3 flex-wrap">
-            <v-select v-model="adAccountId" :items="adAccounts.map(item=>({...item,label:`${item.accountType==='business'?'Business':'Personal'} · ${item.name}`}))" item-title="label" item-value="id" :label="t('auto.adAccount')" variant="outlined" density="compact" hide-details style="max-width: 320px;"/>
-            <v-text-field v-model="campaignSearch" :label="locale==='lo'?'ຄົ້ນຫາແຄມເປນ...':'Search campaigns...'" density="compact" variant="outlined" prepend-inner-icon="mdi-magnify" hide-details clearable style="max-width: 320px;"/>
-            <v-spacer/>
-            <span class="text-caption text-medium-emphasis">{{ targets.filter(t=>t.type==='campaign').length }} {{ locale==='lo'?'ແຄມເປນຖືກເລືອກ':'campaigns selected' }}</span>
+        <section class="surface preview-surface">
+          <div class="section-head"><h2>{{ tr('ຂໍ້ຄວາມສ່ວນຕົວ', 'ข้อความส่วนตัว', 'Private message sequence') }}</h2><v-btn v-if="step === 3" variant="text" :disabled="saving" @click="navigateStep(2)">{{ t('common.edit') }}</v-btn></div>
+          <strong v-if="step === 3">{{ productName(draft.productId) }} · {{ setName(draft.replySetId) }}</strong>
+          <div class="public-preview"><small>{{ tr('ຄອມເມັນສາທາລະນະ', 'คอมเมนต์สาธารณะ', 'Public comment') }}</small><p>{{ draft.commentReplyText || tr('ຂໍ້ຄວາມມາດຕະຖານຂອງລະບົບ', 'ข้อความมาตรฐานของระบบ', 'Default comment reply') }}</p></div>
+          <div v-if="messages.length" class="message-sequence">
+            <article v-for="(message, index) in messages" :key="message.id || index" class="message-preview"><small><v-icon :icon="mediaIcon(message.type)" size="16"/> {{ index + 1 }} · {{ mediaLabel(message.type) }}</small><p v-if="message.type === 'text'">{{ renderedContent(message.content) }}</p><img v-else-if="message.type === 'image'" :src="message.content" :alt="mediaLabel(message.type)"/><video v-else-if="message.type === 'video'" :src="message.content" controls preload="none" playsinline/><audio v-else-if="message.type === 'audio'" :src="message.content" controls preload="none"/></article>
           </div>
-          <div class="target-list">
-            <button v-for="campaign in filteredCampaigns" :key="campaign.id" :disabled="isUsed('campaign',campaign.id)" :class="{selected:isSelected('campaign',campaign.id),disabled:isUsed('campaign',campaign.id)}" @click="toggleTarget({type:'campaign',value:campaign.id,name:campaign.name})">
-              <v-checkbox-btn :model-value="isSelected('campaign',campaign.id)"/>
-              <div><strong>{{ campaign.name }}</strong><span>{{ campaign.adSetCount }} ad sets · {{ campaign.adCount }} ads</span><small>{{ isUsed('campaign',campaign.id)?t('auto.alreadyUsed'):campaign.effectiveStatus }}</small></div>
-            </button>
-          </div>
-        </div>
-        <div v-else-if="targetType==='ad'">
-          <div class="mb-4 pa-3" style="background: var(--color-surface-soft); border-radius: 12px; border: 1px solid var(--color-border);">
-            <div class="text-subtitle-2 mb-2"><strong>{{ locale==='lo' ? 'ເພີ່ມ Ad ID ໂດຍກົງ' : 'Add Ad ID directly' }}</strong></div>
-            <div class="d-flex align-center gap-2 flex-wrap">
-              <v-text-field v-model="manualAdId" :label="locale==='lo'?'Ad ID':'Ad ID'" density="compact" variant="outlined" hide-details style="max-width: 280px; min-width: 200px;"/>
-              <v-text-field v-model="manualAdName" :label="locale==='lo'?'ຊື່ໂຄສະນາ':'Ad Name'" density="compact" variant="outlined" hide-details style="max-width: 240px; min-width: 160px;"/>
-              <v-btn color="primary" size="small" prepend-icon="mdi-plus" :disabled="!manualAdId.trim()" @click="addManualAd">{{ locale==='lo' ? 'ເພີ່ມ Ad ID' : 'Add Ad' }}</v-btn>
-            </div>
-          </div>
-          <div class="d-flex align-center gap-2 mb-3 flex-wrap">
-            <v-select v-model="adAccountId" :items="adAccounts.map(item=>({...item,label:`${item.accountType==='business'?'Business':'Personal'} · ${item.name}`}))" item-title="label" item-value="id" :label="t('auto.adAccount')" variant="outlined" density="compact" hide-details style="max-width: 260px;"/>
-            <v-select v-model="selectedCampaignIdForAds" :items="campaigns" item-title="name" item-value="id" :label="locale==='lo'?'ເລືອກແຄມເປນເພື່ອດຶງໂຄສະນາ':'Select Campaign for Ads'" variant="outlined" density="compact" hide-details style="max-width: 280px;"/>
-            <v-text-field v-model="adSearch" :label="locale==='lo'?'ຄົ້ນຫາໂຄສະນາ...':'Search ads...'" density="compact" variant="outlined" prepend-inner-icon="mdi-magnify" hide-details clearable style="max-width: 220px;"/>
-            <v-spacer/>
-            <span class="text-caption text-medium-emphasis">{{ targets.filter(t=>t.type==='ad').length }} {{ locale==='lo'?'ໂຄສະນາຖືກເລືອກ':'ads selected' }}</span>
-          </div>
-          <div v-if="loadingAds" class="loading"><v-progress-circular indeterminate color="primary"/></div>
-          <div v-else-if="campaignAds.length" class="target-list">
-            <button v-for="ad in filteredCampaignAds" :key="ad.id" :disabled="isUsed('ad', ad.id)" :class="{selected:isSelected('ad', ad.id), disabled:isUsed('ad', ad.id)}" @click="toggleTarget({type:'ad', value:ad.id, name:ad.name || ('Ad ' + ad.id)})">
-              <v-checkbox-btn :model-value="isSelected('ad', ad.id)"/>
-              <img v-if="ad.thumbnailUrl || ad.imageUrl" :src="ad.thumbnailUrl || ad.imageUrl" :alt="ad.name" loading="lazy" class="target-image">
-              <div><strong>{{ ad.name || ('Ad ' + ad.id) }}</strong><span>ID: {{ ad.id }}</span><small>{{ isUsed('ad', ad.id) ? t('auto.alreadyUsed') : ad.effectiveStatus || ad.status }}</small></div>
-            </button>
-          </div>
-          <div v-else-if="!targets.length && selectedCampaignIdForAds" class="text-center pa-4 text-medium-emphasis">
-            {{ locale==='lo' ? 'ບໍ່ພົບໂຄສະນາໃນແຄມເປນນີ້ ຫຼື ຍັງບໍ່ໄດ້ດຶງຂໍ້ມູນ' : 'No ads found in this campaign.' }}
-          </div>
-        </div>
-      </template>
-      <template v-else-if="step===3">
-        <div class="section-title">
-          <small>STEP 3</small>
-          <h3>{{ t('auto.responseTitle') }}</h3>
-          <p>{{ t('auto.responseHelp') }}</p>
-        </div>
-        <div class="form-grid">
-          <v-select v-model="productId" :items="products" item-title="name" item-value="id" :label="t('auto.product')" variant="outlined"/>
-          <div>
-            <v-select v-model="replySetId" :items="usableSets" :item-title="setLabel" item-value="id" :label="t('auto.replySet')" variant="outlined"/>
-            <div class="d-flex align-center gap-2 mt-2 flex-wrap">
-              <v-btn
-                v-if="replySetId"
-                color="primary"
-                variant="tonal"
-                size="small"
-                prepend-icon="mdi-pencil-outline"
-                :to="`/replies/${replySetId}`"
-                target="_blank"
-              >
-                {{ locale==='lo' ? 'ແກ້ໄຂຊຸດຂໍ້ຄວາມ (ເພີ່ມສຽງ , ວິດີໂອ , ຮູບ )' : 'Edit Reply Set (Add Voice, Video, Image)' }}
-              </v-btn>
-              <v-btn
-                color="success"
-                variant="tonal"
-                size="small"
-                prepend-icon="mdi-plus"
-                to="/replies"
-                target="_blank"
-              >
-                {{ locale==='lo' ? '+ ສ້າງຊຸດຂໍ້ຄວາມໃໝ່ (ສຽງ/ວິດີໂອ)' : '+ Create New Reply Set' }}
-              </v-btn>
-            </div>
-          </div>
-        </div>
-        <div v-if="selectedProduct || selectedSet" class="response-preview mt-3">
-          <img v-if="selectedProduct?.imageUrl" :src="selectedProduct.imageUrl" :alt="selectedProduct.name" loading="lazy">
-          <div>
-            <strong>{{ selectedProduct?.name }}</strong>
-            <span>{{ setLabel(selectedSet) }}</span>
-            <small class="mb-1">{{ selectedSet?.items?.filter(item=>item.isEnabled).length || 0 }} {{ t('auto.enabledMessages') }} · {{ t('auto.sendOrder') }}</small>
-            <div v-if="selectedSet?.items?.length" class="d-flex align-center gap-1 flex-wrap mt-1">
-              <v-chip
-                v-for="(it, i) in selectedSet.items.filter(item => item.isEnabled)"
-                :key="i"
-                size="x-small"
-                :color="it.type === 'audio' ? 'error' : it.type === 'video' ? 'purple' : it.type === 'image' ? 'info' : 'default'"
-                variant="tonal"
-              >
-                <v-icon :icon="it.type === 'audio' ? 'mdi-microphone' : it.type === 'video' ? 'mdi-video' : it.type === 'image' ? 'mdi-image' : 'mdi-text'" size="11" class="mr-1"/>
-                {{ it.type === 'audio' ? 'ສຽງ (Voice)' : it.type === 'video' ? 'ວິດີໂອ (Video)' : it.type === 'image' ? 'ຮູບພາບ' : 'ຂໍ້ຄວາມ' }}
-              </v-chip>
-            </div>
-          </div>
-        </div>
-      </template>
-      <template v-else-if="step===4">
-        <div class="section-title"><small>STEP 4</small><h3>{{ t('auto.behaviorTitle') }}</h3><p>{{ t('auto.behaviorHelp') }}</p></div>
-        <v-textarea
-          v-model="commentReplyText"
-          rows="3"
-          variant="outlined"
-          :label="locale==='lo' ? 'ຂໍ້ຄວາມຕອບໜ້າຄອມເມັ້ນ (Public Comment Reply)' : 'Public Comment Reply Text'"
-          :placeholder="locale==='lo' ? 'ສະບາຍດີ! ທາງຮ້ານໄດ້ແຈ້ງລາຍລະອຽດໃຫ້ທາງ Inbox ແລ້ວເດີ້ ກວດເບິ່ງແຊັດໄດ້ເລີຍເຈົ້າ ' : 'Hello! We sent details to your inbox '"
-          :hint="locale==='lo' ? 'ຂໍ້ຄວາມທີ່ຈະຕອບກັບຄອມເມັ້ນລູກຄ້າໂດຍກົງຢູ່ໜ້າ Facebook Post/Ad (ຫາກປະວ່າງ ລະບົບຈະໃຊ້ຂໍ້ຄວາມມາດຕະຖານ)' : 'Message to reply directly to user comments publicly on the post/ad (leave blank for default)'"
-          persistent-hint
-          class="mb-4"
-        />
-        <v-switch v-model="firstMessageOnly" color="primary" :label="t('auto.firstLabel')" inset/>
-        <v-text-field v-model.number="cooldownSeconds" type="number" min="0" max="86400" :label="t('auto.cooldown')" :hint="t('auto.cooldownHelp')" persistent-hint variant="outlined"/>
-      </template>
-      <template v-else>
-        <div class="section-title"><small>STEP 5</small><h3>{{ t('auto.reviewTitle') }}</h3><p>{{ t('auto.reviewHelp') }}</p></div>
-        <div class="review">
-          <article><span>{{ t('auto.automation') }}</span><strong>{{ name }}</strong><small>{{ selectedPage?.name }}</small></article>
-          <article><span>{{ t('auto.response') }}</span><strong>{{ selectedProduct?.name }}</strong><small>{{ setLabel(selectedSet) }}</small></article>
-          <article><span>{{ t('common.targets') }}</span><strong>{{ targets.length }} {{ locale==='lo' ? 'ເປົ້າໝາຍ' : 'targets' }}</strong><small>{{ firstMessageOnly?t('auto.firstOnly'):t('auto.everyMatch') }}</small></article>
-        </div>
-        <div v-if="commentReplyText.trim()" class="pa-3 mb-3" style="background: var(--color-surface-soft); border-radius: 12px; border: 1px solid var(--color-border-subtle);">
-          <div class="text-caption font-weight-bold mb-1 text-medium-emphasis">{{ locale==='lo' ? 'ຂໍ້ຄວາມຕອບໜ້າຄອມເມັ້ນ (Public Comment Reply):' : 'Public Comment Reply:' }}</div>
-          <div class="text-body-2 font-weight-medium">“{{ commentReplyText }}”</div>
-        </div>
-        <div class="chips">
-          <v-chip v-for="target in targets" :key="`${target.type}:${target.value}`" color="primary" variant="tonal">{{ target.type }} · {{ target.name || target.value }}</v-chip>
-        </div>
-      </template>
-    </section>
-    <footer class="wizard-actions"><v-btn variant="text" @click="back">{{ step===1?t('common.cancel'):t('common.back') }}</v-btn><v-spacer/><v-btn v-if="step<5" color="primary" append-icon="mdi-arrow-right" :disabled="!stepReady" @click="next">{{ t('common.continue') }}</v-btn><v-btn v-else color="primary" prepend-icon="mdi-check" :loading="saving" @click="saveFlow">{{ editingId ? t('auto.update') : t('auto.create') }}</v-btn></footer>
-  </template>
+          <p v-else class="help">{{ tr('ເລືອກຊຸດຂໍ້ຄວາມເພື່ອເບິ່ງຕົວຢ່າງ', 'เลือกชุดข้อความเพื่อดูตัวอย่าง', 'Choose a reply set to preview the sequence.') }}</p>
+          <p class="help">{{ tr('ຄອມເມັນອາດໄດ້ຮັບຂໍ້ຄວາມກ່ອນ; ສື່ຈະສົ່ງຕາມການອະນຸຍາດຂອງ Meta', 'คอมเมนต์อาจได้รับข้อความก่อน สื่อจะส่งตามสิทธิ์ของ Meta', 'Comment replies may start with text; media delivery depends on Meta permissions.') }}</p>
+          <v-alert v-if="step === 3 && !ready" type="warning" variant="tonal">{{ tr('ກວດຂໍ້ມູນໃຫ້ຄົບກ່ອນເປີດໃຊ້', 'ตรวจข้อมูลให้ครบก่อนเปิดใช้', 'Resolve missing or conflicting selections before activation.') }}</v-alert>
+          <v-btn v-if="step === 3" variant="outlined" prepend-icon="mdi-eye-outline" @click="previewFlow = null; preview = true">{{ tr('ທົດສອບຕົວຢ່າງ', 'ทดสอบตัวอย่าง', 'Test preview') }}</v-btn>
+        </section>
+      </section>
+      <footer class="editor-actions">
+        <v-btn variant="text" :disabled="saving" @click="step > 1 ? navigateStep(step - 1) : saveDraft()">{{ step > 1 ? t('common.back') : tr('ອອກ', 'ออก', 'Exit') }}</v-btn>
+        <v-btn variant="outlined" :disabled="saving" @click="saveDraft">{{ tr('ບັນທຶກຮ່າງ', 'บันทึกร่าง', 'Save draft') }}</v-btn>
+        <v-btn v-if="step < 3" color="primary" variant="flat" :disabled="step === 1 ? !firstReady : !secondReady" @click="navigateStep(step + 1)">{{ t('common.continue') }} <v-icon icon="mdi-arrow-right" end/></v-btn>
+        <v-btn v-else color="primary" variant="flat" :loading="saving" :disabled="!ready" @click="confirmation = { kind: 'activate' }">{{ tr('ເປີດໃຊ້', 'เปิดใช้งาน', 'Activate') }}</v-btn>
+      </footer>
+    </template>
+
+    <v-dialog :model-value="!!picker" class="auto-picker" max-width="520" scrollable @update:model-value="value => { if (!value) picker = null }">
+      <v-card><v-card-title class="dialog-head">{{ picker === 'page' ? t('auto.page') : picker === 'product' ? t('auto.product') : t('auto.replySet') }}<v-btn icon="mdi-close" variant="text" :aria-label="t('common.close')" @click="picker = null"/></v-card-title><v-card-text><v-text-field v-model="pickerSearch" :label="tr('ຄົ້ນຫາ', 'ค้นหา', 'Search')" prepend-inner-icon="mdi-magnify" variant="outlined" hide-details class="mb-3"/>
+      <button v-for="item in pickerItems" :key="item.id" class="picker-row" :disabled="item.disabled" @click="pick(item.id)"><div class="thumb"><img v-if="item.image" :src="item.image" :alt="item.name"/><v-icon v-else icon="mdi-check-circle-outline"/></div><span><strong>{{ item.name }}</strong><small>{{ item.disabled ? tr('ຂໍ້ຄວາມບໍ່ພ້ອມ', 'ข้อความไม่พร้อม', 'Invalid messages') : item.detail }}</small></span><v-icon icon="mdi-chevron-right"/></button><p v-if="!pickerItems.length" class="help">{{ tr('ບໍ່ພົບລາຍການ', 'ไม่พบรายการ', 'No results') }}</p></v-card-text></v-card>
+    </v-dialog>
+    <v-dialog :model-value="!!confirmation" max-width="420" @update:model-value="value => { if (!value) confirmation = null }"><v-card><v-card-title class="text-wrap">{{ confirmation?.kind === 'delete' ? t('common.delete') : tr('ຢືນຢັນເປີດໃຊ້', 'ยืนยันเปิดใช้งาน', 'Confirm activation') }}</v-card-title><v-card-text>{{ confirmation?.flow?.name || draft.name }}<p>{{ confirmation?.kind === 'delete' ? tr('ລຶບກົດນີ້ ແລະເປົ້າໝາຍທັງໝົດ?', 'ลบกฎนี้และเป้าหมายทั้งหมด?', 'Delete this rule and all its targets?') : tr('ກົດນີ້ຈະຕອບລູກຄ້າຈິງເມື່ອກົງເງື່ອນໄຂ', 'กฎนี้จะตอบลูกค้าจริงเมื่อเข้าเงื่อนไข', 'This rule will reply to real customers when a target matches.') }}</p></v-card-text><v-card-actions><v-btn variant="text" @click="confirmation = null">{{ t('common.cancel') }}</v-btn><v-spacer/><v-btn :color="confirmation?.kind === 'delete' ? 'error' : 'primary'" variant="flat" @click="confirmAction">{{ confirmation?.kind === 'delete' ? t('common.delete') : tr('ເປີດໃຊ້', 'เปิดใช้งาน', 'Activate') }}</v-btn></v-card-actions></v-card></v-dialog>
+    <v-dialog v-model="preview" max-width="460" scrollable><v-card><v-card-title class="dialog-head">{{ tr('ທົດສອບຕົວຢ່າງ', 'ทดสอบตัวอย่าง', 'Test preview') }}<v-btn icon="mdi-close" variant="text" :aria-label="t('common.close')" @click="preview = false"/></v-card-title><v-card-text><v-alert type="info" variant="tonal" class="mb-3">{{ tr('ສະແດງຕົວຢ່າງໃນເຄື່ອງ ບໍ່ສົ່ງຂໍ້ຄວາມ', 'ตัวอย่างในเครื่อง ไม่มีการส่งข้อความ', 'Local simulation; no messages are sent.') }}</v-alert><div class="public-preview mb-3"><small>{{ tr('ຄອມເມັນສາທາລະນະ', 'คอมเมนต์สาธารณะ', 'Public comment') }}</small><p>{{ (previewFlow ? previewFlow.commentReplyText : draft.commentReplyText) || tr('ຂໍ້ຄວາມມາດຕະຖານຂອງລະບົບ', 'ข้อความมาตรฐานของระบบ', 'Default comment reply') }}</p></div><div class="message-sequence"><article v-for="(message, index) in testMessages" :key="message.id || index" class="message-preview"><small>{{ index + 1 }} · {{ mediaLabel(message.type) }}</small><p v-if="message.type === 'text'">{{ renderedContent(message.content, previewFlow) }}</p><img v-else-if="message.type === 'image'" :src="message.content" :alt="mediaLabel(message.type)"/><video v-else-if="message.type === 'video'" :src="message.content" controls preload="none" playsinline/><audio v-else-if="message.type === 'audio'" :src="message.content" controls preload="none"/></article></div></v-card-text></v-card></v-dialog>
+  </div>
 </template>
 
 <style scoped>
-.page-head{display:flex;justify-content:space-between;align-items:center;gap:22px;margin-bottom:16px;padding:24px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-lg)}.page-head>div:first-child{max-width:720px}.page-head p,.section-title small,.panel-head small{margin:0 0 6px;color:var(--color-primary);font-size: 12px;font-weight:800;letter-spacing:.13em}.page-head h2{margin:0 0 6px;font-size:clamp(22px,3vw,28px)}.page-head span,.section-title p{color:var(--color-text-secondary);font-size:13px;line-height:1.6}.head-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.summary-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px}.summary-grid article{display:flex;align-items:center;gap:14px;padding:18px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-lg);color:var(--color-primary)}.summary-grid article>div{display:grid}.summary-grid strong{color:var(--color-text);font-size:22px}.summary-grid span{color:var(--color-text-secondary);font-size: 12px}.rules-panel,.wizard-card{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-lg)}.panel-head{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:18px 20px;border-bottom:1px solid var(--color-border)}.panel-head h3{margin:0}.panel-head :deep(.v-input){width:min(100%,340px)}.flow-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:14px;padding:18px 20px;border-bottom:1px solid var(--color-border-subtle)}.flow-row:last-child{border:0}.flow-icon{width:44px;height:44px;display:grid;place-items:center;color:var(--color-primary);background:var(--color-primary-soft);border-radius:12px}.rule-main{display:grid;gap:4px;min-width:0}.rule-main strong,.rule-main span,.rule-main small{overflow:hidden;text-overflow:ellipsis}.rule-main span,.rule-main small{color:var(--color-text-secondary);font-size: 12px}.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.empty{min-height:310px;display:grid;place-items:center;align-content:center;text-align:center;padding:30px;color:var(--color-text-muted)}.empty h3{margin:12px 0 3px;color:var(--color-text)}.empty p{max-width:560px;margin:0 0 15px;line-height:1.6}.steps{display:grid;grid-template-columns:repeat(5,1fr);margin-bottom:14px;padding:8px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-lg)}.steps button{min-height:48px;display:flex;align-items:center;justify-content:center;gap:8px;padding:8px;border:0;border-radius:11px;background:none;color:var(--color-text-muted);cursor:pointer}.steps button span{flex:0 0 28px;width:28px;height:28px;display:grid;place-items:center;border-radius:50%;background:var(--color-surface-soft);font-size: 12px}.steps button.active{color:var(--color-primary);background:var(--color-primary-soft)}.steps button.done{color:var(--color-primary)}.steps button.active span,.steps button.done span{color:white;background:var(--color-primary)}.wizard-card{min-height:430px;padding:clamp(18px,3vw,30px)}.section-title{max-width:780px}.section-title h3{margin:0 0 6px;font-size:21px}.section-title p{margin:0 0 20px}.form-grid,.review{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.target-toggle{margin-bottom:16px}.target-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.target-list>button{min-height:76px;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:10px;padding:13px;border:1px solid var(--color-border);border-radius:13px;background:white;text-align:left;color:var(--color-text);cursor:pointer}.target-list>button:hover:not(:disabled){border-color:var(--color-primary)}.target-list>button.selected{border-color:var(--color-primary);background:var(--color-primary-soft)}.target-list>button.disabled{opacity:.55;cursor:not-allowed}.target-list>button>div,.response-preview{display:grid;min-width:0}.target-list strong,.target-list span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.target-list span,.target-list small,.response-preview span,.response-preview small{color:var(--color-text-secondary);font-size: 12px}.response-preview{padding:17px;background:var(--color-surface-soft);border-radius:14px}.loading{min-height:220px;display:grid;place-items:center}.review{grid-template-columns:repeat(3,1fr);margin-bottom:14px}.review article{display:grid;gap:5px;padding:18px;background:var(--color-surface-soft);border-radius:14px}.review span,.review small{color:var(--color-text-secondary);font-size: 12px}.wizard-actions{position:sticky;bottom:12px;z-index:5;display:flex;align-items:center;margin-top:14px;padding:12px 14px;background:rgba(255,255,255,.96);border:1px solid var(--color-border);border-radius:var(--radius-lg);box-shadow:0 10px 30px rgba(31,35,75,.1);}
-.flow-block{border-bottom:1px solid var(--color-border-subtle)}.flow-block:last-child{border:0}.flow-block .flow-row{border-bottom:0}.flow-actions{display:flex;align-items:center;gap:2px}.flow-details{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;align-items:end;gap:12px;padding:16px 20px 20px 78px;background:var(--color-surface-soft)}.flow-details>div{display:grid;gap:3px;min-width:0}.flow-details span{color:var(--color-text-secondary);font-size: 12px}.flow-details strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.flow-details .detail-targets{grid-column:1/-2}
-.target-list>button:has(.target-image){grid-template-columns:auto 64px minmax(0,1fr)}
-.target-image,.response-preview>img{width:64px;height:64px;object-fit:cover;border-radius:10px;background:var(--color-surface-soft)}
-.response-preview:has(>img){display:grid;grid-template-columns:72px minmax(0,1fr);align-items:center;gap:12px}
-.response-preview>div{display:grid;min-width:0}
-.flow-icon{overflow:hidden}.flow-icon img{width:100%;height:100%;object-fit:cover}
-@media(max-width:850px){.summary-grid,.review,.form-grid,.target-list{grid-template-columns:1fr}.flow-details{grid-template-columns:repeat(2,minmax(0,1fr));padding-left:20px}.flow-details .detail-targets{grid-column:1/-1}.steps b{display:none}.steps button{padding-inline:4px}.review article{padding:14px}}
-@media(max-width:640px){.page-head{display:grid;align-items:stretch;padding:16px}.head-actions{display:grid;grid-template-columns:1fr 1fr}.head-actions>*{width:100%}.summary-grid{grid-template-columns:1fr 1fr}.summary-grid article{padding:12px}.summary-grid article:first-child{grid-column:1/-1}.wizard-card{min-height:390px;padding:14px}.flow-row{grid-template-columns:auto minmax(0,1fr);padding:14px 12px;gap:10px}.flow-row>.v-switch,.flow-actions{grid-column:2}.flow-actions{justify-content:flex-end}.flow-details{grid-template-columns:1fr;padding:14px}.flow-details .detail-targets{grid-column:1}.flow-details>.v-btn{width:100%}.flow-icon{width:38px;height:38px}.panel-head{display:grid;padding:14px}.panel-head :deep(.v-input){width:100%!important;max-width:none!important}.steps{gap:2px;padding:4px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}.steps button{min-width:44px}.target-toggle{display:grid!important;grid-template-columns:1fr 1fr;width:100%}.target-toggle :deep(.v-btn){width:100%}.wizard-actions{bottom:calc(78px + env(safe-area-inset-bottom))}.wizard-actions :deep(.v-btn){min-width:100px}.target-list button{padding:10px;text-align:left}.d-flex.align-center.gap-2.mb-3.flex-wrap :deep(.v-input){max-width:100%!important;width:100%!important}}
-
-/* Mobile-first automation builder. */
-.app-page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:14px;padding:4px 2px 18px;border-bottom:1px solid var(--color-border)}
-.head-content{max-width:680px}.head-content h1{margin:0 0 6px;font-size:clamp(24px,5vw,31px);line-height:1.2;letter-spacing:-.025em}.head-content p{margin:0;color:var(--color-text-secondary);font-size:14px;line-height:1.6}.head-actions :deep(.v-btn){min-height:44px}
-.app-kpi-grid{display:flex;gap:0;overflow:hidden;border:1px solid var(--color-border);border-radius:14px;background:var(--color-surface)}.app-kpi-card{min-height:88px;flex:1;padding:14px 16px;border:0;border-right:1px solid var(--color-border-subtle);border-radius:0;box-shadow:none}.app-kpi-card:last-child{border-right:0}.kpi-icon{display:none}.kpi-value{font-size:23px;font-variant-numeric:tabular-nums}
-.rules-panel,.wizard-card{border-radius:15px;box-shadow:none}.panel-head small{display:none}.flow-row{min-height:78px}.flow-icon{border-radius:12px}.flow-actions :deep(.v-btn){width:44px;height:44px}.steps{position:sticky;top:0;z-index:7;padding:5px;border-radius:14px;background:var(--color-surface)}.wizard-actions{background:var(--color-surface)}
-@media(max-width:640px){.app-page-head{display:grid;gap:14px;padding:0 0 14px}.head-actions{display:grid;grid-template-columns:1fr}.head-actions :deep(.v-btn){width:100%}.app-kpi-grid{margin-right:-14px!important;margin-left:-14px!important;border-right:0;border-left:0;border-radius:0}.app-kpi-card{min-width:0;padding:12px 10px}.kpi-label,.kpi-sub{font-size:12px!important}.rules-panel{margin:0 -14px;border-right:0;border-left:0;border-radius:0}.panel-head{padding:12px 14px}.flow-row{grid-template-columns:44px minmax(0,1fr) auto;padding:12px 14px}.flow-row>.v-switch{grid-column:3;grid-row:1}.flow-actions{grid-column:2/-1;justify-content:flex-start;border-top:1px solid var(--color-border-subtle);padding-top:7px}.flow-details{padding:14px}.steps{top:-1px;margin-right:-14px;margin-left:-14px;border-right:0;border-left:0;border-radius:0}.steps button{min-width:54px;flex:1}.wizard-card{margin:0 -14px;padding:16px 14px;border-right:0;border-left:0;border-radius:0}.wizard-actions{right:0;bottom:calc(64px + env(safe-area-inset-bottom));left:0;margin:0 -14px;padding:10px 14px;border-right:0;border-left:0;border-radius:0}.target-list{grid-template-columns:1fr}.target-list>button{min-height:72px}.section-title small{display:none}}
+.automation-app{max-width:1100px;margin:auto;min-width:0;color:var(--color-text)}
+.titlebar,.section-head,.dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+.titlebar{margin:4px 0 18px}.titlebar h1{font-size:clamp(21px,4vw,30px);margin:0;overflow-wrap:anywhere}.titlebar p{margin:5px 0 0;color:var(--color-text-secondary);font-size:13px}.titlebar>div{min-width:0}
+.list-tools{display:grid;gap:12px;margin-bottom:14px;grid-template-columns:minmax(0,1fr) auto;align-items:center}
+.segments{display:flex;gap:4px;padding:4px;border:1px solid var(--color-border);border-radius:12px;background:var(--color-surface);min-width:0}
+.segments button,.count-button{border:0;background:transparent;font:inherit;font-size:13px;border-radius:8px;min-height:44px;padding:6px 12px;color:var(--color-text-secondary);cursor:pointer;flex:1;min-width:0;overflow-wrap:anywhere}
+.segments button.chosen,.count-button.chosen{background:var(--color-primary-soft);color:var(--color-primary);font-weight:700}
+.rules,.target-list,.message-sequence{display:grid;gap:8px;min-width:0}.rule,.surface,.draft-banner{background:var(--color-surface);border:1px solid var(--color-border);border-radius:14px;min-width:0}
+.rule-top{display:flex;align-items:center;gap:8px;padding:12px 14px;min-width:0}.rule-name{border:0;background:transparent;min-width:0;flex:1;display:grid;text-align:start;gap:5px;cursor:pointer;color:inherit;font:inherit;padding:4px 0;overflow-wrap:anywhere;min-height:44px}.rule-name strong{font-size:15px}.rule-name span,.rule-name small{font-size:12px;color:var(--color-text-secondary)}.rule-controls{display:flex;align-items:center;gap:4px;flex:none}.status{font-size:12px;color:var(--color-text-secondary);white-space:nowrap}.status.active{color:var(--color-success);font-weight:700}
+.detail{padding:12px 14px;border-top:1px solid var(--color-border);display:grid;gap:10px}.detail-pair,.detail-target{display:grid;grid-template-columns:minmax(82px,1fr) minmax(0,2fr);gap:10px;align-items:start;font-size:13px}.detail-pair span,.detail-target span{color:var(--color-text-secondary)}.detail-pair strong,.detail-target strong,.detail-pair a{overflow-wrap:anywhere;min-width:0}.detail-target strong{font-weight:500}
+.draft-banner{display:flex;gap:8px;align-items:center;padding:12px;margin-bottom:12px}.draft-banner>div{display:grid;min-width:0;flex:1;overflow-wrap:anywhere}.draft-banner small,.help{font-size:13px;color:var(--color-text-secondary);overflow-wrap:anywhere}.help{margin:4px 0;line-height:1.6}
+.empty-content{padding:24px;text-align:center;color:var(--color-text-secondary);display:grid;justify-items:center;gap:10px}.empty-content h2{font-size:18px}
+.progress-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:14px}.progress-steps button{display:flex;align-items:center;justify-content:center;gap:7px;min-height:52px;border:1px solid var(--color-border);border-radius:12px;background:var(--color-surface);color:var(--color-text-secondary);font:inherit;font-size:12px;padding:6px;min-width:0;overflow-wrap:anywhere}.progress-steps button span{display:grid;place-items:center;width:24px;height:24px;flex:none;border-radius:50%;background:var(--color-surface-soft);font-weight:700}.progress-steps .current{color:var(--color-primary);border-color:var(--color-primary);font-weight:700}.progress-steps .current span,.progress-steps .done span{background:var(--color-primary);color:white}
+.editor-section{display:grid;grid-template-columns:minmax(0, .85fr) minmax(0,1.15fr);gap:14px;align-items:start}.surface{padding:16px;display:grid;gap:12px}.surface h2,.surface h3{font-size:17px;margin:0;overflow-wrap:anywhere}.surface h3{font-size:15px}
+.select-row,.picker-row{display:flex;align-items:center;gap:10px;min-height:60px;border:1px solid var(--color-border);border-radius:10px;background:var(--color-surface);padding:10px;text-align:start;color:inherit;font:inherit;width:100%;min-width:0;cursor:pointer}.select-row>span,.picker-row>span{display:grid;flex:1;min-width:0;overflow-wrap:anywhere;gap:3px}.select-row small,.picker-row small{font-size:12px;color:var(--color-text-secondary)}.picker-row{margin-bottom:8px}.picker-row:disabled{opacity:.55;cursor:not-allowed}
+.trigger-info{display:flex;align-items:start;gap:10px;padding:12px;border-radius:10px;background:var(--color-primary-soft);font-size:13px}.trigger-info>div{display:grid;gap:4px;min-width:0}.trigger-info small{color:var(--color-text-secondary)}
+.count-button{flex:0 0 auto;color:var(--color-primary);background:var(--color-primary-soft);display:flex;align-items:center;gap:4px}
+.target-row{display:flex;align-items:center;gap:10px;width:100%;min-height:68px;padding:9px;border:1px solid var(--color-border);border-radius:11px;background:var(--color-surface);color:inherit;text-align:start;font:inherit;min-width:0;cursor:pointer}.target-row.picked{border-color:var(--color-primary);background:var(--color-primary-soft)}.target-row:disabled{opacity:.55;cursor:not-allowed}.thumb{width:48px;height:48px;flex:none;display:grid;place-items:center;border-radius:9px;overflow:hidden;background:var(--color-surface-soft);color:var(--color-text-secondary)}.thumb img{width:100%;height:100%;object-fit:cover}.target-copy{display:grid;gap:4px;flex:1;min-width:0;overflow-wrap:anywhere}.target-copy strong{font-size:13px;line-height:1.45;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.target-copy small{font-size:12px;color:var(--color-text-secondary);overflow-wrap:anywhere}.target-row>.v-icon{flex:none}.loading-row{display:grid;place-items:center;padding:24px}
+.advanced{border-top:1px solid var(--color-border);padding-top:6px}.advanced summary{min-height:44px;cursor:pointer;display:list-item;font-weight:600;padding:12px 0}
+.public-preview{padding:12px;border:1px solid var(--color-border);border-radius:10px;overflow-wrap:anywhere}.public-preview small,.message-preview small{color:var(--color-text-secondary);font-size:12px}.public-preview p,.message-preview p{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.message-preview{padding:12px;border-radius:12px;background:var(--color-primary-soft);max-width:100%;min-width:0}.message-preview small{display:flex;align-items:center;gap:5px}.message-preview img,.message-preview video{display:block;max-width:100%;max-height:280px;border-radius:8px;margin-top:8px}.message-preview audio{width:100%;max-width:100%;margin-top:8px}
+.editor-actions{position:sticky;bottom:12px;z-index:5;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:10px;margin-top:14px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:14px}.automation-app :deep(.v-btn){min-height:44px}.automation-app :deep(.v-btn--icon){min-width:44px}.automation-app :deep(.v-input){min-width:0}.dialog-head{white-space:normal}
+@media(max-width:800px){.editor-section{grid-template-columns:minmax(0,1fr)}.list-tools{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:640px){.automation-app:has(input:focus,textarea:focus) .editor-actions{position:static}.titlebar{align-items:flex-start;flex-wrap:wrap}.titlebar h1{font-size:22px}.titlebar .v-btn{width:100%}.titlebar .v-btn--icon{width:44px}.rule-top{padding:10px;align-items:start}.rule-controls{display:grid;grid-template-columns:auto auto;justify-items:center;gap:0}.status{grid-column:1/-1;font-size:11px}.rule-controls :deep(.v-switch){min-width:48px}.rule-controls :deep(.v-btn){min-width:44px}.rule-name strong{font-size:14px}.progress-steps button{flex-direction:column;text-align:center;line-height:1.3;min-height:72px}.surface{padding:12px}.editor-actions{bottom:calc(74px + env(safe-area-inset-bottom));gap:5px;padding:8px;justify-content:stretch}.editor-actions :deep(.v-btn){flex:1;min-width:0;padding-inline:6px;font-size:12px}.editor-actions :deep(.v-btn__content){white-space:normal;text-align:center}.editor-actions :deep(.v-btn__append){display:none}.detail-pair,.detail-target{grid-template-columns:80px minmax(0,1fr)}.draft-banner{flex-wrap:wrap}.target-row{gap:8px}.thumb{width:42px;height:42px}}
+</style>
+<style>
+@media(max-width:640px){.auto-picker.v-dialog>.v-overlay__content{align-self:flex-end;margin:0!important;width:100%!important;max-width:100%!important;max-height:calc(85dvh - env(safe-area-inset-top))}.auto-picker.v-dialog .v-card{border-radius:20px 20px 0 0!important;padding-bottom:env(safe-area-inset-bottom)}}
 </style>

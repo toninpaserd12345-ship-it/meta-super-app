@@ -6,6 +6,7 @@ import (
 )
 
 var ErrMetaReconnectRequired = errors.New("facebook authorization expired; reconnect Facebook")
+var ErrMetaWebhookRetry = errors.New("webhook processing temporarily unavailable")
 
 type MetaPage struct {
 	ID                  string   `json:"id"`

@@ -21,15 +21,21 @@ type createAutomationRequest struct {
 	ReplySetID   string `json:"replySetId"`
 }
 
+type automationTargetScope struct {
+	AccountID  string `json:"accountId"`
+	CampaignID string `json:"campaignId"`
+}
+
 type createAutomationFlowRequest struct {
-	Name             string                    `json:"name"`
-	PageID           string                    `json:"pageId"`
-	ProductID        string                    `json:"productId"`
-	ReplySetID       string                    `json:"replySetId"`
-	CommentReplyText string                    `json:"commentReplyText"`
-	FirstMessageOnly bool                      `json:"firstMessageOnly"`
-	CooldownSeconds  int                       `json:"cooldownSeconds"`
-	Targets          []domain.AutomationTarget `json:"targets"`
+	Name             string                           `json:"name"`
+	PageID           string                           `json:"pageId"`
+	ProductID        string                           `json:"productId"`
+	ReplySetID       string                           `json:"replySetId"`
+	CommentReplyText string                           `json:"commentReplyText"`
+	FirstMessageOnly bool                             `json:"firstMessageOnly"`
+	CooldownSeconds  int                              `json:"cooldownSeconds"`
+	Targets          []domain.AutomationTarget        `json:"targets"`
+	TargetScopes     map[string]automationTargetScope `json:"targetScopes,omitempty"`
 }
 
 type updateAutomationFlowStatusRequest struct {
@@ -125,6 +131,12 @@ func (h *Handler) CreateAutomationFlow(c fiber.Ctx) error {
 	if err := h.validateAutomationReferences(c, accountID, req.ProductID, req.ReplySetID); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
+	if err := h.validateAutomationPage(c, accountID, req.PageID); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
+	if err := h.validateAutomationTargets(c, accountID, req, nil, false); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
 	flow := &domain.AutomationFlow{AccountID: accountID, Name: req.Name, PageID: req.PageID, ProductID: req.ProductID, ReplySetID: req.ReplySetID, CommentReplyText: req.CommentReplyText, FirstMessageOnly: req.FirstMessageOnly, CooldownSeconds: req.CooldownSeconds, Targets: req.Targets}
 	if err := h.Automation.CreateFlow(c.Context(), flow); err != nil {
 		return automationError(c, err)
@@ -148,6 +160,16 @@ func (h *Handler) UpdateAutomationFlow(c fiber.Ctx) error {
 	if err := h.validateAutomationReferences(c, accountID, req.ProductID, req.ReplySetID); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
+	if err := h.validateAutomationPage(c, accountID, req.PageID); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
+	existing, err := h.Automation.GetFlow(c.Context(), c.Params("id"), accountID)
+	if err != nil {
+		return automationError(c, err)
+	}
+	if err := h.validateAutomationTargets(c, accountID, req, existing, false); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
 	flow := &domain.AutomationFlow{ID: c.Params("id"), AccountID: accountID, Name: req.Name, PageID: req.PageID, ProductID: req.ProductID, ReplySetID: req.ReplySetID, CommentReplyText: req.CommentReplyText, FirstMessageOnly: req.FirstMessageOnly, CooldownSeconds: req.CooldownSeconds, Targets: req.Targets}
 	if err := h.Automation.UpdateFlow(c.Context(), flow); err != nil {
 		return automationError(c, err)
@@ -167,6 +189,22 @@ func (h *Handler) UpdateAutomationFlowStatus(c fiber.Ctx) error {
 	var req updateAutomationFlowStatusRequest
 	if err := c.Bind().JSON(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid request body"})
+	}
+	if req.IsActive {
+		flow, err := h.Automation.GetFlow(c.Context(), c.Params("id"), accountID)
+		if err != nil {
+			return automationError(c, err)
+		}
+		if err := h.validateAutomationPage(c, accountID, flow.PageID); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		}
+		if err := h.validateAutomationReferences(c, accountID, flow.ProductID, flow.ReplySetID); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		}
+		req := createAutomationFlowRequest{PageID: flow.PageID, Targets: flow.Targets}
+		if err := h.validateAutomationTargets(c, accountID, req, flow, true); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		}
 	}
 	if err := h.Automation.SetFlowStatus(c.Context(), c.Params("id"), accountID, req.IsActive); err != nil {
 		return automationError(c, err)
@@ -191,6 +229,171 @@ func (h *Handler) DeleteAutomationFlow(c fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
+// Validate newly selected targets using the workspace's Meta authorization.
+// Existing bindings on the same Page can remain even if an old post no longer
+// appears in Meta's recent-post list. Scope hints narrow discovery only.
+func (h *Handler) validateAutomationTargets(c fiber.Ctx, accountID string, req createAutomationFlowRequest, existing *domain.AutomationFlow, verifyExistingAds bool) error {
+	ctx, cancel := context.WithTimeout(c.Context(), 45*time.Second)
+	defer cancel()
+	existingKeys := map[string]bool{}
+	if existing != nil && existing.PageID == req.PageID {
+		for _, target := range existing.Targets {
+			existingKeys[target.Type+":"+target.Value] = true
+		}
+	}
+	campaignTargets, adTargets := map[string]bool{}, map[string]bool{}
+	collect := func(targets []domain.AutomationTarget) {
+		for _, target := range targets {
+			if target.Type == "campaign" {
+				campaignTargets[target.Value] = true
+			}
+			if target.Type == "ad" {
+				adTargets[target.Value] = true
+			}
+		}
+	}
+	collect(req.Targets)
+	flows, err := h.Automation.GetFlows(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	for _, flow := range flows {
+		if flow.PageID == req.PageID && flow.IsActive && (existing == nil || flow.ID != existing.ID) {
+			collect(flow.Targets)
+		}
+	}
+	var posts []domain.MetaPost
+	postsLoaded := false
+	var accounts []domain.MetaAdAccount
+	accountsLoaded := false
+	campaignCache := map[string][]domain.MetaCampaign{}
+	adCache := map[string][]domain.MetaAd{}
+	loadAds := func(campaignID string) ([]domain.MetaAd, error) {
+		if ads, loaded := adCache[campaignID]; loaded {
+			return ads, nil
+		}
+		ads, err := h.meta.ListAds(ctx, userID(c), accountID, campaignID)
+		if err != nil {
+			return nil, fmt.Errorf("could not verify ad: %w", err)
+		}
+		adCache[campaignID] = ads
+		return ads, nil
+	}
+	for _, target := range req.Targets {
+		key := target.Type + ":" + target.Value
+		if existingKeys[key] && !(verifyExistingAds && (target.Type == "campaign" || target.Type == "ad")) {
+			continue
+		}
+		switch target.Type {
+		case "post":
+			if !postsLoaded {
+				var err error
+				posts, err = h.meta.ListPosts(ctx, userID(c), accountID, req.PageID)
+				if err != nil {
+					return fmt.Errorf("could not verify post ownership: %w", err)
+				}
+				postsLoaded = true
+			}
+			found := false
+			for _, post := range posts {
+				if post.ID == target.Value {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return fmt.Errorf("selected post is not available on this Page")
+			}
+		case "campaign", "ad":
+			if !accountsLoaded {
+				var err error
+				accounts, err = h.meta.ListAdAccounts(ctx, userID(c), accountID)
+				if err != nil {
+					return fmt.Errorf("could not verify ad account: %w", err)
+				}
+				accountsLoaded = true
+			}
+			scope := req.TargetScopes[key]
+			found := false
+			for _, account := range accounts {
+				if scope.AccountID != "" && scope.AccountID != account.ID {
+					continue
+				}
+				campaigns, loaded := campaignCache[account.ID]
+				if !loaded {
+					var err error
+					campaigns, err = h.meta.ListCampaigns(ctx, userID(c), accountID, account.ID)
+					if err != nil {
+						return fmt.Errorf("could not verify campaign: %w", err)
+					}
+					campaignCache[account.ID] = campaigns
+				}
+				for _, campaign := range campaigns {
+					if target.Type == "campaign" && campaign.ID == target.Value {
+						if len(adTargets) > 0 {
+							ads, err := loadAds(campaign.ID)
+							if err != nil {
+								return err
+							}
+							for _, ad := range ads {
+								if adTargets[ad.ID] {
+									return fmt.Errorf("campaign overlaps a selected or active ad target")
+								}
+							}
+						}
+						found = true
+						break
+					}
+					if target.Type != "ad" || (scope.CampaignID != "" && scope.CampaignID != campaign.ID) {
+						continue
+					}
+					ads, err := loadAds(campaign.ID)
+					if err != nil {
+						return err
+					}
+					for _, ad := range ads {
+						if ad.ID == target.Value {
+							if campaignTargets[campaign.ID] {
+								return fmt.Errorf("ad overlaps a selected or active campaign target")
+							}
+							found = true
+							break
+						}
+					}
+					if found {
+						break
+					}
+				}
+				if found {
+					break
+				}
+			}
+			if !found {
+				return fmt.Errorf("selected ad target is not accessible to this workspace")
+			}
+		}
+	}
+	return nil
+}
+
+func (h *Handler) validateAutomationPage(c fiber.Ctx, accountID, pageID string) error {
+	if h.meta == nil {
+		return fmt.Errorf("Meta connection is unavailable")
+	}
+	ctx, cancel := requestContext(c)
+	defer cancel()
+	pages, err := h.meta.ListPages(ctx, userID(c), accountID)
+	if err != nil {
+		return fmt.Errorf("could not verify Page connection: %w", err)
+	}
+	for _, page := range pages {
+		if page.ID == strings.TrimSpace(pageID) && page.Connected && page.TokenReady {
+			return nil
+		}
+	}
+	return fmt.Errorf("the selected Page is not connected to this account")
+}
+
 func (h *Handler) validateAutomationReferences(c fiber.Ctx, accountID, productID, replySetID string) error {
 	productID, replySetID = strings.TrimSpace(productID), strings.TrimSpace(replySetID)
 	if replySetID == "" {
@@ -205,8 +408,10 @@ func (h *Handler) validateAutomationReferences(c fiber.Ctx, accountID, productID
 	hasEnabledItem := false
 	for _, item := range replySet.Items {
 		if item.IsEnabled {
+			if strings.TrimSpace(item.Content) == "" {
+				return fmt.Errorf("an enabled Reply Set message is empty")
+			}
 			hasEnabledItem = true
-			break
 		}
 	}
 	if !hasEnabledItem {
