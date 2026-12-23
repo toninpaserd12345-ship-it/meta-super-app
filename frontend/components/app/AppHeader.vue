@@ -1,15 +1,9 @@
 <script setup lang="ts">
 import { useNavDrawer } from '~/composables/useNavDrawer'
-import { useWorkspacePlan } from '~/composables/useWorkspacePlan'
 const { user, activeAccount, switchAccount } = useAuth()
 const { locale, setLocale, t, l } = useLocale()
 const { toggle: toggleDrawer } = useNavDrawer()
-const { planStatus, isFree, isTrial, isPro, planName, maxPages, connectedPagesCount, fetchPlanStatus } = useWorkspacePlan()
 const membership = computed(() => user.value?.accounts.find(item => item.account.id === activeAccount.value?.id))
-
-onMounted(() => {
-  fetchPlanStatus()
-})
 
 async function changeAccount(event: Event) {
   await switchAccount((event.target as HTMLSelectElement).value)
@@ -27,29 +21,12 @@ async function changeAccount(event: Event) {
         <div class="crumb-text">
           <span class="account-name">{{ activeAccount?.name || 'Packdee' }}</span>
           <span v-if="membership?.role" class="role-pill">{{ membership.role }}</span>
-          
-          <!-- Plan Badge -->
-          <NuxtLink
-            v-if="planStatus?.hasPlan"
-            to="/settings/billing"
-            class="plan-badge-pill"
-            :class="{ 'badge-trial': isTrial, 'badge-pro': isPro && !isTrial, 'badge-free': isFree }"
-            :title="l({ lo: 'ຄລິກເພື່ອຈັດການແພັກເກດ / ອັບເກຣດ', th: 'คลิกเพื่อจัดการแพ็กเกจ / อัปเกรด', en: 'Click to manage plan & billing' })"
-          >
-            <v-icon :icon="isPro ? (isTrial ? 'mdi-star-face' : 'mdi-crown-outline') : 'mdi-shield-check-outline'" size="13" />
-            <span class="plan-pill-title">{{ planName }}</span>
-            <span class="pages-count">({{ connectedPagesCount }}/{{ maxPages }})</span>
-          </NuxtLink>
         </div>
       </div>
     </div>
 
     <div class="account-actions">
-      <!-- Quick Action Buttons in Header -->
-      <NuxtLink to="/live-chat" class="header-quick-action chat-btn" :title="l({lo:'ເປີດ Live Chat',th:'เปิด Live Chat',en:'Live Chat'})">
-        <v-icon icon="mdi-chat-processing-outline" size="16"/>
-        <span>Live Chat</span>
-      </NuxtLink>
+      <!-- Reply sets remain the only header shortcut in the current scope. -->
       <NuxtLink to="/replies" class="header-quick-action reply-btn" :title="l({lo:'ຊຸດຂໍ້ຄວາມດ່ວນ',th:'ชุดข้อความด่วน',en:'Quick Replies'})">
         <v-icon icon="mdi-lightning-bolt-outline" size="15"/>
         <span>{{ l({lo:'ໂຄ້ດ',th:'โค้ด',en:'Codes'}) }}</span>

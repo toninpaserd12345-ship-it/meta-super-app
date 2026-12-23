@@ -1,16 +1,10 @@
 <script setup lang="ts">
 import { appNavigation, navigationSections } from '~/config/navigation'
 import { useNavDrawer } from '~/composables/useNavDrawer'
-import { useWorkspacePlan } from '~/composables/useWorkspacePlan'
 const route = useRoute()
 const { can, logout } = useAuth()
-const { locale, setLocale, t, l } = useLocale()
+const { locale, setLocale, t } = useLocale()
 const { isOpen, close } = useNavDrawer()
-const { planStatus, isFree, isTrial, isPro, planName, maxPages, connectedPagesCount, fetchPlanStatus } = useWorkspacePlan()
-
-onMounted(() => {
-  fetchPlanStatus()
-})
 
 const items = computed(() => appNavigation.filter(item => !item.claim || can(item.claim)))
 
@@ -67,37 +61,6 @@ watch(() => route.path, () => {
           </NuxtLink>
         </div>
       </nav>
-
-      <!-- Plan summary box in sidebar -->
-      <div v-if="planStatus?.hasPlan" class="sidebar-plan-box" :class="{ 'plan-is-trial': isTrial, 'plan-is-pro': isPro && !isTrial, 'plan-is-free': isFree }">
-        <div class="plan-box-header">
-          <div class="plan-name-wrap">
-            <v-icon :icon="isPro ? (isTrial ? 'mdi-star-face' : 'mdi-crown') : 'mdi-shield-check'" size="16" class="plan-icon" />
-            <span class="plan-name-text">{{ planName }}</span>
-          </div>
-          <span v-if="isTrial" class="plan-badge-mini trial">{{ l({ lo: 'ທົດລອງ', th: 'ทดลอง', en: 'Trial' }) }}</span>
-          <span v-else-if="isPro" class="plan-badge-mini pro">PRO</span>
-          <span v-else class="plan-badge-mini free">FREE</span>
-        </div>
-
-        <div class="plan-usage-bar">
-          <div class="usage-label">
-            <span>{{ l({ lo: 'ເພຈເຊື່ອມຕໍ່', th: 'เพจที่เชื่อมต่อ', en: 'Pages' }) }}</span>
-            <strong>{{ connectedPagesCount }} / {{ maxPages }}</strong>
-          </div>
-          <div class="usage-track">
-            <div
-              class="usage-fill"
-              :style="{ width: `${Math.min(100, (connectedPagesCount / Math.max(1, maxPages)) * 100)}%` }"
-            />
-          </div>
-        </div>
-
-        <NuxtLink to="/settings/billing" class="plan-upgrade-link" @click="close">
-          <span>{{ isPro && !isTrial ? l({ lo: 'ຈັດການແພັກເກດ', th: 'จัดการแพ็กเกจ', en: 'Manage Plan' }) : l({ lo: 'ອັບເກຣດ / ຈັດການແພັກເກດ', th: 'อัปเกรด / จัดการแพ็กเกจ', en: 'Upgrade Plan' }) }}</span>
-          <v-icon icon="mdi-chevron-right" size="14" />
-        </NuxtLink>
-      </div>
 
       <div class="sidebar-bottom">
         <div class="language" role="group" :aria-label="t('common.language')">

@@ -104,13 +104,11 @@ async function deleteSet() {
 <template>
   <section class="page-head">
     <div>
-      <p>AUTO REPLY LIBRARY</p>
       <h2>{{locale==='lo'?'ຊຸດຂໍ້ຄວາມຕອບກັບ':'Reply Sets'}}</h2>
       <span>{{locale==='lo'?'ຈັດລຳດັບຂໍ້ຄວາມ, ຮູບ, ວິດີໂອ ແລະສຽງ ແລ້ວນຳໄປໃຊ້ກັບ Automation ຫຼືພິມໂຄດ #ຊື່ ໃນແຊັດເພື່ອສົ່ງທັນທີ':'Build reusable message sequences, trigger via #code in Live Chat, or connect to Posts & Ads.'}}</span>
     </div>
     <div class="head-actions">
       <v-btn variant="outlined" prepend-icon="mdi-robot-happy-outline" to="/auto-replies">{{ locale==='lo'?'ຈັດການ Automation':'Manage Automations' }}</v-btn>
-      <v-btn variant="tonal" color="info" prepend-icon="mdi-chat-outline" to="/live-chat">{{ locale==='lo'?'ໄປທີ່ Live Chat':'Open Live Chat' }}</v-btn>
       <v-btn color="primary" prepend-icon="mdi-plus" :disabled="!can('pages:connect')" @click="openCreateDialog">{{ locale==='lo'?'ສ້າງຊຸດຂໍ້ຄວາມໃໝ່':'Create Reply Set' }}</v-btn>
     </div>
   </section>
@@ -203,16 +201,6 @@ async function deleteSet() {
           >
             Auto
           </v-btn>
-          <v-btn
-            size="x-small"
-            variant="tonal"
-            color="info"
-            prepend-icon="mdi-chat-outline"
-            to="/live-chat"
-            @click.stop
-          >
-            Chat
-          </v-btn>
         </div>
       </div>
     </article>
@@ -256,4 +244,9 @@ async function deleteSet() {
 .page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:24px;margin-bottom:18px;padding:24px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-lg)}.page-head p{margin:0 0 7px;color:var(--color-primary);font-size: 12px;font-weight:800;letter-spacing:.13em}.page-head h2{margin:0 0 7px;font-size:24px}.page-head span{color:var(--color-text-secondary);font-size:13px}.head-actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end}.set-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.set-card{display:grid;grid-template-columns:auto 1fr auto;gap:15px;align-items:start;min-width:0;padding:20px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-lg);cursor:pointer;transition:var(--transition-fast)}.set-card:hover{border-color:color-mix(in srgb,var(--color-primary) 45%,var(--color-border));box-shadow:var(--shadow-card);transform:translateY(-2px)}.set-icon{width:48px;height:48px;display:grid;place-items:center;color:var(--color-primary);background:var(--color-primary-soft);border-radius:14px}.set-copy{min-width:0}.set-copy h3{margin:1px 0 4px;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.set-copy p{margin:0 0 12px;color:var(--color-text-secondary);font-size:12px}.chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.chips>span{color:var(--color-text-muted);font-size: 12px}.set-actions{display:flex}.empty-state{min-height:390px;display:grid;place-items:center;align-content:center;text-align:center;padding:36px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-lg)}.empty-state>div{width:58px;height:58px;display:grid;place-items:center;color:var(--color-primary);background:var(--color-primary-soft);border-radius:17px}.empty-state h2{margin:18px 0 6px}.empty-state p{max-width:480px;margin:0 0 20px;color:var(--color-text-secondary);line-height:1.6}.inline-action{border:0;color:var(--color-primary);background:none;font-weight:800;cursor:pointer}.dialog-card{border-radius:var(--radius-lg)!important}.dialog-hint{margin:0;color:var(--color-text-secondary);font-size:12px;line-height:1.5}
 @media(max-width:900px){.set-grid{grid-template-columns:1fr}}
 @media(max-width:640px){.page-head{display:grid;padding:20px}.head-actions{display:grid;grid-template-columns:1fr 1fr;width:100%}.set-card{grid-template-columns:auto 1fr}.set-actions{grid-column:1/-1;justify-content:flex-end}}
+
+/* Mobile-first reply library. */
+.page-head{align-items:flex-end;margin-bottom:14px;padding:4px 2px 18px;border:0;border-bottom:1px solid var(--color-border);border-radius:0;background:transparent}.page-head>div:first-child{max-width:680px}.page-head h2{margin:0 0 6px;font-size:clamp(24px,5vw,31px);line-height:1.2;letter-spacing:-.025em}.page-head span{display:block;line-height:1.65}
+.head-actions :deep(.v-btn){min-height:44px}.set-grid{grid-template-columns:1fr;gap:10px}.set-card{grid-template-columns:46px minmax(0,1fr) auto;align-items:center;padding:14px;border-radius:15px;box-shadow:none}.set-card:hover{transform:none;box-shadow:none;background:var(--color-surface-soft)}.set-icon{width:44px;height:44px;border-radius:12px}.set-actions :deep(.v-btn){min-width:44px;min-height:44px}
+@media(max-width:640px){.page-head{display:grid;gap:14px;padding:0 0 14px}.head-actions{display:grid;grid-template-columns:1fr 1fr}.head-actions :deep(.v-btn){width:100%;padding-inline:10px}.set-grid{margin:0 -14px}.set-card{grid-template-columns:44px minmax(0,1fr);gap:11px;padding:14px;border-right:0;border-left:0;border-radius:0}.set-actions{grid-column:2;display:flex!important;align-items:center!important;justify-content:space-between!important;flex-direction:row!important;border-top:1px solid var(--color-border-subtle);padding-top:8px}.empty-state{margin:0 -14px;border-right:0;border-left:0;border-radius:0}.mb-4.pa-3{margin-right:-14px!important;margin-left:-14px!important;border-right:0!important;border-left:0!important;border-radius:0!important}.mb-4.pa-3 :deep(.v-text-field){min-width:0!important;max-width:none!important;width:100%}.mb-4.pa-3 .d-flex{display:grid!important;grid-template-columns:1fr auto}.mb-4.pa-3 .text-caption{grid-column:1/-1}}
 </style>

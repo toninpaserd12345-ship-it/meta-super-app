@@ -559,20 +559,10 @@ function goToProductAds(productId: string) {
   <div class="products-page">
     <section class="app-page-head">
       <div class="head-content">
-        <span class="head-badge">
-          <v-icon icon="mdi-package-variant-closed" size="14" />
-          Product Catalog & Inventory
-        </span>
         <h1>{{ l({ lo: 'ຈັດການສິນຄ້າ (Products)', th: 'จัดการสินค้า (Products)', en: 'Product Catalog' }) }}</h1>
         <p>{{ l({ lo: 'ເກັບຊື່, ລາຄາ, ຮູບ, ບາໂຄ້ດ ແລະ ລາຍລະອຽດສະຕ໋ອກແຍກສາງ', th: 'เก็บชื่อ ราคา รูปภาพ บาร์โค้ด และรายละเอียดสต็อกแยกคลัง', en: 'Manage product details, barcodes, categories and warehouse stock balances.' }) }}</p>
       </div>
       <div class="head-actions">
-        <v-btn variant="outlined" prepend-icon="mdi-warehouse" to="/warehouses">
-          {{ l({ lo: 'ສາງ ແລະ ໜ້າຮ້ານ', th: 'คลังสินค้าและหน้าร้าน', en: 'Warehouses' }) }}
-        </v-btn>
-        <v-btn variant="outlined" prepend-icon="mdi-cart-outline" to="/orders">
-          {{ l({ lo: 'ຈັດການອໍເດີ', th: 'จัดการออเดอร์', en: 'Orders' }) }}
-        </v-btn>
         <v-btn variant="outlined" prepend-icon="mdi-robot-happy-outline" to="/auto-replies">
           {{ l({ lo: 'ຈັດການ Automation', th: 'จัดการ Automation', en: 'Automations' }) }}
         </v-btn>
@@ -659,17 +649,6 @@ function goToProductAds(productId: string) {
               <span class="ad-count-sub">({{ getProductAdCount(product.id) }} ແອດ)</span>
             </span>
 
-            <!-- Custom Ad Strategy pill -->
-            <span
-              v-if="productStrategies[product.id]?.enabled"
-              class="tag-pill tag-strategy"
-              :title="`Target CPA: ${formatAmount(productStrategies[product.id]?.targetCost, product.currency)}`"
-              @click.stop="openAdStrategy(product)"
-              style="cursor: pointer;"
-            >
-              <v-icon icon="mdi-target-variant" size="11" class="mr-1"/>
-              {{ l({ lo: 'Strategy ພ້ອມ', th: 'Strategy พร้อม', en: 'Custom Strategy' }) }}
-            </span>
           </div>
 
           <p v-if="product.description" class="product-desc">{{ product.description }}</p>
@@ -706,14 +685,6 @@ function goToProductAds(productId: string) {
         </div>
 
         <div class="product-actions">
-          <v-btn
-            icon="mdi-target-variant"
-            variant="text"
-            size="small"
-            color="deep-purple"
-            @click="openAdStrategy(product)"
-            :title="l({ lo: 'ຍຸດທະສາດໂຄສະນາ (Ad Strategy)', th: 'ยุทธศาสตร์โฆษณา (Ad Strategy)', en: 'Ad Strategy & Auto-Pilot' })"
-          />
           <v-btn
             icon="mdi-warehouse"
             variant="text"
@@ -1202,9 +1173,6 @@ function goToProductAds(productId: string) {
           </div>
         </v-card-text>
         <v-card-actions>
-          <v-btn variant="outlined" prepend-icon="mdi-cart-plus" to="/orders">
-            {{ l({ lo: 'ໄປຂຶ້ນອໍເດີ', th: 'ไปสร้างออเดอร์', en: 'Go to Orders' }) }}
-          </v-btn>
           <v-spacer/>
           <v-btn color="primary" @click="detailDialog = false">{{ l({ lo: 'ປິດ', th: 'ปิด', en: 'Close' }) }}</v-btn>
         </v-card-actions>
@@ -1763,7 +1731,7 @@ function goToProductAds(productId: string) {
   color: var(--color-primary);
   font-size: 12px;
   font-weight: 800;
-  letter-spacing: .13em;
+  letter-spacing: .04em;
 }
 .page-head h2 {
   margin: 0 0 7px;
@@ -2358,4 +2326,17 @@ function goToProductAds(productId: string) {
   color: var(--color-primary);
   border: 1px solid color-mix(in srgb, var(--color-primary) 30%, transparent);
 }
+
+/* Mobile-first catalog: compact rows, full-width search, thumb-friendly actions. */
+.products-page{width:min(100%,1040px);margin:0 auto}
+.app-page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:16px;padding:4px 2px 18px;border-bottom:1px solid var(--color-border)}
+.head-content{max-width:680px}.head-content h1{margin:0 0 6px;font-size:clamp(24px,5vw,31px);line-height:1.2;letter-spacing:-.025em}.head-content p{margin:0;color:var(--color-text-secondary);font-size:14px;line-height:1.6}
+.head-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.head-actions :deep(.v-btn){min-height:44px}
+.product-toolbar{position:sticky;top:0;z-index:8;display:flex;align-items:center;gap:10px;padding:10px 0;background:var(--color-background)}
+.product-search-box{min-height:46px;flex:1}.product-grid{display:grid;grid-template-columns:1fr;gap:10px}
+.product-card{display:grid;grid-template-columns:84px minmax(0,1fr) auto;align-items:start;gap:14px;padding:14px;border:1px solid var(--color-border);border-radius:15px;background:var(--color-surface);box-shadow:none}
+.product-icon{width:84px;height:84px;border-radius:12px}.product-title-row{align-items:flex-start}.product-title-link{font-size:15px;line-height:1.45}.price-tag{font-size:14px;white-space:nowrap}
+.product-desc{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2}.inventory-row{margin-top:11px;padding-top:10px;border-top:1px solid var(--color-border-subtle)}
+.product-actions{display:grid;grid-template-columns:repeat(2,44px);gap:2px}.product-actions :deep(.v-btn){width:44px;height:44px}
+@media(max-width:640px){.products-page{width:100%}.app-page-head{display:grid;gap:14px;padding:0 0 14px}.head-actions{display:grid;grid-template-columns:1fr 1fr}.head-actions :deep(.v-btn){width:100%}.product-toolbar{margin:0 -14px!important;padding:9px 14px}.product-count-chip{display:none}.product-card{grid-template-columns:70px minmax(0,1fr);gap:11px;margin:0 -14px;padding:14px;border-right:0;border-left:0;border-radius:0}.product-icon{width:70px;height:70px}.product-actions{grid-column:1/-1;display:flex;justify-content:flex-end;border-top:1px solid var(--color-border-subtle);padding-top:7px}.product-tags-row{gap:4px}.inventory-row{grid-template-columns:repeat(3,1fr);gap:5px}.inventory-row span{min-width:0}.inventory-row strong{font-size:12px}.product-title-row{display:grid;gap:4px}.price-tag{width:max-content}.empty-state{margin:0 -14px;border-right:0;border-left:0;border-radius:0}}
 </style>

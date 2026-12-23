@@ -341,10 +341,6 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
 <template>
   <section class="app-page-head">
     <div class="head-content">
-      <span class="head-badge">
-        <v-icon icon="mdi-facebook" size="14" />
-        Meta Channels & Connectivity
-      </span>
       <h1>{{ l({ lo: 'ເພຈ Facebook & ຊ່ອງທາງ Meta', th: 'เพจ Facebook & ช่องทาง Meta', en: 'Facebook Pages & Channels' }) }}</h1>
       <p>{{ l({ lo: 'ຈັດການບັນຊີເພຈ, ການເຊື່ອມຕໍ່ Webhook, ການຕອບກັບ ແລະ ຕັ້ງຄ່າ Automation ໃນບ່ອນດຽວ', th: 'จัดการบัญชีเพจ การเชื่อมต่อ Webhook และการตอบกลับอัตโนมัติ', en: 'Manage connected pages, webhooks, auto reply access, and Meta tokens.' }) }}</p>
     </div>
@@ -473,7 +469,6 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
             <v-switch :model-value="true" color="success" hide-details density="compact" :loading="toggling===page.id" :disabled="toggling!==null||!can('pages:connect')" :aria-label="`ປິດການໃຊ້ງານສຳລັບ ${page.name}`" @update:model-value="value=>setPageEnabled(page,Boolean(value))"/>
           </div>
           <div class="d-flex align-center gap-1 mt-1">
-            <v-btn size="x-small" variant="tonal" color="info" prepend-icon="mdi-chat-outline" to="/live-chat">Live Chat</v-btn>
             <v-btn size="x-small" variant="tonal" color="primary" prepend-icon="mdi-robot-happy-outline" to="/auto-replies">Auto Reply</v-btn>
           </div>
         </div>
@@ -699,5 +694,14 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
   .pc-footer { padding: 12px 16px; flex-direction: column; gap: 12px; align-items: stretch; }
   .pc-footer :deep(.v-btn) { width: 100%; }
 }
+
+/* Mobile-first Page connections. */
+.app-page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:16px;padding:4px 2px 18px;border-bottom:1px solid var(--color-border)}
+.head-content{max-width:680px}.head-content h1{margin:0 0 6px;font-size:clamp(24px,5vw,31px);line-height:1.2;letter-spacing:-.025em}.head-content p{margin:0;color:var(--color-text-secondary);font-size:14px;line-height:1.6}
+.head-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}.head-actions :deep(.v-btn){min-height:44px}
+.connection-summary{display:flex;gap:0;overflow-x:auto;margin:0 0 14px;border:1px solid var(--color-border);border-radius:14px;background:var(--color-surface);scrollbar-width:none}.connection-summary::-webkit-scrollbar{display:none}
+.connection-summary button{min-width:150px;min-height:68px;flex:1;border:0;border-right:1px solid var(--color-border-subtle);border-radius:0;background:transparent}.connection-summary button:last-child{border-right:0}.connection-summary button.active{background:var(--color-primary-soft)}
+.page-grid{gap:10px}.page-card{border-radius:15px;box-shadow:none}.page-action :deep(.v-btn){min-height:44px}.relation-summary>button{min-height:44px}
+@media(max-width:640px){.app-page-head{display:grid;align-items:stretch;padding:0 0 14px}.head-actions{display:grid;grid-template-columns:1fr 1fr}.head-actions :deep(.v-chip){grid-column:1/-1;width:max-content}.head-actions :deep(.v-btn){width:100%;padding-inline:10px}.connection-summary{margin-right:-14px;margin-left:-14px;border-right:0;border-left:0;border-radius:0}.connection-summary button{min-width:132px}.page-search{width:100%;min-width:0}.page-grid{margin:0 -14px}.page-card{grid-template-columns:52px minmax(0,1fr);gap:11px;padding:14px;border-right:0;border-left:0;border-radius:0}.page-info h3{font-size:15px;line-height:1.4}.page-info small{overflow-wrap:anywhere}.page-action{grid-column:1/-1}.page-toggle{min-height:52px}.relation-summary>button{display:grid;grid-template-columns:repeat(3,auto) 1fr;overflow-x:auto;text-align:left}.relation-summary>button>i:last-child{justify-self:end}.whatsapp-setup{margin-right:-14px;margin-left:-14px;border-right:0;border-left:0;border-radius:0}}
 
 </style>

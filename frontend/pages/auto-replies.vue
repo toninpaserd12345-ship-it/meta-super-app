@@ -272,15 +272,10 @@ watch(adAccountId, loadCampaigns)
 <template>
   <section class="app-page-head">
     <div class="head-content">
-      <span class="head-badge">
-        <v-icon icon="mdi-robot-happy-outline" size="14" />
-        {{ t('auto.eyebrow') }}
-      </span>
       <h1>{{ view === 'dashboard' ? t('auto.title') : editingId ? t('auto.editTitle') : t('auto.newTitle') }}</h1>
       <p>{{ t('auto.subtitle') }}</p>
     </div>
     <div class="head-actions">
-      <v-btn variant="outlined" to="/automation-guide" prepend-icon="mdi-book-open-page-variant-outline">{{ t('auto.guide') }}</v-btn>
       <v-btn v-if="view==='dashboard'" color="primary" variant="flat" prepend-icon="mdi-plus" :disabled="!can('pages:connect')" @click="startWizard">{{ t('auto.new') }}</v-btn>
     </div>
   </section>
@@ -376,7 +371,6 @@ watch(adAccountId, loadCampaigns)
             </div>
             <div class="d-flex align-center gap-2 flex-wrap">
               <v-btn color="primary" variant="tonal" prepend-icon="mdi-pencil-outline" :disabled="!can('pages:connect')" @click="editFlow(flow)">{{ t('common.edit') }}</v-btn>
-              <v-btn color="info" variant="tonal" prepend-icon="mdi-chat-outline" to="/live-chat">{{ locale==='lo'?'ໄປທີ່ Live Chat':'Live Chat' }}</v-btn>
               <v-btn color="secondary" variant="tonal" prepend-icon="mdi-message-text-outline" :to="`/replies/${flow.replySetId}`">{{ locale==='lo'?'ແກ້ໄຂຊຸດຂໍ້ຄວາມ':'Reply Set' }}</v-btn>
             </div>
           </section>
@@ -590,4 +584,11 @@ watch(adAccountId, loadCampaigns)
 .flow-icon{overflow:hidden}.flow-icon img{width:100%;height:100%;object-fit:cover}
 @media(max-width:850px){.summary-grid,.review,.form-grid,.target-list{grid-template-columns:1fr}.flow-details{grid-template-columns:repeat(2,minmax(0,1fr));padding-left:20px}.flow-details .detail-targets{grid-column:1/-1}.steps b{display:none}.steps button{padding-inline:4px}.review article{padding:14px}}
 @media(max-width:640px){.page-head{display:grid;align-items:stretch;padding:16px}.head-actions{display:grid;grid-template-columns:1fr 1fr}.head-actions>*{width:100%}.summary-grid{grid-template-columns:1fr 1fr}.summary-grid article{padding:12px}.summary-grid article:first-child{grid-column:1/-1}.wizard-card{min-height:390px;padding:14px}.flow-row{grid-template-columns:auto minmax(0,1fr);padding:14px 12px;gap:10px}.flow-row>.v-switch,.flow-actions{grid-column:2}.flow-actions{justify-content:flex-end}.flow-details{grid-template-columns:1fr;padding:14px}.flow-details .detail-targets{grid-column:1}.flow-details>.v-btn{width:100%}.flow-icon{width:38px;height:38px}.panel-head{display:grid;padding:14px}.panel-head :deep(.v-input){width:100%!important;max-width:none!important}.steps{gap:2px;padding:4px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}.steps button{min-width:44px}.target-toggle{display:grid!important;grid-template-columns:1fr 1fr;width:100%}.target-toggle :deep(.v-btn){width:100%}.wizard-actions{bottom:calc(78px + env(safe-area-inset-bottom))}.wizard-actions :deep(.v-btn){min-width:100px}.target-list button{padding:10px;text-align:left}.d-flex.align-center.gap-2.mb-3.flex-wrap :deep(.v-input){max-width:100%!important;width:100%!important}}
+
+/* Mobile-first automation builder. */
+.app-page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:14px;padding:4px 2px 18px;border-bottom:1px solid var(--color-border)}
+.head-content{max-width:680px}.head-content h1{margin:0 0 6px;font-size:clamp(24px,5vw,31px);line-height:1.2;letter-spacing:-.025em}.head-content p{margin:0;color:var(--color-text-secondary);font-size:14px;line-height:1.6}.head-actions :deep(.v-btn){min-height:44px}
+.app-kpi-grid{display:flex;gap:0;overflow:hidden;border:1px solid var(--color-border);border-radius:14px;background:var(--color-surface)}.app-kpi-card{min-height:88px;flex:1;padding:14px 16px;border:0;border-right:1px solid var(--color-border-subtle);border-radius:0;box-shadow:none}.app-kpi-card:last-child{border-right:0}.kpi-icon{display:none}.kpi-value{font-size:23px;font-variant-numeric:tabular-nums}
+.rules-panel,.wizard-card{border-radius:15px;box-shadow:none}.panel-head small{display:none}.flow-row{min-height:78px}.flow-icon{border-radius:12px}.flow-actions :deep(.v-btn){width:44px;height:44px}.steps{position:sticky;top:0;z-index:7;padding:5px;border-radius:14px;background:var(--color-surface)}.wizard-actions{background:var(--color-surface)}
+@media(max-width:640px){.app-page-head{display:grid;gap:14px;padding:0 0 14px}.head-actions{display:grid;grid-template-columns:1fr}.head-actions :deep(.v-btn){width:100%}.app-kpi-grid{margin-right:-14px!important;margin-left:-14px!important;border-right:0;border-left:0;border-radius:0}.app-kpi-card{min-width:0;padding:12px 10px}.kpi-label,.kpi-sub{font-size:12px!important}.rules-panel{margin:0 -14px;border-right:0;border-left:0;border-radius:0}.panel-head{padding:12px 14px}.flow-row{grid-template-columns:44px minmax(0,1fr) auto;padding:12px 14px}.flow-row>.v-switch{grid-column:3;grid-row:1}.flow-actions{grid-column:2/-1;justify-content:flex-start;border-top:1px solid var(--color-border-subtle);padding-top:7px}.flow-details{padding:14px}.steps{top:-1px;margin-right:-14px;margin-left:-14px;border-right:0;border-left:0;border-radius:0}.steps button{min-width:54px;flex:1}.wizard-card{margin:0 -14px;padding:16px 14px;border-right:0;border-left:0;border-radius:0}.wizard-actions{right:0;bottom:calc(64px + env(safe-area-inset-bottom));left:0;margin:0 -14px;padding:10px 14px;border-right:0;border-left:0;border-radius:0}.target-list{grid-template-columns:1fr}.target-list>button{min-height:72px}.section-title small{display:none}}
 </style>
