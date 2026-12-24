@@ -228,47 +228,13 @@ async function deleteWarehouse() {
       <button class="inline-action" @click="refresh()">{{ l({ lo: 'ລອງໃໝ່', th: 'ลองอีกครั้ง', en: 'Try again' }) }}</button>
     </v-alert>
 
-    <!-- Filter & Search Toolbar -->
-    <div class="warehouse-toolbar mb-4">
-      <div class="filter-pills">
-        <button
-          type="button"
-          :class="['filter-btn', { active: typeFilter === 'all' }]"
-          @click="typeFilter = 'all'"
-        >
-          {{ l({ lo: 'ທັງໝົດ', th: 'ทั้งหมด', en: 'All' }) }} ({{ warehouses.length }})
-        </button>
-        <button
-          type="button"
-          :class="['filter-btn', { active: typeFilter === 'warehouse' }]"
-          @click="typeFilter = 'warehouse'"
-        >
-          <v-icon icon="mdi-warehouse" size="14" class="mr-1"/>
-          {{ l({ lo: 'ສາງເກັບສິນຄ້າ', th: 'คลังสินค้า', en: 'Warehouses' }) }} ({{ stats.totalWarehouses }})
-        </button>
-        <button
-          type="button"
-          :class="['filter-btn', { active: typeFilter === 'shop' }]"
-          @click="typeFilter = 'shop'"
-        >
-          <v-icon icon="mdi-storefront" size="14" class="mr-1"/>
-          {{ l({ lo: 'ສາຂາໜ້າຮ້ານ', th: 'สาขาหน้าร้าน', en: 'Shops' }) }} ({{ stats.totalShops }})
-        </button>
-      </div>
-
-      <div class="search-box">
-        <v-icon icon="mdi-magnify" size="18" class="search-icon"/>
-        <input
-          v-model="searchQuery"
-          type="text"
-          :aria-label="l({ lo: 'ຄົ້ນຫາສາງ', th: 'ค้นหาคลัง', en: 'Search Locations' })"
-          :placeholder="l({ lo: 'ຄົ້ນຫາຊື່ສາງ, ລະຫັດ, ທີ່ຢູ່...', th: 'ค้นหาชื่อคลัง, รหัส, ที่อยู่...', en: 'Search location name, code, address...' })"
-        />
-        <button v-if="searchQuery" class="clear-btn" @click="searchQuery = ''">
-          <v-icon icon="mdi-close" size="14"/>
-        </button>
-      </div>
-    </div>
+    <AppListFilterBar v-model:search="searchQuery" v-model:filter="typeFilter" class="mb-4" default-filter="all"
+      :search-label="l({lo:'ຄົ້ນຫາສາງ',th:'ค้นหาคลัง',en:'Search locations'})"
+      :options="[
+        { value:'all', label:l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'}) },
+        { value:'warehouse', label:l({lo:'ສາງເກັບສິນຄ້າ',th:'คลังสินค้า',en:'Warehouses'}) },
+        { value:'shop', label:l({lo:'ສາຂາໜ້າຮ້ານ',th:'สาขาหน้าร้าน',en:'Shops'}) },
+      ]"/>
 
     <!-- Cards Grid -->
     <section v-if="pending" class="warehouse-grid">

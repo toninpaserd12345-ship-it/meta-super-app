@@ -350,46 +350,9 @@ onUnmounted(() => {
 
     <!-- Main Content Panel -->
     <section class="leads-main-panel">
-      <!-- Search & Filter Controls -->
-      <div class="filter-bar">
-        <div class="search-box">
-          <v-icon icon="mdi-magnify" size="18" class="search-icon"/>
-          <input 
-            v-model="searchQuery" 
-            type="text" 
-            :aria-label="l({ lo: 'ຄົ້ນຫາ Lead', th: 'ค้นหา Lead', en: 'Search Leads' })"
-            :placeholder="l({ lo: 'ຄົ້ນຫາ Sender ID, ຊື່, ລະຫັດ Page, Ad ID...', th: 'ค้นหา Sender ID, ชื่อ, รหัส Page, Ad ID...', en: 'Search Sender ID, name, Page ID, Ad ID...' })"
-          />
-          <button v-if="searchQuery" class="clear-btn" :aria-label="l({ lo: 'ລ້າງການຄົ້ນຫາ', th: 'ล้างการค้นหา', en: 'Clear search' })" @click="searchQuery = ''"><v-icon icon="mdi-close" size="14"/></button>
-        </div>
-
-        <!-- Horizontal Status Filter Tabs -->
-        <div class="status-tabs">
-          <button 
-            type="button" 
-            class="tab-btn" 
-            :class="{ active: selectedStatus === 'all' }" 
-            @click="selectedStatus = 'all'"
-          >
-            {{ l({ lo: 'ທັງໝົດ', th: 'ทั้งหมด', en: 'All' }) }}
-            <span class="count-badge">{{ statusCounts.all || 0 }}</span>
-          </button>
-
-          <button 
-            v-for="opt in STATUS_OPTIONS" 
-            :key="opt.key"
-            type="button" 
-            class="tab-btn"
-            :class="{ active: selectedStatus === opt.key }"
-            :style="selectedStatus === opt.key ? { backgroundColor: opt.bg, borderColor: opt.color, color: opt.color } : {}"
-            @click="selectedStatus = opt.key"
-          >
-            <span class="status-dot" :style="{ backgroundColor: opt.color }"></span>
-            {{ l(opt.label) }}
-            <span class="count-badge" v-if="statusCounts[opt.key]">{{ statusCounts[opt.key] }}</span>
-          </button>
-        </div>
-      </div>
+      <AppListFilterBar v-model:search="searchQuery" v-model:filter="selectedStatus" default-filter="all"
+        :search-label="l({lo:'ຄົ້ນຫາ Lead',th:'ค้นหา Lead',en:'Search leads'})"
+        :options="[{value:'all',label:l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'})}, ...STATUS_OPTIONS.map(option => ({value:option.key,label:l(option.label)}))]"/>
 
       <!-- Lead Cards / List -->
       <v-progress-linear v-if="pending" indeterminate class="my-4"/>

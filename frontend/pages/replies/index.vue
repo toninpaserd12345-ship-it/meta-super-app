@@ -5,7 +5,7 @@ definePageMeta({ middleware: 'auth' })
 
 const router = useRouter()
 const { can } = useAuth()
-const { locale } = useLocale()
+const { locale, t, l } = useLocale()
 if (!can('pages:read')) throw createError({ statusCode: 403, statusMessage: 'You do not have permission to view Reply Sets.' })
 
 const { data: setData, pending, error, refresh } = await useApi<ReplySet[]>('/proxy/api/v1/replies')
@@ -117,34 +117,13 @@ async function deleteSet() {
 
   <v-alert v-if="notice" :type="noticeType" variant="tonal" closable class="mb-4" @click:close="notice=''">{{ notice }}</v-alert>
 
-  <!-- Quick Filter & Search Bar -->
-  <v-card class="mb-4 pa-3" variant="outlined" rounded="lg">
-    <div class="d-flex align-center gap-3 flex-wrap">
-      <v-text-field
-        v-model="search"
-        density="compact"
-        variant="outlined"
-        prepend-inner-icon="mdi-magnify"
-        :label="locale==='lo'?'ຄົ້ນຫາຊຸດຂໍ້ຄວາມ...':'Search reply sets...'"
-        hide-details
-        clearable
-        style="max-width: 400px; min-width: 240px;"
-      />
-      <v-chip size="small" variant="tonal" color="primary">
-        {{ filteredSets.length }} / {{ sets.length }} {{ locale==='lo'?'ລາຍການ':'sets' }}
-      </v-chip>
-      <v-btn-toggle v-model="sourceFilter" mandatory density="compact" variant="outlined" divided>
-        <v-btn value="all">{{ locale==='lo'?'ທັງໝົດ':'All' }}</v-btn>
-        <v-btn value="admin">Admin</v-btn>
-        <v-btn value="user">{{ locale==='lo'?'ຜູ້ໃຊ້':'User' }}</v-btn>
-      </v-btn-toggle>
-      <v-spacer />
-      <span class="text-caption text-medium-emphasis">
-        <v-icon icon="mdi-lightbulb-outline" size="small" class="mr-1" />
-        {{ locale==='lo'?'ຄລິກປຸ່ມໂຄດເພື່ອຄັດລອກ #ລະຫັດ ໄປພິມໃນແຊັດໄດ້ທັນທີ':'Click #code chip to copy quick-trigger code for Live Chat' }}
-      </span>
-    </div>
-  </v-card>
+  <AppListFilterBar v-model:search="search" v-model:filter="sourceFilter" class="mb-4" default-filter="all"
+    :search-label="l({ lo: 'ຄົ້ນຫາຊຸດຂໍ້ຄວາມ', th: 'ค้นหาชุดข้อความ', en: 'Search reply sets' })"
+    :options="[
+      { value: 'all', label: l({ lo: 'ທັງໝົດ', th: 'ทั้งหมด', en: 'All' }) },
+      { value: 'admin', label: l({ lo: 'ຜູ້ດູແລ', th: 'ผู้ดูแล', en: 'Admin' }) },
+      { value: 'user', label: l({ lo: 'ຜູ້ໃຊ້', th: 'ผู้ใช้', en: 'User' }) },
+    ]"/>
 
   <v-alert v-if="error" type="error" variant="tonal" class="mb-4">
     Reply Sets could not be loaded. <button class="inline-action" @click="refresh()">Try again</button>
@@ -154,57 +133,21 @@ async function deleteSet() {
     <v-skeleton-loader v-for="index in 3" :key="index" type="card"/>
   </section>
 
-  <section v-else-if="filteredSets.length" class="set-grid">
-    <article v-for="set in filteredSets" :key="set.id" class="set-card" @click="router.push(`/replies/${set.id}`)">
-      <div class="set-icon"><v-icon icon="mdi-message-text-fast-outline"/></div>
-      <div class="set-copy">
-        <div class="d-flex align-center gap-2 flex-wrap mb-1">
-          <h3 class="mb-0"><NuxtLink class="record-link" :to="`/replies/${set.id}`" @click.stop>{{ set.name }}</NuxtLink></h3>
-          <v-chip size="x-small" :color="set.source === 'admin' ? 'primary' : 'secondary'" variant="tonal">
-            <v-icon start :icon="set.source === 'admin' ? 'mdi-shield-account-outline' : 'mdi-account-outline'" />
-            {{ set.source === 'admin' ? 'Admin' : (locale==='lo'?'ຜູ້ໃຊ້':'User') }}
-          </v-chip>
-          <!-- 1-Click Copy Trigger Code -->
-          <v-tooltip :text="locale==='lo'?'ຄລິກເພື່ອຄັດລອກລະຫັດສົ່ງດ່ວນ':'Click to copy trigger code'" location="top">
-            <template #activator="{ props: tipProps }">
-              <v-chip
-                v-bind="tipProps"
-                size="x-small"
-                color="primary"
-                variant="flat"
-                prepend-icon="mdi-pound"
-                class="font-weight-bold"
-                @click.stop="copyTriggerCode(set.name)"
-              >
-                #{{ set.name }}
-              </v-chip>
-            </template>
-          </v-tooltip>
-        </div>
-        <p>{{ set.items?.length || 0 }} message{{ (set.items?.length || 0) === 1 ? '' : 's' }}</p>
-        <div class="chips">
-          <v-chip v-for="(count, type) in itemStats(set.items || [])" :key="type" size="x-small" color="secondary" variant="tonal">{{ count }} {{ type }}</v-chip>
-          <span v-if="!set.items?.length" class="text-caption text-disabled">Empty set — open to add messages</span>
-        </div>
-      </div>
-      <div class="set-actions d-flex flex-column gap-1">
-        <div class="d-flex align-center gap-1">
-          <v-btn icon="mdi-pencil-outline" variant="text" size="small" :aria-label="`Edit ${set.name}`" @click.stop="router.push(`/replies/${set.id}`)"/>
-          <v-btn icon="mdi-delete-outline" variant="text" size="small" color="error" :disabled="!can('pages:connect')" :aria-label="`Delete ${set.name}`" @click.stop="requestDelete(set)"/>
-        </div>
-        <div class="d-flex align-center gap-1 mt-1">
-          <v-btn
-            size="x-small"
-            variant="tonal"
-            color="primary"
-            prepend-icon="mdi-robot-happy-outline"
-            to="/auto-replies"
-            @click.stop
-          >
-            Auto
-          </v-btn>
-        </div>
-      </div>
+  <section v-else-if="filteredSets.length" class="pd-collection">
+    <article v-for="set in filteredSets" :key="set.id" class="pd-record">
+      <span class="pd-record-icon"><v-icon icon="mdi-message-text-outline"/></span>
+      <NuxtLink class="pd-record-main" :to="`/replies/${set.id}`">
+        <strong>{{ set.name }}</strong>
+        <small>{{ set.items?.length || 0 }} {{ locale === 'lo' ? 'ຂໍ້ຄວາມ' : locale === 'th' ? 'ข้อความ' : 'messages' }}</small>
+      </NuxtLink>
+      <v-menu>
+        <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-horizontal" variant="text" :aria-label="t('common.more')"/></template>
+        <v-list>
+          <v-list-item prepend-icon="mdi-pencil-outline" :title="t('common.edit')" :to="`/replies/${set.id}`"/>
+          <v-list-item prepend-icon="mdi-content-copy" :title="'#' + set.name" @click="copyTriggerCode(set.name)"/>
+          <v-list-item prepend-icon="mdi-delete-outline" :title="t('common.delete')" :disabled="!can('pages:connect')" @click="requestDelete(set)"/>
+        </v-list>
+      </v-menu>
     </article>
   </section>
 
@@ -216,7 +159,7 @@ async function deleteSet() {
     <v-btn v-else variant="outlined" @click="search=''; sourceFilter='all'">{{ locale==='lo'?'ລ້າງການຄົ້ນຫາ':'Clear search' }}</v-btn>
   </section>
 
-  <v-dialog class="core-dialog" v-model="createDialog" max-width="500">
+  <v-dialog class="pd-full-view" v-model="createDialog" fullscreen scrollable>
     <v-card class="dialog-card">
       <v-card-title>Create Auto Reply Set</v-card-title>
       <v-card-text>

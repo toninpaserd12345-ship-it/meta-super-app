@@ -7,7 +7,7 @@ export default defineNuxtConfig({
     head: {
       title: 'Packdee — E-Commerce & Ads Intelligence',
       meta: [
-        { name: 'viewport', content: 'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover' },
+        { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover' },
         { name: 'description', content: 'Packdee - ລະບົບຈັດການຮ້ານຄ້າ, ອໍເດີ, ແຊັດ ແລະ ໂຄສະນາ ຄົບຈົບໃນບ່ອນດຽວ' },
         { name: 'theme-color', content: '#F6F7FB' },
       ],
@@ -26,6 +26,7 @@ export default defineNuxtConfig({
     '@fontsource/noto-sans-thai/700.css',
     '~/assets/tokens.css',
     '~/assets/main.css',
+    '~/assets/packdee.css',
   ],
   build: { transpile: ['vuetify'] },
   modules: [

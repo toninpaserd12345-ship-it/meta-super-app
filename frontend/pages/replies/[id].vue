@@ -239,14 +239,14 @@ async function saveChanges() {
 
 <template>
   <div>
-    <div class="back-row"><v-btn variant="text" prepend-icon="mdi-arrow-left" @click="router.push('/replies')">All Reply Sets</v-btn></div>
+    <div class="back-row"><v-btn variant="text" prepend-icon="mdi-arrow-left" @click="router.push('/replies')">{{ locale === 'lo' ? 'ຊຸດຂໍ້ຄວາມ' : 'Reply sets' }}</v-btn></div>
 
     <section v-if="replySet" class="page-head">
       <div>
         <h1>{{ replySet.name }}</h1>
         <span>{{ locale==='lo'?'ຈັດລຳດັບຂໍ້ຄວາມຕາມລຳດັບທີ່ຕ້ອງການໃຫ້ລູກຄ້າໄດ້ຮັບ':'Arrange messages in the exact order customers should receive them.' }}</span>
       </div>
-      <div class="d-flex align-center gap-2">
+      <div class="pd-reply-actions">
         <v-btn variant="outlined" prepend-icon="mdi-eye-outline" @click="previewOpen = true">
           {{ locale==='lo'?'ເບິ່ງຕົວຢ່າງແຊັດ':'Preview Chat' }}
         </v-btn>

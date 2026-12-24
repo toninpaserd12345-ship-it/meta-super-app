@@ -1,1 +1,0 @@
-import{t as e}from"./wMaQ5mhI.js";var t=e(`v-spacer`,`div`,`VSpacer`);export{t};

@@ -2380,7 +2380,14 @@ onMounted(async () => {
             class="sort-select"
             style="min-width: 175px; max-width: 215px;"
           />
-          <v-text-field v-model="search" density="compact" variant="outlined" prepend-inner-icon="mdi-magnify" :label="l({lo:'ຄົ້ນຫາ...',th:'ค้นหา...',en:'Search...'})" hide-details clearable />
+          <AppListFilterBar v-model:search="search" v-model:filter="statusFilter" default-filter="all"
+            :search-label="l({lo:'ຄົ້ນຫາ',th:'ค้นหา',en:'Search'})"
+            :options="[
+              { value:'all', label:l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'}) },
+              { value:'active', label:l({lo:'ເປີດຢູ່',th:'ใช้งาน',en:'Active'}) },
+              { value:'paused', label:l({lo:'ປິດຢູ່',th:'หยุด',en:'Paused'}) },
+              { value:'issues', label:l({lo:'ມີບັນຫາ',th:'มีปัญหา',en:'Issues'}) },
+            ]"/>
         </div>
       </div>
       <div class="detail-toolbar">
@@ -2390,15 +2397,6 @@ onMounted(async () => {
             <v-btn value="campaign"><v-icon icon="mdi-bullhorn-outline" /> <span>Campaign</span></v-btn>
             <v-btn value="adset"><v-icon icon="mdi-account-group-outline" /> <span>Ad Set</span></v-btn>
             <v-btn value="ad"><v-icon icon="mdi-advertisements" /> <span>Ads</span></v-btn>
-          </v-btn-toggle>
-        </div>
-        <div class="toolbar-group status-filter-group">
-          <small>{{ l({lo:'ກອງຕາມສະຖານະ',th:'กรองตามสถานะ',en:'Filter by status'}) }}</small>
-          <v-btn-toggle v-model="statusFilter" mandatory color="primary" variant="outlined" class="status-tabs">
-            <v-btn value="all">{{ l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'}) }}</v-btn>
-            <v-btn value="active"><span class="status-dot active" />{{ l({lo:'ເປີດຢູ່',th:'ใช้งาน',en:'Active'}) }} <b>{{ statusCounts.active }}</b></v-btn>
-            <v-btn value="paused"><span class="status-dot paused" />{{ l({lo:'ປິດຢູ່',th:'หยุด',en:'Paused'}) }} <b>{{ statusCounts.paused }}</b></v-btn>
-            <v-btn value="issues"><span class="status-dot issues" />{{ l({lo:'ມີບັນຫາ',th:'มีปัญหา',en:'Issues'}) }} <b>{{ statusCounts.issues }}</b></v-btn>
           </v-btn-toggle>
         </div>
       </div>

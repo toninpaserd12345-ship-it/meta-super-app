@@ -1,12 +1,14 @@
 <script setup lang="ts">
 const route = useRoute()
-const appRoutes = ['/', '/products', '/meta-pages', '/replies', '/auto-replies']
+const { activeAccount } = useAuth()
+const appRoutes = ['/', '/products', '/meta-pages', '/replies', '/auto-replies', '/settings']
 const corePage = computed(() => appRoutes.some(path => path === '/' ? route.path === path : route.path === path || route.path.startsWith(path + '/')))
 </script>
 <template>
-  <div class="app-layout" :class="{ 'core-workspace': corePage }">
+  <AppPackdeeShell v-if="corePage" :key="activeAccount?.id"><slot/></AppPackdeeShell>
+  <div v-else class="app-layout">
     <AppSidebar/>
-    <main class="app-main"><div class="content-container"><AppHeader/><slot/></div></main>
+    <main class="app-main"><div class="content-container"><div class="workspace-header"><AppHeader/></div><slot/></div></main>
     <AppMobileNav/>
   </div>
 </template>

@@ -4,7 +4,7 @@ const { activeAccount } = useAuth()
 
 <template>
   <v-app>
-    <NuxtLoadingIndicator color="#6750a4" />
+    <NuxtLoadingIndicator color="var(--color-primary)" />
     <NuxtLayout>
       <NuxtPage :key="activeAccount?.id" />
     </NuxtLayout>

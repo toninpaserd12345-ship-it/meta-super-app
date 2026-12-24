@@ -6,7 +6,7 @@ import { normalizeMediaFile } from '~/composables/useMediaUpload'
 definePageMeta({ middleware: 'auth' })
 
 const { can } = useAuth()
-const { l } = useLocale()
+const { l, t } = useLocale()
 if (!can('pages:read')) throw createError({ statusCode: 403, statusMessage: 'You do not have permission to view Products.' })
 
 const { data, pending, error, refresh } = await useApi<ItemsResponse<Product>>('/proxy/api/v1/products')
@@ -589,145 +589,28 @@ function goToProductAds(productId: string) {
       <button class="inline-action" @click="refresh()">{{ l({ lo: 'ລອງໃໝ່', th: 'ลองอีกครั้ง', en: 'Try again' }) }}</button>
     </v-alert>
 
-    <!-- Product Search & Filter Toolbar -->
-    <div class="product-toolbar mb-4">
-      <div class="product-search-box">
-        <v-icon icon="mdi-magnify" size="18" class="search-icon"/>
-        <input
-          v-model="searchQuery"
-          type="text"
-          :aria-label="l({ lo: 'ຄົ້ນຫາສິນຄ້າ', th: 'ค้นหาสินค้า', en: 'Search Products' })"
-          :placeholder="l({ lo: 'ຄົ້ນຫາຊື່ສິນຄ້າ, ໂຄ້ດ (#P01), ບາໂຄ້ດ, ໝວດໝູ່...', th: 'ค้นหาชื่อสินค้า, โค้ด (#P01), บาร์โค้ด, หมวดหมู่...', en: 'Search product name, code (#P01), barcode, category...' })"
-        />
-        <button v-if="searchQuery" aria-label="Clear search" class="clear-btn" @click="searchQuery = ''">
-          <v-icon icon="mdi-close" size="14"/>
+    <AppListFilterBar v-model:search="searchQuery" class="mb-4"
+      :search-label="l({ lo: 'ຄົ້ນຫາສິນຄ້າ', th: 'ค้นหาสินค้า', en: 'Search products' })"/>
+
+    <v-skeleton-loader v-if="pending" type="list-item-two-line"/>
+    <section v-else-if="filteredProducts.length" class="pd-collection">
+      <article v-for="product in filteredProducts" :key="product.id" class="pd-record">
+        <span class="pd-record-icon"><img v-if="product.imageUrl" :src="product.imageUrl" alt="" loading="lazy"/><v-icon v-else icon="mdi-package-variant-closed"/></span>
+        <button type="button" class="pd-record-main" @click="openProductDetail(product)">
+          <strong>{{ product.name }}</strong>
+          <small>{{ product.salePrice != null ? formatAmount(product.salePrice, product.currency) : product.price }} · {{ l({lo:'ຄົງເຫຼືອ',th:'คงเหลือ',en:'Stock'}) }} {{ product.quantity ?? '—' }}</small>
         </button>
-      </div>
-      <div class="product-count-chip">
-        {{ filteredProducts.length }} {{ l({ lo: 'ລາຍການ', th: 'รายการ', en: 'items' }) }}
-      </div>
-    </div>
-
-    <!-- Product Grid -->
-    <section v-if="pending" class="product-grid">
-      <v-skeleton-loader v-for="index in 3" :key="index" type="card"/>
-    </section>
-
-    <section v-else-if="filteredProducts.length" class="product-grid">
-      <article v-for="product in filteredProducts" :key="product.id" class="product-card">
-        <div
-          class="product-icon"
-          :style="product.imageUrl ? `background-image: url(${product.imageUrl}); background-size: cover; background-position: center;` : ''"
-          @click="openProductDetail(product)"
-        >
-          <v-icon v-if="!product.imageUrl" icon="mdi-package-variant-closed"/>
-        </div>
-        <div class="product-main-details">
-          <div class="product-title-row">
-            <h3><button class="product-title-link record-link" @click="openProductDetail(product)">{{ product.name }}</button></h3>
-            <span class="price-tag">{{ product.salePrice != null ? formatAmount(product.salePrice, product.currency) : product.price }}</span>
-          </div>
-
-          <!-- Category, Barcode, Unit, Colors, Sizes pills -->
-          <div class="product-tags-row">
-            <span v-if="product.category" class="tag-pill tag-category">{{ product.category }}</span>
-            <span v-if="product.barcode" class="tag-pill tag-barcode">
-              <v-icon icon="mdi-barcode" size="11" class="mr-1"/>{{ product.barcode }}
-            </span>
-            <span v-if="product.unit" class="tag-pill tag-unit">{{ product.unit }}</span>
-            <span v-if="product.colors" class="tag-pill tag-color" :title="product.colors">
-              <v-icon icon="mdi-palette" size="11" class="mr-1"/>{{ l({ lo: 'ສີ', th: 'สี', en: 'Colors' }) }}: {{ product.colors }}
-            </span>
-            <span v-if="product.sizes" class="tag-pill tag-size" :title="product.sizes">
-              <v-icon icon="mdi-ruler" size="11" class="mr-1"/>{{ l({ lo: 'ເບີ', th: 'เบอร์', en: 'Sizes' }) }}: {{ product.sizes }}
-            </span>
-            <span v-if="parseProductVariants(product.variants).length" class="tag-pill tag-variants">
-              <v-icon icon="mdi-layers-outline" size="11" class="mr-1"/>{{ parseProductVariants(product.variants).length }} {{ l({ lo: 'ຮູບແບບ', th: 'แบบ', en: 'variants' }) }}
-            </span>
-
-            <!-- Auto-Reply Flow pill -->
-            <span
-              v-if="productAutomations(product.id).length"
-              class="tag-pill tag-autoreply"
-              :title="productAutomations(product.id).map(a => a.name).join(', ')"
-              @click.stop="openAdStrategy(product)"
-              style="cursor: pointer;"
-            >
-              <v-icon icon="mdi-robot-outline" size="11" class="mr-1"/>
-              {{ productAutomations(product.id).length }} Flow
-              <span class="ad-count-sub">({{ getProductAdCount(product.id) }} ແອດ)</span>
-            </span>
-
-          </div>
-
-          <p v-if="product.description" class="product-desc">{{ product.description }}</p>
-
-          <div class="product-meta-row">
-            <button
-              v-if="product.code"
-              type="button"
-              class="code-copy-pill"
-              @click="copyCode(product.code, product.id)"
-              :title="l({ lo: 'ຄລິກເພື່ອຄັດລອກໂຄ້ດ', th: 'คลิกเพื่อคัดลอกโค้ด', en: 'Click to copy code' })"
-            >
-              <v-icon icon="mdi-lightning-bolt" size="13"/>
-              <strong>#{{ product.code }}</strong>
-              <v-icon :icon="copiedCodeId === product.id ? 'mdi-check' : 'mdi-content-copy'" size="12" class="ml-1"/>
-            </button>
-            <small v-else class="text-muted">ID · {{ product.id.slice(0, 8) }}</small>
-          </div>
-
-          <div class="inventory-row">
-            <span>
-              <small>{{ l({ lo: 'ຕົ້ນທຶນ', th: 'ต้นทุน', en: 'Cost' }) }}</small>
-              <strong>{{ formatAmount(product.cost, product.currency) }}</strong>
-            </span>
-            <span>
-              <small>{{ l({ lo: 'ກຳໄລ/ໜ່ວຍ', th: 'กำไร/หน่วย', en: 'Profit/unit' }) }}</small>
-              <strong>{{ formatAmount(unitProfit(product), product.currency) }}</strong>
-            </span>
-            <span>
-              <small>{{ l({ lo: 'ຄົງເຫຼືອທັງໝົດ', th: 'คงเหลือทั้งหมด', en: 'Total Stock' }) }}</small>
-              <strong :class="{ 'text-red': (product.quantity || 0) <= (product.minStock || 0) }">{{ product.quantity ?? '—' }}</strong>
-            </span>
-          </div>
-        </div>
-
-        <div class="product-actions">
-          <v-btn
-            icon="mdi-warehouse"
-            variant="text"
-            size="small"
-            color="indigo"
-            @click="openWarehouseStock(product)"
-            :title="l({ lo: 'ຈັດການສະຕ໋ອກແຍກສາງ', th: 'จัดการสต็อกแยกคลัง', en: 'Warehouse Stocks' })"
-          />
-          <v-btn
-            icon="mdi-information-outline"
-            variant="text"
-            size="small"
-            color="teal"
-            @click="openProductDetail(product)"
-            :title="l({ lo: 'ເບິ່ງລາຍລະອຽດສິນຄ້າ', th: 'ดูรายละเอียดสินค้า', en: 'Product Details' })"
-          />
-          <v-btn
-            icon="mdi-pencil-outline"
-            variant="text"
-            size="small"
-            :disabled="!can('pages:connect')"
-            :aria-label="`${l({ lo: 'ແກ້ໄຂ', th: 'แก้ไข', en: 'Edit' })} ${product.name}`"
-            @click="openEdit(product)"
-          />
-          <v-btn
-            icon="mdi-delete-outline"
-            variant="text"
-            size="small"
-            color="error"
-            :disabled="!can('pages:connect')"
-            :aria-label="`${l({ lo: 'ລຶບ', th: 'ลบ', en: 'Delete' })} ${product.name}`"
-            @click="requestDelete(product)"
-          />
-        </div>
+        <v-menu>
+          <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-horizontal" variant="text" :aria-label="t('common.more')"/></template>
+          <v-list>
+            <v-list-item prepend-icon="mdi-information-outline" :title="t('common.details')" @click="openProductDetail(product)"/>
+            <v-list-item prepend-icon="mdi-pencil-outline" :title="t('common.edit')" :disabled="!can('pages:connect')" @click="openEdit(product)"/>
+            <v-list-item prepend-icon="mdi-warehouse" :title="l({lo:'ສະຕັອກຕາມສາງ',th:'สต็อกตามคลัง',en:'Warehouse stock'})" @click="openWarehouseStock(product)"/>
+            <v-list-item v-if="productAutomations(product.id).length" prepend-icon="mdi-lightning-bolt-outline" :title="t('nav.automation')" @click="openAdStrategy(product)"/>
+            <v-list-item v-if="product.code" prepend-icon="mdi-content-copy" :title="product.code" @click="copyCode(product.code, product.id)"/>
+            <v-list-item prepend-icon="mdi-delete-outline" :title="t('common.delete')" :disabled="!can('pages:connect')" @click="requestDelete(product)"/>
+          </v-list>
+        </v-menu>
       </article>
     </section>
 
@@ -741,7 +624,7 @@ function goToProductAds(productId: string) {
     </section>
 
     <!-- Create / Edit Product Dialog -->
-    <v-dialog class="core-dialog" v-model="dialog" max-width="640" scrollable>
+    <v-dialog class="pd-full-view" v-model="dialog" fullscreen scrollable>
       <v-card class="dialog-card">
         <v-card-title class="dialog-title">
           {{ form.id ? l({ lo: 'ແກ້ໄຂສິນຄ້າ', th: 'แก้ไขสินค้า', en: 'Edit product' }) : l({ lo: 'ເພີ່ມສິນຄ້າໃໝ່', th: 'เพิ่มสินค้าใหม่', en: 'Add product' }) }}
@@ -996,10 +879,10 @@ function goToProductAds(productId: string) {
     </v-dialog>
 
     <!-- Product Detail Modal -->
-    <v-dialog class="core-dialog" v-model="detailDialog" scrollable max-width="560">
+    <v-dialog class="pd-full-view" v-model="detailDialog" fullscreen scrollable>
       <v-card v-if="selectedProductForDetail" class="dialog-card">
         <v-card-title class="dialog-title">
-          <v-icon icon="mdi-information-outline" class="mr-2" color="teal"/>
+          <v-btn icon="mdi-arrow-left" variant="text" :aria-label="t('common.back')" @click="detailDialog = false"/>
           {{ l({ lo: 'ລາຍລະອຽດສິນຄ້າ', th: 'รายละเอียดสินค้า', en: 'Product Details' }) }}
         </v-card-title>
         <v-card-text class="detail-body">
@@ -1189,8 +1072,9 @@ function goToProductAds(productId: string) {
           </div>
         </v-card-text>
         <v-card-actions>
+          <v-btn v-if="can('pages:connect')" color="primary" prepend-icon="mdi-pencil-outline" @click="detailDialog = false; openEdit(selectedProductForDetail)">{{ t('common.edit') }}</v-btn>
           <v-spacer/>
-          <v-btn color="primary" @click="detailDialog = false">{{ l({ lo: 'ປິດ', th: 'ปิด', en: 'Close' }) }}</v-btn>
+          <v-btn variant="text" @click="detailDialog = false">{{ l({ lo: 'ປິດ', th: 'ปิด', en: 'Close' }) }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>

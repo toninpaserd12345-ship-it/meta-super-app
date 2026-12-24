@@ -683,65 +683,6 @@ async function saveStatusUpdate() {
 
     <!-- Toolbar Filters -->
     <div class="orders-toolbar mb-4">
-      <div class="filter-tabs">
-        <button
-          type="button"
-          :class="['tab-pill', { active: activeTab === 'all' }]"
-          @click="activeTab = 'all'"
-        >
-          {{ l({ lo: 'ທັງໝົດ', th: 'ทั้งหมด', en: 'All' }) }} ({{ orders.length }})
-        </button>
-        <button
-          type="button"
-          :class="['tab-pill', { active: activeTab === 'prepaid' }]"
-          @click="activeTab = 'prepaid'"
-        >
-           {{ l({ lo: 'ໂອນກ່ອນ', th: 'โอนก่อน', en: 'Prepaid' }) }} ({{ stats.prepaidCount }})
-        </button>
-        <button
-          type="button"
-          :class="['tab-pill', { active: activeTab === 'cod' }]"
-          @click="activeTab = 'cod'"
-        >
-           {{ l({ lo: 'ເກັບປາຍທາງ (COD)', th: 'เก็บปลายทาง (COD)', en: 'COD' }) }} ({{ stats.codCount }})
-        </button>
-        <button
-          type="button"
-          :class="['tab-pill', { active: activeTab === 'unpaid' }]"
-          @click="activeTab = 'unpaid'"
-        >
-          {{ l({ lo: 'ລໍຖ້າຈ່າຍ', th: 'รอจ่าย', en: 'Unpaid' }) }} ({{ stats.unpaid }})
-        </button>
-        <button
-          type="button"
-          :class="['tab-pill', { active: activeTab === 'paid' }]"
-          @click="activeTab = 'paid'"
-        >
-          {{ l({ lo: 'ຈ່າຍແລ້ວ', th: 'จ่ายแล้ว', en: 'Paid' }) }}
-        </button>
-        <button
-          type="button"
-          :class="['tab-pill', { active: activeTab === 'shipping' }]"
-          @click="activeTab = 'shipping'"
-        >
-          {{ l({ lo: 'ກຳລັງສົ່ງ', th: 'กำลังส่ง', en: 'Shipping' }) }} ({{ stats.inDelivery }})
-        </button>
-        <button
-          type="button"
-          :class="['tab-pill', { active: activeTab === 'delivered' }]"
-          @click="activeTab = 'delivered'"
-        >
-          {{ l({ lo: 'ສຳເລັດ', th: 'สำเร็จ', en: 'Delivered' }) }}
-        </button>
-        <button
-          type="button"
-          :class="['tab-pill', { active: activeTab === 'cancelled' }]"
-          @click="activeTab = 'cancelled'"
-        >
-          {{ l({ lo: 'ຍົກເລີກ', th: 'ยกเลิก', en: 'Cancelled' }) }}
-        </button>
-      </div>
-
       <div class="search-filters">
         <select v-model="selectedWarehouseFilter" :aria-label="l({ lo: 'ກັ່ນຕອງຕາມສາງ', th: 'กรองตามคลัง', en: 'Filter by Location' })" class="warehouse-select">
           <option value="all">{{ l({ lo: 'ທຸກສາງ / ໜ້າຮ້ານ', th: 'ทุกคลัง / หน้าร้าน', en: 'All Locations' }) }}</option>
@@ -750,18 +691,18 @@ async function saveStatusUpdate() {
           </option>
         </select>
 
-        <div class="search-box">
-          <v-icon icon="mdi-magnify" size="18" class="search-icon"/>
-          <input
-            v-model="searchQuery"
-            type="text"
-            :aria-label="l({ lo: 'ຄົ້ນຫາອໍເດີ', th: 'ค้นหาออเดอร์', en: 'Search Orders' })"
-            :placeholder="l({ lo: 'ຄົ້ນຫາເລກອໍເດີ, ຊື່, ເບີໂທ, tracking...', th: 'ค้นหารหัสออเดอร์, ชื่อ, เบอร์โทร, tracking...', en: 'Search order #, customer, phone, tracking...' })"
-          />
-          <button v-if="searchQuery" class="clear-btn" @click="searchQuery = ''">
-            <v-icon icon="mdi-close" size="14"/>
-          </button>
-        </div>
+        <AppListFilterBar v-model:search="searchQuery" v-model:filter="activeTab" default-filter="all"
+          :search-label="l({lo:'ຄົ້ນຫາອໍເດີ',th:'ค้นหาออเดอร์',en:'Search orders'})"
+          :options="[
+            { value:'all', label:l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'}) },
+            { value:'prepaid', label:l({lo:'ຈ່າຍກ່ອນ',th:'จ่ายล่วงหน้า',en:'Prepaid'}) },
+            { value:'cod', label:'COD' },
+            { value:'unpaid', label:l({lo:'ລໍຖ້າຈ່າຍ',th:'รอจ่าย',en:'Unpaid'}) },
+            { value:'paid', label:l({lo:'ຈ່າຍແລ້ວ',th:'จ่ายแล้ว',en:'Paid'}) },
+            { value:'shipping', label:l({lo:'ກຳລັງສົ່ງ',th:'กำลังส่ง',en:'Shipping'}) },
+            { value:'delivered', label:l({lo:'ສຳເລັດ',th:'สำเร็จ',en:'Delivered'}) },
+            { value:'cancelled', label:l({lo:'ຍົກເລີກ',th:'ยกเลิก',en:'Cancelled'}) },
+          ]"/>
       </div>
     </div>
 
