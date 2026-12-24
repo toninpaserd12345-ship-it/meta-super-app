@@ -300,9 +300,9 @@ function confirmAction() {
         <div class="automation-masthead">
           <div class="automation-masthead-top">
             <h1>{{ t('auto.title') }}</h1>
-            <v-btn v-if="can('pages:connect') && !savedDraft" class="list-create" color="primary" variant="flat" prepend-icon="mdi-plus" :disabled="pending || !!failed" @click="openEditor()">{{ tr('ສ້າງໃໝ່', 'สร้างใหม่', 'New rule') }}</v-btn>
+            <StudioButton v-if="can('pages:connect') && !savedDraft" intent="primary" icon="mdi-plus" :disabled="pending || !!failed" @click="openEditor()">{{ tr('ສ້າງໃໝ່', 'สร้างใหม่', 'New rule') }}</StudioButton>
           </div>
-          <AppListFilterBar v-model:search="search" v-model:filter="filter" :search-label="t('auto.search')" default-filter="all" :options="[
+          <StudioFilter v-model:search="search" v-model:filter="filter" :search-label="t('auto.search')" default-filter="all" :options="[
             { value: 'all', label: tr('ທັງໝົດ', 'ทั้งหมด', 'All') },
             { value: 'active', label: t('common.active') },
             { value: 'paused', label: tr('ຢຸດຊົ່ວຄາວ', 'หยุดชั่วคราว', 'Paused') },
@@ -314,17 +314,13 @@ function confirmAction() {
         <v-btn variant="text" @click="resumeDraft">{{ t('common.edit') }}</v-btn><v-btn variant="text" @click="openEditor()">{{ tr('ໃໝ່', 'ใหม่', 'New') }}</v-btn><v-btn icon="mdi-close" variant="text" :aria-label="tr('ລຶບຮ່າງ', 'ลบร่าง', 'Discard draft')" @click="clearDraft"/>
       </div>
       <v-skeleton-loader v-if="pending" type="list-item-three-line, list-item-three-line"/>
-      <div v-else-if="filteredFlows.length" class="rules">
-        <article v-for="flow in filteredFlows" :key="flow.id" class="rule" :class="{ 'rule-live': flow.isActive }">
-          <div class="rule-top">
-            <button class="rule-name" :aria-expanded="can('pages:connect') ? undefined : expandedId === flow.id" :disabled="!!busyId" @click="expandedId = flow.id">
-              <v-icon class="rule-channel" icon="mdi-bullhorn-outline" aria-hidden="true"/>
-              <span class="rule-copy"><strong>{{ flow.name }}</strong>
-              <span>{{ flow.targets.filter(target => target.type === 'campaign').map(shortTarget).join(' · ') || pageName(flow.pageId) }}</span></span>
-            </button>
-            <div class="rule-controls">
-              <span class="campaign-state" :class="{ 'campaign-state-live': flow.isActive }"><span aria-hidden="true"></span>{{ flow.isActive ? t('common.active') : tr('ຢຸດ', 'หยุด', 'Paused') }}</span>
-              <v-switch :model-value="flow.isActive" :aria-label="flow.name + ' ' + t('common.active')" color="success" hide-details density="compact" :disabled="!can('pages:connect') || !!busyId" @update:model-value="active => active ? confirmation = { kind: 'status', flow } : changeStatus(flow, false)"/>
+      <div v-else-if="filteredFlows.length" class="studio-collection">
+        <div v-for="flow in filteredFlows" :key="flow.id">
+          <StudioListRow :title="flow.name" icon="mdi-bullhorn-outline"
+            :subtitle="flow.targets.filter(target => target.type === 'campaign').map(shortTarget).join(' · ') || pageName(flow.pageId)"
+            @open="expandedId = flow.id">
+            <div class="studio-record-actions">
+              <StudioBadge :tone="flow.isActive ? 'positive' : 'neutral'">{{ flow.isActive ? t('common.active') : tr('ຢຸດ', 'หยุด', 'Paused') }}</StudioBadge>
               <v-menu>
                 <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-vertical" variant="text" :aria-label="t('common.more')"/></template>
                 <v-list>
@@ -336,13 +332,13 @@ function confirmAction() {
                 </v-list>
               </v-menu>
             </div>
-          </div>
-          <v-dialog :model-value="expandedId === flow.id" class="pd-full-view" fullscreen scrollable @update:model-value="value => { if (!value) expandedId = '' }">
+          </StudioListRow>
+          <StudioModal :model-value="expandedId === flow.id" class="pd-full-view" fullscreen scrollable @update:model-value="value => { if (!value) expandedId = '' }">
             <v-card>
               <v-card-title><v-btn icon="mdi-arrow-left" variant="text" :aria-label="t('common.back')" @click="expandedId = ''"/> {{ flow.name }}</v-card-title>
               <v-card-text>
                 <section class="pd-detail-group">
-                  <v-switch :model-value="flow.isActive" :label="t('common.active')" color="primary" hide-details :disabled="!can('pages:connect') || !!busyId" @update:model-value="active => active ? confirmation = {kind: 'status', flow} : changeStatus(flow, false)"/>
+                  <StudioToggle :model-value="flow.isActive" :label="t('common.active')" :disabled="!can('pages:connect') || !!busyId" @update:model-value="active => active ? confirmation = {kind: 'status', flow} : changeStatus(flow, false)"/>
                   <div class="pd-detail-actions">
                     <v-btn color="primary" :disabled="!can('pages:connect') || !!busyId" prepend-icon="mdi-pencil-outline" @click="openEditor(flow)">{{ t('common.edit') }}</v-btn>
                     <v-btn variant="outlined" :disabled="!can('pages:connect') || !!busyId" prepend-icon="mdi-content-copy" @click="openEditor(flow, true)">{{ tr('ສຳເນົາ', 'ทำสำเนา', 'Duplicate') }}</v-btn>
@@ -356,8 +352,8 @@ function confirmAction() {
                 </section>
               </v-card-text>
             </v-card>
-          </v-dialog>
-        </article>
+          </StudioModal>
+        </div>
       </div>
       <div v-else-if="!failed" class="empty-content"><v-icon icon="mdi-robot-outline" size="32"/><h2>{{ flows.length ? tr('ບໍ່ພົບກົດ', 'ไม่พบกฎ', 'No matching rules') : t('auto.empty') }}</h2><v-btn v-if="flows.length" variant="text" @click="search = ''; filter = 'all'">{{ tr('ລ້າງຕົວກອງ', 'ล้างตัวกรอง', 'Clear filters') }}</v-btn></div>
     </template>
@@ -418,7 +414,7 @@ function confirmAction() {
       </footer>
     </template>
 
-    <v-dialog v-model="targetPickerOpen" class="target-picker-dialog" :style="viewportStyle" max-width="640" scrollable :aria-label="t('common.targets')">
+    <StudioPicker v-model="targetPickerOpen" class="target-picker-dialog" :style="viewportStyle" max-width="640" scrollable :aria-label="t('common.targets')">
       <v-card class="target-picker-card">
         <v-card-title class="dialog-head">
           <v-btn icon="mdi-arrow-left" variant="text" :aria-label="t('common.back')" @click="targetPickerOpen = false"/>
@@ -426,9 +422,10 @@ function confirmAction() {
         </v-card-title>
         <v-card-text class="surface targets-panel">
           <div class="target-picker-filter"><button class="count-button" :class="{ chosen: selectedOnly }" :aria-pressed="selectedOnly" @click="selectedOnly = !selectedOnly; targetQuery = ''">{{ draft.targets.length }} {{ tr('ເລືອກແລ້ວ', 'เลือกแล้ว', 'selected') }} <v-icon :icon="selectedOnly ? 'mdi-close' : 'mdi-chevron-down'" size="17"/></button></div>
-          <div v-if="!selectedOnly" class="segments targets-tabs">
-            <button v-for="type in (['campaign','ad','post'] as const)" :key="type" :class="{ chosen: tab === type }" :aria-pressed="tab === type" @click="changeTab(type)">{{ targetLabel(type) }} <small v-if="draft.targets.some(t => t.type === type)">{{ draft.targets.filter(t => t.type === type).length }}</small></button>
-          </div>
+          <StudioTabs v-if="!selectedOnly" :label="t('common.targets')" :value="tab" :options="(['campaign','ad','post'] as const).map(type => ({
+            value: type, label: targetLabel(type) + (draft.targets.some(target => target.type === type) ? ' · ' + draft.targets.filter(target => target.type === type).length : ''),
+          }))" @select="changeTab"/>
+
           <p v-if="tab === 'campaign' && !selectedOnly" class="help">{{ tr('ແຄມເປນຄອບຄຸມທຸກໂຄສະນາປັດຈຸບັນ ແລະໃໝ່ພາຍໃນແຄມເປນ', 'แคมเปญครอบคลุมโฆษณาปัจจุบันและใหม่ทั้งหมดในแคมเปญ', 'Campaigns cover current and future ads in that campaign.') }}</p>
           <template v-if="!selectedOnly && tab !== 'post'"><v-autocomplete v-model="adAccount" :items="adAccounts" item-title="name" item-value="id" :label="t('auto.adAccount')" variant="outlined" hide-details @update:model-value="loadTargets"/><v-autocomplete v-if="tab === 'ad'" v-model="campaign" :items="campaigns" item-title="name" item-value="id" :label="targetLabel('campaign')" variant="outlined" hide-details @update:model-value="loadTargets"/></template>
           <v-text-field v-model="targetQuery" :label="tr('ຄົ້ນຫາເປົ້າໝາຍ', 'ค้นหาเป้าหมาย', 'Search targets')" prepend-inner-icon="mdi-magnify" variant="outlined" density="comfortable" hide-details clearable/>
@@ -448,13 +445,13 @@ function confirmAction() {
           <v-btn color="primary" variant="flat" @click="targetPickerOpen = false">{{ tr('ສຳເລັດ', 'เสร็จ', 'Done') }}</v-btn>
         </v-card-actions>
       </v-card>
-    </v-dialog>
-    <v-dialog :model-value="!!picker" class="auto-picker" max-width="520" scrollable @update:model-value="value => { if (!value) picker = null }">
+    </StudioPicker>
+    <StudioPicker :model-value="!!picker" class="auto-picker" max-width="520" sheet @update:model-value="value => { if (!value) picker = null }">
       <v-card><v-card-title class="dialog-head">{{ picker === 'page' ? t('auto.page') : picker === 'product' ? t('auto.product') : t('auto.replySet') }}<v-btn icon="mdi-close" variant="text" :aria-label="t('common.close')" @click="picker = null"/></v-card-title><v-card-text class="picker-field"><v-text-field v-model="pickerSearch" :label="tr('ຄົ້ນຫາ', 'ค้นหา', 'Search')" prepend-inner-icon="mdi-magnify" variant="outlined" hide-details class="mb-3"/>
       <button v-for="item in pickerItems" :key="item.id" class="picker-row" :disabled="item.disabled" @click="pick(item.id)"><div class="thumb"><img v-if="item.image" :src="item.image" :alt="item.name"/><v-icon v-else icon="mdi-check-circle-outline"/></div><span><strong>{{ item.name }}</strong><small>{{ item.disabled ? tr('ຂໍ້ຄວາມບໍ່ພ້ອມ', 'ข้อความไม่พร้อม', 'Invalid messages') : item.detail }}</small></span><v-icon icon="mdi-chevron-right"/></button><p v-if="!pickerItems.length" class="help">{{ tr('ບໍ່ພົບລາຍການ', 'ไม่พบรายการ', 'No results') }}</p></v-card-text></v-card>
-    </v-dialog>
-    <v-dialog :model-value="!!confirmation" max-width="420" @update:model-value="value => { if (!value) confirmation = null }"><v-card><v-card-title class="text-wrap">{{ confirmation?.kind === 'delete' ? t('common.delete') : tr('ຢືນຢັນເປີດໃຊ້', 'ยืนยันเปิดใช้งาน', 'Confirm activation') }}</v-card-title><v-card-text>{{ confirmation?.flow?.name || draft.name }}<p>{{ confirmation?.kind === 'delete' ? tr('ລຶບກົດນີ້ ແລະເປົ້າໝາຍທັງໝົດ?', 'ลบกฎนี้และเป้าหมายทั้งหมด?', 'Delete this rule and all its targets?') : tr('ກົດນີ້ຈະຕອບລູກຄ້າຈິງເມື່ອກົງເງື່ອນໄຂ', 'กฎนี้จะตอบลูกค้าจริงเมื่อเข้าเงื่อนไข', 'This rule will reply to real customers when a target matches.') }}</p></v-card-text><v-card-actions><v-btn variant="text" @click="confirmation = null">{{ t('common.cancel') }}</v-btn><v-spacer/><v-btn :color="confirmation?.kind === 'delete' ? 'error' : 'primary'" variant="flat" @click="confirmAction">{{ confirmation?.kind === 'delete' ? t('common.delete') : tr('ເປີດໃຊ້', 'เปิดใช้งาน', 'Activate') }}</v-btn></v-card-actions></v-card></v-dialog>
-    <v-dialog v-model="preview" max-width="460" scrollable><v-card><v-card-title class="dialog-head">{{ tr('ທົດສອບຕົວຢ່າງ', 'ทดสอบตัวอย่าง', 'Test preview') }}<v-btn icon="mdi-close" variant="text" :aria-label="t('common.close')" @click="preview = false"/></v-card-title><v-card-text><v-alert type="info" variant="tonal" class="mb-3">{{ tr('ສະແດງຕົວຢ່າງໃນເຄື່ອງ ບໍ່ສົ່ງຂໍ້ຄວາມ', 'ตัวอย่างในเครื่อง ไม่มีการส่งข้อความ', 'Local simulation; no messages are sent.') }}</v-alert><div class="public-preview mb-3"><small>{{ tr('ຄອມເມັນສາທາລະນະ', 'คอมเมนต์สาธารณะ', 'Public comment') }}</small><p>{{ (previewFlow ? previewFlow.commentReplyText : draft.commentReplyText) || tr('ຂໍ້ຄວາມມາດຕະຖານຂອງລະບົບ', 'ข้อความมาตรฐานของระบบ', 'Default comment reply') }}</p></div><div class="message-sequence"><article v-for="(message, index) in testMessages" :key="message.id || index" class="message-preview"><small>{{ index + 1 }} · {{ mediaLabel(message.type) }}</small><p v-if="message.type === 'text'">{{ renderedContent(message.content, previewFlow) }}</p><img v-else-if="message.type === 'image'" :src="message.content" :alt="mediaLabel(message.type)"/><video v-else-if="message.type === 'video'" :src="message.content" controls preload="none" playsinline/><audio v-else-if="message.type === 'audio'" :src="message.content" controls preload="none"/></article></div></v-card-text></v-card></v-dialog>
+    </StudioPicker>
+    <StudioModal :model-value="!!confirmation" max-width="420" @update:model-value="value => { if (!value) confirmation = null }"><v-card><v-card-title class="text-wrap">{{ confirmation?.kind === 'delete' ? t('common.delete') : tr('ຢືນຢັນເປີດໃຊ້', 'ยืนยันเปิดใช้งาน', 'Confirm activation') }}</v-card-title><v-card-text>{{ confirmation?.flow?.name || draft.name }}<p>{{ confirmation?.kind === 'delete' ? tr('ລຶບກົດນີ້ ແລະເປົ້າໝາຍທັງໝົດ?', 'ลบกฎนี้และเป้าหมายทั้งหมด?', 'Delete this rule and all its targets?') : tr('ກົດນີ້ຈະຕອບລູກຄ້າຈິງເມື່ອກົງເງື່ອນໄຂ', 'กฎนี้จะตอบลูกค้าจริงเมื่อเข้าเงื่อนไข', 'This rule will reply to real customers when a target matches.') }}</p></v-card-text><v-card-actions><v-btn variant="text" @click="confirmation = null">{{ t('common.cancel') }}</v-btn><v-spacer/><v-btn :color="confirmation?.kind === 'delete' ? 'error' : 'primary'" variant="flat" @click="confirmAction">{{ confirmation?.kind === 'delete' ? t('common.delete') : tr('ເປີດໃຊ້', 'เปิดใช้งาน', 'Activate') }}</v-btn></v-card-actions></v-card></StudioModal>
+    <StudioModal v-model="preview" max-width="460" scrollable><v-card><v-card-title class="dialog-head">{{ tr('ທົດສອບຕົວຢ່າງ', 'ทดสอบตัวอย่าง', 'Test preview') }}<v-btn icon="mdi-close" variant="text" :aria-label="t('common.close')" @click="preview = false"/></v-card-title><v-card-text><v-alert type="info" variant="tonal" class="mb-3">{{ tr('ສະແດງຕົວຢ່າງໃນເຄື່ອງ ບໍ່ສົ່ງຂໍ້ຄວາມ', 'ตัวอย่างในเครื่อง ไม่มีการส่งข้อความ', 'Local simulation; no messages are sent.') }}</v-alert><div class="public-preview mb-3"><small>{{ tr('ຄອມເມັນສາທາລະນະ', 'คอมเมนต์สาธารณะ', 'Public comment') }}</small><p>{{ (previewFlow ? previewFlow.commentReplyText : draft.commentReplyText) || tr('ຂໍ້ຄວາມມາດຕະຖານຂອງລະບົບ', 'ข้อความมาตรฐานของระบบ', 'Default comment reply') }}</p></div><div class="message-sequence"><article v-for="(message, index) in testMessages" :key="message.id || index" class="message-preview"><small>{{ index + 1 }} · {{ mediaLabel(message.type) }}</small><p v-if="message.type === 'text'">{{ renderedContent(message.content, previewFlow) }}</p><img v-else-if="message.type === 'image'" :src="message.content" :alt="mediaLabel(message.type)"/><video v-else-if="message.type === 'video'" :src="message.content" controls preload="none" playsinline/><audio v-else-if="message.type === 'audio'" :src="message.content" controls preload="none"/></article></div></v-card-text></v-card></StudioModal>
   </div>
 </template>
 

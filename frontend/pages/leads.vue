@@ -350,7 +350,7 @@ onUnmounted(() => {
 
     <!-- Main Content Panel -->
     <section class="leads-main-panel">
-      <AppListFilterBar v-model:search="searchQuery" v-model:filter="selectedStatus" default-filter="all"
+      <StudioFilter v-model:search="searchQuery" v-model:filter="selectedStatus" default-filter="all"
         :search-label="l({lo:'ຄົ້ນຫາ Lead',th:'ค้นหา Lead',en:'Search leads'})"
         :options="[{value:'all',label:l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'})}, ...STATUS_OPTIONS.map(option => ({value:option.key,label:l(option.label)}))]"/>
 

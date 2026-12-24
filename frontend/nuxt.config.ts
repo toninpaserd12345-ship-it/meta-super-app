@@ -27,6 +27,7 @@ export default defineNuxtConfig({
     '~/assets/tokens.css',
     '~/assets/main.css',
     '~/assets/packdee.css',
+    '~/assets/studio.css',
   ],
   build: { transpile: ['vuetify'] },
   modules: [

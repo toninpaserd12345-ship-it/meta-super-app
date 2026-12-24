@@ -402,7 +402,7 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
       </v-btn>
     </div>
   </v-alert>
-  <AppListFilterBar v-if="pages.length" v-model:search="pageSearch" v-model:filter="listFilter" class="mb-4" default-filter="all"
+  <StudioFilter v-if="pages.length" v-model:search="pageSearch" v-model:filter="listFilter" class="mb-4" default-filter="all"
     :search-label="l({ lo: 'ຄົ້ນຫາເພຈ', th: 'ค้นหาเพจ', en: 'Search Pages' })"
     :options="[
       { value: 'all', label: l({ lo: 'ທັງໝົດ', th: 'ทั้งหมด', en: 'All' }) },
@@ -451,10 +451,11 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
   </section>
   <section v-if="!error || visiblePages.length" class="page-grid" :aria-busy="pending">
     <v-skeleton-loader v-if="pending" v-for="i in 3" :key="i" type="card"/>
-    <div v-else class="pd-collection">
-      <article v-for="page in visiblePages" :key="page.id" class="pd-record">
-        <span class="pd-record-icon"><img v-if="pictureAvailable(page)" :src="pagePictureUrl(page)" alt="" referrerpolicy="no-referrer" @error="handlePictureError(page.id)"/><v-icon v-else icon="mdi-web"/></span>
-        <button type="button" class="pd-record-main" @click="detailPageId = page.id"><strong>{{ page.name }}</strong><small>{{ page.category }} · {{ page.connected ? 'ເຊື່ອມແລ້ວ' : 'ຢຸດໃຊ້' }}</small></button>
+    <div v-else class="studio-collection">
+      <StudioListRow v-for="page in visiblePages" :key="page.id" :title="page.name" icon="mdi-web"
+        :image="pictureAvailable(page) ? pagePictureUrl(page) : undefined"
+        :subtitle="`${page.category} · ${page.connected ? l({lo:'ເຊື່ອມແລ້ວ',th:'เชื่อมต่อแล้ว',en:'Connected'}) : l({lo:'ຢຸດໃຊ້',th:'หยุดใช้',en:'Paused'})}`"
+        @image-error="handlePictureError(page.id)" @open="detailPageId = page.id">
         <v-menu>
           <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-horizontal" variant="text" aria-label="ເມນູເພຈ"/></template>
           <v-list>
@@ -462,7 +463,7 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
             <v-list-item prepend-icon="mdi-lightning-bolt-outline" title="Automation" to="/auto-replies"/>
           </v-list>
         </v-menu>
-      </article>
+      </StudioListRow>
     </div>
     <v-alert v-if="!pending&&data?.mode==='live'&&!pages.length" type="info" variant="tonal" icon="mdi-web">
       <strong>No Facebook or WhatsApp accounts found.</strong><br>Connect Facebook and allow the required permissions. Your Facebook account must have Page access.
@@ -470,7 +471,7 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
     <v-alert v-else-if="!pending&&!visiblePages.length" type="info" variant="tonal">{{mainPlatformFilter==='whatsapp'?'No WhatsApp phone numbers were returned for this Meta account. Confirm the number belongs to an accessible Business Portfolio, then reconnect Facebook.':'No Pages match this filter.'}}</v-alert>
   </section>
 
-  <v-dialog :model-value="!!detailPage" class="pd-full-view" fullscreen scrollable @update:model-value="value => { if (!value) detailPageId = '' }">
+  <StudioModal :model-value="!!detailPage" class="pd-full-view" fullscreen scrollable @update:model-value="value => { if (!value) detailPageId = '' }">
     <v-card v-if="detailPage">
       <v-card-title><v-btn icon="mdi-arrow-left" variant="text" aria-label="ກັບຄືນ" @click="detailPageId = ''"/> {{ detailPage.name }}</v-card-title>
       <v-card-text>
@@ -486,9 +487,9 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
         </section>
       </v-card-text>
     </v-card>
-  </v-dialog>
+  </StudioModal>
 
-  <v-dialog class="pd-full-view" v-model="directWhatsAppOpen" fullscreen persistent scrollable>
+  <StudioModal class="pd-full-view" v-model="directWhatsAppOpen" fullscreen persistent scrollable>
     <v-card class="pa-4">
       <v-card-title class="d-flex align-center justify-space-between pb-1">
         <div class="d-flex align-center ga-2">
@@ -549,17 +550,17 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
         <v-btn color="success" variant="flat" prepend-icon="mdi-check" :loading="directConnecting" :disabled="!directForm.accessToken.trim() || !can('pages:connect')" @click="submitDirectWhatsApp">ເຊື່ອມຕໍ່ທັນທີ</v-btn>
       </v-card-actions>
     </v-card>
-  </v-dialog>
+  </StudioModal>
 
-  <v-dialog class="core-dialog" v-model="permissionsOpen" max-width="620">
+  <StudioModal class="core-dialog" v-model="permissionsOpen" max-width="620">
     <v-card class="picker-card"><v-card-title class="picker-head"><div><small>FACEBOOK PERMISSIONS</small><h2>Choose features</h2></div><v-btn icon="mdi-close" variant="text" aria-label="Close permission settings" @click="permissionsOpen=false"/></v-card-title><v-card-text class="permission-body">
       <v-alert type="info" variant="tonal" density="compact">ສິດໃນການເຂົ້າເຖິງເພຈ ແລະ ການຮັບສົ່ງຂໍ້ຄວາມ ແມ່ນຖືກລວມໄວ້ແລ້ວອັດຕະໂນມັດ. ໃຫ້ທ່ານເລືອກສະເພາະສິດເພີ່ມເຕີມທີ່ຕ້ອງການໃຊ້ງານເທົ່ານັ້ນ.</v-alert>
       <v-checkbox v-for="item in optionalPermissions" :key="item.value" v-model="selectedPermissions" :value="item.value" color="primary" hide-details><template #label><span class="permission-label"><strong>{{item.label}}</strong><small>{{item.description}}</small></span></template></v-checkbox>
       <p class="permission-note">Meta may require App Review and Advanced Access before these features work for public users.</p>
     </v-card-text><v-card-actions class="picker-actions"><v-btn variant="text" @click="selectedPermissions=[]">Required only</v-btn><v-spacer/><v-btn color="primary" prepend-icon="mdi-web" :loading="authorizing" @click="permissionsOpen=false;connectFacebook()">Continue with Facebook</v-btn></v-card-actions></v-card>
-  </v-dialog>
+  </StudioModal>
 
-    <v-dialog class="pd-full-view" v-model="pickerOpen" fullscreen persistent scrollable>
+    <StudioModal class="pd-full-view" v-model="pickerOpen" fullscreen persistent scrollable>
     <v-card class="picker-card pc-wrapper">
       <div class="pc-header">
         <h3 class="pc-title">ເພີ່ມການເຊື່ອມຕໍ່</h3>
@@ -636,7 +637,7 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
         </div>
       </div>
     </v-card>
-  </v-dialog>
+  </StudioModal>
 </template>
 
 <style scoped>

@@ -5,7 +5,7 @@ const appRoutes = ['/', '/products', '/meta-pages', '/replies', '/auto-replies',
 const corePage = computed(() => appRoutes.some(path => path === '/' ? route.path === path : route.path === path || route.path.startsWith(path + '/')))
 </script>
 <template>
-  <AppPackdeeShell v-if="corePage" :key="activeAccount?.id"><slot/></AppPackdeeShell>
+  <StudioShell v-if="corePage" :key="activeAccount?.id"><slot/></StudioShell>
   <div v-else class="app-layout">
     <AppSidebar/>
     <main class="app-main"><div class="content-container"><div class="workspace-header"><AppHeader/></div><slot/></div></main>

@@ -429,7 +429,7 @@ async function saveChanges() {
       </div>
 
       <!-- Live Preview Dialog -->
-      <v-dialog class="core-dialog" v-model="previewOpen" max-width="480">
+      <StudioModal class="core-dialog" v-model="previewOpen" max-width="480">
         <v-card rounded="xl" class="pa-4">
           <div class="d-flex align-center justify-between mb-3">
             <div class="d-flex align-center gap-2">
@@ -460,10 +460,10 @@ async function saveChanges() {
             {{ locale==='lo'?'ລະບົບຈະສົ່ງຂໍ້ຄວາມຕາມລຳດັບເທື່ອລະອັນ ພ້ອມສະແດງສະຖານະກຳລັງພິມ...':'Messages send sequentially from top to bottom with natural typing indicators.' }}
           </div>
         </v-card>
-      </v-dialog>
+      </StudioModal>
 
       <!-- Media Viewer Dialog -->
-      <v-dialog class="core-dialog" v-model="viewerOpen" max-width="800">
+      <StudioModal class="core-dialog" v-model="viewerOpen" max-width="800">
         <v-card rounded="xl" class="overflow-hidden bg-black">
           <div class="d-flex align-center justify-space-between pa-2 bg-grey-darken-4">
             <span class="text-caption text-white font-weight-bold px-2">
@@ -501,7 +501,7 @@ async function saveChanges() {
             />
           </div>
         </v-card>
-      </v-dialog>
+      </StudioModal>
     </template>
   </div>
 </template>

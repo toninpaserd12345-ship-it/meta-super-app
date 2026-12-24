@@ -1,0 +1,1 @@
+<template><WarehouseScreen edit /></template>

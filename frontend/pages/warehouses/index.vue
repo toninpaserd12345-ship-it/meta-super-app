@@ -228,7 +228,7 @@ async function deleteWarehouse() {
       <button class="inline-action" @click="refresh()">{{ l({ lo: 'ລອງໃໝ່', th: 'ลองอีกครั้ง', en: 'Try again' }) }}</button>
     </v-alert>
 
-    <AppListFilterBar v-model:search="searchQuery" v-model:filter="typeFilter" class="mb-4" default-filter="all"
+    <StudioFilter v-model:search="searchQuery" v-model:filter="typeFilter" class="mb-4" default-filter="all"
       :search-label="l({lo:'ຄົ້ນຫາສາງ',th:'ค้นหาคลัง',en:'Search locations'})"
       :options="[
         { value:'all', label:l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'}) },

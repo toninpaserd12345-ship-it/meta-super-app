@@ -2380,7 +2380,7 @@ onMounted(async () => {
             class="sort-select"
             style="min-width: 175px; max-width: 215px;"
           />
-          <AppListFilterBar v-model:search="search" v-model:filter="statusFilter" default-filter="all"
+          <StudioFilter v-model:search="search" v-model:filter="statusFilter" default-filter="all"
             :search-label="l({lo:'ຄົ້ນຫາ',th:'ค้นหา',en:'Search'})"
             :options="[
               { value:'all', label:l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'}) },

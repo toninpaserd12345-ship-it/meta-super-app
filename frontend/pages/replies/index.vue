@@ -117,7 +117,7 @@ async function deleteSet() {
 
   <v-alert v-if="notice" :type="noticeType" variant="tonal" closable class="mb-4" @click:close="notice=''">{{ notice }}</v-alert>
 
-  <AppListFilterBar v-model:search="search" v-model:filter="sourceFilter" class="mb-4" default-filter="all"
+  <StudioFilter v-model:search="search" v-model:filter="sourceFilter" class="mb-4" default-filter="all"
     :search-label="l({ lo: 'ຄົ້ນຫາຊຸດຂໍ້ຄວາມ', th: 'ค้นหาชุดข้อความ', en: 'Search reply sets' })"
     :options="[
       { value: 'all', label: l({ lo: 'ທັງໝົດ', th: 'ทั้งหมด', en: 'All' }) },
@@ -133,13 +133,9 @@ async function deleteSet() {
     <v-skeleton-loader v-for="index in 3" :key="index" type="card"/>
   </section>
 
-  <section v-else-if="filteredSets.length" class="pd-collection">
-    <article v-for="set in filteredSets" :key="set.id" class="pd-record">
-      <span class="pd-record-icon"><v-icon icon="mdi-message-text-outline"/></span>
-      <NuxtLink class="pd-record-main" :to="`/replies/${set.id}`">
-        <strong>{{ set.name }}</strong>
-        <small>{{ set.items?.length || 0 }} {{ locale === 'lo' ? 'ຂໍ້ຄວາມ' : locale === 'th' ? 'ข้อความ' : 'messages' }}</small>
-      </NuxtLink>
+  <section v-else-if="filteredSets.length" class="studio-collection">
+    <StudioListRow v-for="set in filteredSets" :key="set.id" :title="set.name" icon="mdi-message-text-outline" :to="`/replies/${set.id}`"
+      :subtitle="`${set.items?.length || 0} ${l({ lo:'ຂໍ້ຄວາມ', th:'ข้อความ', en:'messages' })}`">
       <v-menu>
         <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-horizontal" variant="text" :aria-label="t('common.more')"/></template>
         <v-list>
@@ -148,7 +144,7 @@ async function deleteSet() {
           <v-list-item prepend-icon="mdi-delete-outline" :title="t('common.delete')" :disabled="!can('pages:connect')" @click="requestDelete(set)"/>
         </v-list>
       </v-menu>
-    </article>
+    </StudioListRow>
   </section>
 
   <section v-else-if="!error" class="empty-state">
@@ -159,7 +155,7 @@ async function deleteSet() {
     <v-btn v-else variant="outlined" @click="search=''; sourceFilter='all'">{{ locale==='lo'?'ລ້າງການຄົ້ນຫາ':'Clear search' }}</v-btn>
   </section>
 
-  <v-dialog class="pd-full-view" v-model="createDialog" fullscreen scrollable>
+  <StudioModal class="pd-full-view" v-model="createDialog" fullscreen scrollable>
     <v-card class="dialog-card">
       <v-card-title>Create Auto Reply Set</v-card-title>
       <v-card-text>
@@ -172,9 +168,9 @@ async function deleteSet() {
         <v-btn color="primary" :loading="creating" :disabled="!newSetName.trim()" @click="createSet">Create and edit</v-btn>
       </v-card-actions>
     </v-card>
-  </v-dialog>
+  </StudioModal>
 
-  <v-dialog class="core-dialog" v-model="deleteDialog" max-width="430">
+  <StudioModal class="core-dialog" v-model="deleteDialog" max-width="430">
     <v-card class="dialog-card">
       <v-card-title>Delete Reply Set?</v-card-title>
       <v-card-text><v-alert v-if="notice && noticeType === 'error'" type="error" variant="tonal" class="mb-3">{{ notice }}</v-alert>“{{ setToDelete?.name }}” will no longer be available for new Auto Replies. This action cannot be undone.</v-card-text>
@@ -183,7 +179,7 @@ async function deleteSet() {
         <v-btn color="error" :loading="deleting" @click="deleteSet">Delete</v-btn>
       </v-card-actions>
     </v-card>
-  </v-dialog>
+  </StudioModal>
 </template>
 
 <style scoped>

@@ -589,17 +589,15 @@ function goToProductAds(productId: string) {
       <button class="inline-action" @click="refresh()">{{ l({ lo: 'ລອງໃໝ່', th: 'ลองอีกครั้ง', en: 'Try again' }) }}</button>
     </v-alert>
 
-    <AppListFilterBar v-model:search="searchQuery" class="mb-4"
+    <StudioFilter v-model:search="searchQuery" class="mb-4"
       :search-label="l({ lo: 'ຄົ້ນຫາສິນຄ້າ', th: 'ค้นหาสินค้า', en: 'Search products' })"/>
 
     <v-skeleton-loader v-if="pending" type="list-item-two-line"/>
-    <section v-else-if="filteredProducts.length" class="pd-collection">
-      <article v-for="product in filteredProducts" :key="product.id" class="pd-record">
-        <span class="pd-record-icon"><img v-if="product.imageUrl" :src="product.imageUrl" alt="" loading="lazy"/><v-icon v-else icon="mdi-package-variant-closed"/></span>
-        <button type="button" class="pd-record-main" @click="openProductDetail(product)">
-          <strong>{{ product.name }}</strong>
-          <small>{{ product.salePrice != null ? formatAmount(product.salePrice, product.currency) : product.price }} · {{ l({lo:'ຄົງເຫຼືອ',th:'คงเหลือ',en:'Stock'}) }} {{ product.quantity ?? '—' }}</small>
-        </button>
+    <section v-else-if="filteredProducts.length" class="studio-collection">
+      <StudioListRow v-for="product in filteredProducts" :key="product.id" :title="product.name"
+        :image="product.imageUrl" icon="mdi-package-variant-closed"
+        :subtitle="`${product.salePrice != null ? formatAmount(product.salePrice, product.currency) : product.price} · ${l({lo:'ຄົງເຫຼືອ',th:'คงเหลือ',en:'Stock'})} ${product.quantity ?? '—'}`"
+        @open="openProductDetail(product)">
         <v-menu>
           <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-horizontal" variant="text" :aria-label="t('common.more')"/></template>
           <v-list>
@@ -611,7 +609,7 @@ function goToProductAds(productId: string) {
             <v-list-item prepend-icon="mdi-delete-outline" :title="t('common.delete')" :disabled="!can('pages:connect')" @click="requestDelete(product)"/>
           </v-list>
         </v-menu>
-      </article>
+      </StudioListRow>
     </section>
 
     <section v-else-if="!error" class="empty-state">
@@ -624,7 +622,7 @@ function goToProductAds(productId: string) {
     </section>
 
     <!-- Create / Edit Product Dialog -->
-    <v-dialog class="pd-full-view" v-model="dialog" fullscreen scrollable>
+    <StudioModal class="pd-full-view" v-model="dialog" fullscreen scrollable>
       <v-card class="dialog-card">
         <v-card-title class="dialog-title">
           {{ form.id ? l({ lo: 'ແກ້ໄຂສິນຄ້າ', th: 'แก้ไขสินค้า', en: 'Edit product' }) : l({ lo: 'ເພີ່ມສິນຄ້າໃໝ່', th: 'เพิ่มสินค้าใหม่', en: 'Add product' }) }}
@@ -790,10 +788,10 @@ function goToProductAds(productId: string) {
           </v-btn>
         </v-card-actions>
       </v-card>
-    </v-dialog>
+    </StudioModal>
 
     <!-- Warehouse Stock Modal -->
-    <v-dialog class="core-dialog" v-model="stockDialog" scrollable max-width="540">
+    <StudioModal class="core-dialog" v-model="stockDialog" scrollable max-width="540">
       <v-card class="dialog-card">
         <v-card-title class="dialog-title">
           <v-icon icon="mdi-warehouse" class="mr-2" color="indigo"/>
@@ -876,10 +874,10 @@ function goToProductAds(productId: string) {
           <v-btn color="primary" @click="stockDialog = false">{{ l({ lo: 'ປິດ', th: 'ปิด', en: 'Close' }) }}</v-btn>
         </v-card-actions>
       </v-card>
-    </v-dialog>
+    </StudioModal>
 
     <!-- Product Detail Modal -->
-    <v-dialog class="pd-full-view" v-model="detailDialog" fullscreen scrollable>
+    <StudioModal class="pd-full-view" v-model="detailDialog" fullscreen scrollable>
       <v-card v-if="selectedProductForDetail" class="dialog-card">
         <v-card-title class="dialog-title">
           <v-btn icon="mdi-arrow-left" variant="text" :aria-label="t('common.back')" @click="detailDialog = false"/>
@@ -1077,10 +1075,10 @@ function goToProductAds(productId: string) {
           <v-btn variant="text" @click="detailDialog = false">{{ l({ lo: 'ປິດ', th: 'ปิด', en: 'Close' }) }}</v-btn>
         </v-card-actions>
       </v-card>
-    </v-dialog>
+    </StudioModal>
 
     <!-- Product Ad Strategy Dialog -->
-    <v-dialog class="core-dialog" v-model="strategyDialog" max-width="680" scrollable>
+    <StudioModal class="core-dialog" v-model="strategyDialog" max-width="680" scrollable>
       <v-card v-if="selectedProductForStrategy" class="dialog-card">
         <v-card-title class="dialog-title d-flex align-center justify-space-between">
           <div class="d-flex align-center">
@@ -1351,10 +1349,10 @@ function goToProductAds(productId: string) {
           </v-btn>
         </v-card-actions>
       </v-card>
-    </v-dialog>
+    </StudioModal>
 
     <!-- Delete Confirmation Dialog -->
-    <v-dialog class="core-dialog" v-model="deleteDialog" max-width="500">
+    <StudioModal class="core-dialog" v-model="deleteDialog" max-width="500">
       <v-card class="dialog-card">
         <v-card-title>{{ l({ lo: 'ລຶບສິນຄ້າ?', th: 'ลบสินค้า?', en: 'Delete product?' }) }}</v-card-title>
         <v-card-text>
@@ -1394,10 +1392,10 @@ function goToProductAds(productId: string) {
           </v-btn>
         </v-card-actions>
       </v-card>
-    </v-dialog>
+    </StudioModal>
 
     <!-- Fullscreen Product Image Dialog -->
-    <v-dialog class="core-dialog" v-model="fullImageModalOpen" max-width="640">
+    <StudioModal class="core-dialog" v-model="fullImageModalOpen" max-width="640">
       <v-card class="pa-2 bg-grey-darken-4 text-center">
         <div class="d-flex justify-space-between align-center px-2 py-1">
           <span class="text-subtitle-2 font-weight-bold text-white">{{ l({ lo: 'ຮູບພາບສິນຄ້າ', th: 'รูปภาพสินค้า', en: 'Product Image' }) }}</span>
@@ -1405,7 +1403,7 @@ function goToProductAds(productId: string) {
         </div>
         <img :src="fullImageModalUrl" alt="Product Image" style="max-height: 80vh; max-width: 100%; object-fit: contain; border-radius: 8px;" />
       </v-card>
-    </v-dialog>
+    </StudioModal>
   </div>
 </template>
 

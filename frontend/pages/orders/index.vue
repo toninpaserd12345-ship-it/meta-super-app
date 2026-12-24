@@ -691,7 +691,7 @@ async function saveStatusUpdate() {
           </option>
         </select>
 
-        <AppListFilterBar v-model:search="searchQuery" v-model:filter="activeTab" default-filter="all"
+        <StudioFilter v-model:search="searchQuery" v-model:filter="activeTab" default-filter="all"
           :search-label="l({lo:'ຄົ້ນຫາອໍເດີ',th:'ค้นหาออเดอร์',en:'Search orders'})"
           :options="[
             { value:'all', label:l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'}) },

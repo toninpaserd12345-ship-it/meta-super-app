@@ -60,31 +60,31 @@ async function refreshAll() {
 
 <template>
   <div>
-    <header class="pd-overview">
+    <header class="studio-overview">
       <div><p>{{ t('nav.overview') }}</p><h1>{{ activeAccount?.name || 'Packdee' }}</h1></div>
       <v-btn icon="mdi-refresh" variant="text" :aria-label="l({lo:'ໂຫຼດຂໍ້ມູນໃໝ່', th:'โหลดข้อมูลใหม่', en:'Refresh'})" @click="refreshAll"/>
     </header>
     <v-alert v-if="justConnected" type="success" variant="tonal" class="mb-4">{{ l({lo:'ເຊື່ອມເພຈສຳເລັດ', th:'เชื่อมเพจสำเร็จ', en:'Page connected'}) }}</v-alert>
     <v-alert v-if="dashboardError" type="error" variant="tonal" class="mb-4"><v-btn variant="text" @click="refreshAll">{{ t('common.retry') }}</v-btn></v-alert>
     <v-skeleton-loader v-if="dashboardPending" type="article"/>
-    <div v-else class="pd-metrics">
+    <div v-else class="studio-metrics">
       <NuxtLink v-for="metric in [
         { to: '/products', label: t('nav.products'), value: products.length, icon: 'mdi-package-variant-closed' },
         { to: '/meta-pages', label: t('nav.channels'), value: pages.length, icon: 'mdi-web' },
         { to: '/replies', label: t('nav.replies'), value: replies.length, icon: 'mdi-message-text-outline' },
         { to: '/auto-replies', label: t('nav.automation'), value: activeAutomations.length, icon: 'mdi-lightning-bolt-outline' },
-      ]" :key="metric.to" :to="metric.to" class="pd-panel pd-metric">
+      ]" :key="metric.to" :to="metric.to" class="studio-card studio-metric">
         <v-icon :icon="metric.icon" color="primary"/><strong>{{ dashboardError ? '—' : metric.value }}</strong><span>{{ metric.label }}</span>
       </NuxtLink>
     </div>
-    <section v-if="!dashboardPending && !dashboardError && readyCount < 4" class="pd-panel pd-group mt-4">
+    <section v-if="!dashboardPending && !dashboardError && readyCount < 4" class="studio-card studio-settings-links mt-4">
       <NuxtLink v-for="item in steps.filter(step => !step.done)" :key="item.to" :to="item.to"><v-icon :icon="item.icon === 'mdi-facebook' ? 'mdi-web' : item.icon"/><span>{{ item.title }}</span><v-icon icon="mdi-chevron-right"/></NuxtLink>
     </section>
   </div>
 </template>
 
 <style scoped>
-.pd-overview { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-block:12px 24px; }
-.pd-overview h1 { margin:0; font-size:clamp(22px,5vw,34px); overflow-wrap:anywhere; }
-.pd-overview p { margin:0 0 4px; color:var(--pd-muted); }
+.studio-overview { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-block:12px 24px; }
+.studio-overview h1 { margin:0; font-size:clamp(22px,5vw,34px); overflow-wrap:anywhere; }
+.studio-overview p { margin:0 0 4px; color:var(--studio-muted); }
 </style>
