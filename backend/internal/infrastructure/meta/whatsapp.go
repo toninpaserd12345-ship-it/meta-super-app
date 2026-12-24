@@ -146,6 +146,27 @@ func (g *GraphConnector) processWhatsAppWebhook(ctx context.Context, body []byte
 				if senderPhone == "" || textBody == "" {
 					continue
 				}
+				if message.ID != "" {
+					key := "whatsapp-mid:" + phoneNumberID + ":" + message.ID
+					claimed, err := g.claimWebhookEvent(ctx, key)
+					if err != nil {
+						return fmt.Errorf("%w: %v", domain.ErrMetaWebhookRetry, err)
+					}
+					if !claimed {
+						continue
+					}
+					now := time.Now()
+					g.mu.Lock()
+					expires, duplicate := g.recentEvents[key]
+					if !duplicate || !now.Before(expires) {
+						g.recentEvents[key] = now.Add(24 * time.Hour)
+						duplicate = false
+					}
+					g.mu.Unlock()
+					if duplicate {
+						continue
+					}
+				}
 				var directSet *domain.ReplySet
 				if g.automation != nil {
 					directSet, _ = g.automation.FindReplySetByTrigger(ctx, accountID, textBody)
@@ -161,14 +182,14 @@ func (g *GraphConnector) processWhatsAppWebhook(ctx context.Context, body []byte
 				if directSet != nil {
 					cooldown = 2 * time.Second
 				}
-				if !alreadyReplied || time.Since(lastReply) >= cooldown {
+				if !busy && (!alreadyReplied || time.Since(lastReply) >= cooldown) {
 					g.inFlight[seenKey] = true
 				} else {
 					busy = true
 				}
 				g.mu.Unlock()
 
-				slog.Info("WhatsApp message received", "phone_number_id", phoneNumberID, "sender", senderPhone, "text", textBody)
+				slog.Info("WhatsApp message received", "phone_number_id", phoneNumberID)
 
 				if g.chatStream != nil {
 					g.chatStream.Broadcast(accountID, usecase.ChatEvent{
@@ -213,9 +234,11 @@ func (g *GraphConnector) processWhatsAppWebhook(ctx context.Context, body []byte
 						}
 					}
 				}
-				g.mu.Lock()
-				delete(g.inFlight, seenKey)
-				g.mu.Unlock()
+				if !busy {
+					g.mu.Lock()
+					delete(g.inFlight, seenKey)
+					g.mu.Unlock()
+				}
 			}
 		}
 	}
