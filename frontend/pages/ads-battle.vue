@@ -1376,12 +1376,13 @@ async function submitBudgetScale() {
 
   try {
     const rawBudget = Math.round(newDailyBudget.value * currencyOffset.value)
-    const entityType = targetBudgetItem.value.entityType === 'ad' ? 'adsets' : `${targetBudgetItem.value.entityType}s`
-    const targetId = targetBudgetItem.value.adSetId || targetBudgetItem.value.entityId
+    const entityType = targetBudgetItem.value.entityType === 'ad' ? 'adset' : targetBudgetItem.value.entityType
+    const targetId = targetBudgetItem.value.entityType === 'ad' ? targetBudgetItem.value.adSetId : targetBudgetItem.value.entityId
+    if (!targetId) throw new Error('Ad set ID is missing.')
 
-    await $fetch(`/api/proxy/api/v1/meta/${entityType}/${encodeURIComponent(targetId)}/budget`, {
+    await $fetch(`/api/proxy/api/v1/meta/ads/${entityType}/${encodeURIComponent(targetId)}/budget`, {
       method: 'PATCH',
-      body: { daily_budget: rawBudget },
+      body: { dailyBudget: rawBudget },
     })
 
     success.value = l({

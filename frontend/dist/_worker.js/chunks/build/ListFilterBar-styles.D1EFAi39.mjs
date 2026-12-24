@@ -1,2 +1,0 @@
-const a=[".list-filter-bar[data-v-8c0bad15]{align-items:center;gap:var(--app-space);grid-template-columns:minmax(0,1fr) auto;display:grid}.list-filter-bar[data-v-8c0bad15] .v-field{background:var(--color-surface)}.list-filter-bar .v-btn[data-v-8c0bad15]{width:var(--app-control);height:var(--app-control);background:var(--color-surface);border-color:var(--color-border)}"];export{a as default};
-//# sourceMappingURL=ListFilterBar-styles.D1EFAi39.mjs.map

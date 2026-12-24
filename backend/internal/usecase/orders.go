@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/meta-super-app/backend/internal/infrastructure/database"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Orders struct {
@@ -147,13 +148,17 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 
 	// Transaction: create order, create items, deduct stock
 	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var warehouse database.WarehouseModel
+		if err := tx.Where("id = ? AND account_id = ?", warehouseID, accountID).First(&warehouse).Error; err != nil {
+			return fmt.Errorf("resolve order warehouse: %w", err)
+		}
 		for _, itemIn := range in.Items {
 			if itemIn.Quantity <= 0 {
 				itemIn.Quantity = 1
 			}
 
 			var prod database.ProductModel
-			if err := tx.Where("id = ? AND account_id = ?", itemIn.ProductID, accountID).First(&prod).Error; err != nil {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND account_id = ?", itemIn.ProductID, accountID).First(&prod).Error; err != nil {
 				return fmt.Errorf("product %s not found: %w", itemIn.ProductID, err)
 			}
 
@@ -208,13 +213,14 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 					return createStockErr
 				}
 			} else if whStockErr == nil {
-				newQty := whStock.Quantity - int64(itemIn.Quantity)
 				if updateStockErr := tx.Model(&whStock).Updates(map[string]any{
-					"quantity":   newQty,
+					"quantity":   gorm.Expr("quantity - ?", itemIn.Quantity),
 					"updated_at": time.Now(),
 				}).Error; updateStockErr != nil {
 					return updateStockErr
 				}
+			} else {
+				return whStockErr
 			}
 
 			// 4. Deduct total product quantity
@@ -238,14 +244,15 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 
 		adID := strings.TrimSpace(in.AdID)
 		campaignID := strings.TrimSpace(in.CampaignID)
-		if (adID == "" || campaignID == "") && leadIDPtr != nil {
+		if leadIDPtr != nil {
 			var lead database.LeadModel
-			if err := tx.Where("id = ?", *leadIDPtr).First(&lead).Error; err == nil {
-				if lead.SourceType == "ad" && adID == "" {
-					adID = lead.SourceID
-				} else if lead.SourceType == "campaign" && campaignID == "" {
-					campaignID = lead.SourceID
-				}
+			if err := tx.Where("id = ? AND account_id = ?", *leadIDPtr, accountID).First(&lead).Error; err != nil {
+				return fmt.Errorf("resolve order lead: %w", err)
+			}
+			if lead.SourceType == "ad" && adID == "" {
+				adID = lead.SourceID
+			} else if lead.SourceType == "campaign" && campaignID == "" {
+				campaignID = lead.SourceID
 			}
 		}
 
@@ -352,7 +359,7 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 
 		var targetLead database.LeadModel
 		if in.LeadID != "" {
-			_ = u.db.WithContext(bgCtx).Where("id = ?", in.LeadID).First(&targetLead).Error
+			_ = u.db.WithContext(bgCtx).Where("id = ? AND account_id = ?", in.LeadID, accountID).First(&targetLead).Error
 		} else if in.SenderID != "" {
 			_ = u.db.WithContext(bgCtx).Where("account_id = ? AND sender_id = ?", accountID, in.SenderID).First(&targetLead).Error
 		}
@@ -371,8 +378,10 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			}
 		}
 
-		u.leads.sendCAPI(bgCtx, targetLead, "Purchase")
-		_ = u.db.Model(&database.OrderModel{}).Where("id = ?", order.ID).Update("facebook_lead_sent", true)
+		if u.leads.sendCAPI(bgCtx, targetLead, "Purchase") {
+			_ = u.db.WithContext(bgCtx).Model(&database.OrderModel{}).
+				Where("id = ? AND account_id = ?", order.ID, accountID).Update("facebook_lead_sent", true).Error
+		}
 	}()
 
 	// 8. Broadcast SSE notification for instant frontend refresh
@@ -393,65 +402,66 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 }
 
 func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in UpdateOrderStatusInput) (*database.OrderModel, error) {
-	var order database.OrderModel
-	if err := u.db.WithContext(ctx).Preload("Items").Where("id = ? AND account_id = ?", id, accountID).First(&order).Error; err != nil {
-		return nil, err
-	}
-
-	oldFulStatus := order.FulfillmentStatus
-	updates := map[string]any{"updated_at": time.Now()}
-
-	if in.PaymentStatus != nil && strings.TrimSpace(*in.PaymentStatus) != "" {
-		updates["payment_status"] = strings.TrimSpace(*in.PaymentStatus)
-	}
-	if in.PaymentMethod != nil {
-		pm := strings.TrimSpace(*in.PaymentMethod)
-		updates["payment_method"] = pm
-		isCOD := strings.EqualFold(pm, "cod")
-		updates["is_cod"] = isCOD
-		if isCOD {
-			updates["cod_amount"] = order.TotalAmount
-			updates["prepaid_amount"] = 0.0
-		} else {
-			updates["prepaid_amount"] = order.TotalAmount
-			updates["cod_amount"] = 0.0
-		}
-	}
-	if in.FulfillmentStatus != nil && strings.TrimSpace(*in.FulfillmentStatus) != "" {
-		updates["fulfillment_status"] = strings.TrimSpace(*in.FulfillmentStatus)
-	}
-	if in.DeliveryCourier != nil {
-		updates["delivery_courier"] = strings.TrimSpace(*in.DeliveryCourier)
-	}
-	if in.DeliveryTracking != nil {
-		updates["delivery_tracking"] = strings.TrimSpace(*in.DeliveryTracking)
-	}
-	if in.Notes != nil {
-		updates["notes"] = strings.TrimSpace(*in.Notes)
-	}
-	if in.ReturnFee != nil {
-		updates["return_fee"] = *in.ReturnFee
-		totVar := order.ProductCost + order.PackagingCost + order.StoreShippingCost + *in.ReturnFee
-		updates["total_variable_cost"] = totVar
-		updates["net_profit_before_ads"] = order.TotalAmount - totVar
-	}
-	if in.CODTransferStatus != nil {
-		updates["cod_transfer_status"] = strings.TrimSpace(*in.CODTransferStatus)
-	}
-
 	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// If status changed to cancelled and was NOT cancelled before -> Restore stock!
-		if in.FulfillmentStatus != nil && *in.FulfillmentStatus == "cancelled" && oldFulStatus != "cancelled" {
+		var order database.OrderModel
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Items").
+			Where("id = ? AND account_id = ?", id, accountID).First(&order).Error; err != nil {
+			return err
+		}
+
+		oldFulStatus := order.FulfillmentStatus
+		updates := map[string]any{"updated_at": time.Now()}
+
+		if in.PaymentStatus != nil && strings.TrimSpace(*in.PaymentStatus) != "" {
+			updates["payment_status"] = strings.TrimSpace(*in.PaymentStatus)
+		}
+		if in.PaymentMethod != nil {
+			pm := strings.TrimSpace(*in.PaymentMethod)
+			updates["payment_method"] = pm
+			isCOD := strings.EqualFold(pm, "cod")
+			updates["is_cod"] = isCOD
+			if isCOD {
+				updates["cod_amount"] = order.TotalAmount
+				updates["prepaid_amount"] = 0.0
+			} else {
+				updates["prepaid_amount"] = order.TotalAmount
+				updates["cod_amount"] = 0.0
+			}
+		}
+		if in.FulfillmentStatus != nil && strings.TrimSpace(*in.FulfillmentStatus) != "" {
+			updates["fulfillment_status"] = strings.TrimSpace(*in.FulfillmentStatus)
+		}
+		if in.DeliveryCourier != nil {
+			updates["delivery_courier"] = strings.TrimSpace(*in.DeliveryCourier)
+		}
+		if in.DeliveryTracking != nil {
+			updates["delivery_tracking"] = strings.TrimSpace(*in.DeliveryTracking)
+		}
+		if in.Notes != nil {
+			updates["notes"] = strings.TrimSpace(*in.Notes)
+		}
+		if in.ReturnFee != nil {
+			updates["return_fee"] = *in.ReturnFee
+			totVar := order.ProductCost + order.PackagingCost + order.StoreShippingCost + *in.ReturnFee
+			updates["total_variable_cost"] = totVar
+			updates["net_profit_before_ads"] = order.TotalAmount - totVar
+		}
+		if in.CODTransferStatus != nil {
+			updates["cod_transfer_status"] = strings.TrimSpace(*in.CODTransferStatus)
+		}
+
+		// Keep cancellation and stock restoration in the same transaction.
+		if updates["fulfillment_status"] == "cancelled" && oldFulStatus != "cancelled" {
 			for _, item := range order.Items {
-				// 1. Restore warehouse stock
-				var whStock database.WarehouseStockModel
-				if err := tx.Where("account_id = ? AND product_id = ? AND warehouse_id = ?", accountID, item.ProductID, order.WarehouseID).First(&whStock).Error; err == nil {
-					_ = tx.Model(&whStock).Update("quantity", whStock.Quantity+int64(item.Quantity))
+				if err := tx.Model(&database.ProductModel{}).
+					Where("id = ? AND account_id = ? AND quantity IS NOT NULL", item.ProductID, accountID).
+					Update("quantity", gorm.Expr("quantity + ?", item.Quantity)).Error; err != nil {
+					return err
 				}
-				// 2. Restore total product stock
-				var prod database.ProductModel
-				if err := tx.Where("id = ? AND account_id = ?", item.ProductID, accountID).First(&prod).Error; err == nil && prod.Quantity != nil {
-					_ = tx.Model(&prod).Update("quantity", *prod.Quantity+int64(item.Quantity))
+				if err := tx.Model(&database.WarehouseStockModel{}).
+					Where("account_id = ? AND product_id = ? AND warehouse_id = ?", accountID, item.ProductID, order.WarehouseID).
+					Update("quantity", gorm.Expr("quantity + ?", item.Quantity)).Error; err != nil {
+					return err
 				}
 			}
 		}

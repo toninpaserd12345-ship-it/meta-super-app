@@ -283,16 +283,16 @@ func (u *Leads) ProcessFollowUps(ctx context.Context) {
 	}
 }
 
-func (u *Leads) sendCAPI(ctx context.Context, lead database.LeadModel, eventName string) {
+func (u *Leads) sendCAPI(ctx context.Context, lead database.LeadModel, eventName string) bool {
 	eventID := strings.ToLower(eventName) + "-" + lead.ID
 	row := database.CAPIEventModel{EventID: eventID, AccountID: lead.AccountID, LeadID: lead.ID, Status: "pending"}
 	if u.db.Create(&row).Error != nil {
-		return
+		return false
 	}
 	var settings database.LeadSettingsModel
 	if u.db.Where("account_id = ?", lead.AccountID).First(&settings).Error != nil {
 		u.db.Model(&row).Updates(map[string]any{"status": "not_configured", "error": "LeadSettings not found"})
-		return
+		return false
 	}
 	datasetID := settings.CAPIDatasetID
 	token := settings.CAPIToken
@@ -301,7 +301,7 @@ func (u *Leads) sendCAPI(ctx context.Context, lead database.LeadModel, eventName
 	}
 	if datasetID == "" || token == "" {
 		u.db.Model(&row).Updates(map[string]any{"status": "not_configured", "error": "CAPI Dataset ID or Token is missing"})
-		return
+		return false
 	}
 	sum := sha256.Sum256([]byte(lead.SenderID))
 	customData := map[string]any{"source_type": lead.SourceType, "source_id": lead.SourceID}
@@ -324,7 +324,7 @@ func (u *Leads) sendCAPI(ctx context.Context, lead database.LeadModel, eventName
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		u.db.Model(&row).Updates(map[string]any{"status": "failed", "error": err.Error()})
-		return
+		return false
 	}
 	defer resp.Body.Close()
 	status := "sent"
@@ -334,6 +334,7 @@ func (u *Leads) sendCAPI(ctx context.Context, lead database.LeadModel, eventName
 		msg = resp.Status
 	}
 	u.db.Model(&row).Updates(map[string]any{"status": status, "error": msg})
+	return status == "sent"
 }
 
 func (u *Leads) UpdateLeadDetails(ctx context.Context, accountID, senderID string, in LeadDetailsInput) (*database.LeadModel, error) {

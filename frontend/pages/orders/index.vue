@@ -489,9 +489,9 @@ async function submitCreateOrder() {
     createDialog.value = false
     noticeType.value = 'success'
     notice.value = l({
-      lo: `ສ້າງອໍເດີ #${created.orderNumber} ສຳເລັດແລ້ວ! ຕັດສະຕ໋ອກ ແລະ ສົ່ງ Meta CAPI ຮຽບຮ້ອຍ`,
-      th: `สร้างออเดอร์ #${created.orderNumber} สำเร็จแล้ว! ตัดสต็อกและส่ง Meta CAPI เรียบร้อย`,
-      en: `Order #${created.orderNumber} created! Stock deducted and Meta CAPI Purchase sent.`,
+      lo: `ສ້າງອໍເດີ #${created.orderNumber} ສຳເລັດແລ້ວ! ຕັດສະຕ໋ອກແລ້ວ`,
+      th: `สร้างออเดอร์ #${created.orderNumber} สำเร็จแล้ว! ตัดสต็อกเรียบร้อย`,
+      en: `Order #${created.orderNumber} created! Stock deducted.`,
     })
     await refresh()
   } catch (err: any) {
@@ -574,7 +574,7 @@ async function saveStatusUpdate() {
   notice.value = ''
   try {
     await $fetch(`/api/proxy/api/v1/orders/${statusForm.orderId}/status`, {
-      method: 'PATCH',
+      method: 'PUT',
       body: {
         paymentStatus: statusForm.paymentStatus,
         fulfillmentStatus: statusForm.fulfillmentStatus,

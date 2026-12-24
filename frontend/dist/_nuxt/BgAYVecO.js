@@ -1,1 +1,0 @@
-import{B as e,Mn as t,jn as n}from"./Car86Ubo.js";import{_ as r,l as i}from"./D1brjooG.js";function a(a,o=`div`,s){return i()({name:s??t(n(a.replace(/__/g,`-`))),props:{tag:{type:String,default:o},...r()},setup(t,{slots:n}){return()=>e(t.tag,{class:[a,t.class],style:t.style},n.default?.())}})}export{a as t};
