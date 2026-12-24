@@ -2893,25 +2893,39 @@ func (g *GraphConnector) ListAdAccounts(ctx context.Context, _ string, accountID
 		Business      *graphBusiness `json:"business"`
 	}
 	query := url.Values{"fields": {"id,name,account_status,business{id,name}"}, "limit": {"100"}, "access_token": {token}}
-	var response struct {
-		Data []graphAdAccount `json:"data"`
-	}
-	if err = g.getJSON(ctx, "https://graph.facebook.com/"+g.cfg.Version+"/me/adaccounts?"+query.Encode(), &response); err != nil {
-		return nil, fmt.Errorf("facebook api error: %w", err)
+	endpoint := "https://graph.facebook.com/" + g.cfg.Version + "/me/adaccounts?"
+	byID := make(map[string]domain.MetaAdAccount)
+	for {
+		var response struct {
+			Data   []graphAdAccount `json:"data"`
+			Paging struct {
+				Next    string `json:"next"`
+				Cursors struct {
+					After string `json:"after"`
+				} `json:"cursors"`
+			} `json:"paging"`
+		}
+		if err = g.getJSON(ctx, endpoint+query.Encode(), &response); err != nil {
+			return nil, fmt.Errorf("facebook api error: %w", err)
+		}
+		for _, item := range response.Data {
+			accountType, businessID, businessName := "personal", "", ""
+			if item.Business != nil && item.Business.ID != "" {
+				accountType, businessID, businessName = "business", item.Business.ID, item.Business.Name
+			}
+			byID[item.ID] = domain.MetaAdAccount{ID: item.ID, Name: item.Name, AccountStatus: item.AccountStatus, AccountType: accountType, BusinessID: businessID, BusinessName: businessName}
+		}
+		if response.Paging.Next == "" {
+			break
+		}
+		after := response.Paging.Cursors.After
+		if after == "" || after == query.Get("after") {
+			return nil, errors.New("Meta ad account list returned an invalid pagination cursor")
+		}
+		query.Set("after", after)
 	}
 
-	// /me/adaccounts normally returns accounts explicitly assigned to the user,
-	// but Business Portfolio owned/client accounts can be absent for some role
-	// combinations. Read those edges too and merge them into one deduplicated
-	// list so the UI works for both personal and business ad accounts.
-	byID := make(map[string]domain.MetaAdAccount, len(response.Data))
-	for _, item := range response.Data {
-		accountType, businessID, businessName := "personal", "", ""
-		if item.Business != nil && item.Business.ID != "" {
-			accountType, businessID, businessName = "business", item.Business.ID, item.Business.Name
-		}
-		byID[item.ID] = domain.MetaAdAccount{ID: item.ID, Name: item.Name, AccountStatus: item.AccountStatus, AccountType: accountType, BusinessID: businessID, BusinessName: businessName}
-	}
+	// Include the Business Portfolio accounts omitted from the user's direct list.
 
 	var businesses struct {
 		Data []graphBusiness `json:"data"`

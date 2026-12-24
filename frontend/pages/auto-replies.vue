@@ -50,6 +50,7 @@ const search = ref('')
 const filter = ref<'all' | 'active' | 'paused'>('all')
 const expandedId = ref('')
 const notice = ref('')
+const inaccessibleFlow = ref<AutomationFlow>()
 const noticeType = ref<'success' | 'error' | 'warning'>('success')
 const saving = ref(false)
 const busyId = ref('')
@@ -127,7 +128,18 @@ function clearDraft() {
 }
 onMounted(readDraft)
 watch(draft, persistDraft, { deep: true })
-function report(message: string, type: 'success' | 'error' | 'warning' = 'success') { notice.value = message; noticeType.value = type }
+function report(message: string, type: 'success' | 'error' | 'warning' = 'success') {
+  inaccessibleFlow.value = undefined
+  notice.value = message
+  noticeType.value = type
+}
+
+function editInaccessibleTargets() {
+  const flow = inaccessibleFlow.value
+  if (!flow) return
+  openEditor(flow)
+  if (view.value === 'edit') selectedOnly.value = true
+}
 function openEditor(flow?: AutomationFlow, duplicate = false) {
   if (!can('pages:connect')) return
   if (savedDraft.value && !confirm(tr('ແທນຮ່າງເກົ່າ?', 'แทนที่ร่างเดิม?', 'Replace the existing local draft?'))) return
@@ -232,7 +244,11 @@ async function changeStatus(flow: AutomationFlow, active: boolean) {
     await $fetch('/api/proxy/api/v1/automations/' + encodeURIComponent(flow.id) + '/status', { method: 'PATCH', body: { isActive: active } })
     await refreshFlows()
     report(active ? tr('ເປີດໃຊ້ແລ້ວ', 'เปิดใช้งานแล้ว', 'Activated') : tr('ຢຸດຊົ່ວຄາວແລ້ວ', 'หยุดชั่วคราวแล้ว', 'Paused'))
-  } catch (error) { report(errorText(error), 'error') }
+  } catch (error) {
+    const message = errorText(error)
+    report(message, 'error')
+    if (active && message.startsWith('selected ad target is not accessible to this workspace')) inaccessibleFlow.value = flow
+  }
   finally { busyId.value = '' }
 }
 async function deleteFlow(flow: AutomationFlow) {
@@ -262,7 +278,12 @@ function confirmAction() {
       <v-btn v-if="view === 'list' && can('pages:connect')" color="primary" variant="flat" prepend-icon="mdi-plus" :disabled="pending || !!failed" @click="savedDraft ? resumeDraft() : openEditor()">{{ savedDraft ? tr('ສືບຕໍ່ຮ່າງ', 'ทำร่างต่อ', 'Resume draft') : tr('ສ້າງໃໝ່', 'สร้างใหม่', 'New rule') }}</v-btn>
       <v-btn v-else-if="view === 'edit'" variant="text" icon="mdi-close" :aria-label="t('common.close')" :disabled="saving" @click="saveDraft"/>
     </header>
-    <v-alert v-if="notice" :type="noticeType" variant="tonal" closable class="mb-3" @click:close="notice = ''">{{ notice }}</v-alert>
+    <v-alert v-if="notice" :type="noticeType" variant="tonal" closable class="mb-3" @click:close="notice = ''">
+      {{ notice }}
+      <v-btn v-if="inaccessibleFlow && view === 'list'" variant="text" @click="editInaccessibleTargets">
+        {{ tr('ແກ້ໄຂ Campaign / Ad', 'แก้ไขแคมเปญ / โฆษณา', 'Edit Campaign / Ad') }}
+      </v-btn>
+    </v-alert>
     <v-alert v-if="failed" type="error" variant="tonal" class="mb-3">{{ tr('ໂຫຼດຂໍ້ມູນບໍ່ສຳເລັດ', 'โหลดข้อมูลไม่สำเร็จ', 'Unable to load workspace data.') }} <v-btn variant="text" @click="reload">{{ t('common.retry') }}</v-btn></v-alert>
 
     <template v-if="view === 'list'">

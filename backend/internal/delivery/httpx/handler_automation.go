@@ -382,7 +382,7 @@ func (h *Handler) validateAutomationTargets(c fiber.Ctx, accountID string, req c
 				if discoveryErr != nil {
 					return discoveryErr
 				}
-				return fmt.Errorf("selected ad target is not accessible to this workspace")
+				return fmt.Errorf("selected ad target is not accessible to this workspace (%s ID %q)", target.Type, target.Value)
 			}
 		}
 	}
