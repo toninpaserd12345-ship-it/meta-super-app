@@ -1,7 +1,9 @@
 package httpx
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http/httptest"
@@ -97,5 +99,53 @@ func TestActivateAutomationWithUnavailableAdAccount(t *testing.T) {
 	}
 	if !saved.IsActive {
 		t.Fatal("flow was not activated in the repository")
+	}
+
+	if err := automation.SetFlowStatus(ctx, flow.ID, "shop", false); err != nil {
+		t.Fatal(err)
+	}
+	app.Put("/api/v1/automations/:id", func(c fiber.Ctx) error {
+		c.Locals("accountID", "shop")
+		return handler.UpdateAutomationFlow(c)
+	})
+	for _, tc := range []struct {
+		target string
+		status int
+	}{
+		{target: "missing-campaign", status: 400},
+		{target: "campaign", status: 200},
+	} {
+		body, err := json.Marshal(createAutomationFlowRequest{
+			Name: "Updated campaign reply", Activate: true, PageID: flow.PageID,
+			ProductID: flow.ProductID, ReplySetID: flow.ReplySetID,
+			Targets:      []domain.AutomationTarget{{Type: "campaign", Value: tc.target}},
+			TargetScopes: map[string]automationTargetScope{"campaign:" + tc.target: {AccountID: "accessible"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest("PUT", "/api/v1/automations/"+flow.ID, bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != tc.status {
+			t.Fatalf("PUT target %q returned %d: %s", tc.target, res.StatusCode, response)
+		}
+		current, err := automation.GetFlow(ctx, flow.ID, "shop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantActive := tc.status == 200
+		wantName := flow.Name
+		if wantActive {
+			wantName = "Updated campaign reply"
+		}
+		if current.IsActive != wantActive || current.Name != wantName || current.Targets[0].Value != "campaign" {
+			t.Fatalf("unexpected saved flow for %q: %+v", tc.target, current)
+		}
 	}
 }

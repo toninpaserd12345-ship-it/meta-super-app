@@ -218,11 +218,13 @@ async function activate() {
     if (editingId && originalUpdatedAt && existingFlow.value?.updatedAt !== originalUpdatedAt) throw new Error(tr('ກົດຖືກແກ້ໄຂຈາກບ່ອນອື່ນ ກວດຄືນກ່ອນ', 'กฎถูกแก้ไขจากที่อื่น กรุณาตรวจอีกครั้ง', 'The live rule changed since this draft was created. Reopen it to review.'))
     const body = { ...fields, name: fields.name.trim(), commentReplyText: fields.commentReplyText.trim(), targets: targets.map(({ type, value, name }) => ({ type, value, name })), targetScopes: Object.fromEntries(targets.filter(t => t.accountId).map(t => [keyOf(t), { accountId: t.accountId, campaignId: t.campaignId }])) }
     const url = '/api/proxy/api/v1/automations' + (editingId ? '/' + encodeURIComponent(editingId) : '')
-    const result = await $fetch<AutomationFlow>(url, { method: editingId ? 'PUT' : 'POST', body })
-    if (editingId && !result.isActive) {
-      draft.value.originalUpdatedAt = result.updatedAt
-      // Retain the saved rule ID if activation fails, so retry updates it rather than creating another.
-      await $fetch(url + '/status', { method: 'PATCH', body: { isActive: true, targetScopes: body.targetScopes } })
+    const result = await $fetch<AutomationFlow>(url, {
+      method: editingId ? 'PUT' : 'POST',
+      body: editingId ? { ...body, activate: true } : body,
+    })
+    if (!result.isActive) {
+      if (editingId) draft.value.originalUpdatedAt = result.updatedAt
+      throw new Error(tr('ບັນທຶກແລ້ວ ແຕ່ API ຍັງລາຍງານວ່າກົດຢຸດຢູ່', 'บันทึกแล้ว แต่ API ยังรายงานว่ากฎหยุดอยู่', 'Saved, but the API still reports the rule as paused.'))
     }
     view.value = 'list'; clearDraft(); await refreshFlows()
     report(tr('ເປີດໃຊ້ງານແລ້ວ', 'เปิดใช้งานแล้ว', 'Automation is active.'))

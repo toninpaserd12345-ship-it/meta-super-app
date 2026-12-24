@@ -41,7 +41,7 @@ const fetchFixtures = async (url, options) => {
   if(url.endsWith('/ads')) return {items:[{id:'ad1',name:'Ad 1'}]};
   if(url.endsWith('/automations') && options?.method==='POST') { const result={...options.body,id:'flow'+(fixtureFlows.length+1),isActive:true};fixtureFlows=[...fixtureFlows,result];return result; }
   if(url.endsWith('/status')) { const id=url.split('/').at(-2);fixtureFlows=fixtureFlows.map(f=>f.id===id?{...f,isActive:options.body.isActive}:f);return {}; }
-  if(options?.method==='PUT') { const id=url.split('/').at(-1);fixtureFlows=fixtureFlows.map(f=>f.id===id?{...f,...options.body}:f);return fixtureFlows.find(f=>f.id===id); }
+  if(options?.method==='PUT') { const id=url.split('/').at(-1);fixtureFlows=fixtureFlows.map(f=>f.id===id?{...f,...options.body,isActive:options.body.activate || f.isActive}:f);return fixtureFlows.find(f=>f.id===id); }
   throw Error('Unexpected request '+url);
 };
 const $fetch=fetchFixtures;
@@ -80,7 +80,12 @@ await activate();
 assert.equal(fixtureFlows.length,1);assert.equal(fixtureFlows[0].targets.length,3);assert.equal(fixtureFlows[0].isActive,true);
 await changeStatus(fixtureFlows[0],false);assert.equal(fixtureFlows[0].isActive,false);
 openEditor(fixtureFlows[0]);draft.value.name='Edited QA';assert.equal(ready.value,true);
-await activate();assert.equal(fixtureFlows.length,1);assert.equal(fixtureFlows[0].name,'Edited QA');assert.equal(fixtureFlows[0].isActive,true);
+const beforeEdit = calls.length;
+await activate();
+const editWrites = calls.slice(beforeEdit).filter(call => call.options?.method);
+assert.deepEqual(editWrites.map(call => call.options.method), ['PUT']);
+assert.equal(editWrites[0].options.body.activate, true);
+assert.equal(fixtureFlows.length,1);assert.equal(fixtureFlows[0].name,'Edited QA');assert.equal(fixtureFlows[0].isActive,true);
 openEditor(fixtureFlows[0],true);assert.equal(draft.value.editingId,'');assert.equal(conflicts.value.length,3);assert.equal(ready.value,false);
 await activate();assert.equal(fixtureFlows.length,1);
 console.log('PASS: synthetic multi-post/campaign selection, removal, message ordering, product variables, local draft save/reload, non-sending preview, activation, pause/edit/reactivate, duplicate conflict.');

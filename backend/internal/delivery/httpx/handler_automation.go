@@ -27,6 +27,7 @@ type automationTargetScope struct {
 }
 
 type createAutomationFlowRequest struct {
+	Activate         bool                             `json:"activate,omitempty"`
 	Name             string                           `json:"name"`
 	PageID           string                           `json:"pageId"`
 	ProductID        string                           `json:"productId"`
@@ -168,11 +169,15 @@ func (h *Handler) UpdateAutomationFlow(c fiber.Ctx) error {
 	if err != nil {
 		return automationError(c, err)
 	}
-	if err := h.validateAutomationTargets(c, accountID, req, existing, false); err != nil {
+	if err := h.validateAutomationTargets(c, accountID, req, existing, req.Activate); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
 	flow := &domain.AutomationFlow{ID: c.Params("id"), AccountID: accountID, Name: req.Name, PageID: req.PageID, ProductID: req.ProductID, ReplySetID: req.ReplySetID, CommentReplyText: req.CommentReplyText, FirstMessageOnly: req.FirstMessageOnly, CooldownSeconds: req.CooldownSeconds, Targets: req.Targets}
-	if err := h.Automation.UpdateFlow(c.Context(), flow); err != nil {
+	update := h.Automation.UpdateFlow
+	if req.Activate {
+		update = h.Automation.UpdateAndActivateFlow
+	}
+	if err := update(c.Context(), flow); err != nil {
 		return automationError(c, err)
 	}
 	if req.PageID != "" && h.meta != nil {

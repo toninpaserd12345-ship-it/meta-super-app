@@ -257,6 +257,14 @@ func (u *Automation) GetFlow(ctx context.Context, id, accountID string) (*domain
 }
 
 func (u *Automation) UpdateFlow(ctx context.Context, flow *domain.AutomationFlow) error {
+	return u.updateFlow(ctx, flow, false)
+}
+
+func (u *Automation) UpdateAndActivateFlow(ctx context.Context, flow *domain.AutomationFlow) error {
+	return u.updateFlow(ctx, flow, true)
+}
+
+func (u *Automation) updateFlow(ctx context.Context, flow *domain.AutomationFlow, activate bool) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	existing, err := u.repo.GetFlowByID(ctx, flow.ID)
@@ -270,7 +278,7 @@ func (u *Automation) UpdateFlow(ctx context.Context, flow *domain.AutomationFlow
 		return err
 	}
 	flow.ID = existing.ID
-	flow.IsActive = existing.IsActive
+	flow.IsActive = existing.IsActive || activate
 	flow.CreatedAt = existing.CreatedAt
 	return u.repo.UpdateFlow(ctx, flow)
 }
