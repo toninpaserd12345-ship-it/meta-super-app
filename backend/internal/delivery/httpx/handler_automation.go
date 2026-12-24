@@ -39,7 +39,8 @@ type createAutomationFlowRequest struct {
 }
 
 type updateAutomationFlowStatusRequest struct {
-	IsActive bool `json:"isActive"`
+	IsActive     bool                             `json:"isActive"`
+	TargetScopes map[string]automationTargetScope `json:"targetScopes,omitempty"`
 }
 
 type updateAutomationRequest struct {
@@ -201,7 +202,7 @@ func (h *Handler) UpdateAutomationFlowStatus(c fiber.Ctx) error {
 		if err := h.validateAutomationReferences(c, accountID, flow.ProductID, flow.ReplySetID); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 		}
-		req := createAutomationFlowRequest{PageID: flow.PageID, Targets: flow.Targets}
+		req := createAutomationFlowRequest{PageID: flow.PageID, Targets: flow.Targets, TargetScopes: req.TargetScopes}
 		if err := h.validateAutomationTargets(c, accountID, req, flow, true); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 		}

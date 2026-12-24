@@ -241,7 +241,7 @@ async function activate() {
     if (editingId && !result.isActive) {
       draft.value.originalUpdatedAt = result.updatedAt
       // Retain the saved rule ID if activation fails, so retry updates it rather than creating another.
-      await $fetch(url + '/status', { method: 'PATCH', body: { isActive: true } })
+      await $fetch(url + '/status', { method: 'PATCH', body: { isActive: true, targetScopes: body.targetScopes } })
     }
     view.value = 'list'; clearDraft(); await refreshFlows()
     report(tr('ເປີດໃຊ້ງານແລ້ວ', 'เปิดใช้งานแล้ว', 'Automation is active.'))
