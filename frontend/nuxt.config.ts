@@ -61,5 +61,5 @@ export default defineNuxtConfig({
       },
     },
   },
-  typescript: { typeCheck: true, strict: true },
+  typescript: { typeCheck: true, strict: true, tsConfig: { exclude: ['../v2'] } },
 })
