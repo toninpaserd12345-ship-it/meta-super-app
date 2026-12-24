@@ -63,6 +63,16 @@ export default defineEventHandler(async (event) => {
       cache: 'no-store',
     })
   } catch (error) {
+    if (/^api\/v1\/automations(?:\/|$)/.test(path)) {
+      const failure = error as { response?: { status?: number }; data?: { error?: unknown } }
+      const statusCode = failure.response?.status
+      const detail = failure.data?.error
+      if ((statusCode === 400 || statusCode === 409) && typeof detail === 'string') {
+        const message = detail.split(':', 1)[0] || ''
+        const safeMessage = /^(?:the selected (?:Page|Product|Reply Set) |selected (?:post|ad target) |could not verify (?:Page connection|the selected Product|post ownership|ad account|campaign|ad)$|(?:campaign|ad) overlaps |an enabled Reply Set |replySetId is required$|an active automation already uses this trigger$|automation target )/.test(message)
+        if (safeMessage) throw createError({ statusCode, statusMessage: message })
+      }
+    }
     throw upstreamError(error)
   }
 })

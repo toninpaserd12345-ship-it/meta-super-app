@@ -316,6 +316,7 @@ func (h *Handler) validateAutomationTargets(c fiber.Ctx, accountID string, req c
 			}
 			scope := req.TargetScopes[key]
 			found := false
+			var discoveryErr error
 			for _, account := range accounts {
 				if scope.AccountID != "" && scope.AccountID != account.ID {
 					continue
@@ -325,7 +326,11 @@ func (h *Handler) validateAutomationTargets(c fiber.Ctx, accountID string, req c
 					var err error
 					campaigns, err = h.meta.ListCampaigns(ctx, userID(c), accountID, account.ID)
 					if err != nil {
-						return fmt.Errorf("could not verify campaign: %w", err)
+						if scope.AccountID != "" {
+							return fmt.Errorf("could not verify campaign: %w", err)
+						}
+						discoveryErr = fmt.Errorf("could not verify campaign: %w", err)
+						continue
 					}
 					campaignCache[account.ID] = campaigns
 				}
@@ -350,7 +355,11 @@ func (h *Handler) validateAutomationTargets(c fiber.Ctx, accountID string, req c
 					}
 					ads, err := loadAds(campaign.ID)
 					if err != nil {
-						return err
+						if scope.CampaignID != "" {
+							return err
+						}
+						discoveryErr = err
+						continue
 					}
 					for _, ad := range ads {
 						if ad.ID == target.Value {
@@ -370,6 +379,9 @@ func (h *Handler) validateAutomationTargets(c fiber.Ctx, accountID string, req c
 				}
 			}
 			if !found {
+				if discoveryErr != nil {
+					return discoveryErr
+				}
 				return fmt.Errorf("selected ad target is not accessible to this workspace")
 			}
 		}

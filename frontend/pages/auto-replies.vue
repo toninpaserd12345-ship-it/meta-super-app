@@ -33,7 +33,7 @@ const shortTarget = (target: AutomationTarget) => (target.name || target.value).
 const keyOf = (target: AutomationTarget) => target.type + ':' + target.value
 const errorText = (error: unknown) => {
   const e = error as { data?: { error?: string | { message?: string }; message?: string }; statusMessage?: string }
-  return (typeof e.data?.error === 'string' ? e.data.error : e.data?.error?.message) || e.data?.message || e.statusMessage || (error instanceof Error ? error.message : '') || tr('ກະລຸນາລອງໃໝ່', 'โปรดลองอีกครั้ง', 'Please try again.')
+  return (typeof e.data?.error === 'string' ? e.data.error : e.data?.error?.message) || e.statusMessage || e.data?.message || (error instanceof Error ? error.message : '') || tr('ກະລຸນາລອງໃໝ່', 'โปรดลองอีกครั้ง', 'Please try again.')
 }
 
 type Tab = 'post' | 'campaign' | 'ad'
@@ -46,7 +46,6 @@ const emptyDraft = (): Draft => ({ editingId: '', name: '', pageId: '', productI
 const draft = ref<Draft>(emptyDraft())
 const savedDraft = ref<Draft | null>(null)
 const view = ref<'list' | 'edit'>('list')
-const step = ref(1)
 const search = ref('')
 const filter = ref<'all' | 'active' | 'paused'>('all')
 const expandedId = ref('')
@@ -57,9 +56,8 @@ const busyId = ref('')
 const confirmation = ref<{ kind: 'activate' | 'status' | 'delete'; flow?: AutomationFlow } | null>(null)
 const preview = ref(false)
 const previewFlow = ref<AutomationFlow | null>(null)
-const savedStep = ref(1)
 const selectedOnly = ref(false)
-const tab = ref<Tab>('post')
+const tab = ref<Tab>('campaign')
 const targetQuery = ref('')
 const posts = ref<MetaPost[]>([])
 const adAccounts = ref<MetaAdAccount[]>([])
@@ -93,7 +91,7 @@ const overlap = computed(() => draft.value.targets.some(target => target.type ==
 const firstReady = computed(() => !!draft.value.name.trim() && !!selectedPage.value && !!draft.value.targets.length && !conflicts.value.length && !overlap.value)
 const secondReady = computed(() => !!selectedProduct.value && validSet(selectedSet.value) && Number.isInteger(draft.value.cooldownSeconds) && draft.value.cooldownSeconds >= 0 && draft.value.cooldownSeconds <= 86400)
 const ready = computed(() => firstReady.value && secondReady.value && !failed.value && !pending.value && can('pages:connect') && (!draft.value.editingId || !!existingFlow.value))
-const stepLabels = computed(() => [tr('ເມື່ອໃດ ແລະບ່ອນໃດ', 'เมื่อไหร่และที่ไหน', 'When & where'), tr('ຕອບຫຍັງ', 'ตอบอะไร', 'What to reply'), tr('ກວດ ແລະເປີດໃຊ້', 'ตรวจและเปิดใช้', 'Review & activate')])
+const stepLabels = computed(() => [tr('ຜູກກັບແຄມເປນ', 'ผูกกับแคมเปญ', 'Link to campaigns'), tr('ຕອບຫຍັງ', 'ตอบอะไร', 'What to reply')])
 const choices = computed<Choice[]>(() => {
   if (tab.value === 'post') return posts.value.map(post => ({ type: 'post', value: post.id, name: post.message || targetLabel('post'), image: post.pictureUrl, status: post.createdTime ? post.createdTime.slice(0, 10) : '' }))
   if (tab.value === 'campaign') return campaigns.value.map(item => ({ type: 'campaign', value: item.id, name: item.name, status: displayStatus(item.effectiveStatus || item.status), accountId: adAccount.value }))
@@ -110,9 +108,8 @@ const pickerItems = computed(() => {
 function persistDraft() {
   if (!import.meta.client || !can('pages:connect') || view.value !== 'edit' || activeAccount.value?.id !== workspaceId) return false
   try {
-    localStorage.setItem(storageKey, JSON.stringify({ draft: draft.value, step: step.value }))
+    localStorage.setItem(storageKey, JSON.stringify({ draft: draft.value }))
     savedDraft.value = JSON.parse(JSON.stringify(draft.value))
-    savedStep.value = step.value
     return true
   } catch { noticeType.value = 'warning'; notice.value = tr('ບັນທຶກຮ່າງໃນເຄື່ອງບໍ່ໄດ້', 'บันทึกร่างในเครื่องไม่ได้', 'Draft could not be stored on this device.'); return false }
 }
@@ -121,7 +118,7 @@ function readDraft() {
     const raw = localStorage.getItem(storageKey)
     if (!raw) return
     const value = JSON.parse(raw)
-    if (value.draft && Array.isArray(value.draft.targets)) { savedDraft.value = value.draft; savedStep.value = [1, 2, 3].includes(value.step) ? value.step : 1 }
+    if (value.draft && Array.isArray(value.draft.targets)) savedDraft.value = value.draft
   } catch { /* malformed or unavailable storage */ }
 }
 function clearDraft() {
@@ -129,32 +126,27 @@ function clearDraft() {
   savedDraft.value = null
 }
 onMounted(readDraft)
-watch([draft, step], persistDraft, { deep: true })
+watch(draft, persistDraft, { deep: true })
 function report(message: string, type: 'success' | 'error' | 'warning' = 'success') { notice.value = message; noticeType.value = type }
 function openEditor(flow?: AutomationFlow, duplicate = false) {
   if (!can('pages:connect')) return
   if (savedDraft.value && !confirm(tr('ແທນຮ່າງເກົ່າ?', 'แทนที่ร่างเดิม?', 'Replace the existing local draft?'))) return
   draft.value = flow ? { editingId: duplicate ? '' : flow.id, originalUpdatedAt: duplicate ? undefined : flow.updatedAt, name: duplicate ? flow.name + ' ' + tr('(ສຳເນົາ)', '(สำเนา)', '(Copy)') : flow.name, pageId: flow.pageId, productId: flow.productId, replySetId: flow.replySetId, targets: flow.targets.map(target => ({ ...target })), commentReplyText: flow.commentReplyText || '', firstMessageOnly: flow.firstMessageOnly, cooldownSeconds: flow.cooldownSeconds } : emptyDraft()
   notice.value = ''
-  view.value = 'edit'; step.value = 1; tab.value = 'post'; selectedOnly.value = false; targetQuery.value = ''
+  view.value = 'edit'; tab.value = 'campaign'; selectedOnly.value = false; targetQuery.value = ''
   persistDraft()
   void loadTargets()
 }
 function resumeDraft() {
   if (!savedDraft.value || !can('pages:connect')) return
   draft.value = JSON.parse(JSON.stringify(savedDraft.value))
-  step.value = savedStep.value === 3 && firstReady.value && secondReady.value ? 3 : savedStep.value >= 2 && firstReady.value ? 2 : 1; view.value = 'edit'; selectedOnly.value = false; tab.value = 'post'
+  view.value = 'edit'; selectedOnly.value = false; tab.value = 'campaign'
   void loadTargets()
 }
 function saveDraft() {
   if (!persistDraft()) return
   view.value = 'list'
   report(tr('ບັນທຶກຮ່າງໃນເຄື່ອງນີ້ແລ້ວ', 'บันทึกร่างในอุปกรณ์นี้แล้ว', 'Draft saved on this device.'))
-}
-function navigateStep(value: number) {
-  if (saving.value) return
-  step.value = value
-  if (import.meta.client) window.scrollTo({ top: 0, behavior: 'instant' })
 }
 function openPicker(type: typeof picker.value) { pickerSearch.value = ''; picker.value = type }
 function pick(id: string) {
@@ -226,7 +218,7 @@ async function activate() {
   finally { saving.value = false }
 }
 async function changeStatus(flow: AutomationFlow, active: boolean) {
-  if (busyId.value || !can('pages:connect')) return
+  if (busyId.value || !can('pages:connect') || activeAccount.value?.id !== workspaceId) return
   busyId.value = flow.id; confirmation.value = null
   try {
     if (active) {
@@ -236,6 +228,7 @@ async function changeStatus(flow: AutomationFlow, active: boolean) {
       flow = fresh
       if (failed.value || !connectedPages.value.some(p => p.id === flow.pageId) || !products.value.some(p => p.id === flow.productId) || !validSet(sets.value.find(s => s.id === flow.replySetId)) || flow.targets.some(target => usedBy(target, flow.pageId, flow.id))) throw new Error(tr('ກວດເພຈ, ສິນຄ້າ, ຂໍ້ຄວາມ ແລະເປົ້າໝາຍກ່ອນ', 'ตรวจเพจ สินค้า ข้อความ และเป้าหมายก่อน', 'Review the page, product, reply set and conflicting targets first.'))
     }
+    if (activeAccount.value?.id !== workspaceId) return
     await $fetch('/api/proxy/api/v1/automations/' + encodeURIComponent(flow.id) + '/status', { method: 'PATCH', body: { isActive: active } })
     await refreshFlows()
     report(active ? tr('ເປີດໃຊ້ແລ້ວ', 'เปิดใช้งานแล้ว', 'Activated') : tr('ຢຸດຊົ່ວຄາວແລ້ວ', 'หยุดชั่วคราวแล้ว', 'Paused'))
@@ -318,10 +311,7 @@ function confirmAction() {
     </template>
 
     <template v-else>
-      <nav class="progress-steps" :aria-label="t('auto.title')">
-        <button v-for="(label, index) in stepLabels" :key="index" :disabled="index + 1 > step || saving" :class="{ current: step === index + 1, done: step > index + 1 }" :aria-current="step === index + 1 ? 'step' : undefined" @click="navigateStep(index + 1)"><span>{{ index + 1 }}</span>{{ label }}</button>
-      </nav>
-      <section v-if="step === 1" class="editor-section">
+      <section class="editor-section">
         <div class="surface">
           <h2>{{ stepLabels[0] }}</h2>
           <v-text-field v-model="draft.name" :label="t('auto.name')" variant="outlined" maxlength="120" hide-details="auto"/>
@@ -332,7 +322,7 @@ function confirmAction() {
         <section class="surface targets-panel">
           <div class="section-head"><h2>{{ t('common.targets') }}</h2><button class="count-button" :class="{ chosen: selectedOnly }" :aria-pressed="selectedOnly" @click="selectedOnly = !selectedOnly">{{ draft.targets.length }} {{ tr('ເລືອກແລ້ວ', 'เลือกแล้ว', 'selected') }} <v-icon :icon="selectedOnly ? 'mdi-close' : 'mdi-chevron-down'" size="17"/></button></div>
           <div v-if="!selectedOnly" class="segments targets-tabs">
-            <button v-for="type in (['post','campaign','ad'] as const)" :key="type" :class="{ chosen: tab === type }" :aria-pressed="tab === type" @click="changeTab(type)">{{ targetLabel(type) }} <small v-if="draft.targets.some(t => t.type === type)">{{ draft.targets.filter(t => t.type === type).length }}</small></button>
+            <button v-for="type in (['campaign','ad','post'] as const)" :key="type" :class="{ chosen: tab === type }" :aria-pressed="tab === type" @click="changeTab(type)">{{ targetLabel(type) }} <small v-if="draft.targets.some(t => t.type === type)">{{ draft.targets.filter(t => t.type === type).length }}</small></button>
           </div>
           <p v-if="tab === 'campaign' && !selectedOnly" class="help">{{ tr('ແຄມເປນຄອບຄຸມທຸກໂຄສະນາປັດຈຸບັນ ແລະໃໝ່ພາຍໃນແຄມເປນ', 'แคมเปญครอบคลุมโฆษณาปัจจุบันและใหม่ทั้งหมดในแคมเปญ', 'Campaigns cover current and future ads in that campaign.') }}</p>
           <template v-if="!selectedOnly && tab !== 'post'"><v-autocomplete v-model="adAccount" :items="adAccounts" item-title="name" item-value="id" :label="t('auto.adAccount')" variant="outlined" hide-details @update:model-value="loadTargets"/><v-autocomplete v-if="tab === 'ad'" v-model="campaign" :items="campaigns" item-title="name" item-value="id" :label="targetLabel('campaign')" variant="outlined" hide-details @update:model-value="loadTargets"/></template>
@@ -351,37 +341,31 @@ function confirmAction() {
         </section>
       </section>
 
-      <section v-else class="editor-section">
+      <section class="editor-section reply-section">
         <div class="surface">
-          <div class="section-head"><h2>{{ step === 2 ? stepLabels[1] : stepLabels[2] }}</h2><v-btn v-if="step === 3" variant="text" :disabled="saving" @click="navigateStep(1)">{{ t('common.edit') }}</v-btn></div>
-          <template v-if="step === 3"><div class="detail-pair"><span>{{ t('auto.name') }}</span><strong>{{ draft.name }}</strong></div><div class="detail-pair"><span>{{ t('auto.page') }}</span><strong>{{ selectedPage?.name || draft.pageId }}</strong></div><div v-for="target in draft.targets" :key="keyOf(target)" class="detail-target"><span>{{ targetLabel(target.type) }}</span><strong>{{ shortTarget(target) }}</strong></div><div class="detail-pair"><span>{{ tr('ການສົ່ງ', 'การส่ง', 'Delivery') }}</span><strong>{{ draft.firstMessageOnly ? t('auto.firstOnly') : t('auto.everyMatch') }} · {{ draft.cooldownSeconds }}s</strong></div></template>
-          <template v-else>
+          <h2>{{ stepLabels[1] }}</h2>
             <button class="select-row" @click="openPicker('product')"><v-icon icon="mdi-package-variant-closed"/><span><small>{{ t('auto.product') }}</small><strong>{{ selectedProduct?.name || tr('ເລືອກສິນຄ້າ', 'เลือกสินค้า', 'Select product') }}</strong></span><v-icon icon="mdi-chevron-right"/></button>
             <button class="select-row" @click="openPicker('set')"><v-icon icon="mdi-message-text-outline"/><span><small>{{ t('auto.replySet') }}</small><strong>{{ selectedSet?.name || tr('ເລືອກຊຸດຂໍ້ຄວາມ', 'เลือกชุดข้อความ', 'Select reply set') }}</strong></span><v-icon icon="mdi-chevron-right"/></button>
             <p v-if="!validSet(selectedSet)" class="help">{{ tr('ເລືອກຊຸດທີ່ມີຂໍ້ຄວາມໃຊ້ງານໄດ້', 'เลือกชุดที่มีข้อความพร้อมใช้งาน', 'Choose a reply set with valid enabled messages.') }} <NuxtLink to="/replies">{{ t('nav.replies') }}</NuxtLink></p>
             <h3>{{ tr('ຕອບຄອມເມັນສາທາລະນະ', 'ตอบคอมเมนต์สาธารณะ', 'Public comment reply') }}</h3>
             <v-textarea v-model="draft.commentReplyText" :label="tr('ຂໍ້ຄວາມຕອບ', 'ข้อความตอบกลับ', 'Comment text')" :hint="tr('ປະວ່າງເພື່ອໃຊ້ຂໍ້ຄວາມມາດຕະຖານ', 'เว้นว่างเพื่อใช้ข้อความมาตรฐาน', 'Blank uses the default reply.')" persistent-hint variant="outlined" rows="3"/>
             <details class="advanced"><summary>{{ tr('ຕັ້ງຄ່າຂັ້ນສູງ', 'ตั้งค่าขั้นสูง', 'Advanced settings') }}</summary><v-switch v-model="draft.firstMessageOnly" color="primary" :label="t('auto.firstLabel')" hide-details/><v-text-field v-model.number="draft.cooldownSeconds" type="number" min="0" max="86400" :label="t('auto.cooldown')" :hint="t('auto.cooldownHelp')" persistent-hint variant="outlined"/></details>
-          </template>
         </div>
         <section class="surface preview-surface">
-          <div class="section-head"><h2>{{ tr('ຂໍ້ຄວາມສ່ວນຕົວ', 'ข้อความส่วนตัว', 'Private message sequence') }}</h2><v-btn v-if="step === 3" variant="text" :disabled="saving" @click="navigateStep(2)">{{ t('common.edit') }}</v-btn></div>
-          <strong v-if="step === 3">{{ productName(draft.productId) }} · {{ setName(draft.replySetId) }}</strong>
+          <div class="section-head"><h2>{{ tr('ຂໍ້ຄວາມສ່ວນຕົວ', 'ข้อความส่วนตัว', 'Private message sequence') }}</h2></div>
           <div class="public-preview"><small>{{ tr('ຄອມເມັນສາທາລະນະ', 'คอมเมนต์สาธารณะ', 'Public comment') }}</small><p>{{ draft.commentReplyText || tr('ຂໍ້ຄວາມມາດຕະຖານຂອງລະບົບ', 'ข้อความมาตรฐานของระบบ', 'Default comment reply') }}</p></div>
           <div v-if="messages.length" class="message-sequence">
             <article v-for="(message, index) in messages" :key="message.id || index" class="message-preview"><small><v-icon :icon="mediaIcon(message.type)" size="16"/> {{ index + 1 }} · {{ mediaLabel(message.type) }}</small><p v-if="message.type === 'text'">{{ renderedContent(message.content) }}</p><img v-else-if="message.type === 'image'" :src="message.content" :alt="mediaLabel(message.type)"/><video v-else-if="message.type === 'video'" :src="message.content" controls preload="none" playsinline/><audio v-else-if="message.type === 'audio'" :src="message.content" controls preload="none"/></article>
           </div>
           <p v-else class="help">{{ tr('ເລືອກຊຸດຂໍ້ຄວາມເພື່ອເບິ່ງຕົວຢ່າງ', 'เลือกชุดข้อความเพื่อดูตัวอย่าง', 'Choose a reply set to preview the sequence.') }}</p>
           <p class="help">{{ tr('ຄອມເມັນອາດໄດ້ຮັບຂໍ້ຄວາມກ່ອນ; ສື່ຈະສົ່ງຕາມການອະນຸຍາດຂອງ Meta', 'คอมเมนต์อาจได้รับข้อความก่อน สื่อจะส่งตามสิทธิ์ของ Meta', 'Comment replies may start with text; media delivery depends on Meta permissions.') }}</p>
-          <v-alert v-if="step === 3 && !ready" type="warning" variant="tonal">{{ tr('ກວດຂໍ້ມູນໃຫ້ຄົບກ່ອນເປີດໃຊ້', 'ตรวจข้อมูลให้ครบก่อนเปิดใช้', 'Resolve missing or conflicting selections before activation.') }}</v-alert>
-          <v-btn v-if="step === 3" variant="outlined" prepend-icon="mdi-eye-outline" @click="previewFlow = null; preview = true">{{ tr('ທົດສອບຕົວຢ່າງ', 'ทดสอบตัวอย่าง', 'Test preview') }}</v-btn>
+          <v-alert v-if="!ready" type="warning" variant="tonal">{{ tr('ກວດຂໍ້ມູນໃຫ້ຄົບກ່ອນເປີດໃຊ້', 'ตรวจข้อมูลให้ครบก่อนเปิดใช้', 'Resolve missing or conflicting selections before activation.') }}</v-alert>
+          <v-btn v-if="messages.length" variant="outlined" prepend-icon="mdi-eye-outline" @click="previewFlow = null; preview = true">{{ tr('ທົດສອບຕົວຢ່າງ', 'ทดสอบตัวอย่าง', 'Test preview') }}</v-btn>
         </section>
       </section>
       <footer class="editor-actions">
-        <v-btn variant="text" :disabled="saving" @click="step > 1 ? navigateStep(step - 1) : saveDraft()">{{ step > 1 ? t('common.back') : tr('ອອກ', 'ออก', 'Exit') }}</v-btn>
         <v-btn variant="outlined" :disabled="saving" @click="saveDraft">{{ tr('ບັນທຶກຮ່າງ', 'บันทึกร่าง', 'Save draft') }}</v-btn>
-        <v-btn v-if="step < 3" color="primary" variant="flat" :disabled="step === 1 ? !firstReady : !secondReady" @click="navigateStep(step + 1)">{{ t('common.continue') }} <v-icon icon="mdi-arrow-right" end/></v-btn>
-        <v-btn v-else color="primary" variant="flat" :loading="saving" :disabled="!ready" @click="confirmation = { kind: 'activate' }">{{ tr('ເປີດໃຊ້', 'เปิดใช้งาน', 'Activate') }}</v-btn>
+        <v-btn color="primary" variant="flat" :loading="saving" :disabled="!ready" @click="confirmation = { kind: 'activate' }">{{ tr('ເປີດໃຊ້', 'เปิดใช้งาน', 'Activate') }}</v-btn>
       </footer>
     </template>
 
@@ -407,8 +391,7 @@ function confirmAction() {
 .detail{padding:12px 14px;border-top:1px solid var(--color-border);display:grid;gap:10px}.detail-pair,.detail-target{display:grid;grid-template-columns:minmax(82px,1fr) minmax(0,2fr);gap:10px;align-items:start;font-size:13px}.detail-pair span,.detail-target span{color:var(--color-text-secondary)}.detail-pair strong,.detail-target strong,.detail-pair a{overflow-wrap:anywhere;min-width:0}.detail-target strong{font-weight:500}
 .draft-banner{display:flex;gap:8px;align-items:center;padding:12px;margin-bottom:12px}.draft-banner>div{display:grid;min-width:0;flex:1;overflow-wrap:anywhere}.draft-banner small,.help{font-size:13px;color:var(--color-text-secondary);overflow-wrap:anywhere}.help{margin:4px 0;line-height:1.6}
 .empty-content{padding:24px;text-align:center;color:var(--color-text-secondary);display:grid;justify-items:center;gap:10px}.empty-content h2{font-size:18px}
-.progress-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:14px}.progress-steps button{display:flex;align-items:center;justify-content:center;gap:7px;min-height:52px;border:1px solid var(--color-border);border-radius:12px;background:var(--color-surface);color:var(--color-text-secondary);font:inherit;font-size:12px;padding:6px;min-width:0;overflow-wrap:anywhere}.progress-steps button span{display:grid;place-items:center;width:24px;height:24px;flex:none;border-radius:50%;background:var(--color-surface-soft);font-weight:700}.progress-steps .current{color:var(--color-primary);border-color:var(--color-primary);font-weight:700}.progress-steps .current span,.progress-steps .done span{background:var(--color-primary);color:white}
-.editor-section{display:grid;grid-template-columns:minmax(0, .85fr) minmax(0,1.15fr);gap:14px;align-items:start}.surface{padding:16px;display:grid;gap:12px}.surface h2,.surface h3{font-size:17px;margin:0;overflow-wrap:anywhere}.surface h3{font-size:15px}
+.reply-section{margin-top:14px}.editor-section{display:grid;grid-template-columns:minmax(0, .85fr) minmax(0,1.15fr);gap:14px;align-items:start}.surface{padding:16px;display:grid;gap:12px}.surface h2,.surface h3{font-size:17px;margin:0;overflow-wrap:anywhere}.surface h3{font-size:15px}
 .select-row,.picker-row{display:flex;align-items:center;gap:10px;min-height:60px;border:1px solid var(--color-border);border-radius:10px;background:var(--color-surface);padding:10px;text-align:start;color:inherit;font:inherit;width:100%;min-width:0;cursor:pointer}.select-row>span,.picker-row>span{display:grid;flex:1;min-width:0;overflow-wrap:anywhere;gap:3px}.select-row small,.picker-row small{font-size:12px;color:var(--color-text-secondary)}.picker-row{margin-bottom:8px}.picker-row:disabled{opacity:.55;cursor:not-allowed}
 .trigger-info{display:flex;align-items:start;gap:10px;padding:12px;border-radius:10px;background:var(--color-primary-soft);font-size:13px}.trigger-info>div{display:grid;gap:4px;min-width:0}.trigger-info small{color:var(--color-text-secondary)}
 .count-button{flex:0 0 auto;color:var(--color-primary);background:var(--color-primary-soft);display:flex;align-items:center;gap:4px}
@@ -418,7 +401,7 @@ function confirmAction() {
 .message-preview{padding:12px;border-radius:12px;background:var(--color-primary-soft);max-width:100%;min-width:0}.message-preview small{display:flex;align-items:center;gap:5px}.message-preview img,.message-preview video{display:block;max-width:100%;max-height:280px;border-radius:8px;margin-top:8px}.message-preview audio{width:100%;max-width:100%;margin-top:8px}
 .editor-actions{position:sticky;bottom:12px;z-index:5;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:10px;margin-top:14px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:14px}.automation-app :deep(.v-btn){min-height:44px}.automation-app :deep(.v-btn--icon){min-width:44px}.automation-app :deep(.v-input){min-width:0}.dialog-head{white-space:normal}
 @media(max-width:800px){.editor-section{grid-template-columns:minmax(0,1fr)}.list-tools{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:640px){.automation-app:has(input:focus,textarea:focus) .editor-actions{position:static}.titlebar{align-items:flex-start;flex-wrap:wrap}.titlebar h1{font-size:22px}.titlebar .v-btn{width:100%}.titlebar .v-btn--icon{width:44px}.rule-top{padding:10px;align-items:start}.rule-controls{display:grid;grid-template-columns:auto auto;justify-items:center;gap:0}.status{grid-column:1/-1;font-size:11px}.rule-controls :deep(.v-switch){min-width:48px}.rule-controls :deep(.v-btn){min-width:44px}.rule-name strong{font-size:14px}.progress-steps button{flex-direction:column;text-align:center;line-height:1.3;min-height:72px}.surface{padding:12px}.editor-actions{bottom:calc(74px + env(safe-area-inset-bottom));gap:5px;padding:8px;justify-content:stretch}.editor-actions :deep(.v-btn){flex:1;min-width:0;padding-inline:6px;font-size:12px}.editor-actions :deep(.v-btn__content){white-space:normal;text-align:center}.editor-actions :deep(.v-btn__append){display:none}.detail-pair,.detail-target{grid-template-columns:80px minmax(0,1fr)}.draft-banner{flex-wrap:wrap}.target-row{gap:8px}.thumb{width:42px;height:42px}}
+@media(max-width:640px){.automation-app:has(input:focus,textarea:focus) .editor-actions{position:static}.titlebar{align-items:flex-start;flex-wrap:wrap}.titlebar h1{font-size:22px}.titlebar .v-btn{width:100%}.titlebar .v-btn--icon{width:44px}.rule-top{padding:10px;align-items:start}.rule-controls{display:grid;grid-template-columns:auto auto;justify-items:center;gap:0}.status{grid-column:1/-1;font-size:11px}.rule-controls :deep(.v-switch){min-width:48px}.rule-controls :deep(.v-btn){min-width:44px}.rule-name strong{font-size:14px}.surface{padding:12px}.editor-actions{bottom:calc(74px + env(safe-area-inset-bottom));gap:5px;padding:8px;justify-content:stretch}.editor-actions :deep(.v-btn){flex:1;min-width:0;padding-inline:6px;font-size:12px}.editor-actions :deep(.v-btn__content){white-space:normal;text-align:center}.editor-actions :deep(.v-btn__append){display:none}.detail-pair,.detail-target{grid-template-columns:80px minmax(0,1fr)}.draft-banner{flex-wrap:wrap}.target-row{gap:8px}.thumb{width:42px;height:42px}}
 </style>
 <style>
 @media(max-width:640px){.auto-picker.v-dialog>.v-overlay__content{align-self:flex-end;margin:0!important;width:100%!important;max-width:100%!important;max-height:calc(85dvh - env(safe-area-inset-top))}.auto-picker.v-dialog .v-card{border-radius:20px 20px 0 0!important;padding-bottom:env(safe-area-inset-bottom)}}
