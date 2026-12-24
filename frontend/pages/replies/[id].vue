@@ -239,14 +239,14 @@ async function saveChanges() {
 
 <template>
   <div>
-    <div class="back-row"><v-btn variant="text" prepend-icon="mdi-arrow-left" @click="router.push('/replies')">{{ locale === 'lo' ? 'ຊຸດຂໍ້ຄວາມ' : 'Reply sets' }}</v-btn></div>
+    <div class="back-row"><v-btn variant="text" prepend-icon="mdi-arrow-left" @click="router.push('/replies')">All Reply Sets</v-btn></div>
 
     <section v-if="replySet" class="page-head">
       <div>
         <h1>{{ replySet.name }}</h1>
         <span>{{ locale==='lo'?'ຈັດລຳດັບຂໍ້ຄວາມຕາມລຳດັບທີ່ຕ້ອງການໃຫ້ລູກຄ້າໄດ້ຮັບ':'Arrange messages in the exact order customers should receive them.' }}</span>
       </div>
-      <div class="pd-reply-actions">
+      <div class="d-flex align-center gap-2">
         <v-btn variant="outlined" prepend-icon="mdi-eye-outline" @click="previewOpen = true">
           {{ locale==='lo'?'ເບິ່ງຕົວຢ່າງແຊັດ':'Preview Chat' }}
         </v-btn>
@@ -429,7 +429,7 @@ async function saveChanges() {
       </div>
 
       <!-- Live Preview Dialog -->
-      <StudioModal class="core-dialog" v-model="previewOpen" max-width="480">
+      <v-dialog class="core-dialog" v-model="previewOpen" max-width="480">
         <v-card rounded="xl" class="pa-4">
           <div class="d-flex align-center justify-between mb-3">
             <div class="d-flex align-center gap-2">
@@ -460,10 +460,10 @@ async function saveChanges() {
             {{ locale==='lo'?'ລະບົບຈະສົ່ງຂໍ້ຄວາມຕາມລຳດັບເທື່ອລະອັນ ພ້ອມສະແດງສະຖານະກຳລັງພິມ...':'Messages send sequentially from top to bottom with natural typing indicators.' }}
           </div>
         </v-card>
-      </StudioModal>
+      </v-dialog>
 
       <!-- Media Viewer Dialog -->
-      <StudioModal class="core-dialog" v-model="viewerOpen" max-width="800">
+      <v-dialog class="core-dialog" v-model="viewerOpen" max-width="800">
         <v-card rounded="xl" class="overflow-hidden bg-black">
           <div class="d-flex align-center justify-space-between pa-2 bg-grey-darken-4">
             <span class="text-caption text-white font-weight-bold px-2">
@@ -501,7 +501,7 @@ async function saveChanges() {
             />
           </div>
         </v-card>
-      </StudioModal>
+      </v-dialog>
     </template>
   </div>
 </template>

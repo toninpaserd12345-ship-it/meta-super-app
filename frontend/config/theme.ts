@@ -1,4 +1,4 @@
-/** Packdee theme values for Vuetify components. */
+/** JavaScript theme values for Meta Facebook styling. */
 export const themeColors = {
   primary: '#0064E0', // Official Meta Blue
   secondary: '#1877F2', // Facebook Blue
@@ -6,6 +6,4 @@ export const themeColors = {
   surface: '#FFFFFF',
   text: '#050505',
   error: '#FA383E',
-  success: '#31A24C',
-  warning: '#F59E0B',
 } as const
