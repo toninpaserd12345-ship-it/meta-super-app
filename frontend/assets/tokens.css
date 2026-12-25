@@ -21,3 +21,6 @@
 }
 html[lang='lo']{--font-family:'Noto Sans Lao','Noto Sans Thai',Inter,system-ui,sans-serif}html[lang='th']{--font-family:'Noto Sans Thai','Noto Sans Lao',Inter,system-ui,sans-serif}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition-duration:.01ms!important;animation-duration:.01ms!important;animation-iteration-count:1!important}}
+
+/* Preserve room for Lao combining marks in tightly spaced app rows. */
+html[lang="lo"] :is(h1,h2,h3,.v-btn__content,.command-row strong,.setup-row strong) { line-height: 1.5; letter-spacing: normal; }

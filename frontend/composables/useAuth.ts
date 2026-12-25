@@ -3,6 +3,7 @@ import type { Account, AuthResponse, Permission, User } from '~/types/auth'
 export function useAuth() {
   const user = useState<User | null>('auth.user', () => null)
   const activeAccount = useState<Account | null>('auth.account', () => null)
+  const switchingAccount = useState('auth.switchingAccount', () => false)
   const requestFetch = useRequestFetch()
 
   async function login(email: string, password: string) {
@@ -31,11 +32,16 @@ export function useAuth() {
   }
 
   async function switchAccount(accountId: string) {
-    const result = await $fetch<AuthResponse>('/api/auth/account', { method: 'POST', body: { accountId } })
-    user.value = result.user
-    activeAccount.value = result.activeAccount
-    clearApiCache()
-    await refreshNuxtData()
+    if (!accountId || accountId === activeAccount.value?.id || switchingAccount.value) return
+    switchingAccount.value = true
+    try {
+      const result = await $fetch<AuthResponse>('/api/auth/account', { method: 'POST', body: { accountId } })
+      user.value = result.user
+      activeAccount.value = result.activeAccount
+      // The account-keyed page remount loads the new workspace once.
+    } finally {
+      switchingAccount.value = false
+    }
   }
 
   function can(claim: Permission) {
@@ -46,9 +52,10 @@ export function useAuth() {
   async function logout() {
     await $fetch('/api/auth/logout', { method: 'POST' })
     user.value = null
+    activeAccount.value = null
     clearApiCache()
     await navigateTo('/login')
   }
 
-  return { user, activeAccount, login, fetchUser, switchAccount, can, logout }
+  return { user, activeAccount, switchingAccount, login, fetchUser, switchAccount, can, logout }
 }
