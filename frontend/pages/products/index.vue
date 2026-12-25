@@ -603,7 +603,7 @@ function goToProductAds(productId: string) {
     <section v-else-if="filteredProducts.length" class="packdee-record-list">
       <AppRecordRow v-for="product in filteredProducts" :key="product.id" :title="product.name"
         :image="product.imageUrl" icon="mdi-package-variant-closed"
-        :subtitle="`${product.salePrice != null ? formatAmount(product.salePrice, product.currency) : product.price} · ${l({lo:'ຄົງເຫຼືອ',th:'คงเหลือ',en:'Stock'})} ${product.quantity ?? '—'}`"
+        :subtitle="product.category || product.code"
         @open="openProductDetail(product)">
         <v-menu>
           <template #activator="{ props }"><v-btn v-bind="props" variant="text" icon="mdi-dots-vertical" aria-label="More"/></template>
@@ -615,6 +615,12 @@ function goToProductAds(productId: string) {
             <v-list-item prepend-icon="mdi-delete-outline" :title="l({lo:'ລຶບ',th:'ลบ',en:'Delete'})" :disabled="!can('pages:connect')" @click="requestDelete(product)"/>
           </v-list>
         </v-menu>
+        <template #facts>
+          <AppRecordFacts :items="[
+            { label: l({lo:'ລາຄາຂາຍ',th:'ราคาขาย',en:'Price'}), value: product.salePrice != null ? formatAmount(product.salePrice, product.currency) : product.price },
+            { label: l({lo:'ຄົງເຫຼືອ',th:'คงเหลือ',en:'Stock'}), value: product.quantity ?? '—' },
+          ]"/>
+        </template>
       </AppRecordRow>
     </section>
 

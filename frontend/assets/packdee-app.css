@@ -91,3 +91,24 @@
   .packdee-experience .content-container :is(.page-top-header,.playbook-hero,.app-page-head,.page-header) { min-width:0; }
   .packdee-experience .settings-content :is(.members-table,.v-table) { max-width:100%; }
 }
+
+/* Reset native button chrome on tappable record titles. */
+button.packdee-record-copy { appearance:none; border:0; background:transparent; box-shadow:none; cursor:pointer; }
+.packdee-record-card { padding:14px; column-gap:10px; row-gap:12px; box-shadow:0 2px 12px rgb(19 43 78 / 5%); }
+.packdee-record-card .packdee-record-copy strong { font-size:16px; font-weight:650; }
+.packdee-record-facts { grid-column:1/-1; min-width:0; }
+.packdee-facts { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); margin:0; }
+.packdee-facts > div { display:flex; flex-direction:column-reverse; justify-content:flex-end; gap:3px; padding-inline:9px; min-width:0; }
+.packdee-facts > div:first-child { padding-inline-start:0; }
+.packdee-facts > div + div { border-inline-start:1px solid var(--color-border-subtle); }
+.packdee-facts dt { color:var(--color-text-secondary); font-size:12px; line-height:1.45; overflow-wrap:anywhere; }
+.packdee-facts dd { margin:0; font-size:14px; font-weight:700; overflow-wrap:anywhere; }
+.automation-overview { padding:14px 16px; margin-bottom:10px; border:1px solid var(--color-border-subtle); border-radius:16px; background:var(--color-surface); }
+.automation-overview dd { font-size:22px; font-variant-numeric:tabular-nums; }
+.automation-list-title { font-size:19px; margin:16px 0 10px; }
+.automation-draft { display:flex; justify-content:space-between; gap:4px; align-items:center; }
+.automation-draft > .v-btn:first-child { min-width:0; height:auto; }
+.automation-draft > .v-btn:first-child .v-btn__content { white-space:normal; overflow-wrap:anywhere; }
+.automation-detail-title { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:6px; align-items:center; }
+.automation-detail-actions > .v-btn { flex:1 1 0; min-width:0; }
+.packdee-experience .automation-create { border-radius:50% !important; }

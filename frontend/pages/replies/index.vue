@@ -140,6 +140,12 @@ async function deleteSet() {
           <v-list-item prepend-icon="mdi-delete-outline" :title="locale === 'lo' ? 'ລຶບ' : 'Delete'" :disabled="!can('pages:connect')" @click="requestDelete(set)"/>
         </v-list>
       </v-menu>
+      <template #facts>
+        <AppRecordFacts :items="[
+          { label: locale === 'lo' ? 'ເປີດໃຊ້' : 'Enabled', value: set.items?.filter(item => item.isEnabled).length || 0 },
+          { label: locale === 'lo' ? 'ທັງໝົດ' : 'Total messages', value: set.items?.length || 0 },
+        ]"/>
+      </template>
     </AppRecordRow>
   </section>
 

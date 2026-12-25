@@ -459,6 +459,13 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
         <AppRecordRow :title="page.name" :subtitle="page.category" :image="pictureAvailable(page) ? pagePictureUrl(page) : undefined" icon="mdi-web" @image-error="handlePictureError(page.id)" @open="openedPageId = page.id">
           <span class="packdee-status" :data-active="page.connected">{{ page.connected ? 'ເຊື່ອມແລ້ວ' : 'ຢຸດໃຊ້' }}</span>
           <v-btn variant="text" icon="mdi-chevron-right" aria-label="ລາຍລະອຽດເພຈ" @click="openedPageId = page.id"/>
+          <template #facts>
+            <AppRecordFacts :items="[
+              { label: 'Automation', value: pageRelationCounts(page.id).automations },
+              { label: 'ເປີດໃຊ້', value: pageRelationCounts(page.id).active },
+              { label: 'ເປົ້າໝາຍ', value: pageRelationCounts(page.id).targets },
+            ]"/>
+          </template>
         </AppRecordRow>
         <AppEditorDialog :model-value="openedPageId === page.id" max-width="560" @update:model-value="value => { if (!value) openedPageId = '' }">
           <v-card>

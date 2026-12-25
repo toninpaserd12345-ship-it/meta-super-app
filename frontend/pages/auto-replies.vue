@@ -86,6 +86,7 @@ const selectedSet = computed(() => sets.value.find(s => s.id === draft.value.rep
 const messages = computed(() => enabledMessages(selectedSet.value))
 const testMessages = computed(() => previewFlow.value ? enabledMessages(sets.value.find(s => s.id === previewFlow.value?.replySetId)) : messages.value)
 const selectedKeys = computed(() => new Set(draft.value.targets.map(keyOf)))
+const activeFlowCount = computed(() => flows.value.filter(flow => flow.isActive).length)
 const filteredFlows = computed(() => flows.value.filter(f => {
   const query = (search.value || '').trim().toLowerCase()
   return (filter.value === 'all' || f.isActive === (filter.value === 'active')) &&
@@ -285,7 +286,8 @@ function confirmAction() {
 <template>
   <div class="automation-app" :class="{ 'packdee-focus-editor': view === 'edit' }">
     <AppPageHeader :title="view === 'list' ? t('auto.title') : draft.editingId ? t('auto.editTitle') : t('auto.newTitle')">
-      <v-btn v-if="view === 'list' && can('pages:connect')" color="primary" variant="flat" prepend-icon="mdi-plus" :disabled="pending || !!failed" @click="savedDraft ? resumeDraft() : openEditor()">{{ savedDraft ? tr('ສືບຕໍ່ຮ່າງ', 'ทำร่างต่อ', 'Resume draft') : tr('ສ້າງໃໝ່', 'สร้างใหม่', 'New rule') }}</v-btn>
+      <v-btn v-if="view === 'list' && can('pages:connect')" class="automation-create" color="primary" variant="flat" icon="mdi-plus"
+        :aria-label="tr('ສ້າງກົດໃໝ່', 'สร้างกฎใหม่', 'New rule')" :disabled="pending || !!failed" @click="openEditor()"/>
       <v-btn v-else-if="view === 'edit'" variant="text" icon="mdi-close" :aria-label="t('common.close')" :disabled="saving" @click="saveDraft"/>
     </AppPageHeader>
     <v-alert v-if="notice" :type="noticeType" variant="tonal" closable class="mb-3" @click:close="notice = ''">
@@ -297,15 +299,23 @@ function confirmAction() {
     <v-alert v-if="failed" type="error" variant="tonal" class="mb-3">{{ tr('ໂຫຼດຂໍ້ມູນບໍ່ສຳເລັດ', 'โหลดข้อมูลไม่สำเร็จ', 'Unable to load workspace data.') }} <v-btn variant="text" @click="reload">{{ t('common.retry') }}</v-btn></v-alert>
 
     <template v-if="view === 'list'">
-      <div v-if="savedDraft && can('pages:connect')" class="draft-banner">
-        <v-icon icon="mdi-file-document-edit-outline"/><div><strong>{{ savedDraft.name || tr('ຮ່າງໃໝ່', 'ร่างใหม่', 'Untitled draft') }}</strong><small>{{ tr('ຮ່າງຢູ່ໃນເຄື່ອງນີ້', 'ร่างในอุปกรณ์นี้', 'Draft on this device') }}</small></div>
-        <v-btn variant="text" @click="resumeDraft">{{ t('common.edit') }}</v-btn><v-btn variant="text" @click="openEditor()">{{ tr('ໃໝ່', 'ใหม่', 'New') }}</v-btn><v-btn icon="mdi-close" variant="text" :aria-label="tr('ລຶບຮ່າງ', 'ลบร่าง', 'Discard draft')" @click="clearDraft"/>
-      </div>
       <AppListControls v-model:search="search" v-model:filter="filter" :search-label="t('auto.search')" :options="[
         { value: 'all', label: tr('ທັງໝົດ', 'ทั้งหมด', 'All') },
         { value: 'active', label: t('common.active') },
         { value: 'paused', label: tr('ຢຸດຊົ່ວຄາວ', 'หยุดชั่วคราว', 'Paused') },
       ]"/>
+      <AppRecordFacts v-if="!pending && !failed" class="automation-overview" :items="[
+        { label: tr('ກົດທັງໝົດ', 'กฎทั้งหมด', 'Total rules'), value: flows.length },
+        { label: t('common.active'), value: activeFlowCount },
+        { label: tr('ຢຸດຊົ່ວຄາວ', 'หยุดชั่วคราว', 'Paused'), value: flows.length - activeFlowCount },
+      ]"/>
+      <div v-if="savedDraft && can('pages:connect')" class="automation-draft">
+        <v-btn variant="text" prepend-icon="mdi-file-document-edit-outline" @click="resumeDraft">
+          {{ tr('ສືບຕໍ່ຮ່າງ', 'ทำร่างต่อ', 'Resume draft') }} · {{ savedDraft.name || tr('ກົດໃໝ່', 'กฎใหม่', 'New rule') }}
+        </v-btn>
+        <v-btn icon="mdi-close" variant="text" :aria-label="tr('ລຶບຮ່າງ', 'ลบร่าง', 'Discard draft')" @click="clearDraft"/>
+      </div>
+      <h2 v-if="!pending && filteredFlows.length" class="automation-list-title">{{ tr('ກົດຕອບກັບ', 'กฎตอบกลับ', 'Reply rules') }}</h2>
       <v-skeleton-loader v-if="pending" type="list-item-three-line, list-item-three-line"/>
       <div v-else-if="filteredFlows.length" class="packdee-record-list">
         <div v-for="flow in filteredFlows" :key="flow.id">
@@ -323,21 +333,31 @@ function confirmAction() {
                   <v-list-item :disabled="!can('pages:connect') || !!busyId" prepend-icon="mdi-delete-outline" :title="t('common.delete')" @click="confirmation = { kind: 'delete', flow }"/>
                 </v-list>
               </v-menu>
+            <template #facts>
+              <AppRecordFacts :items="[
+                { label: t('common.targets'), value: flow.targets.length },
+                { label: t('auto.page'), value: pageName(flow.pageId) },
+                { label: t('auto.replySet'), value: setName(flow.replySetId) },
+              ]"/>
+            </template>
           </AppRecordRow>
           <AppEditorDialog :model-value="expandedId === flow.id" max-width="560" @update:model-value="value => { if (!value) expandedId = '' }">
             <v-card>
-              <v-card-title><v-btn icon="mdi-arrow-left" variant="text" :aria-label="t('common.back')" @click="expandedId = ''"/> {{ flow.name }}</v-card-title>
+              <v-card-title class="automation-detail-title">
+                <v-btn icon="mdi-arrow-left" variant="text" :aria-label="t('common.back')" @click="expandedId = ''"/>
+                <span>{{ flow.name }}</span>
+                <v-switch :model-value="flow.isActive" :aria-label="t('common.active')" color="primary" hide-details density="compact" :disabled="!can('pages:connect') || !!busyId" @update:model-value="active => active ? confirmation = { kind: 'status', flow } : changeStatus(flow, false)"/>
+              </v-card-title>
+              <v-card-actions class="automation-detail-actions">
+                <v-btn color="primary" variant="tonal" prepend-icon="mdi-pencil-outline" :disabled="!can('pages:connect') || !!busyId" @click="openEditor(flow)">{{ t('common.edit') }}</v-btn>
+                <v-btn variant="outlined" prepend-icon="mdi-content-copy" :disabled="!can('pages:connect') || !!busyId" @click="openEditor(flow, true)">{{ tr('ສຳເນົາ', 'ทำสำเนา', 'Duplicate') }}</v-btn>
+              </v-card-actions>
               <v-card-text class="packdee-detail">
-                <v-switch :model-value="flow.isActive" :label="t('common.active')" color="primary" hide-details :disabled="!can('pages:connect') || !!busyId" @update:model-value="active => active ? confirmation = { kind: 'status', flow } : changeStatus(flow, false)"/>
             <div class="detail-pair"><span>{{ t('auto.product') }}</span><strong>{{ productName(flow.productId) }}</strong></div>
             <div class="detail-pair"><span>{{ t('auto.replySet') }}</span><NuxtLink :to="'/replies/' + flow.replySetId">{{ setName(flow.replySetId) }}</NuxtLink></div>
             <div class="detail-pair"><span>{{ t('auto.cooldown') }}</span><strong>{{ flow.cooldownSeconds }}s · {{ flow.firstMessageOnly ? t('auto.firstOnly') : t('auto.everyMatch') }}</strong></div>
             <div v-for="target in flow.targets" :key="keyOf(target)" class="detail-target"><span>{{ targetLabel(target.type) }}</span><strong>{{ shortTarget(target) }}</strong></div>
               </v-card-text>
-              <v-card-actions>
-                <v-btn color="primary" variant="flat" :disabled="!can('pages:connect') || !!busyId" @click="openEditor(flow)">{{ t('common.edit') }}</v-btn>
-                <v-btn variant="outlined" :disabled="!can('pages:connect') || !!busyId" @click="openEditor(flow, true)">{{ tr('ສຳເນົາ', 'ทำสำเนา', 'Duplicate') }}</v-btn>
-              </v-card-actions>
             </v-card>
           </AppEditorDialog>
         </div>
