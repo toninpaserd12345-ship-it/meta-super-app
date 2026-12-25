@@ -225,6 +225,7 @@ async function saveChanges() {
       method: 'PUT',
       body: { items: formattedItems },
     })
+    clearApiCache('/proxy/api/v1/replies')
     await refresh()
     noticeType.value = 'success'
     notice.value = 'Reply Set saved and ready to use.'

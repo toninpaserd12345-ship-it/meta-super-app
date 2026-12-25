@@ -613,24 +613,14 @@ async function saveStatusUpdate() {
 
 <template>
   <div class="orders-page">
-    <section class="app-page-head">
-      <div class="head-content">
-        <span class="head-badge">
-          <v-icon icon="mdi-clipboard-list-outline" size="14" />
-          Commerce & Fulfillment
-        </span>
-        <h1>{{ l({ lo: 'ຈັດການຄຳສັ່ງຊື້ (Orders)', th: 'จัดการคำสั่งซื้อ (Orders)', en: 'Orders & Fulfillment' }) }}</h1>
-        <p>{{ l({ lo: 'ຕິດຕາມອໍເດີ, ຕັດສະຕ໋ອກອັດຕະໂນມັດ, ຈັດສົ່ງສິນຄ້າ ແລະ ສົ່ງ Lead ໄປຍັງ Facebook Meta CAPI', th: 'ติดตามออเดอร์ ตัดสต็อกอัตโนมัติ ขนส่งสินค้า และส่ง Lead ไปยัง Facebook Meta CAPI', en: 'Track orders, auto-deduct warehouse stock, manage delivery and dispatch Meta CAPI Purchase events.' }) }}</p>
-      </div>
-      <div class="head-actions">
+    <AppPageHeader :title="l({ lo: 'ຈັດການຄຳສັ່ງຊື້ (Orders)', th: 'จัดการคำสั่งซื้อ (Orders)', en: 'Orders & Fulfillment' })" :subtitle="l({ lo: 'ຕິດຕາມອໍເດີ, ຕັດສະຕ໋ອກອັດຕະໂນມັດ, ຈັດສົ່ງສິນຄ້າ ແລະ ສົ່ງ Lead ໄປຍັງ Facebook Meta CAPI', th: 'ติดตามออเดอร์ ตัดสต็อกอัตโนมัติ ขนส่งสินค้า และส่ง Lead ไปยัง Facebook Meta CAPI', en: 'Track orders, auto-deduct warehouse stock, manage delivery and dispatch Meta CAPI Purchase events.' })">
         <v-btn variant="outlined" prepend-icon="mdi-warehouse" to="/warehouses">
           {{ l({ lo: 'ສາງ ແລະ ໜ້າຮ້ານ', th: 'คลังและหน้าร้าน', en: 'Warehouses' }) }}
         </v-btn>
         <v-btn color="primary" variant="flat" prepend-icon="mdi-plus" @click="openCreateOrder">
           {{ l({ lo: 'ສ້າງອໍເດີໃໝ່', th: 'สร้างออเดอร์ใหม่', en: 'New Order' }) }}
         </v-btn>
-      </div>
-    </section>
+      </AppPageHeader>
 
     <!-- Metrics Stats Cards -->
     <div class="app-kpi-grid mb-4">
@@ -757,18 +747,8 @@ async function saveStatusUpdate() {
           </option>
         </select>
 
-        <div class="search-box">
-          <v-icon icon="mdi-magnify" size="18" class="search-icon"/>
-          <input
-            v-model="searchQuery"
-            type="text"
-            :aria-label="l({ lo: 'ຄົ້ນຫາອໍເດີ', th: 'ค้นหาออเดอร์', en: 'Search Orders' })"
-            :placeholder="l({ lo: 'ຄົ້ນຫາເລກອໍເດີ, ຊື່, ເບີໂທ, tracking...', th: 'ค้นหารหัสออเดอร์, ชื่อ, เบอร์โทร, tracking...', en: 'Search order #, customer, phone, tracking...' })"
-          />
-          <button v-if="searchQuery" class="clear-btn" @click="searchQuery = ''">
-            <v-icon icon="mdi-close" size="14"/>
-          </button>
-        </div>
+        <AppListControls v-model:search="searchQuery"
+          :search-label="l({lo:'ຄົ້ນຫາອໍເດີ',th:'ค้นหาออเดอร์',en:'Search orders'})"/>
       </div>
     </div>
 
@@ -916,7 +896,7 @@ async function saveStatusUpdate() {
     </section>
 
     <!-- Create Order Dialog -->
-    <v-dialog v-model="createDialog" max-width="680" scrollable>
+    <AppEditorDialog v-model="createDialog" max-width="680" scrollable>
       <v-card class="dialog-card">
         <v-card-title class="dialog-header">
           <v-icon icon="mdi-cart-plus" class="mr-2" color="primary"/>
@@ -1231,7 +1211,7 @@ async function saveStatusUpdate() {
           </v-btn>
         </v-card-actions>
       </v-card>
-    </v-dialog>
+    </AppEditorDialog>
 
     <!-- Receipt / Order Detail Modal -->
     <v-dialog v-model="receiptDialog" max-width="500">
@@ -1328,7 +1308,7 @@ async function saveStatusUpdate() {
     </v-dialog>
 
     <!-- Change Status Dialog -->
-    <v-dialog v-model="statusDialog" max-width="480">
+    <AppEditorDialog v-model="statusDialog" max-width="480">
       <v-card class="dialog-card">
         <v-card-title class="dialog-header">
           <v-icon icon="mdi-cog" class="mr-2" color="primary"/>
@@ -1423,7 +1403,7 @@ async function saveStatusUpdate() {
           </v-btn>
         </v-card-actions>
       </v-card>
-    </v-dialog>
+    </AppEditorDialog>
 
     <!-- Anousith Express Waybill Print Modal -->
     <v-dialog v-model="waybillDialog" max-width="580" scrollable>

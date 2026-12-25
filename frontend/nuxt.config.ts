@@ -26,6 +26,7 @@ export default defineNuxtConfig({
     '@fontsource/noto-sans-thai/thai-700.css',
     '~/assets/tokens.css',
     '~/assets/main.css',
+    '~/assets/packdee-app.css',
   ],
   build: { transpile: ['vuetify'] },
   modules: [

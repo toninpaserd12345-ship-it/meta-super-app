@@ -13,6 +13,7 @@ import {ref,computed,watch,nextTick} from 'vue';
 import assert from 'node:assert/strict';
 const onMounted = (fn) => fn();
 const definePageMeta = () => {};
+const clearApiCache = () => {};
 const createError = (err) => new Error(err.statusMessage);
 const qaAccount = ref({id:'qa-tenant'});
 const qaUser = ref({id:'qa-user'});

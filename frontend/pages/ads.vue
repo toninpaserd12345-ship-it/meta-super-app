@@ -2032,16 +2032,7 @@ onMounted(async () => {
   </nav>
 
   <!-- Modern Page Head -->
-  <section class="app-page-head">
-    <div class="head-content">
-      <span class="head-badge">
-        <v-icon icon="mdi-bullhorn-outline" size="14" />
-        Meta Ads Suite · Delivery & Performance
-      </span>
-      <h1>{{ l({ lo: 'ຈັດການໂຄສະນາ (Ads Manager)', th: 'จัดการโฆษณา (Ads Manager)', en: 'Meta Ads Manager' }) }}</h1>
-      <p>{{ l({ lo: 'ຕິດຕາມຜົນງານການນຳສົ່ງ, CTR, Impressions, Frequency, ປະສິດທິພາບແອດ ແລະ ຄວບຄຸມສະຖານະ.', th: 'ติดตามผลการนำส่ง CTR, Impressions, Frequency, ประสิทธิภาพแอด และควบคุมสถานะ', en: 'Track ad delivery, CTR, impressions, frequency, creative metrics, and toggle campaign status.' }) }}</p>
-    </div>
-    <div class="head-actions">
+  <AppPageHeader :title="l({ lo: 'ຈັດການໂຄສະນາ (Ads Manager)', th: 'จัดการโฆษณา (Ads Manager)', en: 'Meta Ads Manager' })" :subtitle="l({ lo: 'ຕິດຕາມຜົນງານການນຳສົ່ງ, CTR, Impressions, Frequency, ປະສິດທິພາບແອດ ແລະ ຄວບຄຸມສະຖານະ.', th: 'ติดตามผลการนำส่ง CTR, Impressions, Frequency, ประสิทธิภาพแอด และควบคุมสถานะ', en: 'Track ad delivery, CTR, impressions, frequency, creative metrics, and toggle campaign status.' })">
       <!-- Live Tour & Guide -->
       <v-btn
         color="primary"
@@ -2082,8 +2073,7 @@ onMounted(async () => {
       <v-btn color="primary" variant="flat" prepend-icon="mdi-refresh" :loading="loadingReport" :disabled="!adAccountId" @click="loadPerformance">
         {{ l({ lo: 'ອັບເດດ', th: 'อัปเดต', en: 'Refresh' }) }}
       </v-btn>
-    </div>
-  </section>
+    </AppPageHeader>
 
   <v-alert v-if="notice" type="error" variant="tonal" class="mb-4" closable @click:close="notice = ''">
     {{ notice }}
@@ -2380,7 +2370,14 @@ onMounted(async () => {
             class="sort-select"
             style="min-width: 175px; max-width: 215px;"
           />
-          <v-text-field v-model="search" density="compact" variant="outlined" prepend-inner-icon="mdi-magnify" :label="l({lo:'ຄົ້ນຫາ...',th:'ค้นหา...',en:'Search...'})" hide-details clearable />
+          <AppListControls v-model:search="search" v-model:filter="statusFilter"
+            :search-label="l({lo:'ຄົ້ນຫາ',th:'ค้นหา',en:'Search'})"
+            :options="[
+              { value:'all', label:l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'}) },
+              { value:'active', label:l({lo:'ເປີດຢູ່',th:'ใช้งาน',en:'Active'}) },
+              { value:'paused', label:l({lo:'ປິດຢູ່',th:'หยุด',en:'Paused'}) },
+              { value:'issues', label:l({lo:'ມີບັນຫາ',th:'มีปัญหา',en:'Issues'}) },
+            ]"/>
         </div>
       </div>
       <div class="detail-toolbar">
@@ -2390,15 +2387,6 @@ onMounted(async () => {
             <v-btn value="campaign"><v-icon icon="mdi-bullhorn-outline" /> <span>Campaign</span></v-btn>
             <v-btn value="adset"><v-icon icon="mdi-account-group-outline" /> <span>Ad Set</span></v-btn>
             <v-btn value="ad"><v-icon icon="mdi-advertisements" /> <span>Ads</span></v-btn>
-          </v-btn-toggle>
-        </div>
-        <div class="toolbar-group status-filter-group">
-          <small>{{ l({lo:'ກອງຕາມສະຖານະ',th:'กรองตามสถานะ',en:'Filter by status'}) }}</small>
-          <v-btn-toggle v-model="statusFilter" mandatory color="primary" variant="outlined" class="status-tabs">
-            <v-btn value="all">{{ l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'}) }}</v-btn>
-            <v-btn value="active"><span class="status-dot active" />{{ l({lo:'ເປີດຢູ່',th:'ใช้งาน',en:'Active'}) }} <b>{{ statusCounts.active }}</b></v-btn>
-            <v-btn value="paused"><span class="status-dot paused" />{{ l({lo:'ປິດຢູ່',th:'หยุด',en:'Paused'}) }} <b>{{ statusCounts.paused }}</b></v-btn>
-            <v-btn value="issues"><span class="status-dot issues" />{{ l({lo:'ມີບັນຫາ',th:'มีปัญหา',en:'Issues'}) }} <b>{{ statusCounts.issues }}</b></v-btn>
           </v-btn-toggle>
         </div>
       </div>

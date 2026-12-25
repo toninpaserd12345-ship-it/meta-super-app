@@ -11,6 +11,7 @@ export function useAuth() {
       method: 'POST',
       body: { email, password },
     })
+    clearApiCache()
     user.value = result.user
     activeAccount.value = result.activeAccount
     return result.user
@@ -36,6 +37,7 @@ export function useAuth() {
     switchingAccount.value = true
     try {
       const result = await $fetch<AuthResponse>('/api/auth/account', { method: 'POST', body: { accountId } })
+      clearApiCache()
       user.value = result.user
       activeAccount.value = result.activeAccount
       // The account-keyed page remount loads the new workspace once.

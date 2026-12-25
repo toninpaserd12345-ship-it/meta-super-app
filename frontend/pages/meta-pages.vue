@@ -52,6 +52,7 @@ const whatsAppDetailsOpen = ref(false)
 const pickerOpen = ref(false)
 const activeView = ref('pending')
 const expandedPages = ref<string[]>([])
+const openedPageId = ref('')
 const permissionsOpen = ref(false)
 const selectedPermissions = ref<string[]>([])
 const optionalPermissions=[
@@ -64,6 +65,13 @@ const search = ref('')
 const selected = ref<string[]>([])
 const statusFilter = ref<'all'|'active'|'available'>('all')
 const mainPlatformFilter = ref<'all'|'whatsapp'>('all')
+const pageFilter = computed<'all' | 'active' | 'available' | 'whatsapp'>({
+  get: () => mainPlatformFilter.value === 'whatsapp' ? 'whatsapp' : statusFilter.value,
+  set: value => {
+    statusFilter.value = value === 'whatsapp' ? 'all' : value
+    mainPlatformFilter.value = value === 'whatsapp' ? 'whatsapp' : 'all'
+  },
+})
 const message = ref('')
 const messageType = ref<'success'|'error'>('success')
 const failedPictures = ref<Record<string, boolean>>({})
@@ -121,6 +129,7 @@ function apiMessage(error:any,fallback:string){
   return msg || fallback
 }
 async function setPageEnabled(page:MetaPage,enabled:boolean){
+  clearApiCache('/proxy/api/v1/meta/pages?source=saved')
   if (!can('pages:connect') || toggling.value !== null) return
   if(enabled && activePages.value.length >= planMaxPages.value) {
     messageType.value='error'
@@ -129,8 +138,8 @@ async function setPageEnabled(page:MetaPage,enabled:boolean){
   }
   if(!enabled&&!confirm(`ປິດການໃຊ້ງານສຳລັບ “${page.name}”? ຂໍ້ຄວາມໃໝ່ຈາກເພຈນີ້ຈະບໍ່ເຂົ້າລະບົບຈົນກວ່າຈະເປີດຄືນ.`))return
   toggling.value=page.id;message.value=''
-  try{await $fetch(`/api/proxy/api/v1/meta/pages/${enabled?'connect':'disconnect'}`,{method:'POST',body:{pageId:page.id}});await refresh();await refreshPlanStatus();messageType.value='success';message.value=`${page.name}: ${enabled?'ເປີດການໃຊ້ງານສຳເລັດ':'ປິດການໃຊ້ງານສຳເລັດ'}.`}
-  catch(error:any){messageType.value='error';message.value=apiMessage(error,`Unable to ${enabled?'enable':'pause'} ${page.name}. Check the Page permission and try again.`);await refresh();await refreshPlanStatus()}
+  try{await $fetch(`/api/proxy/api/v1/meta/pages/${enabled?'connect':'disconnect'}`,{method:'POST',body:{pageId:page.id}});await refresh();clearApiCache('/proxy/api/v1/meta/pages?source=saved');await refreshPlanStatus();messageType.value='success';message.value=`${page.name}: ${enabled?'ເປີດການໃຊ້ງານສຳເລັດ':'ປິດການໃຊ້ງານສຳເລັດ'}.`}
+  catch(error:any){messageType.value='error';message.value=apiMessage(error,`Unable to ${enabled?'enable':'pause'} ${page.name}. Check the Page permission and try again.`);await refresh();clearApiCache('/proxy/api/v1/meta/pages?source=saved');await refreshPlanStatus()}
   finally{toggling.value=null}
 }
 
@@ -167,7 +176,7 @@ async function activateSelected(){
   const results=await Promise.allSettled(chosen.map(pageId=>$fetch('/api/proxy/api/v1/meta/pages/connect',{method:'POST',body:{pageId}})))
   const successIds=chosen.filter((_,index)=>results[index]?.status==='fulfilled')
   const failed=chosen.length-successIds.length
-  selected.value=selected.value.filter(id=>!successIds.includes(id));await refresh();await refreshPlanStatus();activating.value=false
+  selected.value=selected.value.filter(id=>!successIds.includes(id));await refresh();clearApiCache('/proxy/api/v1/meta/pages?source=saved');await refreshPlanStatus();activating.value=false
   if(!failed){pickerOpen.value=false;messageType.value='success';message.value=`ເປີດການໃຊ້ງານສຳເລັດ ${successIds.length} ບັນຊີ. ລະບົບພ້ອມຮັບຂໍ້ຄວາມແລ້ວ.`;return}
   const firstRejection = results.find(r => r.status === 'rejected') as PromiseRejectedResult | undefined
   const failReason = firstRejection?.reason
@@ -249,7 +258,7 @@ async function finishWhatsAppSignup(){
       timeout:30000
     })
     await refresh()
-    await refreshPlanStatus()
+    clearApiCache('/proxy/api/v1/meta/pages?source=saved');await refreshPlanStatus()
     messageType.value='success'
     message.value='ເຊື່ອມຕໍ່ WhatsApp ສຳເລັດ. ລະບົບພ້ອມຮັບຂໍ້ຄວາມແລ້ວ.'
   }catch(error:any){
@@ -321,7 +330,7 @@ async function submitDirectWhatsApp(){
     directWhatsAppOpen.value=false
     directForm.value.accessToken=''
     await refresh()
-    await refreshPlanStatus()
+    clearApiCache('/proxy/api/v1/meta/pages?source=saved');await refreshPlanStatus()
     messageType.value='success'
     message.value='ເຊື່ອມຕໍ່ WhatsApp ສຳເລັດຮຽບຮ້ອຍແລ້ວ! ລະບົບພ້ອມຮັບ ແລະ ສົ່ງຂໍ້ຄວາມແລ້ວ.'
   }catch(error:any){
@@ -350,12 +359,7 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
 </script>
 
 <template>
-  <section class="app-page-head">
-    <div class="head-content">
-      <h1>{{ l({ lo: 'ເພຈ Facebook & ຊ່ອງທາງ Meta', th: 'เพจ Facebook & ช่องทาง Meta', en: 'Facebook Pages & Channels' }) }}</h1>
-      <p>{{ l({ lo: 'ຈັດການບັນຊີເພຈ, ການເຊື່ອມຕໍ່ Webhook, ການຕອບກັບ ແລະ ຕັ້ງຄ່າ Automation ໃນບ່ອນດຽວ', th: 'จัดการบัญชีเพจ การเชื่อมต่อ Webhook และการตอบกลับอัตโนมัติ', en: 'Manage connected pages, webhooks, auto reply access, and Meta tokens.' }) }}</p>
-    </div>
-    <div class="head-actions">
+  <AppPageHeader :title="l({ lo: 'ເພຈ Facebook & ຊ່ອງທາງ Meta', th: 'เพจ Facebook & ช่องทาง Meta', en: 'Facebook Pages & Channels' })" :subtitle="l({ lo: 'ຈັດການບັນຊີເພຈ, ການເຊື່ອມຕໍ່ Webhook, ການຕອບກັບ ແລະ ຕັ້ງຄ່າ Automation ໃນບ່ອນດຽວ', th: 'จัดการบัญชีเพจ การเชื่อมต่อ Webhook และการตอบกลับอัตโนมัติ', en: 'Manage connected pages, webhooks, auto reply access, and Meta tokens.' })">
       <v-chip :color="error ? 'error' : 'success'" variant="tonal" :prepend-icon="error ? 'mdi-alert-circle-outline' : 'mdi-access-point'">
         {{ error ? 'ການເຊື່ອມຕໍ່ຕ້ອງກວດສອບ' : 'ພ້ອມໃຊ້ງານ' }}
       </v-chip>
@@ -384,8 +388,7 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
       <v-btn color="primary" variant="flat" prepend-icon="mdi-facebook" :loading="authorizing" :disabled="whatsAppConnecting || !can('pages:connect')" @click="permissionsOpen=true">
         {{ needsReconnect ? 'ເຊື່ອມ Facebook ໃໝ່' : 'ເຊື່ອມຕໍ່ Facebook' }}
       </v-btn>
-    </div>
-  </section>
+    </AppPageHeader>
   <v-alert v-if="message" :type="messageType" variant="tonal" closable class="mb-4" @click:close="message=''">{{message}}</v-alert>
   <v-alert v-if="error" type="error" variant="tonal" class="mb-4">
     <strong>{{ needsReconnect ? l({ lo: 'ການເຊື່ອມຕໍ່ Facebook ໝົດອາຍຸ ຫຼື ຕ້ອງເຊື່ອມຕໍ່ໃໝ່', th: 'การเชื่อมต่อ Facebook หมดอายุหรือต้องเชื่อมต่อใหม่', en: 'Facebook authorization expired or requires reconnect.' }) : loadErrorMessage }}</strong><br>
@@ -404,29 +407,13 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
       </v-btn>
     </div>
   </v-alert>
-  <section v-if="!error || pages.length" class="connection-summary">
-    <button :class="{active:statusFilter==='all'&&mainPlatformFilter==='all'}" @click="statusFilter='all';mainPlatformFilter='all'"><v-icon icon="mdi-facebook"/><span><small>ALL ACCOUNTS</small><strong>{{pages.length}}</strong></span></button>
-    <button v-if="whatsappPages.length" :class="{active:mainPlatformFilter==='whatsapp'}" @click="statusFilter='all';mainPlatformFilter='whatsapp'"><v-icon icon="mdi-whatsapp"/><span><small>WHATSAPP NUMBERS</small><strong>{{whatsappPages.length}}</strong></span></button>
-    <button :class="{active:statusFilter==='active'&&mainPlatformFilter==='all'}" @click="statusFilter='active';mainPlatformFilter='all'"><v-icon icon="mdi-webhook"/><span><small>ເປີດນຳໃຊ້ແລ້ວ</small><strong>{{activePages.length}}</strong></span></button>
-    <button :class="{active:statusFilter==='available'&&mainPlatformFilter==='all'}" @click="statusFilter='available';mainPlatformFilter='all'"><v-icon icon="mdi-power-plug-off-outline"/><span><small>NOT ACTIVE</small><strong>{{inactivePages.length}}</strong></span></button>
-  </section>
-
-  <!-- Page Search & Filter Toolbar -->
-  <div v-if="pages.length" class="mb-4 d-flex align-center gap-3 flex-wrap">
-    <v-text-field
-      v-model="pageSearch"
-      density="compact"
-      variant="outlined"
-      prepend-inner-icon="mdi-magnify"
-      label="ຄົ້ນຫາເພຈຕາມຊື່ ຫຼື ID..."
-      hide-details
-      clearable
-      class="page-search"
-    />
-    <v-chip size="small" variant="tonal" color="primary">
-      {{ visiblePages.length }} / {{ pages.length }} ເພຈ
-    </v-chip>
-  </div>
+  <AppListControls v-if="pages.length" v-model:search="pageSearch" v-model:filter="pageFilter"
+    :search-label="l({lo:'ຄົ້ນຫາເພຈ',th:'ค้นหาเพจ',en:'Search Pages'})" :options="[
+      { value: 'all', label: l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'}) },
+      { value: 'active', label: l({lo:'ເປີດໃຊ້',th:'เปิดใช้',en:'Active'}) },
+      { value: 'available', label: l({lo:'ຢຸດໃຊ້',th:'หยุดใช้',en:'Paused'}) },
+      ...(whatsappPages.length || pageFilter === 'whatsapp' ? [{ value: 'whatsapp' as const, label: 'WhatsApp' }] : []),
+    ]"/>
   <section v-if="whatsAppConnecting || whatsAppDetailsOpen" class="whatsapp-setup">
     <div class="whatsapp-setup-icon"><v-icon icon="mdi-whatsapp" size="34"/></div>
     <div class="whatsapp-setup-copy">
@@ -467,7 +454,17 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
   </section>
   <section v-if="!error || visiblePages.length" class="page-grid" :aria-busy="pending">
     <v-skeleton-loader v-if="pending" v-for="i in 3" :key="i" type="card"/>
-    <article v-for="page in visiblePages" v-else :key="page.id" class="page-card">
+    <div v-else class="packdee-record-list">
+      <div v-for="page in visiblePages" :key="page.id">
+        <AppRecordRow :title="page.name" :subtitle="page.category" :image="pictureAvailable(page) ? pagePictureUrl(page) : undefined" icon="mdi-web" @image-error="handlePictureError(page.id)" @open="openedPageId = page.id">
+          <span class="packdee-status" :data-active="page.connected">{{ page.connected ? 'ເຊື່ອມແລ້ວ' : 'ຢຸດໃຊ້' }}</span>
+          <v-btn variant="text" icon="mdi-chevron-right" aria-label="ລາຍລະອຽດເພຈ" @click="openedPageId = page.id"/>
+        </AppRecordRow>
+        <AppEditorDialog :model-value="openedPageId === page.id" max-width="560" @update:model-value="value => { if (!value) openedPageId = '' }">
+          <v-card>
+            <v-card-title><v-btn variant="text" icon="mdi-arrow-left" aria-label="ກັບຄືນ" @click="openedPageId = ''"/> {{ page.name }}</v-card-title>
+            <v-card-text>
+              <article class="page-card">
       <div class="page-avatar">
         <img v-if="pictureAvailable(page)" :src="pagePictureUrl(page)" :alt="`${page.name} profile picture`" referrerpolicy="no-referrer" class="profile-image" @error="handlePictureError(page.id)">
         <v-icon v-else-if="page.category.toLowerCase().includes('whatsapp')" icon="mdi-whatsapp" color="success" size="28"/>
@@ -496,14 +493,19 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
           <div v-else class="relation-empty"><span>Page ນີ້ຍັງບໍ່ມີ Automation</span><v-btn size="small" variant="tonal" color="primary" to="/auto-replies">ສ້າງ Automation</v-btn></div>
         </div>
       </div>
-    </article>
+              </article>
+            </v-card-text>
+          </v-card>
+        </AppEditorDialog>
+      </div>
+    </div>
     <v-alert v-if="!pending&&data?.mode==='live'&&!pages.length" type="info" variant="tonal" icon="mdi-facebook">
       <strong>No Facebook or WhatsApp accounts found.</strong><br>Connect Facebook and allow the required permissions. Your Facebook account must have Page access.
     </v-alert>
     <v-alert v-else-if="!pending&&!visiblePages.length" type="info" variant="tonal">{{mainPlatformFilter==='whatsapp'?'No WhatsApp phone numbers were returned for this Meta account. Confirm the number belongs to an accessible Business Portfolio, then reconnect Facebook.':'No Pages match this filter.'}}</v-alert>
   </section>
 
-  <v-dialog class="core-dialog" v-model="directWhatsAppOpen" max-width="580" persistent scrollable>
+  <AppEditorDialog v-model="directWhatsAppOpen" max-width="580" persistent scrollable>
     <v-card class="pa-4">
       <v-card-title class="d-flex align-center justify-space-between pb-1">
         <div class="d-flex align-center ga-2">
@@ -564,7 +566,7 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
         <v-btn color="success" variant="flat" prepend-icon="mdi-check" :loading="directConnecting" :disabled="!directForm.accessToken.trim() || !can('pages:connect')" @click="submitDirectWhatsApp">ເຊື່ອມຕໍ່ທັນທີ</v-btn>
       </v-card-actions>
     </v-card>
-  </v-dialog>
+  </AppEditorDialog>
 
   <v-dialog class="core-dialog" v-model="permissionsOpen" max-width="620">
     <v-card class="picker-card"><v-card-title class="picker-head"><div><small>FACEBOOK PERMISSIONS</small><h2>Choose features</h2></div><v-btn icon="mdi-close" variant="text" aria-label="Close permission settings" @click="permissionsOpen=false"/></v-card-title><v-card-text class="permission-body">
@@ -574,7 +576,7 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
     </v-card-text><v-card-actions class="picker-actions"><v-btn variant="text" @click="selectedPermissions=[]">Required only</v-btn><v-spacer/><v-btn color="primary" prepend-icon="mdi-facebook" :loading="authorizing" @click="permissionsOpen=false;connectFacebook()">Continue with Facebook</v-btn></v-card-actions></v-card>
   </v-dialog>
 
-    <v-dialog class="core-dialog" v-model="pickerOpen" max-width="1000" persistent scrollable>
+    <AppEditorDialog v-model="pickerOpen" max-width="1000" persistent scrollable>
     <v-card class="picker-card pc-wrapper">
       <div class="pc-header">
         <h3 class="pc-title">ເພີ່ມການເຊື່ອມຕໍ່</h3>
@@ -651,7 +653,7 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
         </div>
       </div>
     </v-card>
-  </v-dialog>
+  </AppEditorDialog>
 </template>
 
 <style scoped>

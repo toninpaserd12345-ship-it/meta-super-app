@@ -152,6 +152,7 @@ function openEditor(flow?: AutomationFlow, duplicate = false) {
   if (savedDraft.value && !confirm(tr('ແທນຮ່າງເກົ່າ?', 'แทนที่ร่างเดิม?', 'Replace the existing local draft?'))) return
   draft.value = flow ? { editingId: duplicate ? '' : flow.id, originalUpdatedAt: duplicate ? undefined : flow.updatedAt, name: duplicate ? flow.name + ' ' + tr('(ສຳເນົາ)', '(สำเนา)', '(Copy)') : flow.name, pageId: flow.pageId, productId: flow.productId, replySetId: flow.replySetId, targets: flow.targets.map(target => ({ ...target })), commentReplyText: flow.commentReplyText || '', firstMessageOnly: flow.firstMessageOnly, cooldownSeconds: flow.cooldownSeconds } : emptyDraft()
   notice.value = ''
+  expandedId.value = ''
   view.value = 'edit'; tab.value = 'campaign'; selectedOnly.value = false; targetQuery.value = ''
   persistDraft()
   void loadTargets()
@@ -233,7 +234,7 @@ async function activate() {
       if (editingId) draft.value.originalUpdatedAt = result.updatedAt
       throw new Error(tr('ບັນທຶກແລ້ວ ແຕ່ API ຍັງລາຍງານວ່າກົດຢຸດຢູ່', 'บันทึกแล้ว แต่ API ยังรายงานว่ากฎหยุดอยู่', 'Saved, but the API still reports the rule as paused.'))
     }
-    view.value = 'list'; clearDraft(); await refreshFlows()
+    view.value = 'list'; clearDraft(); clearApiCache('/proxy/api/v1/automations'); await refreshFlows()
     report(tr('ເປີດໃຊ້ງານແລ້ວ', 'เปิดใช้งานแล้ว', 'Automation is active.'))
   } catch (error) { report(error instanceof Error && !('data' in error) ? error.message : errorText(error), 'error') }
   finally { saving.value = false }
@@ -253,6 +254,7 @@ async function changeStatus(flow: AutomationFlow, active: boolean) {
     }
     if (activeAccount.value?.id !== workspaceId) return
     await $fetch('/api/proxy/api/v1/automations/' + encodeURIComponent(flow.id) + '/status', { method: 'PATCH', body: { isActive: active } })
+    clearApiCache('/proxy/api/v1/automations')
     await refreshFlows()
     report(active ? tr('ເປີດໃຊ້ແລ້ວ', 'เปิดใช้งานแล้ว', 'Activated') : tr('ຢຸດຊົ່ວຄາວແລ້ວ', 'หยุดชั่วคราวแล้ว', 'Paused'))
   } catch (error) {
@@ -267,6 +269,7 @@ async function deleteFlow(flow: AutomationFlow) {
   busyId.value = flow.id; confirmation.value = null
   try {
     await $fetch('/api/proxy/api/v1/automations/' + encodeURIComponent(flow.id), { method: 'DELETE' })
+    clearApiCache('/proxy/api/v1/automations')
     await refreshFlows(); report(tr('ລຶບແລ້ວ', 'ลบแล้ว', 'Deleted'))
   } catch (error) { report(errorText(error), 'error') }
   finally { busyId.value = '' }
@@ -280,15 +283,11 @@ function confirmAction() {
 </script>
 
 <template>
-  <div class="automation-app">
-    <header class="titlebar">
-      <div>
-        <h1>{{ view === 'list' ? t('auto.title') : draft.editingId ? t('auto.editTitle') : t('auto.newTitle') }}</h1>
-        <p v-if="view === 'list'">{{ flows.filter(f => f.isActive).length }} {{ t('common.active') }} · {{ flows.length }} {{ tr('ກົດທັງໝົດ', 'กฎทั้งหมด', 'rules') }}</p>
-      </div>
+  <div class="automation-app" :class="{ 'packdee-focus-editor': view === 'edit' }">
+    <AppPageHeader :title="view === 'list' ? t('auto.title') : draft.editingId ? t('auto.editTitle') : t('auto.newTitle')">
       <v-btn v-if="view === 'list' && can('pages:connect')" color="primary" variant="flat" prepend-icon="mdi-plus" :disabled="pending || !!failed" @click="savedDraft ? resumeDraft() : openEditor()">{{ savedDraft ? tr('ສືບຕໍ່ຮ່າງ', 'ทำร่างต่อ', 'Resume draft') : tr('ສ້າງໃໝ່', 'สร้างใหม่', 'New rule') }}</v-btn>
       <v-btn v-else-if="view === 'edit'" variant="text" icon="mdi-close" :aria-label="t('common.close')" :disabled="saving" @click="saveDraft"/>
-    </header>
+    </AppPageHeader>
     <v-alert v-if="notice" :type="noticeType" variant="tonal" closable class="mb-3" @click:close="notice = ''">
       {{ notice }}
       <v-btn v-if="inaccessibleFlow && view === 'list'" variant="text" @click="editInaccessibleTargets">
@@ -302,23 +301,18 @@ function confirmAction() {
         <v-icon icon="mdi-file-document-edit-outline"/><div><strong>{{ savedDraft.name || tr('ຮ່າງໃໝ່', 'ร่างใหม่', 'Untitled draft') }}</strong><small>{{ tr('ຮ່າງຢູ່ໃນເຄື່ອງນີ້', 'ร่างในอุปกรณ์นี้', 'Draft on this device') }}</small></div>
         <v-btn variant="text" @click="resumeDraft">{{ t('common.edit') }}</v-btn><v-btn variant="text" @click="openEditor()">{{ tr('ໃໝ່', 'ใหม่', 'New') }}</v-btn><v-btn icon="mdi-close" variant="text" :aria-label="tr('ລຶບຮ່າງ', 'ลบร่าง', 'Discard draft')" @click="clearDraft"/>
       </div>
-      <div class="list-tools">
-        <v-text-field v-model="search" :label="t('auto.search')" prepend-inner-icon="mdi-magnify" clearable variant="outlined" density="comfortable" hide-details/>
-        <div class="segments">
-          <button v-for="item in (['all', 'active', 'paused'] as const)" :key="item" :class="{ chosen: filter === item }" :aria-pressed="filter === item" @click="filter = item">{{ item === 'all' ? tr('ທັງໝົດ', 'ทั้งหมด', 'All') : item === 'active' ? t('common.active') : tr('ຢຸດຊົ່ວຄາວ', 'หยุดชั่วคราว', 'Paused') }}</button>
-        </div>
-      </div>
+      <AppListControls v-model:search="search" v-model:filter="filter" :search-label="t('auto.search')" :options="[
+        { value: 'all', label: tr('ທັງໝົດ', 'ทั้งหมด', 'All') },
+        { value: 'active', label: t('common.active') },
+        { value: 'paused', label: tr('ຢຸດຊົ່ວຄາວ', 'หยุดชั่วคราว', 'Paused') },
+      ]"/>
       <v-skeleton-loader v-if="pending" type="list-item-three-line, list-item-three-line"/>
-      <div v-else-if="filteredFlows.length" class="rules">
-        <article v-for="flow in filteredFlows" :key="flow.id" class="rule">
-          <div class="rule-top">
-            <button class="rule-name" :aria-expanded="expandedId === flow.id" @click="expandedId = expandedId === flow.id ? '' : flow.id">
-              <strong>{{ flow.name }}</strong><span>{{ pageName(flow.pageId) }}</span>
-              <small>{{ flow.targets.length }} {{ t('common.targets') }} · {{ mediaTypes(sets.find(s => s.id === flow.replySetId)).map(mediaLabel).join(' · ') || tr('ບໍ່ມີຂໍ້ຄວາມ', 'ไม่มีข้อความ', 'No messages') }}</small>
-            </button>
-            <div class="rule-controls">
-              <span class="status" :class="{ active: flow.isActive }">{{ flow.isActive ? t('common.active') : tr('ຢຸດ', 'หยุด', 'Paused') }}</span>
-              <v-switch :model-value="flow.isActive" :aria-label="flow.name + ' ' + t('common.active')" color="success" hide-details density="compact" :disabled="!can('pages:connect') || !!busyId" @update:model-value="active => active ? confirmation = { kind: 'status', flow } : changeStatus(flow, false)"/>
+      <div v-else-if="filteredFlows.length" class="packdee-record-list">
+        <div v-for="flow in filteredFlows" :key="flow.id">
+          <AppRecordRow :title="flow.name" icon="mdi-lightning-bolt-outline"
+            :subtitle="flow.targets.find(target => target.type === 'campaign')?.name || pageName(flow.pageId)"
+            @open="expandedId = flow.id">
+            <span class="packdee-status" :data-active="flow.isActive">{{ flow.isActive ? t('common.active') : tr('ຢຸດ', 'หยุด', 'Paused') }}</span>
               <v-menu>
                 <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-vertical" variant="text" :aria-label="t('common.more')"/></template>
                 <v-list>
@@ -329,15 +323,24 @@ function confirmAction() {
                   <v-list-item :disabled="!can('pages:connect') || !!busyId" prepend-icon="mdi-delete-outline" :title="t('common.delete')" @click="confirmation = { kind: 'delete', flow }"/>
                 </v-list>
               </v-menu>
-            </div>
-          </div>
-          <div v-if="expandedId === flow.id" class="detail">
+          </AppRecordRow>
+          <AppEditorDialog :model-value="expandedId === flow.id" max-width="560" @update:model-value="value => { if (!value) expandedId = '' }">
+            <v-card>
+              <v-card-title><v-btn icon="mdi-arrow-left" variant="text" :aria-label="t('common.back')" @click="expandedId = ''"/> {{ flow.name }}</v-card-title>
+              <v-card-text class="packdee-detail">
+                <v-switch :model-value="flow.isActive" :label="t('common.active')" color="primary" hide-details :disabled="!can('pages:connect') || !!busyId" @update:model-value="active => active ? confirmation = { kind: 'status', flow } : changeStatus(flow, false)"/>
             <div class="detail-pair"><span>{{ t('auto.product') }}</span><strong>{{ productName(flow.productId) }}</strong></div>
             <div class="detail-pair"><span>{{ t('auto.replySet') }}</span><NuxtLink :to="'/replies/' + flow.replySetId">{{ setName(flow.replySetId) }}</NuxtLink></div>
             <div class="detail-pair"><span>{{ t('auto.cooldown') }}</span><strong>{{ flow.cooldownSeconds }}s · {{ flow.firstMessageOnly ? t('auto.firstOnly') : t('auto.everyMatch') }}</strong></div>
             <div v-for="target in flow.targets" :key="keyOf(target)" class="detail-target"><span>{{ targetLabel(target.type) }}</span><strong>{{ shortTarget(target) }}</strong></div>
-          </div>
-        </article>
+              </v-card-text>
+              <v-card-actions>
+                <v-btn color="primary" variant="flat" :disabled="!can('pages:connect') || !!busyId" @click="openEditor(flow)">{{ t('common.edit') }}</v-btn>
+                <v-btn variant="outlined" :disabled="!can('pages:connect') || !!busyId" @click="openEditor(flow, true)">{{ tr('ສຳເນົາ', 'ทำสำเนา', 'Duplicate') }}</v-btn>
+              </v-card-actions>
+            </v-card>
+          </AppEditorDialog>
+        </div>
       </div>
       <div v-else-if="!failed" class="empty-content"><v-icon icon="mdi-robot-outline" size="32"/><h2>{{ flows.length ? tr('ບໍ່ພົບກົດ', 'ไม่พบกฎ', 'No matching rules') : t('auto.empty') }}</h2><v-btn v-if="flows.length" variant="text" @click="search = ''; filter = 'all'">{{ tr('ລ້າງຕົວກອງ', 'ล้างตัวกรอง', 'Clear filters') }}</v-btn></div>
     </template>

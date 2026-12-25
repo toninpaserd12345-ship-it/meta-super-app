@@ -121,6 +121,7 @@ async function saveWarehouse() {
     notice.value = form.id
       ? l({ lo: 'ອັບເດດຂໍ້ມູນສາງ/ຮ້ານຄ້າແລ້ວ', th: 'อัปเดตข้อมูลคลัง/หน้าร้านเรียบร้อย', en: 'Location updated.' })
       : l({ lo: 'ສ້າງສາງ/ຮ້ານຄ້າໃໝ່ສຳເລັດແລ້ວ', th: 'สร้างคลัง/หน้าร้านใหม่เรียบร้อย', en: 'Location created successfully.' })
+    clearApiCache('/proxy/api/v1/warehouses')
     await refresh()
   } catch (err: any) {
     noticeType.value = 'error'
@@ -145,6 +146,7 @@ async function deleteWarehouse() {
       en: `Deleted “${warehouseToDelete.value.name}”.`,
     })
     deleteDialog.value = false
+    clearApiCache('/proxy/api/v1/warehouses')
     await refresh()
   } catch (err: any) {
     noticeType.value = 'error'
@@ -158,16 +160,7 @@ async function deleteWarehouse() {
 
 <template>
   <div class="warehouses-page">
-    <section class="app-page-head">
-      <div class="head-content">
-        <span class="head-badge">
-          <v-icon icon="mdi-warehouse" size="14" />
-          Inventory & Locations
-        </span>
-        <h1>{{ l({ lo: 'ສາງ ແລະ ໜ້າຮ້ານ (Warehouses & Shops)', th: 'คลังสินค้าและหน้าร้าน', en: 'Warehouses & Locations' }) }}</h1>
-        <p>{{ l({ lo: 'ຈັດການສາງເກັບສິນຄ້າ ແລະ ສາຂາໜ້າຮ້ານ, ຕັດສະຕ໋ອກແຍກຕາມສະຖານທີ່', th: 'จัดการคลังสินค้าและสาขาหน้าร้าน พร้อมตัดสต็อกแยกตามสถานที่', en: 'Manage inventory warehouses and branch shops with location-based stock deduction.' }) }}</p>
-      </div>
-      <div class="head-actions">
+    <AppPageHeader :title="l({ lo: 'ສາງ ແລະ ໜ້າຮ້ານ (Warehouses & Shops)', th: 'คลังสินค้าและหน้าร้าน', en: 'Warehouses & Locations' })" :subtitle="l({ lo: 'ຈັດການສາງເກັບສິນຄ້າ ແລະ ສາຂາໜ້າຮ້ານ, ຕັດສະຕ໋ອກແຍກຕາມສະຖານທີ່', th: 'จัดการคลังสินค้าและสาขาหน้าร้าน พร้อมตัดสต็อกแยกตามสถานที่', en: 'Manage inventory warehouses and branch shops with location-based stock deduction.' })">
         <v-btn variant="outlined" prepend-icon="mdi-package-variant-closed" to="/products">
           {{ l({ lo: 'ຈັດການສິນຄ້າ', th: 'จัดการสินค้า', en: 'Products' }) }}
         </v-btn>
@@ -177,8 +170,7 @@ async function deleteWarehouse() {
         <v-btn color="primary" variant="flat" prepend-icon="mdi-plus" @click="openCreate">
           {{ l({ lo: 'ເພີ່ມສາງ / ຮ້ານຄ້າ', th: 'เพิ่มคลัง / หน้าร้าน', en: 'Add Location' }) }}
         </v-btn>
-      </div>
-    </section>
+      </AppPageHeader>
 
     <!-- Metrics Stats Cards -->
     <div class="app-kpi-grid mb-4">
@@ -228,47 +220,13 @@ async function deleteWarehouse() {
       <button class="inline-action" @click="refresh()">{{ l({ lo: 'ລອງໃໝ່', th: 'ลองอีกครั้ง', en: 'Try again' }) }}</button>
     </v-alert>
 
-    <!-- Filter & Search Toolbar -->
-    <div class="warehouse-toolbar mb-4">
-      <div class="filter-pills">
-        <button
-          type="button"
-          :class="['filter-btn', { active: typeFilter === 'all' }]"
-          @click="typeFilter = 'all'"
-        >
-          {{ l({ lo: 'ທັງໝົດ', th: 'ทั้งหมด', en: 'All' }) }} ({{ warehouses.length }})
-        </button>
-        <button
-          type="button"
-          :class="['filter-btn', { active: typeFilter === 'warehouse' }]"
-          @click="typeFilter = 'warehouse'"
-        >
-          <v-icon icon="mdi-warehouse" size="14" class="mr-1"/>
-          {{ l({ lo: 'ສາງເກັບສິນຄ້າ', th: 'คลังสินค้า', en: 'Warehouses' }) }} ({{ stats.totalWarehouses }})
-        </button>
-        <button
-          type="button"
-          :class="['filter-btn', { active: typeFilter === 'shop' }]"
-          @click="typeFilter = 'shop'"
-        >
-          <v-icon icon="mdi-storefront" size="14" class="mr-1"/>
-          {{ l({ lo: 'ສາຂາໜ້າຮ້ານ', th: 'สาขาหน้าร้าน', en: 'Shops' }) }} ({{ stats.totalShops }})
-        </button>
-      </div>
-
-      <div class="search-box">
-        <v-icon icon="mdi-magnify" size="18" class="search-icon"/>
-        <input
-          v-model="searchQuery"
-          type="text"
-          :aria-label="l({ lo: 'ຄົ້ນຫາສາງ', th: 'ค้นหาคลัง', en: 'Search Locations' })"
-          :placeholder="l({ lo: 'ຄົ້ນຫາຊື່ສາງ, ລະຫັດ, ທີ່ຢູ່...', th: 'ค้นหาชื่อคลัง, รหัส, ที่อยู่...', en: 'Search location name, code, address...' })"
-        />
-        <button v-if="searchQuery" class="clear-btn" @click="searchQuery = ''">
-          <v-icon icon="mdi-close" size="14"/>
-        </button>
-      </div>
-    </div>
+    <AppListControls v-model:search="searchQuery" v-model:filter="typeFilter"
+      :search-label="l({lo:'ຄົ້ນຫາສາງ',th:'ค้นหาคลัง',en:'Search locations'})"
+      :options="[
+        { value:'all', label:l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'}) },
+        { value:'warehouse', label:l({lo:'ສາງເກັບສິນຄ້າ',th:'คลังสินค้า',en:'Warehouses'}) },
+        { value:'shop', label:l({lo:'ສາຂາໜ້າຮ້ານ',th:'สาขาหน้าร้าน',en:'Shops'}) },
+      ]"/>
 
     <!-- Cards Grid -->
     <section v-if="pending" class="warehouse-grid">
@@ -339,7 +297,7 @@ async function deleteWarehouse() {
     </section>
 
     <!-- Create / Edit Dialog -->
-    <v-dialog v-model="dialog" max-width="520">
+    <AppEditorDialog v-model="dialog" max-width="520">
       <v-card class="dialog-card">
         <v-card-title class="dialog-title">
           <v-icon :icon="form.id ? 'mdi-pencil' : 'mdi-plus-circle'" class="mr-2" color="primary"/>
@@ -435,7 +393,7 @@ async function deleteWarehouse() {
           </v-btn>
         </v-card-actions>
       </v-card>
-    </v-dialog>
+    </AppEditorDialog>
 
     <!-- Delete Confirmation Dialog -->
     <v-dialog v-model="deleteDialog" max-width="440">
