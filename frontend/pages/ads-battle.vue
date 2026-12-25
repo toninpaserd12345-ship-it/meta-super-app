@@ -1510,17 +1510,7 @@ onMounted(async () => {
     </nav>
 
     <!-- Top Header -->
-    <header class="page-top-header">
-      <div>
-        <h1 class="page-heading">
-          <span> Ads Performance & Battle</span>
-        </h1>
-        <p class="page-sub">
-          {{ l({ lo: 'ເບິ່ງຄວາມແຮງ, ກຳໄລ ແລະ ປິດແອດທີ່ກິນເງິນລ້າໆແບບງ່າຍດາຍ', th: 'ดูความแรง กำไร และปิดแอดที่กินเงินเปล่าอย่างง่ายดาย', en: 'Monitor momentum, profit, and pause money-wasting ads easily' }) }}
-        </p>
-      </div>
-
-      <div class="header-right-actions">
+    <AppPageHeader :title="l({lo:'ປຽບທຽບໂຄສະນາ',th:'เปรียบเทียบโฆษณา',en:'Ads Performance & Battle'})" :subtitle="l({ lo: 'ເບິ່ງຄວາມແຮງ, ກຳໄລ ແລະ ປິດແອດທີ່ກິນເງິນລ້າໆແບບງ່າຍດາຍ', th: 'ดูความแรง กำไร และปิดแอดที่กินเงินเปล่าอย่างง่ายดาย', en: 'Monitor momentum, profit, and pause money-wasting ads easily' })">
         <!-- View Toggle: Cards vs Table vs Demographics -->
         <v-btn-toggle v-model="viewMode" mandatory density="compact" color="primary" variant="outlined" class="view-mode-toggle">
           <v-btn value="cards" size="small">
@@ -1542,8 +1532,7 @@ onMounted(async () => {
              {{ l({ lo: 'ຄູ່ມື SOP ປະຈຳວັນ', th: 'คู่มือ SOP ประจำวัน', en: 'Daily SOP' }) }}
           </v-btn>
         </NuxtLink>
-      </div>
-    </header>
+      </AppPageHeader>
 
     <!-- Alerts -->
     <v-alert v-if="notice" type="warning" variant="tonal" class="mb-3" closable @click:close="notice = ''">{{ notice }}</v-alert>

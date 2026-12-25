@@ -18,7 +18,9 @@ const steps = computed(() => locale.value === 'lo' ? [
 </script>
 
 <template>
-  <section class="guide-hero"><div><small>GETTING STARTED</small><h2>{{ t('guide.title') }}</h2><p>{{ t('guide.subtitle') }}</p></div><v-btn color="primary" to="/auto-replies" prepend-icon="mdi-plus">{{ t('auto.new') }}</v-btn></section>
+  <AppPageHeader :title="t('guide.title')" :subtitle="t('guide.subtitle')">
+    <v-btn color="primary" to="/auto-replies" prepend-icon="mdi-plus">{{ t('auto.new') }}</v-btn>
+  </AppPageHeader>
   <section class="guide-layout">
     <aside><strong>{{ locale==='lo'?'ກ່ອນເລີ່ມ':'Before you start' }}</strong><ul><li>Facebook Page connected</li><li>Messages active</li><li>pages_messaging permission</li><li>{{ locale==='lo'?'ມີສິນຄ້າ ແລະຊຸດຂໍ້ຄວາມ':'A Product and Reply Set' }}</li></ul><v-alert type="info" variant="tonal" density="compact">{{ locale==='lo'?'ແນະນຳ: ທົດສອບກັບ 1 Page ແລະ 1 Post ກ່ອນ':'Tip: test with one Page and one Post first.' }}</v-alert></aside>
     <main><article v-for="(item,index) in steps" :key="item.title" :class="{open:open===index+1}"><button @click="open=open===index+1?0:index+1"><span><v-icon :icon="item.icon"/></span><div><strong>{{ item.title }}</strong><small>{{ item.summary }}</small></div><v-icon :icon="open===index+1?'mdi-chevron-up':'mdi-chevron-down'"/></button><div v-if="open===index+1" class="details"><ol><li v-for="detail in item.details" :key="detail">{{ detail }}</li></ol><div class="step-link"><v-btn v-if="index===0" to="/meta-pages" variant="tonal">{{ locale==='lo'?'ໄປຈັດການ Page':'Manage Pages' }}</v-btn><v-btn v-else-if="index===1" to="/products" variant="tonal">{{ t('nav.products') }}</v-btn><v-btn v-else-if="index===2" to="/replies" variant="tonal">{{ t('nav.replies') }}</v-btn><v-btn v-else-if="index===3" to="/auto-replies" color="primary">{{ t('auto.new') }}</v-btn></div></div></article></main>

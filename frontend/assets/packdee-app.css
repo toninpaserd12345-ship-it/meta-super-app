@@ -67,3 +67,27 @@
   .app-layout:has(.packdee-focus-editor) .app-header { display:none; }
   .app-layout:has(.packdee-focus-editor) .editor-actions { bottom:env(safe-area-inset-bottom); }
 }
+
+/* Shared visual rules for authenticated pages, auth screens and their dialogs. */
+.packdee-experience {
+  --packdee-control-radius: 10px;
+  --packdee-panel-radius: 16px;
+  --packdee-target: 44px;
+  color: var(--color-text);
+}
+.packdee-experience :is(.v-btn,.v-field) { border-radius: var(--packdee-control-radius) !important; }
+.packdee-experience .v-btn { min-height: var(--packdee-target) !important; }
+.packdee-experience .v-btn--icon { min-width: var(--packdee-target); }
+.packdee-experience :is(.v-card,.v-alert) { border-radius: var(--packdee-panel-radius) !important; }
+.packdee-experience .v-card-title { white-space: normal; overflow-wrap:anywhere; }
+.packdee-experience .v-field__input:is(input,textarea) { border:0; background:transparent; }
+.packdee-experience :is(a,button,select,summary):focus-visible { outline:2px solid var(--color-primary) !important; outline-offset:2px; }
+.packdee-experience .content-container :is(h1,h2,h3) { overflow-wrap:anywhere; }
+.packdee-experience :is(.dialog-card,.picker-card,.settings-content) { min-width:0; }
+.packdee-experience .v-card-actions { gap:8px; }
+.packdee-experience .v-table > .v-table__wrapper { overscroll-behavior-inline:contain; }
+@media (max-width:640px) {
+  .packdee-experience .v-card-actions { flex-wrap:wrap; }
+  .packdee-experience .content-container :is(.page-top-header,.playbook-hero,.app-page-head,.page-header) { min-width:0; }
+  .packdee-experience .settings-content :is(.members-table,.v-table) { max-width:100%; }
+}

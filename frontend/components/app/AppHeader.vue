@@ -40,7 +40,7 @@ async function changeAccount(event: Event) {
 </template>
 
 <style scoped>
-.app-header { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-height:56px; margin-bottom:16px; border-bottom:1px solid var(--color-border-subtle); }
+.app-header { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-height:56px; margin:0; }
 .mobile-drawer-toggle,.settings-link { display:grid; place-items:center; width:44px; height:44px; flex:none; border:0; border-radius:10px; background:transparent; color:var(--color-text); text-decoration:none; }
 .mobile-drawer-toggle { display:none; }
 .workspace-select,.workspace-name { flex:1; min-width:0; }

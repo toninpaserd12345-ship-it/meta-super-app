@@ -8,23 +8,11 @@ const activeTab = ref<'routine' | 'metrics' | 'decision' | 'ghost'>('routine')
 <template>
   <div class="ads-playbook-page">
     <!-- Top Hero Header -->
-    <header class="playbook-hero">
-      <div class="hero-left">
-        <span class="hero-eyebrow"> MEDIA BUYER DAILY SOP & PLAYBOOK</span>
-        <h1 class="hero-title">
-          <span>ຄູ່ມືຍິງແອດປະຈຳວັນ</span>
-          <span class="hero-badge">Standard Operating Procedure</span>
-        </h1>
-        <p class="hero-sub">
-          {{ l({
+    <AppPageHeader :title="l({lo:'ຄູ່ມືຈັດການໂຄສະນາ',th:'คู่มือจัดการโฆษณา',en:'Ads playbook'})" :subtitle="l({
             lo: 'ຂັ້ນຕອນການເຮັດວຽກໃນ 1 ມື້ຂອງຄົນຍິງແອດ, ວິທີອ່ານຕົວເລກ, ກົດການຕັດສິນໃຈ Kill/Hold/Scale ແລະ ວິທີກັ່ນຕອງທັກຜີ',
             th: 'ขั้นตอนการทำงานใน 1 วันของคนยิงแอด, วิธีอ่านตัวเลข, กฎการตัดสินใจ Kill/Hold/Scale และวิธีกรองทักผี',
             en: 'Daily media buyer routine, metric diagnostics, Kill/Hold/Scale decision tree, and ghost lead protocol'
-          }) }}
-        </p>
-      </div>
-
-      <div class="hero-actions">
+          })">
         <NuxtLink to="/ads-battle">
           <v-btn color="primary" variant="flat" prepend-icon="mdi-scale-balance" class="font-weight-bold">
              ໄປໜ້າ Ads Battle
@@ -35,8 +23,7 @@ const activeTab = ref<'routine' | 'metrics' | 'decision' | 'ghost'>('routine')
              ໄປໜ້າ Live Chat
           </v-btn>
         </NuxtLink>
-      </div>
-    </header>
+      </AppPageHeader>
 
     <!-- Navigation Bar -->
     <nav class="playbook-nav">

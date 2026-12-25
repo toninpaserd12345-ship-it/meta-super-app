@@ -476,16 +476,7 @@ onMounted(async () => {
   </nav>
 
   <!-- Modern Page Head -->
-  <section class="app-page-head">
-    <div class="head-content">
-      <span class="head-badge">
-        <v-icon icon="mdi-chart-timeline-variant-shimmer" size="14" />
-        Meta Ads Suite · Chat Commerce Decision Engine
-      </span>
-      <h1>{{ l({ lo: 'ສູນວິເຄາະ & ຕັດສິນໃຈ Meta Ads (Ads Intelligence)', th: 'ศูนย์วิเคราะห์และตัดสินใจ Meta Ads', en: 'Meta Ads Decision & Profit Center' }) }}</h1>
-      <p>{{ l({ lo: 'ວິເຄາະ Real CPA, ກຳໄລຕົວຈິງຫຼັງຫັກຕົ້ນທຶນ ແລະ ຕິດຕາມຍອດໂອນກ່ອນ vs COD ປ້ອງກັນການປິດແອດຜິດພາດ.', th: 'วิเคราะห์ Real CPA กำไรจริงหลังหักต้นทุน และติดตามยอดโอนก่อน vs COD', en: 'Track Real CPA, net contribution profit, and COD vs prepaid cash flows.' }) }}</p>
-    </div>
-    <div class="head-actions">
+  <AppPageHeader :title="l({ lo: 'ສູນວິເຄາະ & ຕັດສິນໃຈ Meta Ads (Ads Intelligence)', th: 'ศูนย์วิเคราะห์และตัดสินใจ Meta Ads', en: 'Meta Ads Decision & Profit Center' })" :subtitle="l({ lo: 'ວິເຄາະ Real CPA, ກຳໄລຕົວຈິງຫຼັງຫັກຕົ້ນທຶນ ແລະ ຕິດຕາມຍອດໂອນກ່ອນ vs COD ປ້ອງກັນການປິດແອດຜິດພາດ.', th: 'วิเคราะห์ Real CPA กำไรจริงหลังหักต้นทุน และติดตามยอดโอนก่อน vs COD', en: 'Track Real CPA, net contribution profit, and COD vs prepaid cash flows.' })">
       <v-btn variant="outlined" prepend-icon="mdi-history" @click="openHistoryModal">
         {{ l({ lo: 'ປະຫວັດເກນ', th: 'ประวัติเกณฑ์', en: 'History' }) }}
       </v-btn>
@@ -495,8 +486,7 @@ onMounted(async () => {
       <v-btn color="primary" variant="flat" prepend-icon="mdi-refresh" :loading="loadingReport" :disabled="!adAccountId" @click="loadPerformance">
         {{ l({ lo: 'ອັບເດດຂໍ້ມູນ', th: 'อัปเดตข้อมูล', en: 'Refresh' }) }}
       </v-btn>
-    </div>
-  </section>
+    </AppPageHeader>
 
   <v-alert v-if="notice" type="error" variant="tonal" class="mb-4" closable @click:close="notice = ''">
     {{ notice }}

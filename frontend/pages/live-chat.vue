@@ -1107,23 +1107,11 @@ const formatTime = (ts: string) => {
   <div class="chat-layout" :class="{ 'mobile-in-chat': activeSender }">
     <div class="chat-sidebar" :class="{ 'mobile-hidden': activeSender }">
       <div class="sidebar-header">
-        <div class="sidebar-header-top">
-          <h2>{{locale==='lo'?'ກ່ອງຂໍ້ຄວາມ':'Live Inbox'}}</h2>
+          <AppPageHeader :title="l({lo:'ກ່ອງຂໍ້ຄວາມ',th:'กล่องข้อความ',en:'Live inbox'})">
           <span class="live-state" :class="{online:liveConnected}"><i/>{{ liveConnected ? l({lo:'Real-time',th:'Real-time',en:'Live'}) : l({lo:'ກຳລັງເຊື່ອມຕໍ່...',th:'กำลังเชื่อมต่อ...',en:'Connecting'}) }}</span>
-        </div>
-        <!-- Pancake Search Box -->
-        <div class="sidebar-search">
-          <v-icon icon="mdi-magnify" size="18" class="search-icon" />
-          <input
-            v-model="searchQuery"
-            type="text"
-            :aria-label="l({lo:'ຄົ້ນຫາການສົນທະນາ',th:'ค้นหาการสนทนา',en:'Search conversations'})"
-            :placeholder="l({lo:'ຄົ້ນຫາຊື່, ເບີ, ຂໍ້ຄວາມ...',th:'ค้นหาชื่อ, เบอร์, ข้อความ...',en:'Search name, phone, msg...'})"
-          />
-          <button v-if="searchQuery" class="clear-search-btn" @click="searchQuery = ''" type="button">
-            <v-icon icon="mdi-close" size="14"/>
-          </button>
-        </div>
+        </AppPageHeader>
+        <AppListControls v-model:search="searchQuery"
+          :search-label="l({lo:'ຄົ້ນຫາການສົນທະນາ',th:'ค้นหาการสนทนา',en:'Search conversations'})"/>
         <!-- Pancake Status Filter Tabs -->
         <div class="status-filters">
           <button
