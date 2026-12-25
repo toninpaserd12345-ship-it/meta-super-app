@@ -9,9 +9,15 @@ const { can } = useAuth()
 const { l } = useLocale()
 if (!can('pages:read')) throw createError({ statusCode: 403, statusMessage: 'You do not have permission to view Products.' })
 
-const { data, pending, error, refresh } = await useApi<ItemsResponse<Product>>('/proxy/api/v1/products')
-const { data: automationData } = await useApi<ItemsResponse<AutomationFlow>>('/proxy/api/v1/automations')
-const { data: warehouseData } = await useApi<ItemsResponse<Warehouse>>('/proxy/api/v1/warehouses')
+const [
+  { data, pending, error, refresh },
+  { data: automationData },
+  { data: warehouseData },
+] = await Promise.all([
+  useApi<ItemsResponse<Product>>('/proxy/api/v1/products'),
+  useApi<ItemsResponse<AutomationFlow>>('/proxy/api/v1/automations'),
+  useApi<ItemsResponse<Warehouse>>('/proxy/api/v1/warehouses'),
+])
 
 const products = computed(() => data.value?.items || [])
 const automations = computed(() => automationData.value?.items || [])

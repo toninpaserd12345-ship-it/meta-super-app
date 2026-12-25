@@ -332,6 +332,13 @@ func (h *Handler) accounts(c fiber.Ctx) error {
 func (h *Handler) metaPages(c fiber.Ctx) error {
 	ctx, cancel := requestContext(c)
 	defer cancel()
+	if c.Query("source") == "saved" {
+		pages, err := h.meta.ListSavedPages(ctx, userID(c), c.Locals("accountID").(string))
+		if err != nil {
+			return usecaseError(c, err)
+		}
+		return c.JSON(fiber.Map{"items": pages, "mode": h.metaMode})
+	}
 	pages, err := h.meta.ListPages(ctx, userID(c), c.Locals("accountID").(string))
 	if err != nil {
 		return usecaseError(c, err)

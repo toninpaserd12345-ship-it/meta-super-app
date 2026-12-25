@@ -29,7 +29,7 @@ const fixtureSets = [{id:'r',name:'QA sequence',items:[{type:'text',content:'Sec
 let fixtureFlows = [];
 let calls = [];
 const useApi = async (url) => {
-  const get = () => url.endsWith('/products') ? {items:fixtureProducts} : url.endsWith('/replies') ? fixtureSets : url.endsWith('/meta/pages') ? {items:fixturePages} : {items:fixtureFlows};
+  const get = () => url.endsWith('/products') ? {items:fixtureProducts} : url.endsWith('/replies') ? fixtureSets : url.split('?')[0].endsWith('/meta/pages') ? {items:fixturePages} : {items:fixtureFlows};
   const data = ref(get());
   return {data,pending:ref(false),error:ref(null),refresh:async()=>{data.value=get()}};
 };

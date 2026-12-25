@@ -22,11 +22,19 @@ interface Lead {
   createdAt: string
 }
 
-const { data: pageData, pending: pagePending, error: pageError, refresh: refreshPages } = await useApi<ItemsResponse<MetaPage>>('/proxy/api/v1/meta/pages')
-const { data: productData, pending: productPending, error: productError, refresh: refreshProducts } = await useApi<ItemsResponse<Product>>('/proxy/api/v1/products')
-const { data: replyData, pending: replyPending, error: replyError, refresh: refreshReplies } = await useApi<ReplySet[]>('/proxy/api/v1/replies')
-const { data: automationData, pending: automationPending, error: automationError, refresh: refreshAutomations } = await useApi<ItemsResponse<AutomationFlow>>('/proxy/api/v1/automations')
-const { data: leadsData, refresh: refreshLeads } = await useApi<{ items: Lead[] }>('/proxy/api/v1/leads')
+const [
+  { data: pageData, pending: pagePending, error: pageError, refresh: refreshPages },
+  { data: productData, pending: productPending, error: productError, refresh: refreshProducts },
+  { data: replyData, pending: replyPending, error: replyError, refresh: refreshReplies },
+  { data: automationData, pending: automationPending, error: automationError, refresh: refreshAutomations },
+  { data: leadsData, refresh: refreshLeads },
+] = await Promise.all([
+  useApi<ItemsResponse<MetaPage>>('/proxy/api/v1/meta/pages?source=saved'),
+  useApi<ItemsResponse<Product>>('/proxy/api/v1/products'),
+  useApi<ReplySet[]>('/proxy/api/v1/replies'),
+  useApi<ItemsResponse<AutomationFlow>>('/proxy/api/v1/automations'),
+  useApi<{ items: Lead[] }>('/proxy/api/v1/leads'),
+])
 
 const pages = computed(() => pageData.value?.items.filter(item => item.connected) || [])
 const products = computed(() => productData.value?.items || [])

@@ -7,10 +7,17 @@ const { t, l } = useLocale()
 const tr = (lo: string, th: string, en: string) => l({ lo, th, en })
 if (!can('pages:read')) throw createError({ statusCode: 403, statusMessage: 'Access denied' })
 
-const { data: pageData, pending: pagePending, error: pageError, refresh: refreshPages } = await useApi<ItemsResponse<MetaPage & { category?: string; tokenReady?: boolean; pictureUrl?: string }>>('/proxy/api/v1/meta/pages')
-const { data: productData, pending: productPending, error: productError, refresh: refreshProducts } = await useApi<ItemsResponse<Product>>('/proxy/api/v1/products')
-const { data: setData, pending: setPending, error: setError, refresh: refreshSets } = await useApi<ReplySet[]>('/proxy/api/v1/replies')
-const { data: flowData, pending: flowPending, error: flowError, refresh: refreshFlows } = await useApi<ItemsResponse<AutomationFlow>>('/proxy/api/v1/automations')
+const [
+  { data: pageData, pending: pagePending, error: pageError, refresh: refreshPages },
+  { data: productData, pending: productPending, error: productError, refresh: refreshProducts },
+  { data: setData, pending: setPending, error: setError, refresh: refreshSets },
+  { data: flowData, pending: flowPending, error: flowError, refresh: refreshFlows },
+] = await Promise.all([
+  useApi<ItemsResponse<MetaPage & { category?: string; tokenReady?: boolean; pictureUrl?: string }>>('/proxy/api/v1/meta/pages?source=saved'),
+  useApi<ItemsResponse<Product>>('/proxy/api/v1/products'),
+  useApi<ReplySet[]>('/proxy/api/v1/replies'),
+  useApi<ItemsResponse<AutomationFlow>>('/proxy/api/v1/automations'),
+])
 const pending = computed(() => pagePending.value || productPending.value || setPending.value || flowPending.value)
 const failed = computed(() => pageError.value || productError.value || setError.value || flowError.value)
 const reload = () => Promise.all([refreshPages(), refreshProducts(), refreshSets(), refreshFlows()])
@@ -212,7 +219,7 @@ async function activate() {
   if (saving.value || !ready.value || activeAccount.value?.id !== workspaceId) return
   saving.value = true; confirmation.value = null; notice.value = ''
   try {
-    await reload()
+    if (draft.value.editingId) await refreshFlows()
     if (!ready.value || activeAccount.value?.id !== workspaceId) throw new Error(tr('ຂໍ້ມູນປ່ຽນແປງ ກະລຸນາກວດຄືນ', 'ข้อมูลเปลี่ยนแปลง กรุณาตรวจอีกครั้ง', 'Data changed. Review your selections.'))
     const { editingId, originalUpdatedAt, targets, ...fields } = draft.value
     if (editingId && originalUpdatedAt && existingFlow.value?.updatedAt !== originalUpdatedAt) throw new Error(tr('ກົດຖືກແກ້ໄຂຈາກບ່ອນອື່ນ ກວດຄືນກ່ອນ', 'กฎถูกแก้ไขจากที่อื่น กรุณาตรวจอีกครั้ง', 'The live rule changed since this draft was created. Reopen it to review.'))
@@ -236,11 +243,13 @@ async function changeStatus(flow: AutomationFlow, active: boolean) {
   busyId.value = flow.id; confirmation.value = null
   try {
     if (active) {
-      await reload()
+      await refreshFlows()
+      if (flowError.value) throw flowError.value
       const fresh = flows.value.find(item => item.id === flow.id)
       if (!fresh || fresh.updatedAt !== flow.updatedAt) throw new Error(tr('ກົດນີ້ຖືກປ່ຽນແລ້ວ ກວດຄືນກ່ອນ', 'กฎนี้ถูกแก้ไขแล้ว กรุณาตรวจอีกครั้ง', 'This rule changed. Review it again.'))
       flow = fresh
-      if (failed.value || !connectedPages.value.some(p => p.id === flow.pageId) || !products.value.some(p => p.id === flow.productId) || !validSet(sets.value.find(s => s.id === flow.replySetId)) || flow.targets.some(target => usedBy(target, flow.pageId, flow.id))) throw new Error(tr('ກວດເພຈ, ສິນຄ້າ, ຂໍ້ຄວາມ ແລະເປົ້າໝາຍກ່ອນ', 'ตรวจเพจ สินค้า ข้อความ และเป้าหมายก่อน', 'Review the page, product, reply set and conflicting targets first.'))
+      // The status endpoint validates the Page, reply set, product and targets
+      // in this workspace. Avoid blocking the write on a separate list refresh.
     }
     if (activeAccount.value?.id !== workspaceId) return
     await $fetch('/api/proxy/api/v1/automations/' + encodeURIComponent(flow.id) + '/status', { method: 'PATCH', body: { isActive: active } })

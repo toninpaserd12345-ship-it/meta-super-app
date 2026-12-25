@@ -43,6 +43,15 @@ func (u *Meta) AttachAccount(ctx context.Context, accountID, accessToken string)
 func (u *Meta) ListPages(ctx context.Context, userID, accountID string) ([]domain.MetaPage, error) {
 	return u.connector.ListPages(ctx, userID, accountID)
 }
+func (u *Meta) ListSavedPages(ctx context.Context, userID, accountID string) ([]domain.MetaPage, error) {
+	if saved, ok := u.connector.(interface {
+		ListSavedPages(context.Context, string) ([]domain.MetaPage, error)
+	}); ok {
+		return saved.ListSavedPages(ctx, accountID)
+	}
+	return u.ListPages(ctx, userID, accountID)
+}
+
 func (u *Meta) WhatsAppDiagnostics(ctx context.Context, accountID string) (*domain.MetaWhatsAppDiagnostics, error) {
 	return u.connector.WhatsAppDiagnostics(ctx, accountID)
 }
@@ -129,6 +138,16 @@ func (u *Meta) ListPosts(ctx context.Context, userID, accountID, pageID string) 
 func (u *Meta) ListAdAccounts(ctx context.Context, userID, accountID string) ([]domain.MetaAdAccount, error) {
 	return u.connector.ListAdAccounts(ctx, userID, accountID)
 }
+func (u *Meta) CampaignAdAccountID(ctx context.Context, accountID, campaignID string) (string, error) {
+	lookup, ok := u.connector.(interface {
+		CampaignAdAccountID(context.Context, string, string) (string, error)
+	})
+	if !ok {
+		return "", errors.New("direct campaign lookup is unavailable")
+	}
+	return lookup.CampaignAdAccountID(ctx, accountID, campaignID)
+}
+
 func (u *Meta) ListCampaigns(ctx context.Context, userID, accountID, adAccountID string) ([]domain.MetaCampaign, error) {
 	if adAccountID == "" {
 		return nil, errors.New("ad account is required")

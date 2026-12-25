@@ -13,11 +13,19 @@ const { l } = useLocale()
 const { refreshPlanStatus } = useWorkspacePlan()
 const route = useRoute()
 if (!can('pages:read')) throw createError({statusCode:403,statusMessage:'You do not have permission to view Meta Pages.'})
-const { data, pending, error, refresh } = await useApi<PageList>('/proxy/api/v1/meta/pages')
-const { data: automationData } = await useApi<ItemsResponse<AutomationFlow>>('/proxy/api/v1/automations')
-const { data: productData } = await useApi<ItemsResponse<Product>>('/proxy/api/v1/products')
-const { data: replySetData } = await useApi<ReplySet[]>('/proxy/api/v1/replies')
-const { data: subData } = await useApi<any>('/proxy/api/v1/billing/subscription').catch(() => ({ data: ref(null) }))
+const [
+  { data, pending, error, refresh },
+  { data: automationData },
+  { data: productData },
+  { data: replySetData },
+  { data: subData },
+] = await Promise.all([
+  useApi<PageList>('/proxy/api/v1/meta/pages'),
+  useApi<ItemsResponse<AutomationFlow>>('/proxy/api/v1/automations'),
+  useApi<ItemsResponse<Product>>('/proxy/api/v1/products'),
+  useApi<ReplySet[]>('/proxy/api/v1/replies'),
+  useApi<any>('/proxy/api/v1/billing/subscription').catch(() => ({ data: ref(null) })),
+])
 const planMaxPages = computed(() => {
   const sub = subData.value
   if (!sub || sub.planId === 'free' || !sub.plan) return 1

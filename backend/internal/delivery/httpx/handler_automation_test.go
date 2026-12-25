@@ -33,11 +33,22 @@ func (activationMeta) ListCampaigns(_ context.Context, _, _, account string) ([]
 	return []domain.MetaCampaign{{ID: "campaign"}}, nil
 }
 
+func (activationMeta) CampaignAdAccountID(_ context.Context, _, campaign string) (string, error) {
+	switch campaign {
+	case "direct-campaign":
+		return "accessible", nil
+	case "foreign-campaign":
+		return "foreign", nil
+	default:
+		return "", errors.New("campaign not found")
+	}
+}
+
 func (activationMeta) ConnectPage(context.Context, string, string, string) (*domain.MetaPage, error) {
 	return &domain.MetaPage{ID: "page"}, nil
 }
 
-func TestActivateAutomationWithUnavailableAdAccount(t *testing.T) {
+func TestActivateSavedAutomationWithoutCampaignRediscovery(t *testing.T) {
 	ctx := context.Background()
 	repo := repository.NewMemory("")
 	automation := usecase.NewAutomation(repo)
@@ -52,7 +63,7 @@ func TestActivateAutomationWithUnavailableAdAccount(t *testing.T) {
 	}
 	flow := &domain.AutomationFlow{
 		AccountID: "shop", Name: "Campaign reply", PageID: "page", ReplySetID: reply.ID, ProductID: product.ID,
-		Targets: []domain.AutomationTarget{{Type: "campaign", Value: "campaign"}},
+		Targets: []domain.AutomationTarget{{Type: "campaign", Value: "saved-campaign"}},
 	}
 	if err := automation.CreateFlow(ctx, flow); err != nil {
 		t.Fatal(err)
@@ -67,21 +78,6 @@ func TestActivateAutomationWithUnavailableAdAccount(t *testing.T) {
 		c.Locals("accountID", "shop")
 		return handler.UpdateAutomationFlowStatus(c)
 	})
-	rejected := httptest.NewRequest("PATCH", "/api/v1/automations/"+flow.ID+"/status", strings.NewReader(`{"isActive":true,"targetScopes":{"campaign:campaign":{"accountId":"unavailable"}}}`))
-	rejected.Header.Set("Content-Type", "application/json")
-	blocked, err := app.Test(rejected)
-	if err != nil {
-		t.Fatal(err)
-	}
-	blocked.Body.Close()
-	if blocked.StatusCode != 400 {
-		t.Fatalf("unverifiable campaign scope returned %d, want 400", blocked.StatusCode)
-	}
-	before, err := automation.GetFlow(ctx, flow.ID, "shop")
-	if err != nil || before.IsActive {
-		t.Fatalf("unverifiable scope changed automation status: %v", err)
-	}
-
 	req := httptest.NewRequest("PATCH", "/api/v1/automations/"+flow.ID+"/status", strings.NewReader(`{"isActive":true}`))
 	req.Header.Set("Content-Type", "application/json")
 	res, err := app.Test(req)
@@ -113,7 +109,9 @@ func TestActivateAutomationWithUnavailableAdAccount(t *testing.T) {
 		status int
 	}{
 		{target: "missing-campaign", status: 400},
-		{target: "campaign", status: 200},
+		{target: "foreign-campaign", status: 400},
+		{target: "saved-campaign", status: 200},
+		{target: "direct-campaign", status: 200},
 	} {
 		body, err := json.Marshal(createAutomationFlowRequest{
 			Name: "Updated campaign reply", Activate: true, PageID: flow.PageID,
@@ -141,10 +139,12 @@ func TestActivateAutomationWithUnavailableAdAccount(t *testing.T) {
 		}
 		wantActive := tc.status == 200
 		wantName := flow.Name
+		wantTarget := "saved-campaign"
 		if wantActive {
 			wantName = "Updated campaign reply"
+			wantTarget = tc.target
 		}
-		if current.IsActive != wantActive || current.Name != wantName || current.Targets[0].Value != "campaign" {
+		if current.IsActive != wantActive || current.Name != wantName || current.Targets[0].Value != wantTarget {
 			t.Fatalf("unexpected saved flow for %q: %+v", tc.target, current)
 		}
 	}

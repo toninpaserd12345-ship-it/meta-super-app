@@ -114,10 +114,17 @@ const getStatusInfo = (status?: string): StatusOption => {
   }
 }
 
-const { data, pending, error, refresh } = await useApi<{ items: Lead[] }>('/proxy/api/v1/leads')
-const { data: productData } = await useApi<ItemsResponse<Product>>('/proxy/api/v1/products')
-const { data: config, refresh: refreshConfig } = await useApi<any>('/proxy/api/v1/leads/settings')
-const { data: capiHealth, refresh: refreshCAPIHealth } = await useApi<CAPIHealth>('/proxy/api/v1/leads/capi/health')
+const [
+  { data, pending, error, refresh },
+  { data: productData },
+  { data: config, refresh: refreshConfig },
+  { data: capiHealth, refresh: refreshCAPIHealth },
+] = await Promise.all([
+  useApi<{ items: Lead[] }>('/proxy/api/v1/leads'),
+  useApi<ItemsResponse<Product>>('/proxy/api/v1/products'),
+  useApi<any>('/proxy/api/v1/leads/settings'),
+  useApi<CAPIHealth>('/proxy/api/v1/leads/capi/health'),
+])
 
 const leads = computed(() => data.value?.items || [])
 const productById = computed(() => new Map((productData.value?.items || []).map(product => [product.id, product])))

@@ -10,10 +10,17 @@ if (!can('orders:read') && !can('pages:read')) {
   throw createError({ statusCode: 403, statusMessage: 'You do not have permission to view Orders.' })
 }
 
-const { data: ordersData, pending, error, refresh } = await useApi<ItemsResponse<Order>>('/proxy/api/v1/orders')
-const { data: warehousesData } = await useApi<ItemsResponse<Warehouse>>('/proxy/api/v1/warehouses')
-const { data: productsData } = await useApi<ItemsResponse<Product>>('/proxy/api/v1/products')
-const { data: pagesData } = await useApi<ItemsResponse<MetaPage>>('/proxy/api/v1/meta/pages')
+const [
+  { data: ordersData, pending, error, refresh },
+  { data: warehousesData },
+  { data: productsData },
+  { data: pagesData },
+] = await Promise.all([
+  useApi<ItemsResponse<Order>>('/proxy/api/v1/orders'),
+  useApi<ItemsResponse<Warehouse>>('/proxy/api/v1/warehouses'),
+  useApi<ItemsResponse<Product>>('/proxy/api/v1/products'),
+  useApi<ItemsResponse<MetaPage>>('/proxy/api/v1/meta/pages'),
+])
 
 const orders = computed(() => ordersData.value?.items || [])
 const warehouses = computed(() => warehousesData.value?.items || [])

@@ -2065,6 +2065,49 @@ func (g *GraphConnector) AttachAccount(ctx context.Context, accountID, accessTok
 	return nil
 }
 
+// ListSavedPages serves workspace pickers without running remote Meta discovery.
+func (g *GraphConnector) ListSavedPages(ctx context.Context, accountID string) ([]domain.MetaPage, error) {
+	result := make([]domain.MetaPage, 0)
+	if g.db == nil {
+		g.mu.RLock()
+		defer g.mu.RUnlock()
+		if session := g.sessions[accountID]; session != nil {
+			for _, page := range session.Pages {
+				if page.Connected {
+					result = append(result, page.MetaPage)
+				}
+			}
+		}
+	} else {
+		var saved []database.MetaPageTokenModel
+		if err := g.db.WithContext(ctx).Where("account_id = ? AND is_connected = ?", accountID, true).Find(&saved).Error; err != nil {
+			return nil, fmt.Errorf("load connected Facebook Pages: %w", err)
+		}
+		for _, page := range saved {
+			result = append(result, domain.MetaPage{
+				ID: page.PageID, Name: page.Name, Category: page.Category, PictureURL: page.PictureURL,
+				Connected: true, TokenReady: g.decryptToken(page.AccessToken) != "",
+			})
+		}
+		whatsApp, err := g.persistedWhatsAppPages(accountID)
+		if err != nil {
+			return nil, fmt.Errorf("load saved WhatsApp connections: %w", err)
+		}
+		for _, page := range whatsApp {
+			if page.Connected {
+				result = append(result, page.MetaPage)
+			}
+		}
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Name == result[j].Name {
+			return result[i].ID < result[j].ID
+		}
+		return result[i].Name < result[j].Name
+	})
+	return result, nil
+}
+
 func (g *GraphConnector) ListPages(ctx context.Context, _ string, accountID string) ([]domain.MetaPage, error) {
 	persistedWhatsApp, persistedErr := g.persistedWhatsAppPages(accountID)
 	if persistedErr != nil {
@@ -2966,6 +3009,32 @@ func (g *GraphConnector) ListAdAccounts(ctx context.Context, _ string, accountID
 		return items[i].Name < items[j].Name
 	})
 	return items, nil
+}
+
+// CampaignAdAccountID resolves a known campaign with the current workspace's Meta token.
+func (g *GraphConnector) CampaignAdAccountID(ctx context.Context, accountID, campaignID string) (string, error) {
+	if campaignID == "" || strings.IndexFunc(campaignID, func(r rune) bool { return r < '0' || r > '9' }) >= 0 {
+		return "", errors.New("invalid campaign ID")
+	}
+	token, err := g.userToken(ctx, accountID)
+	if err != nil {
+		return "", err
+	}
+	query := url.Values{"fields": {"id,account_id,status,effective_status"}, "access_token": {token}}
+	var campaign struct {
+		ID              string `json:"id"`
+		AccountID       string `json:"account_id"`
+		Status          string `json:"status"`
+		EffectiveStatus string `json:"effective_status"`
+	}
+	endpoint := "https://graph.facebook.com/" + g.cfg.Version + "/" + campaignID + "?" + query.Encode()
+	if err := g.getJSON(ctx, endpoint, &campaign); err != nil {
+		return "", err
+	}
+	if campaign.ID != campaignID || campaign.AccountID == "" || campaign.Status == "DELETED" || campaign.EffectiveStatus == "DELETED" {
+		return "", errors.New("campaign is unavailable")
+	}
+	return campaign.AccountID, nil
 }
 
 func (g *GraphConnector) ListCampaigns(ctx context.Context, _ string, accountID, adAccountID string) ([]domain.MetaCampaign, error) {

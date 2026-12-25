@@ -27,6 +27,24 @@ func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) 
 	return f(request)
 }
 
+func TestListSavedPagesUsesOnlyConnectedPagesInWorkspace(t *testing.T) {
+	g := &GraphConnector{
+		sessions: map[string]*graphSession{
+			"shop": {Pages: map[string]graphPage{
+				"connected":    {MetaPage: domain.MetaPage{ID: "connected", Connected: true}},
+				"disconnected": {MetaPage: domain.MetaPage{ID: "disconnected"}},
+			}},
+			"other": {Pages: map[string]graphPage{
+				"foreign": {MetaPage: domain.MetaPage{ID: "foreign", Connected: true}},
+			}},
+		},
+	}
+	pages, err := g.ListSavedPages(context.Background(), "shop")
+	if err != nil || len(pages) != 1 || pages[0].ID != "connected" {
+		t.Fatalf("saved pages = %+v, error = %v", pages, err)
+	}
+}
+
 func TestGraphStateSurvivesRestartWithoutPersistingTokens(t *testing.T) {
 	stateFile := filepath.Join(t.TempDir(), "meta-state.json")
 	first := NewGraphConnector(GraphConfig{StateFile: stateFile}, nil)
@@ -792,7 +810,7 @@ func TestOwnAppEchoDoesNotReTriggerReplySet(t *testing.T) {
 	}}
 	g.SetAutomationProvider(&mockMultiAutomationProvider{
 		directSets: map[string]*domain.ReplySet{"loop-code": {ID: "reply-loop", AccountID: "acc-own-echo", Code: "LOOP-CODE", Name: "Loop guard"}},
-		items: map[string][]domain.ReplyItem{"reply-loop": {{ID: "loop-text", ReplySetID: "reply-loop", Type: "text", Content: "must not resend", IsEnabled: true}}},
+		items:      map[string][]domain.ReplyItem{"reply-loop": {{ID: "loop-text", ReplySetID: "reply-loop", Type: "text", Content: "must not resend", IsEnabled: true}}},
 	})
 	payload := []byte(`{"object":"page","entry":[{"id":"page-own-echo","messaging":[{"sender":{"id":"page-own-echo"},"recipient":{"id":"customer-loop"},"message":{"mid":"mid-own-echo","is_echo":true,"app_id":1475667466743089,"text":"LOOP-CODE"}}]}]}`)
 	if err := g.ReceiveWebhook(context.Background(), payload, signPayload(appSecret, payload)); err != nil {

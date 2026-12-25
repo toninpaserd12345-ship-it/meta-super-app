@@ -42,7 +42,8 @@ export function useApi<T>(url: string | (() => string), options: ApiOptions<T> =
     credentials: 'same-origin',
     headers: { Accept: 'application/json', 'Cache-Control': 'no-cache', ...fetchOptions.headers },
     dedupe: 'defer',
-    getCachedData: () => undefined,
+    // Reuse only the SSR response during hydration. Navigation and refresh still fetch live data.
+    getCachedData: (key, app) => app.isHydrating ? app.payload.data[key] : undefined,
   })
 
   return result

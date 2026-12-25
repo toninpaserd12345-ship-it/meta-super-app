@@ -50,10 +50,17 @@ let pollTimer: ReturnType<typeof setInterval> | null = null
 const messagesContainer = ref<HTMLElement | null>(null)
 
 // Reply Sets and Product Codes for Quick Auto-reply by Admin
-const { data: replySetsData } = await useApi<ReplySet[]>('/proxy/api/v1/replies')
-const { data: productsData } = await useApi<ItemsResponse<Product>>('/proxy/api/v1/products')
-const { data: warehouseData } = await useApi<ItemsResponse<Warehouse>>('/proxy/api/v1/warehouses').catch(() => ({ value: { items: [] } } as any))
-const { data: teamData } = await useApi<any[]>('/proxy/api/v1/team').catch(() => ({ value: [] } as any))
+const [
+  { data: replySetsData },
+  { data: productsData },
+  { data: warehouseData },
+  { data: teamData },
+] = await Promise.all([
+  useApi<ReplySet[]>('/proxy/api/v1/replies'),
+  useApi<ItemsResponse<Product>>('/proxy/api/v1/products'),
+  useApi<ItemsResponse<Warehouse>>('/proxy/api/v1/warehouses').catch(() => ({ value: { items: [] } } as any)),
+  useApi<any[]>('/proxy/api/v1/team').catch(() => ({ value: [] } as any)),
+])
 const replySets = computed(() => replySetsData.value || [])
 const products = computed(() => productsData.value?.items || [])
 const warehouses = computed(() => warehouseData.value?.items || [])

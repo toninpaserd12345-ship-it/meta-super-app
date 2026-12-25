@@ -40,8 +40,7 @@ type createAutomationFlowRequest struct {
 }
 
 type updateAutomationFlowStatusRequest struct {
-	IsActive     bool                             `json:"isActive"`
-	TargetScopes map[string]automationTargetScope `json:"targetScopes,omitempty"`
+	IsActive bool `json:"isActive"`
 }
 
 type updateAutomationRequest struct {
@@ -136,7 +135,7 @@ func (h *Handler) CreateAutomationFlow(c fiber.Ctx) error {
 	if err := h.validateAutomationPage(c, accountID, req.PageID); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
-	if err := h.validateAutomationTargets(c, accountID, req, nil, false); err != nil {
+	if err := h.validateAutomationTargets(c, accountID, req, nil); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
 	flow := &domain.AutomationFlow{AccountID: accountID, Name: req.Name, PageID: req.PageID, ProductID: req.ProductID, ReplySetID: req.ReplySetID, CommentReplyText: req.CommentReplyText, FirstMessageOnly: req.FirstMessageOnly, CooldownSeconds: req.CooldownSeconds, Targets: req.Targets}
@@ -169,7 +168,7 @@ func (h *Handler) UpdateAutomationFlow(c fiber.Ctx) error {
 	if err != nil {
 		return automationError(c, err)
 	}
-	if err := h.validateAutomationTargets(c, accountID, req, existing, req.Activate); err != nil {
+	if err := h.validateAutomationTargets(c, accountID, req, existing); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
 	flow := &domain.AutomationFlow{ID: c.Params("id"), AccountID: accountID, Name: req.Name, PageID: req.PageID, ProductID: req.ProductID, ReplySetID: req.ReplySetID, CommentReplyText: req.CommentReplyText, FirstMessageOnly: req.FirstMessageOnly, CooldownSeconds: req.CooldownSeconds, Targets: req.Targets}
@@ -207,10 +206,7 @@ func (h *Handler) UpdateAutomationFlowStatus(c fiber.Ctx) error {
 		if err := h.validateAutomationReferences(c, accountID, flow.ProductID, flow.ReplySetID); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 		}
-		req := createAutomationFlowRequest{PageID: flow.PageID, Targets: flow.Targets, TargetScopes: req.TargetScopes}
-		if err := h.validateAutomationTargets(c, accountID, req, flow, true); err != nil {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
-		}
+
 	}
 	if err := h.Automation.SetFlowStatus(c.Context(), c.Params("id"), accountID, req.IsActive); err != nil {
 		return automationError(c, err)
@@ -236,9 +232,9 @@ func (h *Handler) DeleteAutomationFlow(c fiber.Ctx) error {
 }
 
 // Validate newly selected targets using the workspace's Meta authorization.
-// Existing bindings on the same Page can remain even if an old post no longer
-// appears in Meta's recent-post list. Scope hints narrow discovery only.
-func (h *Handler) validateAutomationTargets(c fiber.Ctx, accountID string, req createAutomationFlowRequest, existing *domain.AutomationFlow, verifyExistingAds bool) error {
+// Existing bindings on the same Page have already been saved in this workspace.
+// Scope hints narrow discovery for new bindings only.
+func (h *Handler) validateAutomationTargets(c fiber.Ctx, accountID string, req createAutomationFlowRequest, existing *domain.AutomationFlow) error {
 	ctx, cancel := context.WithTimeout(c.Context(), 45*time.Second)
 	defer cancel()
 	existingKeys := map[string]bool{}
@@ -285,9 +281,24 @@ func (h *Handler) validateAutomationTargets(c fiber.Ctx, accountID string, req c
 		adCache[campaignID] = ads
 		return ads, nil
 	}
+	checkCampaignOverlap := func(campaignID string) error {
+		if len(adTargets) == 0 {
+			return nil
+		}
+		ads, err := loadAds(campaignID)
+		if err != nil {
+			return err
+		}
+		for _, ad := range ads {
+			if adTargets[ad.ID] {
+				return fmt.Errorf("campaign overlaps a selected or active ad target")
+			}
+		}
+		return nil
+	}
 	for _, target := range req.Targets {
 		key := target.Type + ":" + target.Value
-		if existingKeys[key] && !(verifyExistingAds && (target.Type == "campaign" || target.Type == "ad")) {
+		if existingKeys[key] {
 			continue
 		}
 		switch target.Type {
@@ -341,16 +352,8 @@ func (h *Handler) validateAutomationTargets(c fiber.Ctx, accountID string, req c
 				}
 				for _, campaign := range campaigns {
 					if target.Type == "campaign" && campaign.ID == target.Value {
-						if len(adTargets) > 0 {
-							ads, err := loadAds(campaign.ID)
-							if err != nil {
-								return err
-							}
-							for _, ad := range ads {
-								if adTargets[ad.ID] {
-									return fmt.Errorf("campaign overlaps a selected or active ad target")
-								}
-							}
+						if err := checkCampaignOverlap(campaign.ID); err != nil {
+							return err
 						}
 						found = true
 						break
@@ -381,6 +384,26 @@ func (h *Handler) validateAutomationTargets(c fiber.Ctx, accountID string, req c
 				}
 				if found {
 					break
+				}
+			}
+			// A known campaign can be absent from an account's campaign list.
+			// Verify its owner using the workspace token and the same account allowlist.
+			if !found && target.Type == "campaign" {
+				owner, err := h.meta.CampaignAdAccountID(ctx, accountID, target.Value)
+				if err == nil && owner != "" {
+					owner = strings.TrimPrefix(owner, "act_")
+					for _, account := range accounts {
+						if scope.AccountID != "" && scope.AccountID != account.ID {
+							continue
+						}
+						if strings.TrimPrefix(account.ID, "act_") == owner {
+							if err := checkCampaignOverlap(target.Value); err != nil {
+								return err
+							}
+							found = true
+							break
+						}
+					}
 				}
 			}
 			if !found {
