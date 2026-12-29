@@ -192,6 +192,9 @@ type TrackingResult struct {
 }
 
 func (u *Anousith) Sync(ctx context.Context, a, id, tracking string) (TrackingResult, error) {
+	return u.SyncSelection(ctx, a, id, tracking, nil, nil)
+}
+func (u *Anousith) SyncSelection(ctx context.Context, a, id, tracking string, branch, category *string) (TrackingResult, error) {
 	var out TrackingResult
 	tracking = strings.TrimSpace(tracking)
 	if tracking == "" || len(tracking) > 100 || strings.ContainsAny(tracking, "\r\n") {
@@ -269,10 +272,28 @@ func (u *Anousith) Sync(ctx context.Context, a, id, tracking string) (TrackingRe
 			}
 		}
 		out = TrackingResult{status, next}
-		if o.DeliveryTracking == tracking && o.FulfillmentStatus == next && o.DeliveryCourier == "Anousith Express" {
+		bid, cid := o.BranchID, o.CarrierCategoryID
+		if branch != nil {
+			bid = *branch
+		}
+		if category != nil {
+			cid = *category
+		}
+		patch := map[string]any{}
+		if bid != o.BranchID || cid != o.CarrierCategoryID {
+			fields, e := branchFields(tx, a, "Anousith Express", bid, cid)
+			if e != nil {
+				return e
+			}
+			patch = fields
+		}
+		if len(patch) == 0 && o.DeliveryTracking == tracking && o.FulfillmentStatus == next && o.DeliveryCourier == "Anousith Express" {
 			return nil
 		}
-		return tx.Model(&o).Updates(map[string]any{"delivery_tracking": tracking, "delivery_courier": "Anousith Express", "fulfillment_status": next}).Error
+		patch["delivery_tracking"] = tracking
+		patch["delivery_courier"] = "Anousith Express"
+		patch["fulfillment_status"] = next
+		return tx.Model(&o).Updates(patch).Error
 	})
 	return out, e
 }

@@ -1,0 +1,278 @@
+package anousith
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"time"
+)
+
+const branchQuery = `query Branches($limit: Int, $skip: Int, $orderBy: OrderByInput, $where: BranchWhereInput) { branches(limit: $limit, skip: $skip, orderBy: $orderBy, where: $where) { data { branch_name id_branch branch_address branch_code mainBranches address_info provinceID { id_state provinceName } districtName public } } }`
+const provinceQuery = `query Provinces($where: ProvinceWhereInput, $orderBy: OrderByInput, $skip: Int, $limit: Int) { provinces(where: $where, orderBy: $orderBy, skip: $skip, limit: $limit) { data { id_state provinceName provinceCode province_map_lat province_map_lng addressInfo section } } }`
+
+type Location struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Code       string `json:"code,omitempty"`
+	Address    string `json:"address,omitempty"`
+	District   string `json:"district,omitempty"`
+	ProvinceID string `json:"provinceId,omitempty"`
+	Province   string `json:"province,omitempty"`
+}
+type Directory struct {
+	Categories []Category `json:"categories"`
+	Village    *Village   `json:"village,omitempty"`
+
+	Provinces []Location `json:"provinces"`
+	Branches  []Location `json:"branches"`
+}
+
+func scalar(v any) string {
+	switch s := v.(type) {
+	case string:
+		return strings.TrimSpace(s)
+	case json.Number:
+		return s.String()
+	}
+	return ""
+}
+func (c Client) locations(ctx context.Context, token string, branch bool) ([]Location, error) {
+	op, query, key, limit := "Provinces", provinceQuery, "provinces", 25
+	where := map[string]int{}
+	if branch {
+		op, query, key, limit = "Branches", branchQuery, "branches", 50
+		where["public"] = 1
+	}
+	result := []Location{}
+	seen := map[string]bool{}
+	for skip := 0; skip < 10000; skip += limit {
+		var response map[string]json.RawMessage
+		if e := c.call(ctx, op, query, token, map[string]any{"where": where, "limit": limit, "skip": skip}, &response); e != nil {
+			return nil, e
+		}
+		var page struct{ Data []map[string]any }
+		decoder := json.NewDecoder(strings.NewReader(string(response[key])))
+		decoder.UseNumber()
+		if decoder.Decode(&page) != nil || page.Data == nil || len(page.Data) > limit {
+			return nil, Unavailable
+		}
+		added := 0
+		for _, row := range page.Data {
+			loc := Location{ID: scalar(row["id_state"]), Name: scalar(row["provinceName"]), Code: scalar(row["provinceCode"]), Address: scalar(row["addressInfo"])}
+			if branch {
+				pub := row["public"]
+				if pub != nil && pub != true && scalar(pub) != "1" {
+					continue
+				}
+				province, _ := row["provinceID"].(map[string]any)
+				loc = Location{ID: scalar(row["id_branch"]), Name: scalar(row["branch_name"]), Code: scalar(row["branch_code"]), Address: scalar(row["branch_address"]), District: scalar(row["districtName"]), ProvinceID: scalar(province["id_state"]), Province: scalar(province["provinceName"])}
+				if loc.Address == "" {
+					loc.Address = scalar(row["address_info"])
+				}
+			}
+			if loc.ID == "" || len(loc.ID) > 100 || loc.Name == "" || seen[loc.ID] {
+				continue
+			}
+			seen[loc.ID] = true
+			added++
+			result = append(result, loc)
+		}
+		if len(page.Data) < limit {
+			return result, nil
+		}
+		if added == 0 {
+			return nil, Unavailable
+		}
+	}
+	return nil, Unavailable
+}
+func (c Client) Directory(ctx context.Context, token string) (Directory, error) {
+	var d Directory
+	if token == "" {
+		return d, Unauthorized
+	}
+	var e error
+	d.Provinces, e = c.locations(ctx, token, false)
+	if e != nil {
+		return Directory{}, e
+	}
+	d.Branches, e = c.locations(ctx, token, true)
+	if e != nil {
+		return Directory{}, e
+	}
+	names := map[string]string{}
+	for _, p := range d.Provinces {
+		names[p.ID] = p.Name
+	}
+	for i, b := range d.Branches {
+		if name := names[b.ProvinceID]; name != "" {
+			d.Branches[i].Province = name
+		}
+	}
+	d.Categories, e = c.categories(ctx, token)
+	if e != nil {
+		return Directory{}, e
+	}
+	d.Village, e = c.village(ctx, token)
+	if e != nil {
+		return Directory{}, e
+	}
+	return d, nil
+}
+
+const categoryQuery = `query ItemCategory($skip: Int, $limit: Int, $orderBy: OrderByInput, $where: ItemCategoryWhereInput) { itemCategory(skip: $skip, limit: $limit, orderBy: $orderBy, where: $where) { total data { _id title icon packagePrice } } }`
+const villageQuery = `query DeliveryRouteVillage($where: DeliveryRouteVillageWhereInput, $skip: Int, $limit: Int) { deliveryRouteVillage(where: $where, skip: $skip, limit: $limit) { total data { _id price description } } }`
+
+// Request only the two fields needed for merchant verification.
+const verificationQuery = `query Customers($where: CustomerWhereInput, $orderBy: OrderByInput, $skip: Int, $limit: Int) { customers(where: $where, orderBy: $orderBy, skip: $skip, limit: $limit) { data { id_list isVerify } } }`
+
+type Category struct {
+	ID           string   `json:"id"`
+	Title        string   `json:"title"`
+	PackagePrice *float64 `json:"packagePrice"`
+}
+type Village struct {
+	ID          string   `json:"id"`
+	Price       *float64 `json:"price"`
+	Description string   `json:"description"`
+}
+
+func reference(n *json.Number) *float64 {
+	if n == nil {
+		return nil
+	}
+	v, e := n.Float64()
+	if e != nil || v < 0 {
+		return nil
+	}
+	return &v
+}
+func (c Client) categories(ctx context.Context, token string) ([]Category, error) {
+	seen := map[string]bool{}
+	result := []Category{}
+	for skip := 0; skip < 50000; {
+		var r struct {
+			ItemCategory struct {
+				Total *int
+				Data  []struct {
+					ID           json.Number `json:"_id"`
+					Title        string
+					PackagePrice *json.Number
+				}
+			}
+		}
+		e := c.call(ctx, "ItemCategory", categoryQuery, token, map[string]any{"where": map[string]any{"providerId": "1", "isExtra": 1}, "limit": 500, "skip": skip}, &r)
+		if e != nil {
+			return nil, e
+		}
+		page := r.ItemCategory
+		if page.Data == nil || len(page.Data) > 500 {
+			return nil, Unavailable
+		}
+		before := len(result)
+		for _, item := range page.Data {
+			id := item.ID.String()
+			if id == "" || item.Title == "" || seen[id] {
+				continue
+			}
+			result = append(result, Category{id, item.Title, reference(item.PackagePrice)})
+			seen[id] = true
+		}
+		skip += len(page.Data)
+		if page.Total != nil && skip >= *page.Total || page.Total == nil && len(page.Data) < 500 {
+			return result, nil
+		}
+		if len(result) == before {
+			return nil, Unavailable
+		}
+	}
+	return nil, Unavailable
+}
+func (c Client) village(ctx context.Context, token string) (*Village, error) {
+	var r struct {
+		DeliveryRouteVillage struct {
+			Data []struct {
+				ID          json.Number `json:"_id"`
+				Price       *json.Number
+				Description string
+			}
+		}
+	}
+	e := c.call(ctx, "DeliveryRouteVillage", villageQuery, token, map[string]any{"where": map[string]any{"status_global": "GLOBAL", "status_route": "SEND_TO_DESTINATION", "isDeleted": 0}, "limit": 1}, &r)
+	if e != nil {
+		return nil, e
+	}
+	if len(r.DeliveryRouteVillage.Data) == 0 {
+		return nil, nil
+	}
+	item := r.DeliveryRouteVillage.Data[0]
+	return &Village{item.ID.String(), reference(item.Price), item.Description}, nil
+}
+func (c Client) Verified(ctx context.Context, token, merchant string) (bool, error) {
+	var out struct {
+		Customers struct {
+			Data []struct {
+				ID       json.Number `json:"id_list"`
+				IsVerify any
+			}
+		}
+	}
+	if merchant == "" || token == "" {
+		return false, Unauthorized
+	}
+	e := c.call(ctx, "Customers", verificationQuery, token, map[string]any{"where": map[string]any{"id_list": json.Number(merchant)}, "limit": 1}, &out)
+	if e != nil {
+		return false, e
+	}
+	if len(out.Customers.Data) != 1 || out.Customers.Data[0].ID.String() != merchant {
+		return false, Unavailable
+	}
+	switch out.Customers.Data[0].IsVerify {
+	case true, "1", float64(1), "true":
+		return true, nil
+	case false, "0", float64(0), "false":
+		return false, nil
+	}
+	return false, Unavailable
+}
+
+type Parcel struct {
+	ID       string `json:"id"`
+	Tracking string `json:"trackingId"`
+}
+
+const requestedQuery = `query ItemsFinalCustomers($where: ItemFinalCustomerWhereInput) { itemsFinalCustomers(where: $where) { total data { _id trackingId } } }`
+
+func (c Client) Requested(ctx context.Context, token, merchant string, date time.Time) ([]Parcel, error) {
+	var r struct {
+		ItemsFinalCustomers struct {
+			Total *int
+			Data  []struct {
+				ID       json.RawMessage `json:"_id"`
+				Tracking string          `json:"trackingId"`
+			}
+		}
+	}
+	if merchant == "" || token == "" {
+		return nil, Unauthorized
+	}
+	where := map[string]any{"customerId": json.Number(merchant), "itemStatus": "REQUESTED", "createdDate_gte": date.Format(time.DateOnly), "createdDate_lt": date.AddDate(0, 0, 1).Format(time.DateOnly)}
+	if e := c.call(ctx, "ItemsFinalCustomers", requestedQuery, token, map[string]any{"where": where}, &r); e != nil {
+		return nil, e
+	}
+	page := r.ItemsFinalCustomers
+	if page.Total == nil || page.Data == nil || *page.Total != len(page.Data) {
+		return nil, Unavailable
+	}
+	result := []Parcel{}
+	for _, row := range page.Data {
+		var value any
+		decoder := json.NewDecoder(strings.NewReader(string(row.ID)))
+		decoder.UseNumber()
+		if decoder.Decode(&value) != nil || scalar(value) == "" {
+			return nil, Unavailable
+		}
+		result = append(result, Parcel{scalar(value), row.Tracking})
+	}
+	return result, nil
+}

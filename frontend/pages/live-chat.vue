@@ -84,6 +84,7 @@ const linkedOrder=ref<Order>()
 const orderError=ref('')
 const canOrder=computed(()=>can('pages:connect'))
 const quickOrderForm = reactive({
+  branchId:'',carrierCategoryId:'',
   warehouseId: '',
   productId: '',
   color: '',
@@ -544,7 +545,7 @@ watch(quickOrderDialog, async (open, _, cleanup) => {
   requestKey = crypto.randomUUID()
   boundId.value = ''
   loadError.value = ''
-  Object.assign(quickOrderForm, { productId:'', quantity:1, notes:'', warehouseId:'',deliveryCourier:'Anousith Express',deliveryTracking:'', shippingFee:0 })
+  Object.assign(quickOrderForm, { branchId:'',carrierCategoryId:'',productId:'', quantity:1, notes:'', warehouseId:'',deliveryCourier:'Anousith Express',deliveryTracking:'', shippingFee:0 })
   Object.assign(recipient, { name:lead?.name || conversations.value[activeSender.value]?.find(m=>m.platform!=='system' && m.sender_name)?.sender_name || '', phone:lead?.phone || '', address:lead?.address || '', method:'cod' })
   if (lead?.id && lead.sourceType === 'ad') {
     const result = await $fetch<{productId:string}>('/api/proxy/api/v1/orders/bound/' + encodeURIComponent(lead.id)).catch(() => null)
@@ -817,6 +818,8 @@ const submitQuickOrder = async () => {
         paymentStatus: recipient.method === 'cod' ? 'unpaid' : 'paid',
         paymentMethod: recipient.method,
         fulfillmentStatus: 'confirmed',
+        branchId:quickOrderForm.deliveryCourier==='Anousith Express'?quickOrderForm.branchId:'',
+        carrierCategoryId:quickOrderForm.deliveryCourier==='Anousith Express'?quickOrderForm.carrierCategoryId:'',
         deliveryCourier: quickOrderForm.deliveryCourier || 'Anousith Express',
         deliveryTracking: quickOrderForm.deliveryTracking || '',
         notes: quickOrderForm.notes,
@@ -1833,6 +1836,7 @@ const formatTime = (ts: string) => {
             <label>{{l({lo:'ການຊຳລະ',th:'การชำระเงิน',en:'Payment'})}}<select v-model="recipient.method"><option value="cod">COD</option><option value="transfer">Transfer received</option></select></label>
             <label>{{l({lo:'ຄ່າສົ່ງ',th:'ค่าส่ง',en:'Delivery fee'})}}<input type="number" min="0" v-model.number="quickOrderForm.shippingFee"></label>
           </div>
+          <AnousithPicker v-if="quickOrderForm.deliveryCourier==='Anousith Express'" v-model:branch="quickOrderForm.branchId" v-model:category="quickOrderForm.carrierCategoryId"/>
           <details><summary>{{ quickOrderForm.deliveryCourier }} · Warehouse & notes</summary>
             <label>{{l({lo:'ສາງ',th:'คลัง',en:'Location'})}}<select v-model="quickOrderForm.warehouseId"><option value="">Default</option><option v-for="w in warehouses" :key="w.id" :value="w.id">{{ w.name }}</option></select></label>
             <label>Courier<select v-model="quickOrderForm.deliveryCourier" :aria-label="l({lo:'ບໍລິສັດຂົນສົ່ງ',th:'บริษัทขนส่ง',en:'Courier'})" class="order-select">

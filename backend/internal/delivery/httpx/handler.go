@@ -180,6 +180,9 @@ func (h *Handler) App() *fiber.App {
 	auth.Put("/api/v1/warehouses/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.updateWarehouse)
 	auth.Delete("/api/v1/warehouses/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.deleteWarehouse)
 
+	auth.Get("/api/v1/anousith/requested", requireAccount(h.auth, "orders:read"), h.carrierAction)
+	auth.Get("/api/v1/anousith/verification", requireAccount(h.auth, "settings:update"), h.carrierAction)
+	auth.Get("/api/v1/anousith/branches", requireAccount(h.auth, "orders:read"), h.carrierAction)
 	auth.Get("/api/v1/anousith", requireAccount(h.auth, "orders:read"), h.carrierAction)
 	auth.Post("/api/v1/anousith", requireAccount(h.auth, "settings:update"), h.carrierAction)
 	auth.Delete("/api/v1/anousith", requireAccount(h.auth, "settings:update"), h.carrierAction)

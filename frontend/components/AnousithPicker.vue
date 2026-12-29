@@ -1,0 +1,97 @@
+<script setup lang="ts">
+interface Area {id:string;name:string;code?:string;address?:string;provinceId?:string;province?:string;district?:string}
+interface Directory {
+  branches:Area[]
+  provinces:Area[]
+  categories:{id:string;title:string;packagePrice:number|null}[]
+  village?:{description:string;price:number|null}
+}
+const branch=defineModel<string>('branch',{required:true})
+const category=defineModel<string>('category',{default:''})
+const props=defineProps<{saved?:string;origin?:boolean}>()
+const {activeAccount}=useAuth()
+const {l}=useLocale()
+const directory=shallowRef<Directory>()
+const province=ref('')
+const district=ref('')
+const pending=ref(false)
+const error=ref('')
+const open=ref(false)
+const selected=computed(()=>directory.value?.branches.find(x=>x.id===branch.value))
+const parcel=computed(()=>directory.value?.categories.find(x=>x.id===category.value))
+const matching=computed(()=>directory.value?.branches.filter(b=>!province.value || b.provinceId===province.value) || [])
+const districts=computed(()=>[...new Set(matching.value.map(b=>b.district).filter((x):x is string=>!!x))].sort())
+const options=computed(()=>matching.value.filter(b=>!district.value||b.district===district.value).map(b=>({
+  title:[b.name,b.code,b.district,b.province,b.address].filter(Boolean).join(' · '),value:b.id
+})))
+const summary=computed(()=>[selected.value?.name,parcel.value?.title].filter(Boolean).join(' · ') || ((branch.value||category.value) && props.saved) || (props.origin ? l({lo:'ສາຂາຕົ້ນທາງ',th:'สาขาต้นทาง',en:'Origin branch'}) : l({lo:'ສາຂາປາຍທາງ ແລະ ປະເພດພັດສະດຸ',th:'สาขาปลายทางและประเภทพัสดุ',en:'Destination branch & parcel category'})))
+function setProvince(id:string|null){
+  province.value=id || ''
+  district.value=''
+  if(province.value && selected.value?.provinceId!==province.value)branch.value=''
+}
+function setDistrict(name:string|null){
+  district.value=name || ''
+  if(district.value && selected.value?.district!==district.value)branch.value=''
+}
+async function load(refresh=false){
+  const workspace=activeAccount.value?.id
+  if(!workspace||pending.value)return
+  pending.value=true;error.value=''
+  try{
+    const data=await $fetch<Directory>('/api/proxy/api/v1/anousith/branches',{headers:{'X-Packdee-Workspace':workspace},query:{refresh:refresh?1:0},retry:0})
+    if(workspace!==activeAccount.value?.id)return
+    directory.value=data
+    if(selected.value)province.value=data.provinces.some(p=>p.id===selected.value?.provinceId)?selected.value.provinceId || '':''
+    district.value=''
+    if((branch.value&&!selected.value)||(category.value&&!parcel.value))error.value='Saved option unavailable. Choose another or clear it.'
+  }catch(e:any){
+    error.value=e.statusCode===422?'Connect Anousith in Settings.':e.statusCode===429?'Anousith rate limit. Try again later.':'Directory unavailable. Retry or enter the address manually.'
+  }finally{pending.value=false}
+}
+watch(()=>activeAccount.value?.id,()=>{
+  directory.value=undefined
+  open.value=false
+  branch.value=category.value=province.value=district.value=error.value=''
+})
+function toggle(){
+  open.value=!open.value
+  if(open.value&&!directory.value)load()
+}
+</script>
+<template>
+ <section class="directory">
+  <button type="button" class="summary" :aria-expanded="open" @click="toggle">
+   <v-icon icon="mdi-map-marker-outline" size="19"/><span>{{summary}}</span><v-icon :icon="open?'mdi-chevron-up':'mdi-chevron-down'" size="18"/>
+  </button>
+  <div v-if="open" class="fields">
+   <div class="actions">
+    <button type="button" :disabled="pending" @click="load(true)"><v-icon icon="mdi-refresh" size="18"/> {{pending?'…':l({lo:'ໂຫຼດໃໝ່',th:'รีเฟรช',en:'Refresh'})}}</button>
+    <button v-if="branch || category || province || district" type="button" @click="province='';district='';branch='';category='';error=''">{{l({lo:'ລ້າງ',th:'ล้าง',en:'Clear'})}}</button>
+   </div>
+   <small v-if="error" role="alert">{{error}}</small>
+   <template v-if="directory">
+    <v-autocomplete :model-value="province" :items="directory.provinces" item-title="name" item-value="id" :label="l({lo:'ແຂວງ',th:'จังหวัด',en:'Province'})" @update:model-value="setProvince" clearable hide-details variant="outlined" density="comfortable"/>
+    <v-autocomplete v-if="districts.length" :model-value="district" :items="districts" :label="l({lo:'ເມືອງ',th:'อำเภอ',en:'District'})" @update:model-value="setDistrict" clearable hide-details variant="outlined" density="comfortable"/>
+    <v-autocomplete :model-value="branch" :items="options" :label="l({lo:'ສາຂາ / ລະຫັດ',th:'สาขา / รหัส',en:'Branch / code'})" @update:model-value="branch=$event || ''" clearable hide-details variant="outlined" density="comfortable">
+      <template #item="{props:item}"><v-list-item v-bind="item" lines="three"/></template>
+    </v-autocomplete>
+    <small v-if="selected">{{[selected.code,selected.province,selected.district,selected.address].filter(Boolean).join(' · ')}}</small>
+    <v-autocomplete v-if="!origin" :model-value="category" :items="directory.categories" item-title="title" item-value="id" :label="l({lo:'ປະເພດພັດສະດຸ',th:'ประเภทพัสดุ',en:'Parcel category'})" @update:model-value="category=$event || ''" clearable hide-details variant="outlined" density="comfortable"/>
+    <small v-if="!origin && (parcel || directory.village)">
+     {{l({lo:'ລາຄາອ້າງອີງ ບໍ່ລວມໃນຍອດອໍເດີ',th:'ราคาอ้างอิง ไม่รวมในยอดออเดอร์',en:'Carrier references only · excluded from totals'})}}
+     <span v-if="parcel">{{parcel.title}} · {{parcel.packagePrice?.toLocaleString() ?? '—'}}</span>
+     <span v-if="directory.village">{{directory.village.description || 'Destination route'}} · {{directory.village.price?.toLocaleString() ?? '—'}}</span>
+    </small>
+   </template>
+  </div>
+ </section>
+</template>
+<style scoped>
+.directory{min-width:0;margin-block:8px;border-block:1px solid #e1e7ef;color:#184f93}
+.directory button{min-height:44px;text-align:left;display:flex;gap:8px;align-items:center;font-size:14px;font-weight:600}
+.summary{width:100%}.summary span{flex:1;overflow-wrap:anywhere}
+.actions{display:flex;justify-content:space-between}
+.fields{display:grid;gap:12px;grid-template-columns:minmax(0,1fr);padding-bottom:16px}
+small{color:#52627b;line-height:1.6}small span{display:block}button:active{background:#edf4ff}
+</style>

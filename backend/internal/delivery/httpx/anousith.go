@@ -24,12 +24,41 @@ func (h *Handler) carrierAction(c fiber.Ctx) error {
 	var e error
 	switch c.Method() {
 	case "GET":
+		if c.Path() == "/api/v1/anousith/requested" {
+			zone, err := time.LoadLocation("Asia/Vientiane")
+			if err != nil {
+				zone = time.FixedZone("ICT", 7*3600)
+			}
+			date, err := time.ParseInLocation(time.DateOnly, c.Query("date"), zone)
+			if err != nil {
+				return c.SendStatus(400)
+			}
+			response, e = h.anousith.Requested(ctx, a, date)
+			break
+		}
+		if c.Path() == "/api/v1/anousith/verification" {
+			var verified bool
+			verified, e = h.anousith.Verified(ctx, a)
+			response = fiber.Map{"verified": verified}
+			break
+		}
+		if c.Path() == "/api/v1/anousith/branches" {
+			refresh := c.Query("refresh", "0")
+			if refresh != "0" && refresh != "1" {
+				return c.SendStatus(400)
+			}
+			response, e = h.anousith.Directory(ctx, a, refresh == "1")
+			break
+		}
 		response, e = h.anousith.Status(ctx, a)
 	case "DELETE":
 		e = h.anousith.Disconnect(ctx, a)
 		response = usecase.ConnectionStatus{State: "disconnected"}
 	case "POST":
-		var input struct{ Workspace, Username, Password, Tracking string }
+		var input struct {
+			Workspace, Username, Password, Tracking string
+			BranchID, CarrierCategoryID             *string
+		}
 		if len(c.Body()) > 4096 || c.Bind().JSON(&input) != nil || input.Workspace != a {
 			return c.SendStatus(400)
 		}
@@ -37,7 +66,7 @@ func (h *Handler) carrierAction(c fiber.Ctx) error {
 			if _, err := uuid.Parse(id); err != nil {
 				return c.SendStatus(400)
 			}
-			response, e = h.anousith.Sync(ctx, a, id, input.Tracking)
+			response, e = h.anousith.SyncSelection(ctx, a, id, input.Tracking, input.BranchID, input.CarrierCategoryID)
 		} else {
 			response, e = h.anousith.Connect(ctx, a, input.Username, input.Password)
 		}

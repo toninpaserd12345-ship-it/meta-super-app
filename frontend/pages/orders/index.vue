@@ -406,6 +406,7 @@ function openCreateOrder() {
   orderForm.paymentMethod = 'Bank Transfer'
   orderForm.prepaidAmount = 0
   orderForm.codAmount = 0
+  draftBranch.value='';draftCategory.value=''
   orderForm.deliveryCourier = 'Anousith Express'
   orderForm.deliveryTracking = ''
   orderForm.notes = ''
@@ -494,6 +495,8 @@ async function submitCreateOrder() {
       prepaidAmount: orderForm.paymentMethod === 'COD' ? Number(orderForm.prepaidAmount || 0) : formTotal.value,
       codAmount: orderForm.paymentMethod === 'COD' ? Math.max(0, formTotal.value - Number(orderForm.prepaidAmount || 0)) : 0,
       fulfillmentStatus: orderForm.paymentStatus === 'paid' ? 'confirmed' : 'pending',
+      branchId:orderForm.deliveryCourier==='Anousith Express'?draftBranch.value:'',
+      carrierCategoryId:orderForm.deliveryCourier==='Anousith Express'?draftCategory.value:'',
       deliveryCourier: orderForm.deliveryCourier,
       deliveryTracking: orderForm.deliveryTracking.trim(),
       notes: orderForm.notes.trim(),
@@ -586,7 +589,9 @@ ${o.notes ? `ໝາຍເຫດ: ${o.notes}\n` : ''}============================
   }, 2500)
 }
 
-const shipment = reactive({ labelUrl:'', actualShipping:'', fees:'', returnFee:'', codTransferStatus:'', link:'' })
+const draftBranch=ref('')
+const draftCategory=ref('')
+const shipment = reactive({ branch:'',category:'',saved:'', labelUrl:'', actualShipping:'', fees:'', returnFee:'', codTransferStatus:'', link:'' })
 const carrierBusy=ref(false)
 const carrierNotice=ref('')
 async function syncAnousith(){
@@ -598,7 +603,7 @@ async function syncAnousith(){
   carrierNotice.value=''
   try{
     const result=await $fetch<{status:string;fulfillment:Order['fulfillmentStatus']}>('/api/proxy/api/v1/orders/'+encodeURIComponent(id)+'/anousith',{
-      method:'POST',retry:0,body:{workspace,tracking},headers:{'X-Packdee-Workspace':workspace}
+      method:'POST',retry:0,body:{workspace,tracking,branchId:shipment.branch,carrierCategoryId:shipment.category},headers:{'X-Packdee-Workspace':workspace}
     })
     if (id===statusForm.orderId && workspace===activeAccount.value?.id){
       statusForm.fulfillmentStatus=result.fulfillment
@@ -611,9 +616,11 @@ async function syncAnousith(){
     carrierNotice.value=e.statusCode===429?'Anousith rate limit. Try again later.':e.statusCode===422?'Reconnect Anousith in Settings.':e.statusCode===404?'No verified bill in the last 30 days.':e.statusCode===409?'Check the existing shipment and merchant.':'Unable to verify tracking. Manual entry is available.'
   }finally{carrierBusy.value=false}
 }
+const shipmentOrder=ref<Order>()
 function openStatusModal(order: Order) {
+  shipmentOrder.value=order
   carrierNotice.value=''
-  Object.assign(shipment, {labelUrl:order.labelUrl || '', actualShipping:order.actualShipping ?? '', fees:order.fees ?? '', returnFee:order.returnFee ?? '', codTransferStatus:order.isCod ? order.codTransferStatus || 'pending' : '', link:order.statusToken ? location.origin + '/api/status/' + order.statusToken : ''})
+  Object.assign(shipment, {branch:order.branchId || '',category:order.carrierCategoryId || '',saved:[order.branchName,order.carrierCategoryTitle].filter(Boolean).join(' · '),labelUrl:order.labelUrl || '', actualShipping:order.actualShipping ?? '', fees:order.fees ?? '', returnFee:order.returnFee ?? '', codTransferStatus:order.isCod ? order.codTransferStatus || 'pending' : '', link:order.statusToken ? location.origin + '/api/status/' + order.statusToken : ''})
   statusForm.orderId = order.id
   statusForm.paymentStatus = order.paymentStatus
   statusForm.fulfillmentStatus = order.fulfillmentStatus
@@ -638,6 +645,8 @@ async function saveStatusUpdate() {
         codTransferStatus:shipment.codTransferStatus || undefined,
         paymentStatus: statusForm.paymentStatus,
         fulfillmentStatus: statusForm.fulfillmentStatus,
+        branchId:statusForm.deliveryCourier==='Anousith Express'?shipment.branch:'',
+        carrierCategoryId:statusForm.deliveryCourier==='Anousith Express'?shipment.category:'',
         deliveryCourier: statusForm.deliveryCourier,
         deliveryTracking: statusForm.deliveryTracking.trim(),
         notes: statusForm.notes.trim(),
@@ -946,6 +955,7 @@ async function saveStatusUpdate() {
               variant="outlined"
             />
           </div>
+          <AnousithPicker v-if="orderForm.deliveryCourier==='Anousith Express'" v-model:branch="draftBranch" v-model:category="draftCategory"/>
 
           <div class="fields-row-2 mb-2">
             <v-select
@@ -1061,6 +1071,8 @@ async function saveStatusUpdate() {
           <p>{{ statusNames[selectedOrder.fulfillmentStatus] }} · {{ payment(selectedOrder) }} · {{ selectedOrder.warehouse?.name }}</p>
           <p>{{ selectedOrder.origin==='live_chat'?'Live Chat':selectedOrder.origin==='customer_checkout'?'Customer checkout':selectedOrder.origin==='manual'?'Manual':'Unknown source' }} · {{selectedOrder.customerPlatform || '—'}}</p>
           <p>{{selectedOrder.verifiedAd ? 'Ad '+selectedOrder.verifiedAd+' · '+(selectedOrder.adAccount || 'Unknown account') : 'Unattributed'}}</p>
+          <p v-if="selectedOrder.branchId">{{selectedOrder.branchName}} · {{selectedOrder.branchAddress}}</p>
+          <p v-if="selectedOrder.carrierCategoryId">{{selectedOrder.carrierCategoryTitle}} · Reference only {{selectedOrder.carrierReferencePrice?.toLocaleString() ?? '—'}}</p>
           <div class="receipt-meta">
             <div>
               <small>{{ l({ lo: 'ຮ້ານຄ້າ / Shop:', th: 'ร้านค้า / Shop:', en: 'Shop:' }) }}</small>
@@ -1206,6 +1218,7 @@ async function saveStatusUpdate() {
             variant="outlined"
           />
 
+          <ShipmentPreparation v-if="statusForm.deliveryCourier==='Anousith Express' && statusDialog && shipmentOrder" :key="shipmentOrder.id" :order="shipmentOrder" v-model:branch="shipment.branch" v-model:category="shipment.category" :saved="shipment.saved" @saved="statusDialog=false;refresh()"/>
           <v-text-field
             v-model="statusForm.deliveryTracking"
             :label="l({ lo: 'ເລກພັດສະດຸ / Tracking Code', th: 'เลขพัสดุ / Tracking Code', en: 'Tracking Number' })"
@@ -1527,6 +1540,7 @@ async function saveStatusUpdate() {
                 <small class="remark-lbl">ໝາຍເຫດ (Remarks):</small>
                 <p class="remark-text">{{ waybillOrder.notes || 'ກະລຸນາໂທຫາລູກຄ້າກ່ອນສົ່ງທຸກຄັ້ງ, ຫ້າມໂຍນພັດສະດຸ' }}</p>
                 <div class="an-courier-sign">
+                  <small v-if="waybillOrder.branchId">{{waybillOrder.branchName}} · {{waybillOrder.branchAddress}}</small>
                   <small>ຂົນສົ່ງ: {{ waybillOrder.deliveryCourier || 'Anousith Express' }}</small>
                 </div>
               </div>

@@ -8,6 +8,33 @@ const {data:saved}=await useApi<Connection>('/proxy/api/v1/anousith',{headers:{'
 const connection=ref<Connection|undefined>(saved.value || undefined)
 const password=ref<HTMLInputElement>()
 const username=ref('')
+const verification=ref('')
+const day=ref(new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Vientiane',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()))
+const parcels=ref<{id:string;trackingId:string}[]>()
+watch([day,()=>activeAccount.value?.id,connection],()=>{parcels.value=undefined})
+async function requested(){
+  const workspace=activeAccount.value?.id
+  const date=day.value
+  if(!workspace||busy.value||!date)return
+  busy.value=true
+  error.value=''
+  parcels.value=undefined
+  try{
+    const rows=await $fetch<{id:string;trackingId:string}[]>(endpoint+'/requested',{query:{date},headers:{'X-Packdee-Workspace':workspace},retry:0})
+    if(workspace===activeAccount.value?.id && date===day.value)parcels.value=rows
+  }catch{error.value='Requested parcels unavailable. Try again later.'}
+  finally{busy.value=false}
+}
+async function verify(){
+  const workspace=activeAccount.value?.id
+  if(!workspace||busy.value)return
+  busy.value=true
+  try{
+    const data=await $fetch<{verified:boolean}>(endpoint+'/verification',{headers:{'X-Packdee-Workspace':workspace},retry:0})
+    if(workspace===activeAccount.value?.id)verification.value=data.verified?'Verified':'Unverified'
+  }catch{verification.value='Verification unavailable'}
+  finally{busy.value=false}
+}
 const busy=ref(false)
 const error=ref('')
 const disconnecting=ref(false)
@@ -23,6 +50,7 @@ async function request(method:'GET'|'POST'|'DELETE'){
     if(password.value)password.value.value=''
     const result=await $fetch<Connection>(endpoint,{method,body,headers:{'X-Packdee-Workspace':workspace},retry:0})
     if(workspace!==activeAccount.value?.id)return
+    verification.value=''
     connection.value=result
     username.value=''
     scheduleExpiry()
@@ -48,6 +76,13 @@ onBeforeUnmount(()=>clearTimeout(timer))
   <v-btn v-if="!connection && !busy" @click="request('GET')">Retry</v-btn>
   <p v-if="connection?.state==='connected'">This workspace shares one encrypted merchant session. Tracking uses the saved connection.</p>
   <template v-if="connection && can('settings:update')">
+  <v-btn v-if="connection.state==='connected'" variant="tonal" :disabled="busy" @click="verify">Merchant verification · {{verification || 'Check'}}</v-btn>
+  <section v-if="connection.state==='connected'" class="my-4">
+    <v-text-field v-model="day" type="date" label="Requested parcels · Vientiane date" hide-details variant="outlined"/>
+    <v-btn variant="text" color="primary" :disabled="busy||!day" @click="requested">Check requested parcels</v-btn>
+    <p v-if="parcels?.length===0">No requested parcels for this date.</p>
+    <p v-for="row in parcels" :key="row.id">#{{row.id}} · {{row.trackingId || 'Tracking pending'}}</p>
+  </section>
   <form v-if="connection.state!=='connected'" method="post" @submit.prevent="request('POST')">
    <label>{{ l({lo:'ຊື່ຜູ້ໃຊ້ ຫຼື ເບີໂທ',th:'ชื่อผู้ใช้หรือเบอร์โทร',en:'Merchant username or phone'}) }}
     <input v-model.trim="username" autocomplete="username" maxlength="160" required>

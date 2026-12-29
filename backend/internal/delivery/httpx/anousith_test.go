@@ -41,10 +41,15 @@ func (f *fixtureCarrier) RoundTrip(r *http.Request) (*http.Response, error) {
 		OperationName string
 		Variables     struct {
 			Where struct {
-				Username, Password string
-				CustomerID         int
+				Username, Password     string
+				ID                     int    `json:"id_list"`
+				Start                  string `json:"createdDate_gte"`
+				End                    string `json:"createdDate_lt"`
+				ItemStatus, ProviderId string
+				Public, IsExtra        int
+				CustomerID             int
 			}
-			Skip int
+			Skip, Limit int
 		}
 	}
 	if e := json.NewDecoder(r.Body).Decode(&in); e != nil {
@@ -53,6 +58,53 @@ func (f *fixtureCarrier) RoundTrip(r *http.Request) (*http.Response, error) {
 	body := ""
 	status := 200
 	switch in.OperationName {
+	case "Provinces", "Branches":
+		v := in.Variables
+		name, size := "provinces", 25
+		if in.OperationName == "Branches" {
+			name, size = "branches", 50
+			if v.Where.Public != 1 {
+				return nil, fmt.Errorf("not public")
+			}
+		}
+		if v.Limit != size || (v.Skip != 0 && v.Skip != size) || r.Header.Get("Authorization") != "synthetic-token" {
+			return nil, fmt.Errorf("pagination")
+		}
+		rows := []map[string]any{}
+		if v.Skip == 0 || f.mode == "repeat" {
+			for i := 1; i <= size; i++ {
+				if size == 25 {
+					rows = append(rows, map[string]any{"id_state": i, "provinceName": fmt.Sprint("State", i)})
+				} else {
+					rows = append(rows, map[string]any{"id_branch": fmt.Sprint(i), "branch_name": fmt.Sprint("Branch", i), "public": 1, "provinceID": map[string]any{"id_state": i}})
+				}
+			}
+		} else if size == 50 {
+			rows = append(rows, map[string]any{"id_branch": "2", "branch_name": "duplicate"}, map[string]any{"id_branch": "51", "branch_name": "No state", "provinceID": nil})
+		}
+		raw, _ := json.Marshal(rows)
+		body = fmt.Sprintf(`{"data":{"%s":{"data":%s}}}`, name, raw)
+	case "ItemCategory":
+		if in.Variables.Limit != 500 || in.Variables.Where.ProviderId != "1" || in.Variables.Where.IsExtra != 1 {
+			return nil, fmt.Errorf("category")
+		}
+		body = `{"data":{"itemCategory":{"total":1,"data":[{"_id":"46","title":"Test","icon":null,"packagePrice":8000}]}}}`
+	case "DeliveryRouteVillage":
+		body = `{"data":{"deliveryRouteVillage":{"total":1,"data":[{"_id":1,"price":8000}]}}}`
+	case "Customers":
+		if in.Variables.Where.ID != 771 || in.Variables.Limit != 1 {
+			return nil, fmt.Errorf("merchant")
+		}
+		body = `{"data":{"customers":{"data":[{"id_list":"771","isVerify":1,"Bank_KIP":"synthetic-private"}]}}}`
+	case "ItemsFinalCustomers":
+		w := in.Variables.Where
+		if w.CustomerID != 771 || w.ItemStatus != "REQUESTED" || w.Start != "2030-12-31" || w.End != "2031-01-01" {
+			return nil, fmt.Errorf("requested")
+		}
+		body = `{"data":{"itemsFinalCustomers":{"total":0,"data":[]}}}`
+		if f.mode == "parcel" {
+			body = `{"data":{"itemsFinalCustomers":{"total":1,"data":[{"_id":"abc","trackingId":"FX123"}]}}}`
+		}
 	case "CustomerLogin":
 		f.logins++
 		if in.Variables.Where.Username != "fixture" || in.Variables.Where.Password != "synthetic-password" || r.Header.Get("Authorization") != "" {
@@ -115,7 +167,7 @@ func TestAnousithDB(t *testing.T) {
 	}
 	g, e := gorm.Open(postgres.Open("host="+sock+" dbname=postgres sslmode=disable"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
 	check(e)
-	check(g.AutoMigrate(&db.AnousithCooldown{}, &db.AnousithConnection{}, &db.AnousithShipment{}, &db.OrderModel{}))
+	check(g.AutoMigrate(&db.OrderItemModel{}, &db.WarehouseModel{}, &db.AnousithDirectory{}, &db.AnousithCooldown{}, &db.AnousithConnection{}, &db.AnousithShipment{}, &db.OrderModel{}))
 	a, b := uuid.NewString(), uuid.NewString()
 	order := db.OrderModel{ID: uuid.NewString(), OrderNumber: uuid.NewString(), AccountID: a, WarehouseID: uuid.NewString(), FulfillmentStatus: "confirmed", IsCOD: true, CODTransferStatus: "pending", PaymentStatus: "unpaid"}
 	check(g.Create(&order).Error)
@@ -128,6 +180,11 @@ func TestAnousithDB(t *testing.T) {
 	h := Handler{anousith: svc}
 	app := fiber.New()
 	app.Use(func(c fiber.Ctx) error { c.Locals("accountID", c.Get("X-Account-ID")); return c.Next() })
+	h.Orders = usecase.NewOrders(g, nil, nil, nil)
+	app.Put("/orders/:id/status", h.updateOrderStatus)
+	for _, suffix := range []string{"branches", "verification", "requested"} {
+		app.Get("/api/v1/anousith/"+suffix, h.carrierAction)
+	}
 	app.Get("/account", h.carrierAction)
 	app.Post("/account", h.carrierAction)
 	app.Delete("/account", h.carrierAction)
@@ -198,6 +255,57 @@ func TestAnousithDB(t *testing.T) {
 	if fake.calls != before {
 		t.Fatal("foreign order reached carrier")
 	}
+	const dirURL = "/api/v1/anousith/branches"
+	call(b, "GET", dirURL, 422, "")
+	call(a, "GET", dirURL, 200, "No state")
+	after := fake.calls
+	h.anousith = newService()
+	call(a, "GET", dirURL, 200, "8000")
+	directory, err := h.anousith.Directory(context.Background(), a, false)
+	check(err)
+	if fake.calls != after || len(directory.Branches) != 51 || directory.Branches[1].Province != "State2" {
+		t.Fatal("invalid cached directory")
+	}
+	check(g.Model(&db.AnousithDirectory{}).Where("account_id=?", a).Update("expires", time.Now().Add(-time.Hour)).Error)
+	call(a, "GET", dirURL, 200, "Branch2")
+	if fake.calls == after {
+		t.Fatal("expired cache")
+	}
+	fake.mode = "repeat"
+	call(a, "GET", dirURL+"?refresh=1", 502, "")
+	fake.mode = ""
+	call(a, "GET", "/api/v1/anousith/verification", 200, "true")
+	call(a, "GET", "/api/v1/anousith/requested?date=bad", 400, "")
+	call(a, "GET", "/api/v1/anousith/requested?date=2030-12-31", 200, "[]")
+	fake.mode = "parcel"
+	call(a, "GET", "/api/v1/anousith/requested?date=2030-12-31", 200, "FX123")
+	if fake.logins != initial+1 {
+		t.Fatal("lookup logged in again")
+	}
+	after = fake.calls
+	saveDraft := func(tenant, origin string, want int) {
+		t.Helper()
+		body := fmt.Sprintf(`{"deliveryCourier":"Anousith Express","branchId":"2","carrierCategoryId":"46","shipmentDraft":{"originBranchId":"%s","originBranchName":"forged","state":"booked","parcelName":"Sample","weightKg":1,"lengthCm":2,"widthCm":3,"heightCm":4,"recipient":"Fixture","phone":"+8562012345678","cod":true,"codAmount":19000,"feePaid":true}}`, origin)
+		r := httptest.NewRequest("PUT", "/orders/"+order.ID+"/status", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Account-ID", tenant)
+		res, e := app.Test(r)
+		check(e)
+		defer res.Body.Close()
+		if res.StatusCode != want {
+			t.Fatalf("draft status %d expected %d", res.StatusCode, want)
+		}
+	}
+	saveDraft(b, "1", 400)
+	saveDraft(a, "missing", 400)
+	saveDraft(a, "1", 200)
+	saveDraft(a, "1", 200)
+	loaded, e := h.Orders.GetOrder(context.Background(), a, order.ID)
+	check(e)
+	d := loaded.ShipmentDraft
+	if fake.calls != after || d == nil || d.State != "draft" || d.OriginBranchName != "Branch1" || d.OriginProvinceID != "1" || loaded.BranchProvinceID != "2" || loaded.BranchName != "Branch2" || loaded.CarrierReferencePrice == nil || *loaded.CarrierReferencePrice != 8000 || loaded.CODAmount != order.CODAmount || loaded.TotalAmount != order.TotalAmount || loaded.PaymentStatus != "unpaid" || loaded.FulfillmentStatus != "confirmed" || loaded.DeliveryTracking != "" {
+		t.Fatal("draft isolation")
+	}
 	fake.mode = "foreign"
 	call(a, "POST", path, 404, "unverified")
 	fake.mode = "unavailable"
@@ -249,7 +357,7 @@ func TestAnousithDB(t *testing.T) {
 	fake.mode = ""
 	h.anousith = newService()
 	count := fake.logins
-	_, err := h.anousith.Sync(context.Background(), a, order.ID, "FX001")
+	_, err = h.anousith.Sync(context.Background(), a, order.ID, "FX001")
 	if err != usecase.ErrShipmentConflict || fake.logins != count {
 		t.Fatal("background sync did not reuse connected session", err)
 	}

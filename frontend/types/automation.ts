@@ -78,7 +78,32 @@ export interface OrderItem {
   totalCost?: number
 }
 
+export interface ShipmentDraft {
+  state?:string
+  originBranchId:string
+  originBranchName?:string
+  originProvinceId?:string
+  parcelName:string
+  weightKg:number|null
+  lengthCm:number|null
+  widthCm:number|null
+  heightCm:number|null
+  recipient:string
+  phone:string
+  feePaid:boolean
+  cod:boolean
+  codAmount:number
+}
+
 export interface Order {
+  shipmentDraft?: ShipmentDraft
+  branchId?:string
+  branchName?:string
+  branchAddress?:string
+  carrierCategoryId?:string
+  carrierCategoryTitle?:string
+  carrierReferencePrice?:number
+
   origin?: 'manual' | 'live_chat' | 'customer_checkout'
   creatorId?: string
   customerPlatform?: string

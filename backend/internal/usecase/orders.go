@@ -7,6 +7,7 @@ import (
 
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -41,10 +42,12 @@ type CreateOrderItemInput struct {
 }
 
 type CreateOrderInput struct {
-	CreatorID string `json:"-"`
-	invite    *database.CheckoutInvite
-	Key       string `json:"requestKey"`
-	Confirmed bool   `json:"confirmed"`
+	CarrierCategoryID string `json:"carrierCategoryId"`
+	BranchID          string `json:"branchId"`
+	CreatorID         string `json:"-"`
+	invite            *database.CheckoutInvite
+	Key               string `json:"requestKey"`
+	Confirmed         bool   `json:"confirmed"`
 
 	WarehouseID       string                 `json:"warehouseId"`
 	CustomerName      string                 `json:"customerName"`
@@ -69,10 +72,15 @@ type CreateOrderInput struct {
 	Items             []CreateOrderItemInput `json:"items"`
 }
 
+var draftPhone = regexp.MustCompile(`^\+856[0-9]{7,12}$`)
+
 type UpdateOrderStatusInput struct {
-	ActualShipping *float64 `json:"actualShipping"`
-	Fees           *float64 `json:"fees"`
-	LabelURL       *string  `json:"labelUrl"`
+	ShipmentDraft     *database.ShipmentDraft `json:"shipmentDraft"`
+	CarrierCategoryID *string                 `json:"carrierCategoryId"`
+	BranchID          *string                 `json:"branchId"`
+	ActualShipping    *float64                `json:"actualShipping"`
+	Fees              *float64                `json:"fees"`
+	LabelURL          *string                 `json:"labelUrl"`
 
 	PaymentStatus     *string  `json:"paymentStatus"`
 	PaymentMethod     *string  `json:"paymentMethod"`
@@ -195,6 +203,10 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 		}
 		if quick && platform == "" && in.LeadID == "" {
 			return errors.New("no matching customer in this workspace")
+		}
+		branch, branchErr := branchFields(tx, accountID, in.DeliveryCourier, in.BranchID, in.CarrierCategoryID)
+		if branchErr != nil {
+			return branchErr
 		}
 		var warehouse database.WarehouseModel
 		if err := tx.Where("id = ? AND account_id = ?", warehouseID, accountID).First(&warehouse).Error; err != nil {
@@ -370,7 +382,10 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 		totalVariableCost := totalProductCost + finalPkgCost + finalStoreShipCost
 		netProfitBeforeAds := totalAmount - totalVariableCost
 
+		reference, _ := branch["carrier_reference_price"].(*float64)
 		orderRow := database.OrderModel{
+			CarrierCategoryID: in.CarrierCategoryID, CarrierCategoryTitle: branch["carrier_category_title"].(string), CarrierReferencePrice: reference,
+			BranchID: in.BranchID, BranchName: branch["branch_name"].(string), BranchAddress: branch["branch_address"].(string), BranchProvinceID: branch["branch_province_id"].(string),
 			CreatorID: in.CreatorID, Origin: origin, CustomerPlatform: platform,
 			RequestKey: key, Fingerprint: fingerprint, StatusToken: &token, CostKnown: costKnown, VerifiedAd: verified, AdAccount: adAccount, AdSet: adSet,
 			ID:                 orderID,
@@ -543,6 +558,70 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 				}
 				updates[k] = *v
 			}
+		}
+		courier := order.DeliveryCourier
+		if in.DeliveryCourier != nil {
+			courier = strings.TrimSpace(*in.DeliveryCourier)
+		}
+		branchID := order.BranchID
+		if courier != "Anousith Express" {
+			branchID = ""
+		}
+		if in.BranchID != nil {
+			branchID = *in.BranchID
+		}
+		category := order.CarrierCategoryID
+		if courier != "Anousith Express" {
+			category = ""
+		}
+		if in.CarrierCategoryID != nil {
+			category = *in.CarrierCategoryID
+		}
+		if branchID != order.BranchID || category != order.CarrierCategoryID || (branchID != "" || category != "") && courier != "Anousith Express" {
+			fields, e := branchFields(tx, accountID, courier, branchID, category)
+			if e != nil {
+				return e
+			}
+			for key, value := range fields {
+				updates[key] = value
+			}
+		}
+		if in.ShipmentDraft != nil {
+			if in.ActualShipping != nil || in.Fees != nil || in.LabelURL != nil || in.PaymentStatus != nil || in.FulfillmentStatus != nil || in.DeliveryTracking != nil || in.Notes != nil || in.ReturnFee != nil || in.CODTransferStatus != nil || order.DeliveryTracking != "" || (order.FulfillmentStatus != "pending" && order.FulfillmentStatus != "confirmed") {
+				return errors.New("draft requires an unshipped order and a separate save")
+			}
+			d := *in.ShipmentDraft
+			d.Recipient = strings.TrimSpace(d.Recipient)
+			d.ParcelName = strings.TrimSpace(d.ParcelName)
+			if courier != "Anousith Express" || branchID == "" || category == "" || d.OriginBranchID == "" || d.Recipient == "" || len(d.Recipient) > 600 || d.ParcelName == "" || len(d.ParcelName) > 1200 || !draftPhone.MatchString(d.Phone) || in.PaymentMethod != nil || d.CODAmount < 0 || (d.COD && (order.Currency != "LAK" || d.CODAmount <= 0)) || (!d.COD && d.CODAmount != 0) {
+				return errors.New("invalid domestic shipment draft")
+			}
+			for _, v := range []float64{d.WeightKg, d.WidthCM, d.LengthCM, d.HeightCM} {
+				if v <= 0 || v > 1000000 {
+					return errors.New("invalid parcel dimensions")
+				}
+			}
+			origin, e := branchFields(tx, accountID, courier, d.OriginBranchID, "")
+			if e != nil {
+				return e
+			}
+			dest, e := branchFields(tx, accountID, courier, branchID, category)
+			if e != nil {
+				return e
+			}
+			for key, value := range dest {
+				updates[key] = value
+			}
+			d.OriginBranchName = origin["branch_name"].(string)
+			d.OriginProvinceID = origin["branch_province_id"].(string)
+			d.State = "draft"
+			raw, e := json.Marshal(d)
+			if e != nil {
+				return e
+			}
+			updates["shipment_draft"] = string(raw)
+		} else if courier != "Anousith Express" || branchID != order.BranchID || category != order.CarrierCategoryID {
+			updates["shipment_draft"] = nil
 		}
 		if err := applyShipment(manualCarrier{}, order, in, updates); err != nil {
 			return err

@@ -25,3 +25,11 @@ type AnousithCooldown struct {
 	AccountID string `gorm:"type:uuid;primaryKey"`
 	RetryAt   time.Time
 }
+
+// A revision change makes the previous merchant's directory unusable.
+type AnousithDirectory struct {
+	AccountID string `gorm:"type:uuid;primaryKey"`
+	Revision  string
+	Data      []byte
+	Expires   time.Time
+}

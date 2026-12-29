@@ -309,7 +309,35 @@ type SpendSnapshot struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
+// ShipmentDraft is local preparation only. Destination and category are order snapshots.
+type ShipmentDraft struct {
+	State            string  `json:"state"`
+	OriginBranchID   string  `json:"originBranchId"`
+	OriginBranchName string  `json:"originBranchName"`
+	OriginProvinceID string  `json:"originProvinceId"`
+	ParcelName       string  `json:"parcelName"`
+	WeightKg         float64 `json:"weightKg"`
+	LengthCM         float64 `json:"lengthCm"`
+	WidthCM          float64 `json:"widthCm"`
+	HeightCM         float64 `json:"heightCm"`
+	FeePaid          bool    `json:"feePaid"`
+	Recipient        string  `json:"recipient"`
+	Phone            string  `json:"phone"`
+	COD              bool    `json:"cod"`
+	CODAmount        float64 `json:"codAmount"`
+}
+
 type OrderModel struct {
+	ShipmentDraft         *ShipmentDraft `gorm:"serializer:json;type:text" json:"shipmentDraft,omitempty"`
+	CarrierCategoryID     string         `json:"carrierCategoryId,omitempty"`
+	CarrierCategoryTitle  string         `json:"carrierCategoryTitle,omitempty"`
+	CarrierReferencePrice *float64       `json:"carrierReferencePrice,omitempty"`
+
+	BranchID         string `json:"branchId,omitempty"`
+	BranchName       string `json:"branchName,omitempty"`
+	BranchProvinceID string `json:"branchProvinceId,omitempty"`
+	BranchAddress    string `json:"branchAddress,omitempty"`
+
 	CreatorID        string `gorm:"size:100;index" json:"creatorId,omitempty"`
 	Origin           string `gorm:"size:32" json:"origin,omitempty"`
 	CustomerPlatform string `gorm:"size:24" json:"customerPlatform,omitempty"`

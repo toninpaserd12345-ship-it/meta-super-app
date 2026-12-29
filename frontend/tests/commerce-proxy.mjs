@@ -12,6 +12,9 @@ const mock=createServer(async(req,res)=>{
   if(req.url==='/checkout/'+token && !req.headers.authorization) return send(req.method==='POST'?{status:token}:{name:'Synthetic'})
   if(req.url==='/status/'+token && !req.headers.authorization){res.setHeader('Content-Type','text/plain');return res.end('shipping')}
   if(req.headers['x-account-id']==='local'){
+    if(req.url==='/api/v1/anousith/requested?date=2030-12-31')return send([])
+    if(req.url==='/api/v1/anousith/verification')return send({verified:true})
+    if(req.url==='/api/v1/anousith/branches?refresh=1')return send({branches:[]})
     if(req.url==='/api/v1/anousith'){
       let body=''
       for await(const chunk of req)body+=chunk
@@ -43,6 +46,11 @@ try{
     try { if((await call('/api/auth/me')).ok){ready=true;break} }catch{}
   }
   assert.ok(ready)
+  for(const suffix of ['requested?date=2030-12-31','verification','branches?refresh=1']){
+    const path='/api/proxy/api/v1/anousith/'+suffix
+    assert.equal((await call(path,undefined,'foreign')).status,403)
+    assert.equal((await call(path)).status,200)
+  }
   const login={workspace:'local',username:'fixture',password:'synthetic-password'}
   assert.equal((await call('/api/proxy/api/v1/anousith',login,'foreign')).status,403)
   assert.deepEqual(await (await call('/api/proxy/api/v1/anousith',login)).json(),{state:'connected'})
