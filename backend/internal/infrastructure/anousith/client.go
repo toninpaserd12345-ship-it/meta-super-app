@@ -1,0 +1,145 @@
+// Package anousith implements the two operations evidenced by the merchant API.
+package anousith
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var (
+	Unauthorized = errors.New("reconnect required")
+	Unavailable  = errors.New("carrier unavailable")
+	Missing      = errors.New("tracking not verified")
+)
+
+const endpoint = "https://pro.api.anousith.express/graphql"
+const loginQuery = `mutation CustomerLogin($where: CustomerLoginInput!) {
+ customerLogin(where:$where) { accessToken data { id_list isActive } }
+}`
+const trackingQuery = `query itemsFinalCustomers($where:ItemFinalCustomerWhereInput,$limit:Int,$skip:Int,$orderBy:OrderByItemFinal){
+ itemsFinalCustomers(where:$where,limit:$limit,skip:$skip,orderBy:$orderBy){
+ total data {trackingId itemStatus customerId {id_list}}
+ }
+}`
+
+type Client struct{ Transport http.RoundTripper }
+
+func (c Client) call(ctx context.Context, op, query, token string, variables map[string]any, target any) error {
+	body, e := json.Marshal(map[string]any{"operationName": op, "query": query, "variables": variables})
+	if e != nil {
+		return Unavailable
+	}
+	req, e := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if e != nil {
+		return Unavailable
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Cache-Control", "no-store")
+	req.Header.Set("Origin", "https://app.anousith.express")
+	req.Header.Set("Referer", "https://app.anousith.express/")
+	if token != "" {
+		req.Header.Set("Authorization", token)
+	}
+	client := http.Client{Transport: c.Transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, e := client.Do(req)
+	if e != nil {
+		return Unavailable
+	}
+	defer res.Body.Close()
+	if res.StatusCode == 401 || res.StatusCode == 403 {
+		return Unauthorized
+	}
+	if res.StatusCode != 200 {
+		return Unavailable
+	}
+	var out struct {
+		Data   json.RawMessage
+		Errors []struct{ Extensions struct{ Code string } }
+	}
+	b, e := io.ReadAll(io.LimitReader(res.Body, 2<<20))
+	if e != nil || json.Unmarshal(b, &out) != nil {
+		return Unavailable
+	}
+	if len(out.Errors) > 0 {
+		if op == "CustomerLogin" || out.Errors[0].Extensions.Code == "UNAUTHENTICATED" {
+			return Unauthorized
+		}
+		return Unavailable
+	}
+	if json.Unmarshal(out.Data, target) != nil {
+		return Unavailable
+	}
+	return nil
+}
+func (c Client) Login(ctx context.Context, user, password string) (string, string, error) {
+	var out struct {
+		CustomerLogin struct {
+			AccessToken string
+			Data        struct {
+				ID     json.Number `json:"id_list"`
+				Active any         `json:"isActive"`
+			}
+		}
+	}
+	err := c.call(ctx, "CustomerLogin", loginQuery, "", map[string]any{"where": map[string]string{"username": user, "password": password}}, &out)
+	if err != nil {
+		return "", "", err
+	}
+	m := out.CustomerLogin
+	id, e := m.Data.ID.Int64()
+	if e != nil || id <= 0 || strings.TrimSpace(m.AccessToken) == "" || strings.ContainsAny(m.AccessToken, "\r\n") {
+		return "", "", Unauthorized
+	}
+	switch m.Data.Active {
+	case false, "0", float64(0), "false":
+		return "", "", Unauthorized
+	}
+	return strconv.FormatInt(id, 10), m.AccessToken, nil
+}
+
+func (c Client) Track(ctx context.Context, merchant, token, tracking string) (string, error) {
+	id, e := strconv.ParseInt(merchant, 10, 64)
+	if e != nil || id <= 0 || token == "" {
+		return "", Unauthorized
+	}
+	end := time.Now().In(time.FixedZone("ICT", 7*3600)).AddDate(0, 0, 1)
+	filter := map[string]any{"customerId": id, "originReceiveDate_gte": end.AddDate(0, 0, -30).Format(time.DateOnly), "originReceiveDate_lt": end.Format(time.DateOnly), "isDeleted": 0, "searchMultipleCOD": []string{"0", "1"}, "multipleItemStatus": []string{"TRANSIT_TO_DEST_BRANCH", "TRANSIT_TO_ORIGIN_BRANCH", "DEST_BRANCH_RECEIVED_FORWARD", "ORIGIN_BRANCH_RECEIVED_BACKWARD", "DEST_BRANCH_RECEIVED_BACKWARD", "ORIGIN_BRANCH_RECEIVED_FORWARD", "COMPLETED"}}
+	for skip := 0; skip < 5000; {
+		var out struct {
+			ItemsFinalCustomers *struct {
+				Total int
+				Data  []struct {
+					TrackingID, ItemStatus string
+					CustomerID             struct {
+						ID json.Number `json:"id_list"`
+					}
+				}
+			}
+		}
+		e := c.call(ctx, "itemsFinalCustomers", trackingQuery, token, map[string]any{"where": filter, "orderBy": "originReceiveDate_DESC", "skip": skip, "limit": 500}, &out)
+		if e != nil {
+			return "", e
+		}
+		page := out.ItemsFinalCustomers
+		if page == nil {
+			return "", Unavailable
+		}
+		for _, row := range page.Data {
+			if row.TrackingID == tracking && row.CustomerID.ID.String() == merchant && row.ItemStatus != "" {
+				return row.ItemStatus, nil
+			}
+		}
+		skip += len(page.Data)
+		if len(page.Data) == 0 || skip >= page.Total {
+			break
+		}
+	}
+	return "", Missing
+}

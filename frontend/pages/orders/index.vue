@@ -566,7 +566,31 @@ ${o.notes ? `ໝາຍເຫດ: ${o.notes}\n` : ''}============================
 }
 
 const shipment = reactive({ labelUrl:'', actualShipping:'', fees:'', returnFee:'', codTransferStatus:'', link:'' })
+const carrierBusy=ref(false)
+const carrierNotice=ref('')
+async function syncAnousith(){
+  const workspace=activeAccount.value?.id
+  const id=statusForm.orderId
+  const tracking=statusForm.deliveryTracking.trim()
+  if (!workspace || !id || !tracking || carrierBusy.value) return
+  carrierBusy.value=true
+  carrierNotice.value=''
+  try{
+    const result=await $fetch<{status:string;fulfillment:Order['fulfillmentStatus']}>('/api/proxy/api/v1/orders/'+encodeURIComponent(id)+'/anousith',{
+      method:'POST',retry:0,body:{workspace,tracking},headers:{'X-Packdee-Workspace':workspace}
+    })
+    if (id===statusForm.orderId && workspace===activeAccount.value?.id){
+      statusForm.fulfillmentStatus=result.fulfillment
+      statusForm.deliveryTracking=tracking
+      carrierNotice.value='Saved · '+result.status
+    }
+    await refresh()
+  }catch(e:any){
+    carrierNotice.value=e.statusCode===422?'Reconnect Anousith in Settings.':e.statusCode===404?'No verified bill in the last 30 days.':e.statusCode===409?'Check the existing shipment and merchant.':'Unable to verify tracking. Manual entry is available.'
+  }finally{carrierBusy.value=false}
+}
 function openStatusModal(order: Order) {
+  carrierNotice.value=''
   Object.assign(shipment, {labelUrl:order.labelUrl || '', actualShipping:order.actualShipping ?? '', fees:order.fees ?? '', returnFee:order.returnFee ?? '', codTransferStatus:order.isCod ? order.codTransferStatus || 'pending' : '', link:order.statusToken ? location.origin + '/api/status/' + order.statusToken : ''})
   statusForm.orderId = order.id
   statusForm.paymentStatus = order.paymentStatus
@@ -621,6 +645,7 @@ async function saveStatusUpdate() {
 <template>
   <div class="orders-page">
     <AppPageHeader :title="l({ lo: 'ຈັດການຄຳສັ່ງຊື້ (Orders)', th: 'จัดการคำสั่งซื้อ (Orders)', en: 'Orders & Fulfillment' })" :subtitle="l({ lo: 'ຕິດຕາມອໍເດີ, ຕັດສະຕ໋ອກອັດຕະໂນມັດ, ຈັດສົ່ງສິນຄ້າ ແລະ ສົ່ງ Lead ໄປຍັງ Facebook Meta CAPI', th: 'ติดตามออเดอร์ ตัดสต็อกอัตโนมัติ ขนส่งสินค้า และส่ง Lead ไปยัง Facebook Meta CAPI', en: 'Track orders, auto-deduct warehouse stock, manage delivery and dispatch Meta CAPI Purchase events.' })">
+        <v-btn v-if="can('settings:update')" variant="text" prepend-icon="mdi-truck-outline" to="/settings/anousith">Anousith</v-btn>
         <v-btn variant="outlined" prepend-icon="mdi-warehouse" to="/warehouses">
           {{ l({ lo: 'ສາງ ແລະ ໜ້າຮ້ານ', th: 'คลังและหน้าร้าน', en: 'Warehouses' }) }}
         </v-btn>
@@ -1391,6 +1416,12 @@ async function saveStatusUpdate() {
             variant="outlined"
           />
 
+          <div v-if="statusForm.deliveryCourier==='Anousith Express' && can('orders:update')" class="mb-4">
+            <p>Use an existing Anousith bill. Verification saves tracking and delivery status immediately.</p>
+            <v-btn :loading="carrierBusy" :disabled="!statusForm.deliveryTracking.trim() || updatingStatus" color="primary" variant="tonal" @click="syncAnousith">Verify and sync tracking</v-btn>
+            <NuxtLink v-if="can('settings:update')" class="d-block" to="/settings/anousith">Merchant connection</NuxtLink>
+            <p role="status">{{ carrierNotice }}</p>
+          </div>
           <p>Manual shipment · Enter carrier-issued details only</p>
           <v-text-field v-model="shipment.labelUrl" label="Label URL (HTTPS)" />
           <v-text-field v-model="shipment.actualShipping" type="number" min="0" label="Actual freight excluding fees" />

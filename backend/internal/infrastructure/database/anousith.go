@@ -1,0 +1,21 @@
+package database
+
+import "time"
+
+type AnousithConnection struct {
+	AccountID  string `gorm:"type:uuid;primaryKey"`
+	Merchant   string `json:"-"`
+	Ciphertext []byte `json:"-"`
+	Revision   string `json:"-"`
+	ExpiresAt  time.Time
+	UpdatedAt  time.Time
+}
+
+type AnousithShipment struct {
+	AccountID     string `gorm:"type:uuid;primaryKey;uniqueIndex:idx_ans_tracking"`
+	OrderID       string `gorm:"type:uuid;primaryKey"`
+	Tracking      string `gorm:"uniqueIndex:idx_ans_tracking"`
+	Merchant      string `json:"-"`
+	CarrierStatus string
+	UpdatedAt     time.Time
+}

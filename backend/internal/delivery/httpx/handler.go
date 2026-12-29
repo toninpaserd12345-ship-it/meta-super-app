@@ -24,6 +24,7 @@ import (
 )
 
 type Handler struct {
+	anousith      *usecase.Anousith
 	auth          *usecase.Auth
 	meta          *usecase.Meta
 	team          *usecase.Team
@@ -179,6 +180,10 @@ func (h *Handler) App() *fiber.App {
 	auth.Put("/api/v1/warehouses/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.updateWarehouse)
 	auth.Delete("/api/v1/warehouses/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.deleteWarehouse)
 
+	auth.Get("/api/v1/anousith", requireAccount(h.auth, "orders:read"), h.carrierAction)
+	auth.Post("/api/v1/anousith", requireAccount(h.auth, "settings:update"), h.carrierAction)
+	auth.Delete("/api/v1/anousith", requireAccount(h.auth, "settings:update"), h.carrierAction)
+	auth.Post("/api/v1/orders/:id/anousith", requireAccount(h.auth, "orders:update"), h.carrierAction)
 	// Orders Management & Stock Deduction
 	auth.Get("/api/v1/orders", requireAccount(h.auth, domain.ClaimPagesRead), h.listOrders)
 	auth.Post("/api/v1/orders", requireAccount(h.auth, domain.ClaimPagesConnect), h.createOrder)

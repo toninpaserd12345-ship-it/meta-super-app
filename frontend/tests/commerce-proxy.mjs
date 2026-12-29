@@ -12,6 +12,15 @@ const mock=createServer(async(req,res)=>{
   if(req.url==='/checkout/'+token && !req.headers.authorization) return send(req.method==='POST'?{status:token}:{name:'Synthetic'})
   if(req.url==='/status/'+token && !req.headers.authorization){res.setHeader('Content-Type','text/plain');return res.end('shipping')}
   if(req.headers['x-account-id']==='local'){
+    if(req.url==='/api/v1/anousith'){
+      let body=''
+      for await(const chunk of req)body+=chunk
+      const login=JSON.parse(body)
+      if(login.workspace==='local' && login.password==='synthetic-password')return send({state:'connected'})
+      res.statusCode=400
+      return send({})
+    }
+    if(req.url==='/api/v1/orders/'+token+'/anousith')return send({status:'COMPLETED',fulfillment:'delivered'})
     if(req.url==='/api/v1/orders/bound/test')return send({productId:'synthetic'})
     if(req.url==='/api/v1/orders/profit')return send([{Spend:6}])
     if(req.url==='/api/v1/orders'&&req.method==='POST'){
@@ -27,13 +36,17 @@ const port=Number(process.env.TEST_PORT||41981)
 const origin='http://127.0.0.1:'+port
 const app=spawn('node_modules/.bin/nuxt',['dev','--no-fork','--host','127.0.0.1','--port',String(port)],{stdio:'inherit',env:{...process.env,NUXT_TELEMETRY_DISABLED:'1',NUXT_API_BASE_URL:'http://127.0.0.1:'+mock.address().port}})
 try{
-  const call=(path,body)=>fetch(origin+path,{headers:{cookie:'app_session=test-session; active_account=local','content-type':'application/json'},method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(10000)})
+  const call=(path,body,workspace='local')=>fetch(origin+path,{headers:{'x-packdee-workspace':workspace,cookie:'app_session=test-session; active_account=local','content-type':'application/json'},method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(10000)})
   let ready=false
   for(let i=0;i<50 && app.exitCode===null;i++){
     await delay(500)
     try { if((await call('/api/auth/me')).ok){ready=true;break} }catch{}
   }
   assert.ok(ready)
+  const login={workspace:'local',username:'fixture',password:'synthetic-password'}
+  assert.equal((await call('/api/proxy/api/v1/anousith',login,'foreign')).status,403)
+  assert.deepEqual(await (await call('/api/proxy/api/v1/anousith',login)).json(),{state:'connected'})
+  assert.equal((await (await call('/api/proxy/api/v1/orders/'+token+'/anousith',{workspace:'local',tracking:'FX001'})).json()).fulfillment,'delivered')
   assert.equal((await call('/api/auth/account',{accountId:'foreign'})).status,403)
   assert.equal((await (await call('/api/proxy/api/v1/orders/bound/test')).json()).productId,'synthetic')
   assert.equal((await (await call('/api/proxy/api/v1/orders',{confirmed:true})).json()).confirmed,true)

@@ -9,6 +9,11 @@ export default defineEventHandler(async (event) => {
   }
   try {
     const context = await getAuthContext(event)
+    const carrier = path === 'api/v1/anousith' || /^api\/v1\/orders\/[^/]+\/anousith$/.test(path)
+    if (carrier) {
+      if (getHeader(event,'x-packdee-workspace') !== context.activeAccount.id) throw createError({statusCode:403})
+      requireClaim(context, path !== 'api/v1/anousith' ? 'orders:update' : event.method === 'GET' ? 'orders:read' : 'settings:update')
+    }
     const requiredClaim = claimForRequest(path, event.method)
     if (requiredClaim) requireClaim(context, requiredClaim)
 
@@ -51,7 +56,7 @@ export default defineEventHandler(async (event) => {
     // URL against every locally typed server route in development mode.
     return await ofetch(getUpstreamUrl(event, path), {
       method: event.method as any,
-      query: getQuery(event),
+      ...(carrier ? { redirect:'error' as const, retry:0 } : { query:getQuery(event) }),
       body: requestBody,
       headers: {
         Authorization: `Bearer ${getSessionToken(event)}`,
