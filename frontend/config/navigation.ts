@@ -22,6 +22,8 @@ export const navigationSections: NavigationSection[] = [
 export const appNavigation: NavigationItem[] = [
   // Core workflows kept in the current product scope.
   { labelKey: 'nav.overview', icon: 'mdi-view-dashboard-outline', to: '/', claim: 'dashboard:read', sectionKey: 'core' },
+  { labelKey: 'nav.chat', icon: 'mdi-forum-outline', to: '/live-chat', claim: 'pages:read', sectionKey: 'core' },
+  { labelKey: 'nav.orders', icon: 'mdi-receipt-text-outline', to: '/orders', claim: 'pages:read', sectionKey: 'core' },
   { labelKey: 'nav.products', icon: 'mdi-package-variant-closed', to: '/products', claim: 'pages:read', sectionKey: 'content' },
   { labelKey: 'nav.channels', icon: 'mdi-facebook', to: '/meta-pages', claim: 'pages:read', sectionKey: 'content' },
   { labelKey: 'nav.replies', icon: 'mdi-message-text-fast-outline', to: '/replies', claim: 'pages:read', sectionKey: 'automation' },

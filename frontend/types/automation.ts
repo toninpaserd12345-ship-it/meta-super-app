@@ -79,6 +79,9 @@ export interface OrderItem {
 }
 
 export interface Order {
+  origin?: 'manual' | 'live_chat' | 'customer_checkout'
+  creatorId?: string
+  customerPlatform?: string
   verifiedAd?: string
   adAccount?: string
   labelUrl?: string

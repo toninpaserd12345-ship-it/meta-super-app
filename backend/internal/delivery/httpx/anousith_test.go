@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,11 +24,15 @@ import (
 )
 
 type fixtureCarrier struct {
-	mode  string
-	calls int
+	mu     sync.Mutex
+	logins int
+	mode   string
+	calls  int
 }
 
 func (f *fixtureCarrier) RoundTrip(r *http.Request) (*http.Response, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.calls++
 	if r.URL.String() != "https://pro.api.anousith.express/graphql" || r.Method != "POST" {
 		return nil, fmt.Errorf("wrong endpoint")
@@ -48,6 +54,7 @@ func (f *fixtureCarrier) RoundTrip(r *http.Request) (*http.Response, error) {
 	status := 200
 	switch in.OperationName {
 	case "CustomerLogin":
+		f.logins++
 		if in.Variables.Where.Username != "fixture" || in.Variables.Where.Password != "synthetic-password" || r.Header.Get("Authorization") != "" {
 			return nil, fmt.Errorf("wrong login contract")
 		}
@@ -81,7 +88,18 @@ func (f *fixtureCarrier) RoundTrip(r *http.Request) (*http.Response, error) {
 	default:
 		return nil, fmt.Errorf("unexpected operation")
 	}
-	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+	header := make(http.Header)
+	if f.mode == "limited" {
+		status = 429
+		header.Set("Retry-After", "120")
+	}
+	if f.mode == "daily" {
+		body = `{"errors":[{"message":"ResultLimitToDay"}]}`
+	}
+	if f.mode == "restricted" {
+		status = 403
+	}
+	return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
 
 func TestAnousithDB(t *testing.T) {
@@ -97,7 +115,7 @@ func TestAnousithDB(t *testing.T) {
 	}
 	g, e := gorm.Open(postgres.Open("host="+sock+" dbname=postgres sslmode=disable"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
 	check(e)
-	check(g.AutoMigrate(&db.AnousithConnection{}, &db.AnousithShipment{}, &db.OrderModel{}))
+	check(g.AutoMigrate(&db.AnousithCooldown{}, &db.AnousithConnection{}, &db.AnousithShipment{}, &db.OrderModel{}))
 	a, b := uuid.NewString(), uuid.NewString()
 	order := db.OrderModel{ID: uuid.NewString(), OrderNumber: uuid.NewString(), AccountID: a, WarehouseID: uuid.NewString(), FulfillmentStatus: "confirmed", IsCOD: true, CODTransferStatus: "pending", PaymentStatus: "unpaid"}
 	check(g.Create(&order).Error)
@@ -136,14 +154,44 @@ func TestAnousithDB(t *testing.T) {
 		call(a, "POST", "/account", 422, "reconnect")
 	}
 	fake.mode = ""
+	newService := func() *usecase.Anousith {
+		return usecase.NewAnousith(g, strings.Repeat("k", 32), carrier.Client{Transport: fake})
+	}
+	peer := newService()
+	initial := fake.logins
+	results := make(chan error, 16)
+	for j := 0; j < 16; j++ {
+		instance := []*usecase.Anousith{svc, peer}[j%2]
+		go func() {
+			_, err := instance.Connect(context.Background(), a, "fixture", "synthetic-password")
+			results <- err
+		}()
+	}
+	for j := 0; j < 16; j++ {
+		check(<-results)
+	}
+	if fake.logins != initial+1 {
+		t.Fatal("parallel logins not deduplicated")
+	}
 	call(a, "POST", "/account", 200, "connected")
 	var saved db.AnousithConnection
 	check(g.Where("account_id=?", a).First(&saved).Error)
 	if len(saved.Ciphertext) == 0 || bytes.Contains(saved.Ciphertext, []byte("synthetic-")) {
 		t.Fatal("plaintext token")
 	}
-	fake.mode = "other"
-	call(a, "POST", "/account", 409, "conflict")
+	// Existing rows can have a stale, locally assigned expiry.
+	check(g.Model(&saved).Update("expires_at", time.Now().Add(-48*time.Hour)).Error)
+	h.anousith = newService()
+	call(a, "GET", "/account", 200, "connected")
+	call(a, "POST", "/account", 200, "connected")
+	if fake.logins != initial+1 {
+		t.Fatal("unexpected login after restart")
+	}
+	copied := saved
+	copied.AccountID = b
+	check(g.Create(&copied).Error)
+	call(b, "GET", "/account", 502, "unavailable")
+	check(g.Delete(&copied).Error)
 	before := fake.calls
 	call(b, "GET", "/account", 200, "disconnected")
 	call(b, "POST", path, 404, "")
@@ -154,9 +202,24 @@ func TestAnousithDB(t *testing.T) {
 	call(a, "POST", path, 404, "unverified")
 	fake.mode = "unavailable"
 	call(a, "POST", path, 502, "unavailable")
+	fake.mode = "restricted"
+	call(a, "POST", path, 502, "unavailable")
+	call(a, "GET", "/account", 200, "connected")
+	fake.mode = "limited"
+	call(a, "POST", path, 429, "carrier_limit")
+	calls := fake.calls
+	h.anousith = newService()
+	call(a, "POST", path, 429, "carrier_limit")
+	call(a, "GET", "/account", 200, "connected")
+	if fake.calls != calls {
+		t.Fatal("cooldown ignored after restart")
+	}
+	check(g.Where("account_id=?", a).Delete(&db.AnousithCooldown{}).Error)
 	fake.mode = "401"
 	call(a, "POST", path, 422, "reconnect")
 	call(a, "GET", "/account", 200, "reconnect")
+	fake.mode = "other"
+	call(a, "POST", "/account", 409, "conflict")
 	fake.mode = ""
 	call(a, "POST", "/account", 200, "connected")
 	call(a, "POST", path, 200, "shipping")
@@ -175,7 +238,21 @@ func TestAnousithDB(t *testing.T) {
 	if n != 1 || result.DeliveryTracking != "FX001" || result.FulfillmentStatus != "returned" || result.CODTransferStatus != "pending" || result.PaymentStatus != "unpaid" {
 		t.Fatal("unexpected shipment or payment change")
 	}
-	check(g.Model(&saved).Update("expires_at", time.Now().Add(-time.Hour)).Error)
-	call(a, "GET", "/account", 200, "reconnect")
+	call(a, "GET", "/account", 200, "connected")
+	fake.mode = "daily"
+	call(b, "POST", "/account", 429, "carrier_limit")
+	before = fake.calls
+	call(b, "POST", "/account", 429, "carrier_limit")
+	if fake.calls != before {
+		t.Fatal("daily limit ignored")
+	}
+	fake.mode = ""
+	h.anousith = newService()
+	count := fake.logins
+	_, err := h.anousith.Sync(context.Background(), a, order.ID, "FX001")
+	if err != usecase.ErrShipmentConflict || fake.logins != count {
+		t.Fatal("background sync did not reuse connected session", err)
+	}
+	call(a, "GET", "/account", 200, "connected")
 	call(a, "DELETE", "/account", 200, "disconnected")
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"golang.org/x/sync/singleflight"
 	"strings"
 	"time"
 
@@ -21,9 +22,10 @@ import (
 var ErrShipmentConflict = errors.New("shipment conflict")
 
 type Anousith struct {
-	db    *gorm.DB
-	api   carrier.Client
-	vault cipher.AEAD
+	requests singleflight.Group
+	db       *gorm.DB
+	api      carrier.Client
+	vault    cipher.AEAD
 }
 
 func NewAnousith(g *gorm.DB, secret string, api carrier.Client) *Anousith {
@@ -39,7 +41,7 @@ func NewAnousith(g *gorm.DB, secret string, api carrier.Client) *Anousith {
 	if e != nil {
 		return nil
 	}
-	return &Anousith{g, api, vault}
+	return &Anousith{db: g, api: api, vault: vault}
 }
 
 type ConnectionStatus struct {
@@ -50,22 +52,53 @@ type ConnectionStatus struct {
 func identity(c db.AnousithConnection) []byte {
 	return []byte(c.AccountID + ":" + c.Merchant + ":" + c.Revision)
 }
-func (u *Anousith) session(ctx context.Context, a string) (db.AnousithConnection, string, error) {
+
+// Only the provider token determines expiry. Previous versions persisted
+// a synthetic 24-hour ExpiresAt, so recompute from the authenticated ciphertext.
+func providerExpiry(token string) time.Time {
+	parts := strings.Split(token, ".")
+	if len(parts) == 3 {
+		var claims struct {
+			Exp *int64 `json:"exp"`
+		}
+		b, e := base64.RawURLEncoding.DecodeString(parts[1])
+		if e == nil && json.Unmarshal(b, &claims) == nil && claims.Exp != nil {
+			return time.Unix(*claims.Exp, 0).UTC()
+		}
+	}
+	return time.Time{}
+}
+func (u *Anousith) session(g *gorm.DB, a string) (db.AnousithConnection, string, error) {
 	var c db.AnousithConnection
-	if e := u.db.WithContext(ctx).Where("account_id=?", a).Take(&c).Error; e != nil {
+	if e := g.Where("account_id=?", a).Take(&c).Error; e != nil {
 		return c, "", e
 	}
-	if !c.ExpiresAt.After(time.Now()) {
+	if len(c.Ciphertext) == 0 {
 		return c, "", carrier.Unauthorized
 	}
-	value, e := u.vault.Open(nil, nil, c.Ciphertext, identity(c))
+	plain, e := u.vault.Open(nil, nil, c.Ciphertext, identity(c))
 	if e != nil {
+		return c, "", carrier.Unavailable
+	}
+	token := string(plain)
+	c.ExpiresAt = providerExpiry(token)
+	if !c.ExpiresAt.IsZero() && !c.ExpiresAt.After(time.Now()) {
 		return c, "", carrier.Unauthorized
 	}
-	return c, string(value), nil
+	return c, token, nil
 }
+func connected(c db.AnousithConnection) ConnectionStatus {
+	state := ConnectionStatus{State: "connected"}
+	if !c.ExpiresAt.IsZero() {
+		state.Expires = &c.ExpiresAt
+	}
+	return state
+}
+
+// The encrypted workspace row is the shared session cache. Reads never call
+// the carrier, and a disconnect on another process takes effect immediately.
 func (u *Anousith) Status(ctx context.Context, a string) (ConnectionStatus, error) {
-	c, _, e := u.session(ctx, a)
+	c, _, e := u.session(u.db.WithContext(ctx), a)
 	if errors.Is(e, gorm.ErrRecordNotFound) {
 		return ConnectionStatus{State: "disconnected"}, nil
 	}
@@ -75,26 +108,32 @@ func (u *Anousith) Status(ctx context.Context, a string) (ConnectionStatus, erro
 	if e != nil {
 		return ConnectionStatus{}, e
 	}
-	return ConnectionStatus{State: "connected", Expires: &c.ExpiresAt}, nil
+	return connected(c), nil
 }
-
-// An opaque token has no documented TTL. Cap local use at one day. A JWT
-// expiry may shorten this limit, but never serves as proof of identity.
-func localDeadline(token string) time.Time {
-	end := time.Now().Add(24 * time.Hour)
-	if parts := strings.Split(token, "."); len(parts) == 3 {
-		var payload struct {
-			Exp *int64 `json:"exp"`
-		}
-		b, e := base64.RawURLEncoding.DecodeString(parts[1])
-		if e == nil && json.Unmarshal(b, &payload) == nil && payload.Exp != nil {
-			exp := time.Unix(*payload.Exp, 0).Add(-time.Minute)
-			if exp.Before(end) {
-				return exp
-			}
-		}
+func checkCooldown(g *gorm.DB, a string) error {
+	var limit db.AnousithCooldown
+	if e := g.Where("account_id=? AND retry_at>?", a, time.Now()).Limit(1).Find(&limit).Error; e != nil {
+		return e
 	}
-	return end
+	if limit.AccountID != "" {
+		return &carrier.RateLimit{Until: limit.RetryAt}
+	}
+	return nil
+}
+func saveCooldown(g *gorm.DB, a string, err error) error {
+	var limit *carrier.RateLimit
+	if !errors.As(err, &limit) {
+		return nil
+	}
+	return g.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "account_id"}}, DoUpdates: clause.Assignments(map[string]any{"retry_at": gorm.Expr("GREATEST(anousith_cooldowns.retry_at, excluded.retry_at)")})}).Create(&db.AnousithCooldown{AccountID: a, RetryAt: limit.Until}).Error
+}
+func (u *Anousith) changeSession(ctx context.Context, a string, fn func(*gorm.DB) error) error {
+	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if e := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "anousith:"+a).Error; e != nil {
+			return e
+		}
+		return fn(tx)
+	})
 }
 func (u *Anousith) Connect(ctx context.Context, a, user, password string) (ConnectionStatus, error) {
 	user = strings.TrimSpace(user)
@@ -102,27 +141,49 @@ func (u *Anousith) Connect(ctx context.Context, a, user, password string) (Conne
 	if user == "" || password == "" || len(user) > 160 || len(password) > 512 {
 		return ConnectionStatus{}, carrier.Unauthorized
 	}
-	merchant, token, e := u.api.Login(ctx, user, password)
+	value, e, _ := u.requests.Do("login:"+a, func() (any, error) {
+		var status ConnectionStatus
+		var failure error
+		err := u.changeSession(ctx, a, func(tx *gorm.DB) error {
+			old, _, e := u.session(tx, a)
+			if e == nil {
+				status = connected(old)
+				return nil
+			}
+			if !errors.Is(e, carrier.Unauthorized) && !errors.Is(e, gorm.ErrRecordNotFound) {
+				return e
+			}
+			if e = checkCooldown(tx, a); e != nil {
+				return e
+			}
+			merchant, token, e := u.api.Login(ctx, user, password)
+			if e != nil {
+				failure = e
+				return saveCooldown(tx, a, e)
+			}
+			if old.Merchant != "" && old.Merchant != merchant {
+				return ErrShipmentConflict
+			}
+			c := db.AnousithConnection{AccountID: a, Merchant: merchant, Revision: uuid.NewString(), ExpiresAt: providerExpiry(token)}
+			if !c.ExpiresAt.IsZero() && !c.ExpiresAt.After(time.Now()) {
+				return carrier.Unauthorized
+			}
+			c.Ciphertext = u.vault.Seal(nil, nil, []byte(token), identity(c))
+			status = connected(c)
+			return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&c).Error
+		})
+		if err != nil {
+			return nil, err
+		}
+		return status, failure
+	})
 	if e != nil {
 		return ConnectionStatus{}, e
 	}
-	c := db.AnousithConnection{AccountID: a, Merchant: merchant, Revision: uuid.NewString(), ExpiresAt: localDeadline(token)}
-	if !c.ExpiresAt.After(time.Now()) {
-		return ConnectionStatus{}, carrier.Unauthorized
-	}
-	c.Ciphertext = u.vault.Seal(nil, nil, []byte(token), identity(c))
-	// Re-authentication must not silently change merchant identity.
-	result := u.db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "account_id"}}, DoUpdates: clause.AssignmentColumns([]string{"ciphertext", "expires_at", "revision", "updated_at"}), Where: clause.Where{Exprs: []clause.Expression{gorm.Expr("anousith_connections.merchant = excluded.merchant")}}}).Create(&c)
-	if result.Error != nil {
-		return ConnectionStatus{}, result.Error
-	}
-	if result.RowsAffected != 1 {
-		return ConnectionStatus{}, ErrShipmentConflict
-	}
-	return ConnectionStatus{State: "connected", Expires: &c.ExpiresAt}, nil
+	return value.(ConnectionStatus), nil
 }
 func (u *Anousith) Disconnect(ctx context.Context, a string) error {
-	return u.db.WithContext(ctx).Where("account_id=?", a).Delete(&db.AnousithConnection{}).Error
+	return u.changeSession(ctx, a, func(tx *gorm.DB) error { return tx.Where("account_id=?", a).Delete(&db.AnousithConnection{}).Error })
 }
 
 type TrackingResult struct {
@@ -144,14 +205,24 @@ func (u *Anousith) Sync(ctx context.Context, a, id, tracking string) (TrackingRe
 	if original.FulfillmentStatus == "cancelled" || original.DeliveryTracking != "" && original.DeliveryTracking != tracking {
 		return out, ErrShipmentConflict
 	}
-	c, token, e := u.session(ctx, a)
+	c, token, e := u.session(g, a)
 	if errors.Is(e, gorm.ErrRecordNotFound) {
 		return out, carrier.Unauthorized
 	}
 	if e != nil {
 		return out, e
 	}
-	status, e := u.api.Track(ctx, c.Merchant, token, tracking)
+	result, e, _ := u.requests.Do("track:"+a+":"+c.Revision+":"+tracking, func() (any, error) {
+		if err := checkCooldown(g, a); err != nil {
+			return nil, err
+		}
+		status, err := u.api.Track(ctx, c.Merchant, token, tracking)
+		if persist := saveCooldown(g, a, err); persist != nil {
+			return nil, persist
+		}
+		return status, err
+	})
+	status, _ := result.(string)
 	if errors.Is(e, carrier.Unauthorized) {
 		g.Model(&db.AnousithConnection{}).Where("account_id=? AND revision=?", a, c.Revision).Updates(map[string]any{"expires_at": time.Now(), "ciphertext": nil})
 	}
@@ -171,7 +242,7 @@ func (u *Anousith) Sync(ctx context.Context, a, id, tracking string) (TrackingRe
 	}
 	e = g.Transaction(func(tx *gorm.DB) error {
 		var current db.AnousithConnection
-		if tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("account_id=? AND revision=? AND expires_at>?", a, c.Revision, time.Now()).First(&current).Error != nil {
+		if tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("account_id=? AND revision=? AND ciphertext IS NOT NULL", a, c.Revision).First(&current).Error != nil {
 			return carrier.Unauthorized
 		}
 		var o db.OrderModel

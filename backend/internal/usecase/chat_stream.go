@@ -90,3 +90,15 @@ func (s *ChatStream) GetHistory(ctx context.Context, accountID string) ([]ChatEv
 	}
 	return []ChatEvent{}, nil
 }
+
+// Only persisted channel evidence can identify a platform. A lead relation
+// remains authoritative when there is no unique platform in chat storage.
+func (s *ChatStream) customerPlatform(ctx context.Context, workspace, page, sender string) string {
+	repo, ok := s.repo.(interface {
+		CustomerPlatform(context.Context, string, string, string) string
+	})
+	if !ok {
+		return ""
+	}
+	return repo.CustomerPlatform(ctx, workspace, page, sender)
+}

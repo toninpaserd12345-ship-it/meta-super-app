@@ -6,6 +6,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	db "github.com/meta-super-app/backend/internal/infrastructure/database"
+	"github.com/meta-super-app/backend/internal/infrastructure/repository"
 	"github.com/meta-super-app/backend/internal/usecase"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -35,10 +36,15 @@ func TestCheckoutDB(t *testing.T) {
 	check(g.Create(&db.ProductModel{ID: p, AccountID: a, Quantity: &q, SalePrice: &price, Cost: &cost, Variants: `[{"color":"red","size":"M","price":105,"quantity":2}]`}).Error)
 	check(g.Create(&db.WarehouseModel{ID: w, AccountID: a}).Error)
 	check(g.Create(&db.WarehouseStockModel{ID: uuid.NewString(), AccountID: a, ProductID: p, WarehouseID: w, Quantity: 2}).Error)
-	u := usecase.NewOrders(g, nil, nil, nil)
+	check(g.AutoMigrate(&db.ChatMessageModel{}))
+	repo := repository.NewGormChat(g)
+	check(repo.SaveMessage(t.Context(), usecase.ChatEvent{AccountID: a, PageID: "page", SenderID: "test", Platform: "facebook", Type: "text", Message: "Test"}))
+	check(repo.SaveMessage(t.Context(), usecase.ChatEvent{AccountID: uuid.NewString(), PageID: "page", SenderID: "test", Platform: "whatsapp", Type: "text", Message: "Test"}))
+	u := usecase.NewOrders(g, nil, usecase.NewChatStream(repo), nil)
 	h := Handler{Orders: u}
 	app := fiber.New()
-	app.Post("/api/v1/orders", func(c fiber.Ctx) error { c.Locals("accountID", a); return h.createOrder(c) })
+	staff := uuid.NewString()
+	app.Post("/api/v1/orders", func(c fiber.Ctx) error { c.Locals(userIDKey, staff); c.Locals("accountID", a); return h.createOrder(c) })
 	ctx := t.Context()
 	in := usecase.CreateOrderInput{Key: uuid.NewString(), Confirmed: true, WarehouseID: w, SenderID: "test", PageID: "page", CustomerName: "Synthetic", CustomerAddress: "Fixture", CustomerPhone: "000", PaymentMethod: "cod", PaymentStatus: "unpaid", Items: []usecase.CreateOrderItemInput{{ProductID: p, Color: "red", Size: "M", Quantity: 1, UnitPrice: 105}}}
 	post := func(code int) db.OrderModel {
@@ -73,10 +79,17 @@ func TestCheckoutDB(t *testing.T) {
 		}
 		in = usecase.CreateOrderInput{}
 		check(json.Unmarshal(b, &in))
+		original := in.SenderID
+		in.SenderID = "foreign"
+		post(400)
+		in.SenderID = original
 		in.Items[0].UnitPrice = 1
 		post(400)
 		in.Items[0].UnitPrice = 105
 		o := post(201)
+		if o.CustomerPlatform != "facebook" || o.CreatorID != staff || o.Origin != "live_chat" || o.SenderID != "test" || o.PageID != "page" || o.LeadID == nil || *o.LeadID != id {
+			t.Fatal("incorrect order provenance")
+		}
 		if post(201).ID != o.ID || o.AdAccount != ad || o.TotalAmount != 105 {
 			t.Fatal("replay or attribution")
 		}

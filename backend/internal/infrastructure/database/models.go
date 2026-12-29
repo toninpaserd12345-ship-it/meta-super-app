@@ -310,6 +310,10 @@ type SpendSnapshot struct {
 }
 
 type OrderModel struct {
+	CreatorID        string `gorm:"size:100;index" json:"creatorId,omitempty"`
+	Origin           string `gorm:"size:32" json:"origin,omitempty"`
+	CustomerPlatform string `gorm:"size:24" json:"customerPlatform,omitempty"`
+
 	RequestKey     *string  `gorm:"uniqueIndex" json:"-"`
 	Fingerprint    string   `json:"-"`
 	StatusToken    *string  `gorm:"uniqueIndex" json:"statusToken,omitempty"`

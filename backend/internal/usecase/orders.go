@@ -41,6 +41,7 @@ type CreateOrderItemInput struct {
 }
 
 type CreateOrderInput struct {
+	CreatorID string `json:"-"`
 	invite    *database.CheckoutInvite
 	Key       string `json:"requestKey"`
 	Confirmed bool   `json:"confirmed"`
@@ -160,6 +161,15 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 		in.AdID = ""
 		in.CampaignID = ""
 	}
+	origin, platform := "manual", ""
+	if quick {
+		origin = "live_chat"
+		if in.invite != nil {
+			origin, platform, in.CreatorID = "customer_checkout", in.invite.Platform, in.invite.CreatedBy
+		} else if u.stream != nil {
+			platform = u.stream.customerPlatform(ctx, accountID, in.PageID, in.SenderID)
+		}
+	}
 	var subtotal float64
 	var totalProductCost float64
 	var calcPackagingCost float64
@@ -182,6 +192,9 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
+		}
+		if quick && platform == "" && in.LeadID == "" {
+			return errors.New("no matching customer in this workspace")
 		}
 		var warehouse database.WarehouseModel
 		if err := tx.Where("id = ? AND account_id = ?", warehouseID, accountID).First(&warehouse).Error; err != nil {
@@ -358,6 +371,7 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 		netProfitBeforeAds := totalAmount - totalVariableCost
 
 		orderRow := database.OrderModel{
+			CreatorID: in.CreatorID, Origin: origin, CustomerPlatform: platform,
 			RequestKey: key, Fingerprint: fingerprint, StatusToken: &token, CostKnown: costKnown, VerifiedAd: verified, AdAccount: adAccount, AdSet: adSet,
 			ID:                 orderID,
 			AccountID:          accountID,

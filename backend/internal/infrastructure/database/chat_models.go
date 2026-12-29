@@ -20,6 +20,7 @@ type ChatMessageModel struct {
 }
 
 type CheckoutInvite struct {
+	CreatedBy                                                                   string
 	Token                                                                       string `gorm:"primaryKey;type:uuid"`
 	Source                                                                      string `gorm:"uniqueIndex"`
 	AccountID, LeadID, PageID, SenderID, AdID, ProductID, WarehouseID, Platform string

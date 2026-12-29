@@ -4,7 +4,8 @@ const {activeAccount,can}=useAuth()
 const {l}=useLocale()
 const endpoint='/api/proxy/api/v1/anousith'
 type Connection={state:'disconnected'|'connected'|'reconnect';expires?:string}
-const connection=ref<Connection>()
+const {data:saved}=await useApi<Connection>('/proxy/api/v1/anousith',{headers:{'X-Packdee-Workspace':activeAccount.value?.id || ''},retry:0})
+const connection=ref<Connection|undefined>(saved.value || undefined)
 const password=ref<HTMLInputElement>()
 const username=ref('')
 const busy=ref(false)
@@ -24,34 +25,39 @@ async function request(method:'GET'|'POST'|'DELETE'){
     if(workspace!==activeAccount.value?.id)return
     connection.value=result
     username.value=''
-    clearTimeout(timer)
-    if(result.expires)timer=setTimeout(()=>request('GET'),Math.max(1000,Date.parse(result.expires)-Date.now()+500))
+    scheduleExpiry()
   } catch(e:any){
-    error.value=e.statusCode===422?'Login failed. Check your merchant details.':e.statusCode===409?'A different merchant is connected. Disconnect it first.':e.statusCode===403?'Workspace access denied.':'Could not reach Anousith. Try again later.'
+    error.value=e.statusCode===429?'Anousith has paused requests. Please wait before trying again.':e.statusCode===422?'Login failed. Check your merchant details.':e.statusCode===409?'A different merchant is connected. Disconnect it first.':e.statusCode===403?'Workspace access denied.':'Could not reach Anousith. Try again later.'
   } finally { busy.value=false;disconnecting.value=false }
 }
-onMounted(()=>request('GET'))
+function scheduleExpiry(){
+  clearTimeout(timer)
+  if(connection.value?.expires)timer=setTimeout(()=>request('GET'),Math.min(2147483647,Math.max(1000,Date.parse(connection.value.expires)-Date.now()+500)))
+}
+onMounted(scheduleExpiry)
 onBeforeUnmount(()=>clearTimeout(timer))
 </script>
 <template>
  <div class="merchant">
-  <h2>Anousith Express</h2>
-  <p>{{ activeAccount?.name }}</p>
-  <div v-if="connection" class="state">
-   <strong>{{ connection.state==='connected'?'Connected':connection.state==='reconnect'?'Reconnect required':'Disconnected' }}</strong>
-   <span v-if="expires">Local session ends {{ expires }}</span>
+  <header><v-icon icon="mdi-truck-outline" size="24"/><div><h2>Anousith Express</h2><p>{{ activeAccount?.name }}</p></div></header>
+  <div v-if="connection" class="state" :class="{ready:connection.state==='connected'}" role="status">
+   <strong>{{ connection.state==='connected'?l({lo:'ເຊື່ອມຕໍ່ແລ້ວ',th:'เชื่อมต่อแล้ว',en:'Connected'}):connection.state==='reconnect'?'Reconnect required':l({lo:'ຍັງບໍ່ເຊື່ອມຕໍ່',th:'ยังไม่ได้เชื่อมต่อ',en:'Disconnected'}) }}</strong>
+   <span v-if="expires">Provider session expires {{ expires }}</span>
   </div>
   <p role="alert" v-if="error">{{ error }}</p>
   <v-btn v-if="!connection && !busy" @click="request('GET')">Retry</v-btn>
-  <form v-if="connection && can('settings:update')" method="post" @submit.prevent="request('POST')">
+  <p v-if="connection?.state==='connected'">This workspace shares one encrypted merchant session. Tracking uses the saved connection.</p>
+  <template v-if="connection && can('settings:update')">
+  <form v-if="connection.state!=='connected'" method="post" @submit.prevent="request('POST')">
    <label>{{ l({lo:'ຊື່ຜູ້ໃຊ້ ຫຼື ເບີໂທ',th:'ชื่อผู้ใช้หรือเบอร์โทร',en:'Merchant username or phone'}) }}
     <input v-model.trim="username" autocomplete="username" maxlength="160" required>
    </label>
    <label>{{ l({lo:'ລະຫັດຜ່ານ',th:'รหัสผ่าน',en:'Password'}) }}
     <input ref="password" type="password" autocomplete="current-password" maxlength="512" required>
    </label>
-   <p>Packdee keeps an encrypted session token for up to 24 hours. Your password is used only for this sign-in.</p>
-   <v-btn color="primary" type="submit" :loading="busy">{{ connection.state==='disconnected'?'Connect merchant':'Reconnect merchant' }}</v-btn>
+   <p>{{ l({lo:'ເຂົ້າລະບົບຄັ້ງດຽວສຳລັບຮ້ານນີ້. ບໍ່ເກັບລະຫັດຜ່ານ.',th:'เข้าสู่ระบบครั้งเดียวสำหรับร้านนี้ ระบบไม่เก็บรหัสผ่าน',en:'Sign in once for this workspace. Your password is never stored.'}) }}</p>
+   <v-btn color="primary" type="submit" :loading="busy">{{ connection.state==='disconnected'?l({lo:'ເຊື່ອມຕໍ່ Anousith',th:'เชื่อมต่อ Anousith',en:'Connect Anousith'}):'Reconnect Anousith' }}</v-btn>
+  </form>
    <template v-if="connection.state!=='disconnected'">
     <v-btn v-if="!disconnecting" variant="text" :disabled="busy" @click="disconnecting=true">Disconnect</v-btn>
     <div v-else>
@@ -60,16 +66,28 @@ onBeforeUnmount(()=>clearTimeout(timer))
      <v-btn variant="text" @click="disconnecting=false">Cancel</v-btn>
     </div>
    </template>
-  </form>
-  <p>Book with Anousith first. From Orders, enter the issued tracking number to verify a bill received in the last 30 days. Record COD settlement manually.</p>
-  <NuxtLink to="/orders">Open orders →</NuxtLink>
+  </template>
+  <p>{{ l({lo:'ຈອງຂົນສົ່ງກັບ Anousith ກ່ອນ ແລ້ວໃສ່ເລກພັດສະດຸໃນອໍເດີ.',th:'จองกับ Anousith แล้วเพิ่มเลขพัสดุในออเดอร์',en:'Book with Anousith first. Add the tracking number in Orders.'}) }}</p>
+  <NuxtLink to="/orders">{{l({lo:'ເບິ່ງອໍເດີ',th:'เปิดออเดอร์',en:'Open orders'})}} <v-icon icon="mdi-chevron-right"/></NuxtLink>
  </div>
 </template>
 <style scoped>
-.merchant,form,.state{display:grid;gap:14px;min-width:0}
-.merchant{max-width:500px;margin-inline:auto;padding:16px;color:var(--color-text)}
-.state{gap:4px;background:var(--color-info-soft,#eaf1fc);padding:14px;border-radius:12px}
-input{display:block;margin-top:6px;width:100%;font-size:16px;border:1px solid var(--color-border);border-radius:10px;padding:12px}
-p{font-size:14px;line-height:1.55}
-[role=alert]{color:var(--color-error)}
+.merchant,form{display:grid;gap:16px;min-width:0}
+.merchant{max-width:480px;margin:0 auto;padding:8px;color:#18243a;font:15px/1.6 "Noto Sans Lao","Noto Sans Thai",system-ui,sans-serif}
+header,.state,a{display:flex;align-items:center;gap:12px}
+header :deep(.v-icon),a{color:#2459a5}
+h2{font-size:20px;line-height:1.4}
+.state{border-block:1px solid #e1e7ef;min-height:48px;color:#52627b;flex-wrap:wrap}
+.state::before{content:"";height:8px;width:8px;border-radius:50%;background:currentColor}
+.state.ready{color:#107250}
+label{font-weight:600}
+input{display:block;margin-top:8px;width:100%;font-size:16px;font-weight:400;border:1px solid #cbd5e2;border-radius:8px;padding:10px 12px}
+input:focus-visible{outline:2px solid #2459a5;outline-offset:1px}
+p{font-size:14px;color:#52627b}
+[role=alert]{color:#a32536}
+a,.merchant :deep(.v-btn){min-height:44px;text-transform:none;letter-spacing:normal;font-weight:600}
+a{justify-content:space-between;text-decoration:none;border-top:1px solid #e1e7ef}
+a:active{background:#edf4ff}
+@media(prefers-reduced-motion:no-preference){a,input{transition:background-color .14s,border-color .14s}}
+@media(prefers-reduced-motion:reduce){.merchant *{transition:none!important}}
 </style>

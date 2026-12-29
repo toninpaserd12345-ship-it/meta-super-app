@@ -76,7 +76,9 @@ func testInviteAndImport(t *testing.T, g *gorm.DB, a, p, w string) {
 	m := usecase.ChatEvent{AccountID: a, PageID: "page", SenderID: "test", Platform: "whatsapp", MID: "expired", Type: "text", Message: "Order", Inbound: true, Timestamp: strconv.FormatInt(time.Now().Add(-25*time.Hour).Unix(), 10)}
 	check(repo.SaveMessage(ctx, m))
 	fake := &fakeOrderChannel{}
-	invite := func() (*db.CheckoutInvite, error) { return u.Invite(ctx, a, id, w, fake, "https://example.invalid") }
+	invite := func() (*db.CheckoutInvite, error) {
+		return u.Invite(ctx, a, id, w, fake, "https://example.invalid", "staff-fixture")
+	}
 	if _, e := invite(); e == nil {
 		t.Fatal("expired window")
 	}
@@ -88,7 +90,7 @@ func testInviteAndImport(t *testing.T, g *gorm.DB, a, p, w string) {
 	if _, e = invite(); e == nil || fake.calls != 1 {
 		t.Fatal("replay")
 	}
-	if _, e = u.Invite(ctx, uuid.NewString(), id, w, nil, ""); e == nil {
+	if _, e = u.Invite(ctx, uuid.NewString(), id, w, nil, "", "staff-fixture"); e == nil {
 		t.Fatal("invite leak")
 	}
 	check(g.Model(&db.ProductModel{}).Where("id=?", p).Updates(map[string]any{"quantity": 1, "variants": `[{"color":"red","size":"M","price":105,"quantity":1}]`}).Error)
@@ -130,6 +132,9 @@ func testInviteAndImport(t *testing.T, g *gorm.DB, a, p, w string) {
 	}
 	var confirmed db.OrderModel
 	check(g.Where("account_id=? AND status_token=?", a, status).First(&confirmed).Error)
+	if confirmed.CreatorID != "staff-fixture" || confirmed.CustomerPlatform != "whatsapp" || confirmed.Origin != "customer_checkout" {
+		t.Fatal("checkout provenance")
+	}
 	if confirmed.AdAccount != "act_A" || confirmed.VerifiedAd != "A" {
 		t.Fatal("missing imported attribution")
 	}

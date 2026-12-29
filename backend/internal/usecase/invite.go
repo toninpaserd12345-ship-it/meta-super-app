@@ -37,7 +37,7 @@ func window(m ChatEvent, now time.Time) (time.Time, bool) {
 	expires := sent.Add(24*time.Hour - time.Minute)
 	return expires, !sent.After(now) && now.Before(expires)
 }
-func (u *Orders) Invite(ctx context.Context, a, id, warehouse string, sender CheckoutSender, origin string) (*db.CheckoutInvite, error) {
+func (u *Orders) Invite(ctx context.Context, a, id, warehouse string, sender CheckoutSender, origin string, actor string) (*db.CheckoutInvite, error) {
 	tx := u.db.WithContext(ctx)
 	var l db.LeadModel
 	if tx.Where("account_id=? AND id=?", a, id).First(&l).Error != nil || l.Status == "purchased" || u.stream == nil {
@@ -69,6 +69,10 @@ func (u *Orders) Invite(ctx context.Context, a, id, warehouse string, sender Che
 	if inv.Token == "" {
 		return nil, unavailable
 	}
+	if actor == "" {
+		return nil, unavailable
+	}
+	inv.CreatedBy = actor
 	result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&inv)
 	if result.Error != nil {
 		return nil, result.Error

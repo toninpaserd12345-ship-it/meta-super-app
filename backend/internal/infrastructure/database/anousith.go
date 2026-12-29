@@ -19,3 +19,9 @@ type AnousithShipment struct {
 	CarrierStatus string
 	UpdatedAt     time.Time
 }
+
+// Keep provider cooldowns independent from disconnect and credential rotation.
+type AnousithCooldown struct {
+	AccountID string `gorm:"type:uuid;primaryKey"`
+	RetryAt   time.Time
+}

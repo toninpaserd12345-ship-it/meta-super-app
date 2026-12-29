@@ -68,6 +68,11 @@ export default defineEventHandler(async (event) => {
       cache: 'no-store',
     })
   } catch (error) {
+    const upstream=(error as {response?:Response}).response
+    if(upstream?.status===429){
+      const wait=upstream.headers.get('retry-after')
+      if(wait && /^\d+$/.test(wait))setHeader(event,'Retry-After',Number(wait))
+    }
     if (/^api\/v1\/automations(?:\/|$)/.test(path)) {
       const failure = error as { response?: { status?: number }; data?: { error?: unknown } }
       const statusCode = failure.response?.status

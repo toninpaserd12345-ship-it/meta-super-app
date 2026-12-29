@@ -75,4 +75,6 @@ onMounted(load)
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px;margin:12px 0}
 summary,button{cursor:pointer;font-weight:600;color:#2459a5;padding:8px}
 input{display:block;width:100%}article div{display:flex;justify-content:space-between}article{overflow-wrap:anywhere}
+details.profit{padding:0 12px;border-radius:8px}summary,button{min-height:44px;display:flex;align-items:center;gap:8px}
+summary::after{content:'+';margin-left:auto}details[open]>summary::after{content:'−'}summary:active{background:#edf4ff}
 </style>

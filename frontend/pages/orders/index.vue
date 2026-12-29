@@ -4,7 +4,7 @@ import type { ItemsResponse, MetaPage, Order, OrderItem, Product, Warehouse } fr
 definePageMeta({ middleware: 'auth' })
 
 const { can, activeAccount } = useAuth()
-const { l } = useLocale()
+const { l, locale } = useLocale()
 
 if (!can('orders:read') && !can('pages:read')) {
   throw createError({ statusCode: 403, statusMessage: 'You do not have permission to view Orders.' })
@@ -32,7 +32,7 @@ function getPageName(pageId?: string) {
   return pages.value.find((p) => p.id === pageId)?.name || ''
 }
 
-const activeTab = ref<'all' | 'prepaid' | 'cod' | 'unpaid' | 'paid' | 'shipping' | 'delivered' | 'returned' | 'cancelled'>('all')
+const activeTab = ref<typeof statuses[number]>('all')
 const searchQuery = ref('')
 const selectedWarehouseFilter = ref<string>('all')
 
@@ -311,24 +311,44 @@ watch(() => orderForm.paymentMethod, (method) => {
 })
 
 // Metrics
-const stats = computed(() => {
-  const list = orders.value
-  const total = list.length
-  const unpaid = list.filter((o) => o.paymentStatus === 'unpaid').length
-  const inDelivery = list.filter((o) => o.fulfillmentStatus === 'shipping' || o.fulfillmentStatus === 'confirmed').length
-  const delivered = list.filter((o) => o.fulfillmentStatus === 'delivered').length
-  const totalRevenue = list
-    .filter((o) => o.paymentStatus === 'paid')
-    .reduce((sum, o) => sum + (o.totalAmount || 0), 0)
-  const prepaidCount = list.filter((o) => !o.isCod && !o.paymentMethod?.toLowerCase().includes('cod')).length
-  const codCount = list.filter((o) => o.isCod || o.paymentMethod?.toLowerCase().includes('cod')).length
-  return { total, unpaid, inDelivery, delivered, totalRevenue, prepaidCount, codCount }
+const route=useRoute()
+const {data:carrierStatus,refresh:checkCarrier}=await useApi<{state:string}>('/proxy/api/v1/anousith',{
+  headers:{'X-Packdee-Workspace':activeAccount.value?.id || ''},retry:0,immediate:can('orders:read')
 })
+const connection=computed(()=>carrierStatus.value?.state || 'unknown')
+const connectionLabel=computed(()=>({
+  connected:'Anousith connected', disconnected:'Connect Anousith', reconnect:'Reconnect Anousith',loading:'Anousith Express'
+} as Record<string,string>)[connection.value] || 'Check Anousith connection')
+const statuses=['all','confirmed','pending','shipping','delivered','returned','cancelled','cod','awaitingCOD','prepaid','paid','unpaid','refunded'] as const
+const statusNames=computed<Record<string,string>>(()=>{
+  const labels=locale.value==='lo'
+    ? ['ທຸກອໍເດີ','ຢືນຢັນແລ້ວ','ລໍຖ້າ','ກຳລັງສົ່ງ','ສົ່ງແລ້ວ','ຕີກັບ','ຍົກເລີກ','COD','ລໍຖ້າເງິນ COD','ຈ່າຍລ່ວງໜ້າ','ຈ່າຍແລ້ວ','ຍັງບໍ່ຈ່າຍ','ຄືນເງິນ']
+    : locale.value==='th'
+    ? ['ทุกออเดอร์','ยืนยันแล้ว','รอดำเนินการ','กำลังส่ง','ส่งแล้ว','ตีกลับ','ยกเลิก','COD','รอเงิน COD','จ่ายล่วงหน้า','จ่ายแล้ว','ยังไม่จ่าย','คืนเงิน']
+    : ['All orders','Confirmed','Pending','In transit','Delivered','Returned','Cancelled','COD','COD to settle','Prepaid','Paid','Unpaid','Refunded']
+  return Object.fromEntries(statuses.map((key,i)=>[key,labels[i] || key]))
+})
+const statusOptions=computed(()=>statuses.map(value=>({value,title:statusNames.value[value] || value})))
+const locations=computed(()=>[{value:'all',title:l({lo:'ທຸກສາງ',th:'ทุกคลัง',en:'All locations'})},...warehouses.value.map(w=>({value:w.id,title:w.name}))])
+const filtered=computed(()=>!!searchQuery.value || activeTab.value!=='all' || selectedWarehouseFilter.value!=='all')
+function settled(o:Order){return o.codTransferStatus==='settled'||o.codTransferStatus==='transferred'}
+function payment(o:Order){
+  if(o.paymentStatus==='refunded')return statusNames.value.refunded
+  if(o.isCod)return settled(o)?l({lo:'ຮັບເງິນ COD ແລ້ວ',th:'รับเงิน COD แล้ว',en:'COD settled'}):o.fulfillmentStatus==='delivered'?statusNames.value.awaitingCOD:'COD'
+  return statusNames.value[o.paymentStatus]||o.paymentStatus
+}
+watch([()=>route.query.order,orders],([id,list])=>{
+  if(typeof id!=='string')return
+  const row=list.find(o=>o.id===id)
+  if(row)searchQuery.value=row.orderNumber
+},{immediate:true})
 
 // Filtered Orders
 const filteredOrders = computed(() => {
   return orders.value.filter((order) => {
-    // Tab filter
+    if (activeTab.value==='awaitingCOD' && (!order.isCod || settled(order) || order.fulfillmentStatus!=='delivered' || order.paymentStatus==='refunded'))return false
+    if (activeTab.value==='refunded' && order.paymentStatus!=='refunded')return false
+    if (['confirmed','pending','returned'].includes(activeTab.value) && order.fulfillmentStatus!==activeTab.value)return false
     if (activeTab.value === 'prepaid' && (order.isCod || order.paymentMethod?.toLowerCase().includes('cod'))) return false
     if (activeTab.value === 'cod' && (!order.isCod && !order.paymentMethod?.toLowerCase().includes('cod'))) return false
     if (activeTab.value === 'unpaid' && order.paymentStatus !== 'unpaid') return false
@@ -349,6 +369,7 @@ const filteredOrders = computed(() => {
       order.orderNumber.toLowerCase().includes(q) ||
       order.customerName.toLowerCase().includes(q) ||
       order.customerPhone.includes(q) ||
+      order.items?.some(item=>[item.productCode,item.productName].join(' ').toLowerCase().includes(q)) ||
       (order.deliveryTracking && order.deliveryTracking.toLowerCase().includes(q))
     )
   })
@@ -586,7 +607,8 @@ async function syncAnousith(){
     }
     await refresh()
   }catch(e:any){
-    carrierNotice.value=e.statusCode===422?'Reconnect Anousith in Settings.':e.statusCode===404?'No verified bill in the last 30 days.':e.statusCode===409?'Check the existing shipment and merchant.':'Unable to verify tracking. Manual entry is available.'
+    if(e.statusCode===422)await checkCarrier()
+    carrierNotice.value=e.statusCode===429?'Anousith rate limit. Try again later.':e.statusCode===422?'Reconnect Anousith in Settings.':e.statusCode===404?'No verified bill in the last 30 days.':e.statusCode===409?'Check the existing shipment and merchant.':'Unable to verify tracking. Manual entry is available.'
   }finally{carrierBusy.value=false}
 }
 function openStatusModal(order: Order) {
@@ -644,63 +666,19 @@ async function saveStatusUpdate() {
 
 <template>
   <div class="orders-page">
-    <AppPageHeader :title="l({ lo: 'ຈັດການຄຳສັ່ງຊື້ (Orders)', th: 'จัดการคำสั่งซื้อ (Orders)', en: 'Orders & Fulfillment' })" :subtitle="l({ lo: 'ຕິດຕາມອໍເດີ, ຕັດສະຕ໋ອກອັດຕະໂນມັດ, ຈັດສົ່ງສິນຄ້າ ແລະ ສົ່ງ Lead ໄປຍັງ Facebook Meta CAPI', th: 'ติดตามออเดอร์ ตัดสต็อกอัตโนมัติ ขนส่งสินค้า และส่ง Lead ไปยัง Facebook Meta CAPI', en: 'Track orders, auto-deduct warehouse stock, manage delivery and dispatch Meta CAPI Purchase events.' })">
-        <v-btn v-if="can('settings:update')" variant="text" prepend-icon="mdi-truck-outline" to="/settings/anousith">Anousith</v-btn>
-        <v-btn variant="outlined" prepend-icon="mdi-warehouse" to="/warehouses">
-          {{ l({ lo: 'ສາງ ແລະ ໜ້າຮ້ານ', th: 'คลังและหน้าร้าน', en: 'Warehouses' }) }}
-        </v-btn>
-        <v-btn color="primary" variant="flat" prepend-icon="mdi-plus" @click="openCreateOrder">
+    <AppPageHeader :title="l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})">
+        <v-btn v-if="can('pages:connect')" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openCreateOrder">
           {{ l({ lo: 'ສ້າງອໍເດີໃໝ່', th: 'สร้างออเดอร์ใหม่', en: 'New Order' }) }}
         </v-btn>
       </AppPageHeader>
+      <div class="order-links">
+        <NuxtLink v-if="can('settings:update')" data-testid="carrier-connection" to="/settings/anousith" :class="{connected:connection==='connected'}">
+          <v-icon :icon="connection==='connected'?'mdi-check-circle-outline':'mdi-truck-outline'" size="18"/> {{connectionLabel}}
+        </NuxtLink>
+        <span v-else>{{connection==='connected'?'Anousith connected':'Anousith Express'}}</span>
+        <NuxtLink to="/warehouses"><v-icon icon="mdi-warehouse" size="18"/> {{ l({lo:'ສາງ',th:'คลัง',en:'Warehouses'}) }}</NuxtLink>
+      </div>
       <ProfitSummary :key="JSON.stringify([activeAccount?.id, orders.map(o => o.updatedAt)])" />
-
-    <!-- Metrics Stats Cards -->
-    <div class="app-kpi-grid mb-4">
-      <div class="app-kpi-card accent-primary">
-        <div class="kpi-header">
-          <span class="kpi-label">{{ l({ lo: 'ອໍເດີທັງໝົດ', th: 'ออเดอร์ทั้งหมด', en: 'Total Orders' }) }}</span>
-          <span class="kpi-icon"><v-icon icon="mdi-cart-check" size="16" /></span>
-        </div>
-        <strong class="kpi-value">{{ stats.total }}</strong>
-        <div class="kpi-sub">
-          <span>ໂອນ: {{ stats.prepaidCount }} | COD: {{ stats.codCount }}</span>
-        </div>
-      </div>
-
-      <div class="app-kpi-card accent-warning">
-        <div class="kpi-header">
-          <span class="kpi-label">{{ l({ lo: 'ລໍຖ້າຊຳລະເງິນ', th: 'รอชำระเงิน', en: 'Unpaid' }) }}</span>
-          <span class="kpi-icon"><v-icon icon="mdi-clock-outline" size="16" /></span>
-        </div>
-        <strong class="kpi-value text-warning">{{ stats.unpaid }}</strong>
-        <div class="kpi-sub">
-          <span>ລໍຖ້າລູກຄ້າໂອນ/ຢືນຢັນ</span>
-        </div>
-      </div>
-
-      <div class="app-kpi-card accent-info">
-        <div class="kpi-header">
-          <span class="kpi-label">{{ l({ lo: 'ກຳລັງຈັດສົ່ງ', th: 'กำลังจัดส่ง', en: 'In Delivery' }) }}</span>
-          <span class="kpi-icon"><v-icon icon="mdi-truck-fast-outline" size="16" /></span>
-        </div>
-        <strong class="kpi-value text-info">{{ stats.inDelivery }}</strong>
-        <div class="kpi-sub">
-          <span>ກຳລັງເດີນທາງຫາລູກຄ້າ</span>
-        </div>
-      </div>
-
-      <div class="app-kpi-card accent-success">
-        <div class="kpi-header">
-          <span class="kpi-label">{{ l({ lo: 'ຍອດຂາຍທີ່ຮັບເງິນແລ້ວ', th: 'ยอดขายที่รับเงินแล้ว', en: 'Paid Sales' }) }}</span>
-          <span class="kpi-icon"><v-icon icon="mdi-cash-multiple" size="16" /></span>
-        </div>
-        <strong class="kpi-value text-success">{{ formatMoney(stats.totalRevenue) }}</strong>
-        <div class="kpi-sub">
-          <span>ສຳເລັດແລ້ວ: {{ stats.delivered }} ອໍເດີ</span>
-        </div>
-      </div>
-    </div>
 
     <!-- Alert Notices -->
     <v-alert v-if="notice" :type="noticeType" variant="tonal" closable class="mb-4" @click:close="notice=''">
@@ -711,223 +689,39 @@ async function saveStatusUpdate() {
       <button class="inline-action" @click="refresh()">{{ l({ lo: 'ລອງໃໝ່', th: 'ลองอีกครั้ง', en: 'Try again' }) }}</button>
     </v-alert>
 
-    <!-- Toolbar Filters -->
-    <div class="orders-toolbar mb-4">
-      <div class="filter-tabs">
-        <button
-          type="button"
-          :class="['tab-pill', { active: activeTab === 'all' }]"
-          @click="activeTab = 'all'"
-        >
-          {{ l({ lo: 'ທັງໝົດ', th: 'ทั้งหมด', en: 'All' }) }} ({{ orders.length }})
-        </button>
-        <button
-          type="button"
-          :class="['tab-pill', { active: activeTab === 'prepaid' }]"
-          @click="activeTab = 'prepaid'"
-        >
-           {{ l({ lo: 'ໂອນກ່ອນ', th: 'โอนก่อน', en: 'Prepaid' }) }} ({{ stats.prepaidCount }})
-        </button>
-        <button
-          type="button"
-          :class="['tab-pill', { active: activeTab === 'cod' }]"
-          @click="activeTab = 'cod'"
-        >
-           {{ l({ lo: 'ເກັບປາຍທາງ (COD)', th: 'เก็บปลายทาง (COD)', en: 'COD' }) }} ({{ stats.codCount }})
-        </button>
-        <button
-          type="button"
-          :class="['tab-pill', { active: activeTab === 'unpaid' }]"
-          @click="activeTab = 'unpaid'"
-        >
-          {{ l({ lo: 'ລໍຖ້າຈ່າຍ', th: 'รอจ่าย', en: 'Unpaid' }) }} ({{ stats.unpaid }})
-        </button>
-        <button
-          type="button"
-          :class="['tab-pill', { active: activeTab === 'paid' }]"
-          @click="activeTab = 'paid'"
-        >
-          {{ l({ lo: 'ຈ່າຍແລ້ວ', th: 'จ่ายแล้ว', en: 'Paid' }) }}
-        </button>
-        <button
-          type="button"
-          :class="['tab-pill', { active: activeTab === 'shipping' }]"
-          @click="activeTab = 'shipping'"
-        >
-          {{ l({ lo: 'ກຳລັງສົ່ງ', th: 'กำลังส่ง', en: 'Shipping' }) }} ({{ stats.inDelivery }})
-        </button>
-        <button
-          type="button"
-          :class="['tab-pill', { active: activeTab === 'delivered' }]"
-          @click="activeTab = 'delivered'"
-        >
-          {{ l({ lo: 'ສຳເລັດ', th: 'สำเร็จ', en: 'Delivered' }) }}
-        </button>
-        <button
-          type="button"
-          :class="['tab-pill', { active: activeTab === 'cancelled' }]"
-          @click="activeTab = 'cancelled'"
-        >
-          {{ l({ lo: 'ຍົກເລີກ', th: 'ยกเลิก', en: 'Cancelled' }) }}
-        </button>
-      </div>
-
-      <div class="search-filters">
-        <select v-model="selectedWarehouseFilter" :aria-label="l({ lo: 'ກັ່ນຕອງຕາມສາງ', th: 'กรองตามคลัง', en: 'Filter by Location' })" class="warehouse-select">
-          <option value="all">{{ l({ lo: 'ທຸກສາງ / ໜ້າຮ້ານ', th: 'ทุกคลัง / หน้าร้าน', en: 'All Locations' }) }}</option>
-          <option v-for="w in warehouses" :key="w.id" :value="w.id">
-            {{ w.name }} ({{ w.code }})
-          </option>
-        </select>
-
-        <AppListControls v-model:search="searchQuery"
-          :search-label="l({lo:'ຄົ້ນຫາອໍເດີ',th:'ค้นหาออเดอร์',en:'Search orders'})"/>
-      </div>
+    <div class="queue-tools">
+      <input type="search" v-model="searchQuery" aria-label="Search orders" :placeholder="l({lo:'ຄົ້ນຫາ ອໍເດີ, ຊື່, ເບີໂທ, ພັດສະດຸ',th:'ค้นหาออเดอร์ ชื่อ โทรศัพท์ พัสดุ',en:'Order, name, phone, item or tracking'})">
+      <OrderFilter v-model="activeTab" icon="mdi-filter-variant" label="Order status" :items="statusOptions"/>
+      <OrderFilter v-model="selectedWarehouseFilter" icon="mdi-warehouse" label="Warehouse" :items="locations"/>
     </div>
-
-    <!-- Orders Table / List -->
-    <section v-if="pending" class="order-list">
-      <v-skeleton-loader v-for="i in 4" :key="i" type="list-item-two-line"/>
-    </section>
-
-    <section v-else-if="filteredOrders.length" class="order-cards-container">
-      <div v-for="order in filteredOrders" :key="order.id" class="order-row-card">
-        <div class="order-header-row">
-          <div class="order-id-group">
-            <strong class="order-number">#{{ order.orderNumber }}</strong>
-            <span class="order-date">{{ formatDate(order.createdAt) }}</span>
-            <span v-if="order.facebookLeadSent" class="badge-capi" title="Meta Conversions API & Lead synced">
-              <v-icon icon="mdi-facebook" size="13" class="mr-1 facebook-color"/>
-              Meta CAPI
-            </span>
-            <span v-if="order.pageId && getPageName(order.pageId)" class="badge-page-tag" :title="`Page: ${getPageName(order.pageId)}`">
-              <v-icon icon="mdi-facebook" size="13" class="mr-1 facebook-color"/>
-              {{ getPageName(order.pageId) }}
-            </span>
-            <span v-if="order.warehouse" class="badge-wh-tag">
-              <v-icon :icon="order.warehouse.type === 'shop' ? 'mdi-storefront' : 'mdi-warehouse'" size="12" class="mr-1"/>
-              {{ order.warehouse.name }}
-            </span>
-          </div>
-
-          <div class="order-status-group">
-            <span
-              class="badge-status"
-              :class="{
-                'status-paid': order.paymentStatus === 'paid',
-                'status-unpaid': order.paymentStatus === 'unpaid',
-                'status-refunded': order.paymentStatus === 'refunded',
-              }"
-            >
-              {{ order.paymentStatus === 'paid' ? l({ lo: 'ຊຳລະແລ້ວ', th: 'ชำระแล้ว', en: 'Paid' }) : order.paymentStatus === 'unpaid' ? l({ lo: 'ຍັງບໍ່ຊຳລະ', th: 'ยังไม่ชำระ', en: 'Unpaid' }) : l({ lo: 'ຄືນເງິນແລ້ວ', th: 'คืนเงินแล้ว', en: 'Refunded' }) }}
-            </span>
-
-            <span
-              class="badge-fulfillment"
-              :class="{
-                'fulfill-pending': order.fulfillmentStatus === 'pending',
-                'fulfill-shipping': order.fulfillmentStatus === 'shipping' || order.fulfillmentStatus === 'confirmed',
-                'fulfill-delivered': order.fulfillmentStatus === 'delivered',
-                'fulfill-cancelled': order.fulfillmentStatus === 'cancelled',
-              }"
-            >
-              {{
-                order.fulfillmentStatus === 'returned' ? 'Returned' : order.fulfillmentStatus === 'delivered'
-                  ? l({ lo: 'ຈັດສົ່ງສຳເລັດ', th: 'จัดส่งสำเร็จ', en: 'Delivered' })
-                  : order.fulfillmentStatus === 'shipping'
-                  ? l({ lo: 'ກຳລັງຈັດສົ່ງ', th: 'กำลังจัดส่ง', en: 'Shipping' })
-                  : order.fulfillmentStatus === 'cancelled'
-                  ? l({ lo: 'ຍົກເລີກແລ້ວ', th: 'ยกเลิกแล้ว', en: 'Cancelled' })
-                  : l({ lo: 'ລໍຖ້າຈັດສົ່ງ', th: 'รอจัดส่ง', en: 'Pending' })
-              }}
-            </span>
-          </div>
+    <div class="queue-count"><span aria-live="polite">{{ filteredOrders.length }} / {{ orders.length }}</span>
+      <button v-if="filtered" type="button" @click="searchQuery='';activeTab='all';selectedWarehouseFilter='all'">{{ l({lo:'ລ້າງຕົວກອງ',th:'ล้างตัวกรอง',en:'Clear filters'}) }}</button>
+      <button type="button" @click="refresh();checkCarrier()"><v-icon icon="mdi-refresh" :class="{'mdi-spin':pending}" size="18"/> {{ l({lo:'ໂຫຼດໃໝ່',th:'รีเฟรช',en:'Refresh'}) }}</button>
+    </div>
+    <p v-if="pending" role="status">Loading…</p>
+    <p v-else-if="!filteredOrders.length && !error" class="py-6">{{ orders.length?'No matching orders':'No orders yet' }}</p>
+    <section v-else class="queue" aria-label="Orders">
+      <article v-for="order in filteredOrders" :key="order.id" class="queue-line">
+        <button type="button" class="queue-customer" @click="openReceipt(order)">
+          <strong>{{order.customerName || order.orderNumber}}</strong>
+          <small>{{order.customerPhone}} · {{formatDate(order.createdAt)}}</small>
+          <small>{{order.orderNumber}}</small>
+        </button>
+        <div><strong>{{formatMoney(order.totalAmount,order.currency)}}</strong>
+          <small>{{order.items?.[0]?.productName}} × {{order.items?.[0]?.quantity}} {{(order.items?.length||0)>1?' + '+(order.items.length-1):''}}</small>
+          <small>{{payment(order)}}</small>
         </div>
-
-        <div class="order-content-grid">
-          <!-- Customer info -->
-          <div class="order-col customer-col">
-            <div class="customer-name-row">
-              <v-icon icon="mdi-account-outline" size="16" class="mr-1 text-muted"/>
-              <strong>{{ order.customerName }}</strong>
-            </div>
-            <div class="customer-contact-row">
-              <v-icon icon="mdi-phone-outline" size="14" class="mr-1 text-muted"/>
-              <a :href="`tel:${order.customerPhone}`">{{ order.customerPhone }}</a>
-            </div>
-            <div v-if="order.customerAddress" class="customer-address-row">
-              <v-icon icon="mdi-map-marker-outline" size="14" class="mr-1 text-muted"/>
-              <span>{{ order.customerAddress }}</span>
-            </div>
-          </div>
-
-          <!-- Items snippet -->
-          <div class="order-col items-col">
-            <div class="items-summary-list">
-              <div v-for="item in (order.items || []).slice(0, 3)" :key="item.id" class="item-summary-line">
-                <span class="item-qty">{{ item.quantity }}x</span>
-                <span class="item-name">
-                  {{ item.productName }}
-                  <small v-if="item.color || item.size" class="text-primary font-weight-bold">
-                    ({{ [item.color ? `ສີ:${item.color}` : '', item.size ? `ເບີ:${item.size}` : ''].filter(Boolean).join(' ') }})
-                  </small>
-                </span>
-                <span class="item-price">{{ formatMoney(item.totalPrice, order.currency) }}</span>
-              </div>
-              <small v-if="(order.items || []).length > 3" class="text-muted">
-                + ອີກ {{ (order.items || []).length - 3 }} ລາຍການ...
-              </small>
-            </div>
-          </div>
-
-          <!-- Courier & Tracking -->
-          <div class="order-col delivery-col">
-            <div class="courier-badge">
-              <v-icon icon="mdi-truck-outline" size="15" class="mr-1"/>
-              <span>{{ order.deliveryCourier || '—' }}</span>
-            </div>
-            <small>{{ order.verifiedAd ? 'Ad ' + order.verifiedAd + ' · ' + (order.adAccount || 'Unknown account') : 'Unattributed' }}</small>
-            <a v-if="order.labelUrl" :href="order.labelUrl" target="_blank" rel="noopener noreferrer">Carrier label</a>
-            <div v-if="order.deliveryTracking" class="tracking-pill">
-              <small>{{ l({ lo: 'Tracking:', th: 'Tracking:', en: 'Track:' }) }}</small>
-              <strong>{{ order.deliveryTracking }}</strong>
-            </div>
-          </div>
-
-          <!-- Total & Actions -->
-          <div class="order-col total-col">
-            <div class="total-display">
-              <small>{{ l({ lo: 'ຍອດລວມ', th: 'ยอดรวม', en: 'Total' }) }}</small>
-              <strong>{{ formatMoney(order.totalAmount, order.currency) }}</strong>
-            </div>
-            <div class="action-buttons">
-              <button type="button" class="action-btn waybill-btn" @click="openWaybill(order)" :title="l({ lo: 'ພິມບິນ ອານຸສິດ (Waybill)', th: 'พิมพ์บิล อานุสิต (Waybill)', en: 'Print Anousith Bill' })">
-                <v-icon icon="mdi-printer" size="15" class="mr-1"/>
-                {{ l({ lo: 'ພິມບິນອານຸສິດ', th: 'พิมพ์บิลอานุสิต', en: 'Print Bill' }) }}
-              </button>
-              <button type="button" class="action-btn receipt-btn" @click="openReceipt(order)" :title="l({ lo: 'ເບິ່ງໃບບິນ', th: 'ดูใบเสร็จ', en: 'View Receipt' })">
-                <v-icon icon="mdi-receipt-text-outline" size="15" class="mr-1"/>
-                {{ l({ lo: 'ໃບບິນ', th: 'ใบเสร็จ', en: 'Receipt' }) }}
-              </button>
-              <button type="button" class="action-btn status-btn" @click="openStatusModal(order)" :title="l({ lo: 'ປ່ຽນສະຖານະ', th: 'เปลี่ยนสถานะ', en: 'Change Status' })">
-                <v-icon icon="mdi-cog-outline" size="15" class="mr-1"/>
-                {{ l({ lo: 'ສະຖານະ', th: 'สถานะ', en: 'Status' }) }}
-              </button>
-            </div>
-          </div>
+        <div>
+          <span class="queue-stage" :data-state="order.fulfillmentStatus">{{statusNames[order.fulfillmentStatus]||order.fulfillmentStatus}}</span>
+          <small>{{order.deliveryTracking || order.deliveryCourier || '—'}}</small>
+          <a v-if="order.labelUrl" :href="order.labelUrl" target="_blank" rel="noopener noreferrer">Label</a>
         </div>
-      </div>
-    </section>
-
-    <section v-else class="empty-state">
-      <div class="empty-icon-circle">
-        <v-icon icon="mdi-cart-plus" size="32" color="primary"/>
-      </div>
-      <h2>{{ l({ lo: 'ຍັງບໍ່ມີລາຍການຄຳສັ່ງຊື້', th: 'ยังไม่มีรายการคำสั่งซื้อ', en: 'No orders yet' }) }}</h2>
-      <p>{{ l({ lo: 'ສ້າງອໍເດີໃໝ່ເພື່ອຕັດສະຕ໋ອກສິນຄ້າອັດຕະໂນມັດ ແລະ ສົ່ງ Event Purchase ຫາ Meta CAPI', th: 'สร้างออเดอร์ใหม่เพื่อตัดสต็อกสินค้าอัตโนมัติและส่ง Purchase event ไปยัง Meta CAPI', en: 'Create orders to trigger automatic stock deductions and Meta Conversions API purchase tracking.' }) }}</p>
-      <v-btn color="primary" prepend-icon="mdi-plus" @click="openCreateOrder">
-        {{ l({ lo: 'ສ້າງອໍເດີໃໝ່', th: 'สร้างออเดอร์ใหม่', en: 'New Order' }) }}
-      </v-btn>
+        <div class="queue-actions">
+          <button v-if="can('pages:connect')" type="button" @click="openStatusModal(order)">{{l({lo:'ອັບເດດ',th:'อัปเดต',en:'Update'})}}</button>
+          <button type="button" @click="openReceipt(order)">{{l({lo:'ລາຍລະອຽດ',th:'รายละเอียด',en:'Details'})}}</button>
+          <button type="button" aria-label="Print waybill" title="Print waybill" @click="openWaybill(order)"><v-icon icon="mdi-printer-outline" size="18"/></button>
+        </div>
+      </article>
     </section>
 
     <!-- Create Order Dialog -->
@@ -1249,9 +1043,10 @@ async function saveStatusUpdate() {
     </AppEditorDialog>
 
     <!-- Receipt / Order Detail Modal -->
-    <v-dialog v-model="receiptDialog" max-width="500">
+    <AppEditorDialog v-model="receiptDialog" max-width="500">
       <v-card v-if="selectedOrder" class="receipt-card">
         <v-card-title class="receipt-header">
+          <v-btn variant="text" icon="mdi-arrow-left" aria-label="Back to orders" @click="receiptDialog=false"/>
           <div class="receipt-title-box">
             <v-icon icon="mdi-receipt" color="primary" class="mr-2"/>
             <div>
@@ -1263,6 +1058,9 @@ async function saveStatusUpdate() {
         </v-card-title>
 
         <v-card-text class="receipt-body">
+          <p>{{ statusNames[selectedOrder.fulfillmentStatus] }} · {{ payment(selectedOrder) }} · {{ selectedOrder.warehouse?.name }}</p>
+          <p>{{ selectedOrder.origin==='live_chat'?'Live Chat':selectedOrder.origin==='customer_checkout'?'Customer checkout':selectedOrder.origin==='manual'?'Manual':'Unknown source' }} · {{selectedOrder.customerPlatform || '—'}}</p>
+          <p>{{selectedOrder.verifiedAd ? 'Ad '+selectedOrder.verifiedAd+' · '+(selectedOrder.adAccount || 'Unknown account') : 'Unattributed'}}</p>
           <div class="receipt-meta">
             <div>
               <small>{{ l({ lo: 'ຮ້ານຄ້າ / Shop:', th: 'ร้านค้า / Shop:', en: 'Shop:' }) }}</small>
@@ -1335,12 +1133,13 @@ async function saveStatusUpdate() {
             {{ l({ lo: 'ພິມບິນ ອານຸສິດ', th: 'พิมพ์บิล อานุสิต', en: 'Print Anousith Bill' }) }}
           </v-btn>
           <v-spacer/>
-          <v-btn color="primary" @click="receiptDialog = false">
+          <v-btn v-if="can('pages:connect')" color="primary" variant="flat" @click="receiptDialog=false;openStatusModal(selectedOrder)">{{l({lo:'ອັບເດດ',th:'อัปเดต',en:'Update'})}}</v-btn>
+          <v-btn v-else color="primary" @click="receiptDialog = false">
             {{ l({ lo: 'ປິດ', th: 'ปิด', en: 'Close' }) }}
           </v-btn>
         </v-card-actions>
       </v-card>
-    </v-dialog>
+    </AppEditorDialog>
 
     <!-- Change Status Dialog -->
     <AppEditorDialog v-model="statusDialog" max-width="480">
@@ -3144,4 +2943,48 @@ async function saveStatusUpdate() {
     display: none !important;
   }
 }
+
+.queue-tools,.queue-line{display:grid;gap:12px;align-items:center;grid-template-columns:minmax(0,2fr) 1fr 1fr}
+.queue-tools{margin-top:16px}
+.queue-tools :is(input,select){min-width:0;width:100%;padding:10px;border-radius:10px;background:white;border:1px solid #dce3ee;font-size:16px}
+.queue-count,.queue-actions{display:flex;align-items:center;gap:8px}
+.queue-count{font-size:13px;color:#52627b}
+.queue-count span{margin-right:auto}
+.queue-count button,.queue-actions button{min-height:44px;min-width:44px;padding:8px;color:#2459a5;font-weight:600}
+.queue{border:1px solid #dce3ee;border-radius:12px;background:white;color:#18243a}
+.queue-line{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr) auto;padding:12px 16px;font-size:14px;overflow-wrap:anywhere}
+.queue-line+.queue-line{border-top:1px solid #e4e9f2}
+.queue-line small{display:block;color:#52627b;font-size:13px;margin-top:4px}
+.queue-customer{text-align:left;color:#2459a5}
+.queue-stage{font-weight:650;color:#2459a5}
+.queue-stage[data-state=delivered]{color:#107250}
+.queue-stage:is([data-state=returned],[data-state=cancelled]){color:#a32536}
+.queue-actions{justify-content:flex-end;gap:4px;flex-wrap:wrap}
+.queue-actions button:first-child{background:#eaf1fc;border-radius:8px;padding-inline:10px}
+@media(max-width:900px){
+.queue-tools,.queue-line{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.queue-tools input{grid-column:1/-1}
+.queue-line{padding:12px}
+.queue-line>div:nth-child(2){text-align:right}
+.queue-actions{grid-column:1/-1;justify-content:start}
+.queue-line>div:nth-child(3){grid-column:1/-1;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+}
+
+.orders-page{font-family:"Noto Sans Lao","Noto Sans Thai",system-ui,sans-serif;line-height:1.55}
+.orders-page :deep(.packdee-page-header){margin-bottom:0;gap:8px}
+.orders-page :deep(.packdee-page-title){flex:1 1 auto}
+.orders-page :deep(.v-btn),.receipt-card :deep(.v-btn),.dialog-card :deep(.v-btn){min-height:44px;text-transform:none;letter-spacing:normal}
+.order-links{display:flex;flex-wrap:wrap;align-items:center;gap:0 16px;justify-content:space-between;margin:4px 0 8px}
+.order-links a{display:flex;align-items:center;gap:8px;min-height:44px;color:#2256a0;text-decoration:none;font-size:14px;font-weight:600}
+.order-links .connected{color:#107250}
+.queue-stage{display:inline-flex;align-items:center;gap:8px}
+.queue-stage::before{content:"";width:7px;height:7px;background:currentColor;border-radius:50%}
+.queue-line:focus-within{background:#f4f8ff}
+.queue-line button:active,.queue-count button:active,.order-links a:active{background:#dceaff;border-radius:8px}
+.queue-line button:focus-visible,.queue-tools input:focus-visible{outline:2px solid #2459a5;outline-offset:2px}
+.queue-customer{min-height:44px}
+.receipt-header,.receipt-actions{flex-wrap:wrap;gap:8px}
+.receipt-order-no{overflow-wrap:anywhere;white-space:normal}
+@media(prefers-reduced-motion:no-preference){.queue-line,.queue-line button,.order-links a{transition:background-color .14s}.queue-actions button:active{transform:scale(.98)}}
+@media(prefers-reduced-motion:reduce){.orders-page *,.dialog-card *,.receipt-card *{transition:none!important;animation:none!important}}
 </style>

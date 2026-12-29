@@ -29,6 +29,23 @@ const trackingQuery = `query itemsFinalCustomers($where:ItemFinalCustomerWhereIn
  }
 }`
 
+type RateLimit struct{ Until time.Time }
+
+func (r *RateLimit) Error() string { return "carrier rate limited" }
+func cooldown(header string, daily bool) error {
+	now := time.Now()
+	if seconds, e := strconv.ParseInt(header, 10, 32); e == nil && seconds > 0 {
+		return &RateLimit{now.Add(time.Duration(seconds) * time.Second)}
+	}
+	if when, e := http.ParseTime(header); e == nil && when.After(now) {
+		return &RateLimit{when}
+	}
+	if daily {
+		return &RateLimit{now.Add(24 * time.Hour)}
+	}
+	return &RateLimit{now.Add(time.Minute)}
+}
+
 type Client struct{ Transport http.RoundTripper }
 
 func (c Client) call(ctx context.Context, op, query, token string, variables map[string]any, target any) error {
@@ -53,7 +70,10 @@ func (c Client) call(ctx context.Context, op, query, token string, variables map
 		return Unavailable
 	}
 	defer res.Body.Close()
-	if res.StatusCode == 401 || res.StatusCode == 403 {
+	if res.StatusCode == 429 || res.StatusCode == 503 && res.Header.Get("Retry-After") != "" {
+		return cooldown(res.Header.Get("Retry-After"), false)
+	}
+	if res.StatusCode == 401 {
 		return Unauthorized
 	}
 	if res.StatusCode != 200 {
@@ -61,13 +81,24 @@ func (c Client) call(ctx context.Context, op, query, token string, variables map
 	}
 	var out struct {
 		Data   json.RawMessage
-		Errors []struct{ Extensions struct{ Code string } }
+		Errors []struct {
+			Message    string
+			Extensions struct{ Code string }
+		}
 	}
 	b, e := io.ReadAll(io.LimitReader(res.Body, 2<<20))
 	if e != nil || json.Unmarshal(b, &out) != nil {
 		return Unavailable
 	}
 	if len(out.Errors) > 0 {
+		for _, issue := range out.Errors {
+			if strings.Contains(strings.ToLower(issue.Message+" "+issue.Extensions.Code), "resultlimittoday") {
+				return cooldown(res.Header.Get("Retry-After"), true)
+			}
+			if issue.Extensions.Code == "RATE_LIMITED" || issue.Extensions.Code == "TOO_MANY_REQUESTS" {
+				return cooldown(res.Header.Get("Retry-After"), false)
+			}
+		}
 		if op == "CustomerLogin" || out.Errors[0].Extensions.Code == "UNAUTHENTICATED" {
 			return Unauthorized
 		}

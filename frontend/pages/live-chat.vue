@@ -44,7 +44,7 @@ const evtSource = ref<EventSource | null>(null)
 const sending = ref(false)
 const loadError = ref('')
 const { locale, l } = useLocale()
-const { user } = useAuth()
+const { user, can, activeAccount } = useAuth()
 const liveConnected = ref(false)
 let pollTimer: ReturnType<typeof setInterval> | null = null
 const messagesContainer = ref<HTMLElement | null>(null)
@@ -64,7 +64,7 @@ const [
 const replySets = computed(() => replySetsData.value || [])
 const products = computed(() => productsData.value?.items || [])
 const warehouses = computed(() => warehouseData.value?.items || [])
-const teamMembers = computed(() => (teamData?.value || []).map((m: any) => ({
+const teamMembers = computed(() => (Array.isArray(teamData?.value) ? teamData.value : []).map((m: any) => ({
   id: m.userId || m.id,
   name: m.user?.name || m.name || m.user?.email || m.email || 'Staff',
   email: m.user?.email || m.email || '',
@@ -80,6 +80,9 @@ const pancakeDrawerOpen = ref(false)
 const selectedStaffFilter = ref<'all' | 'mine' | 'unassigned'>('all')
 const cannedPhrasesDialog = ref(false)
 const quickOrderDialog = ref(false)
+const linkedOrder=ref<Order>()
+const orderError=ref('')
+const canOrder=computed(()=>can('pages:connect'))
 const quickOrderForm = reactive({
   warehouseId: '',
   productId: '',
@@ -529,18 +532,20 @@ async function inviteCustomer(send:boolean){
   finally { preparing.value=false }
 }
 watch(()=>[quickOrderForm.warehouseId,quickOrderForm.productId],()=>{invitation.value=''})
-watch(activeSender, () => { quickOrderDialog.value = false })
+watch(activeSender, () => { quickOrderDialog.value = false; pancakeDrawerOpen.value=false })
+watch(()=>activeAccount.value?.id,()=>{linkedOrder.value=undefined; quickOrderDialog.value=false})
 watch(quickOrderDialog, async (open, _, cleanup) => {
   if (!open || !activeSender.value) return
   let stale = false
   cleanup(() => { stale = true })
   const lead = leads.value[activeSender.value]
+  orderError.value=''
   invitation.value=''
   requestKey = crypto.randomUUID()
   boundId.value = ''
   loadError.value = ''
-  Object.assign(quickOrderForm, { productId:'', quantity:1, notes:'', deliveryTracking:'', shippingFee:0 })
-  Object.assign(recipient, { name:lead?.name || activeSenderSummary.value?.senderName || '', phone:lead?.phone || '', address:lead?.address || '', method:'cod' })
+  Object.assign(quickOrderForm, { productId:'', quantity:1, notes:'', warehouseId:'',deliveryCourier:'Anousith Express',deliveryTracking:'', shippingFee:0 })
+  Object.assign(recipient, { name:lead?.name || conversations.value[activeSender.value]?.find(m=>m.platform!=='system' && m.sender_name)?.sender_name || '', phone:lead?.phone || '', address:lead?.address || '', method:'cod' })
   if (lead?.id && lead.sourceType === 'ad') {
     const result = await $fetch<{productId:string}>('/api/proxy/api/v1/orders/bound/' + encodeURIComponent(lead.id)).catch(() => null)
     if (!stale && result) {
@@ -554,6 +559,7 @@ const quotedPrice = computed(() => {
   try {
     const variants = JSON.parse(p?.variants || '[]') || []
     const variant = variants.find((v:{color:string,size:string}) => v.color === (quickOrderForm.color || '-') && v.size === (quickOrderForm.size || '-'))
+    if (variants.length && (!variant || variant.quantity<quickOrderForm.quantity)) return 0
     return Number(variant?.price ?? p?.salePrice ?? 0)
   } catch { return 0 }
 })
@@ -785,8 +791,13 @@ const submitQuickOrder = async () => {
     const currency = prod.currency || 'LAK'
     const senderId = activeSender.value
     const msgs = conversations.value[senderId]
-    const pageId = msgs?.find(m => m.page_id)?.page_id || leads.value[senderId]?.pageId || ''
     const lead = leads.value[senderId]
+    const pages = [...new Set((msgs||[]).map(m=>m.page_id).filter(Boolean))]
+    const pageId = lead?.pageId || (pages.length===1 ? pages[0] : '')
+    if (!pageId || pages.length>1 || (pages.length===1 && pages[0]!==pageId)) {
+      orderError.value='Select a conversation with one verified channel.'
+      return
+    }
 
     const defaultWh = warehouses.value.find((w: Warehouse) => w.isDefault) || warehouses.value[0]
     const whId = quickOrderForm.warehouseId || defaultWh?.id || ''
@@ -824,16 +835,10 @@ const submitQuickOrder = async () => {
       }
     })
 
+    linkedOrder.value=createdOrder
     quickOrderDialog.value = false
-    statusNotice.value = '#' + createdOrder.orderNumber + ' · ' + createdOrder.totalAmount.toLocaleString() + ' ' + createdOrder.currency
-    setTimeout(() => { statusNotice.value = '' }, 4000)
-  } catch (err: any) {
-    console.error('Quick order failed', err)
-    loadError.value = err?.data?.error || err?.message || l({
-      lo: 'ສ້າງອໍເດີບໍ່ສຳເລັດ ກະລຸນາກວດສອບສະຕ໋ອກສິນຄ້າ',
-      th: 'สร้างออเดอร์ไม่สำเร็จ โปรดตรวจสอบสต็อกสินค้า',
-      en: 'Failed to create order. Please check stock.'
-    })
+  } catch (err:any) {
+    orderError.value=err.statusCode===400?'Check the current price, variant, customer and stock.':'Order unconfirmed. Retry with the same details.'
   } finally {
     submittingOrder.value = false
   }
@@ -1131,7 +1136,7 @@ const formatTime = (ts: string) => {
           <button
             type="button"
             class="filter-pill"
-            :class="{ active: selectedStatusFilter === 'all' }"
+            :class="{ active: selectedStatusFilter === 'all' }" :aria-pressed="selectedStatusFilter==='all'"
             @click="selectedStatusFilter = 'all'"
           >
             {{ l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'}) }}
@@ -1142,7 +1147,7 @@ const formatTime = (ts: string) => {
             :key="opt.key"
             type="button"
             class="filter-pill"
-            :class="{ active: selectedStatusFilter === opt.key }"
+            :class="{ active: selectedStatusFilter === opt.key }" :aria-pressed="selectedStatusFilter===opt.key"
             :style="selectedStatusFilter === opt.key ? { backgroundColor: opt.bg, borderColor: opt.color, color: opt.color } : {}"
             @click="selectedStatusFilter = opt.key"
           >
@@ -1191,7 +1196,9 @@ const formatTime = (ts: string) => {
           <div
             v-for="item in filteredConversations"
             :key="item.senderId"
-            class="conv-item"
+            class="conv-item" tabindex="0" role="button"
+            :aria-current="activeSender===item.senderId?'true':undefined"
+            @keydown.enter.prevent="selectConversation(item.senderId)" @keydown.space.prevent="selectConversation(item.senderId)"
             :class="{ active: activeSender === item.senderId }"
             @click="selectConversation(item.senderId)"
           >
@@ -1303,28 +1310,13 @@ const formatTime = (ts: string) => {
           <!-- Quick Order Button -->
           <button
             type="button"
-            class="action-btn-order"
+            v-if="canOrder" class="action-btn-order"
             @click="quickOrderDialog = true"
-            :title="l({lo:'ສ້າງອໍເດີດ່ວນ (Pancake Order)',th:'สร้างออเดอร์ด่วน (Pancake Order)',en:'Quick Order'})"
+            :title="l({lo:'ສ້າງອໍເດີດ່ວນ (Order)',th:'สร้างออเดอร์ด่วน (Order)',en:'Quick Order'})"
           >
             <v-icon icon="mdi-cart-plus" size="14" class="mr-1"/>
             <span>{{ l({lo:'ສ້າງອໍເດີ',th:'สร้างออเดอร์',en:'Order'}) }}</span>
           </button>
-
-          <!-- 1-Click Purchase Shortcut -->
-          <button
-            v-if="activeLeadStatus !== 'purchased'"
-            @click="changeLeadStatus(activeSender, 'purchased')"
-            class="action-btn-purchased"
-            :title="l({lo:'ປິດການຂາຍທັນທີ (ສົ່ງ Meta CAPI)',th:'ปิดการขายทันที (ส่ง Meta CAPI)',en:'Mark Purchased (Meta CAPI)'})"
-          >
-            <v-icon icon="mdi-lightning-bolt" size="14" class="mr-1"/>
-            <span>{{ locale === 'lo' ? 'ປິດການຂາຍ' : (locale === 'th' ? 'ปิดการขาย' : 'Close Deal') }}</span>
-          </button>
-          <span v-else class="status-badge purchased-pill">
-            <v-icon icon="mdi-check-circle" size="14" class="mr-1"/>
-            {{ locale === 'lo' ? 'ປິດການຂາຍແລ້ວ' : (locale === 'th' ? 'ซื้อแล้ว' : 'Purchased') }}
-          </span>
 
           <!-- Pancake CRM Details Toggle -->
           <button
@@ -1339,6 +1331,10 @@ const formatTime = (ts: string) => {
           </button>
         </div>
       </div>
+      <NuxtLink v-if="linkedOrder && linkedOrder.senderId===activeSender" class="linked-order" :to="{path:'/orders',query:{order:linkedOrder.id}}">
+        <v-icon icon="mdi-check-circle-outline" size="17"/> {{ linkedOrder.orderNumber }} · {{ linkedOrder.fulfillmentStatus }} · {{ linkedOrder.totalAmount.toLocaleString() }} {{ linkedOrder.currency }}
+        <v-icon icon="mdi-chevron-right" size="17"/>
+      </NuxtLink>
       <div v-if="statusNotice" class="status-notice-bar">
         <v-icon icon="mdi-check-circle" size="15"/>
         <span>{{ statusNotice }}</span>
@@ -1520,9 +1516,8 @@ const formatTime = (ts: string) => {
 
     <!-- Pancake CRM Details Sidebar / Drawer -->
     <aside
-      class="pancake-drawer"
-      :class="{ open: pancakeDrawerOpen }"
-      v-if="activeSender"
+      class="pancake-drawer open"
+      v-if="activeSender && pancakeDrawerOpen"
     >
       <div class="pancake-drawer-header">
         <div class="drawer-title-group">
@@ -1698,13 +1693,6 @@ const formatTime = (ts: string) => {
           </div>
         </div>
 
-        <!-- 1-Click Quick Order CTA -->
-        <div class="pancake-card order-cta-card">
-          <button type="button" class="btn-quick-order-full" @click="quickOrderDialog = true">
-            <v-icon icon="mdi-cart-plus" size="18" class="mr-1"/>
-            <span>{{ l({lo:'ສ້າງອໍເດີດ່ວນ (1-Click Order)',th:'สร้างออเดอร์ด่วน (1-Click Order)',en:'Quick Order (1-Click)'}) }}</span>
-          </button>
-        </div>
       </div>
     </aside>
 
@@ -1818,142 +1806,66 @@ const formatTime = (ts: string) => {
       </v-card>
     </v-dialog>
 
-    <!-- 1-Click Quick Order Modal (Pancake Style) -->
-    <v-dialog v-model="quickOrderDialog" max-width="500">
-      <v-card class="quick-order-card">
-        <v-card-title class="dialog-title">
-          <v-icon icon="mdi-cart-check" color="success" class="mr-2"/>
-          <span>{{ l({lo:'ສ້າງອໍເດີດ່ວນ & ປິດການຂາຍ',th:'สร้างออเดอร์ด่วน & ปิดการขาย',en:'Quick Order & Close Deal'}) }}</span>
+    <AppEditorDialog v-model="quickOrderDialog" max-width="500" :persistent="submittingOrder">
+      <v-card rounded="lg">
+        <v-card-title class="d-flex align-center justify-space-between">
+          {{ l({lo:'ສ້າງອໍເດີ',th:'สร้างออเดอร์',en:'Create order'}) }}
+          <v-btn icon="mdi-close" variant="text" aria-label="Cancel" :disabled="submittingOrder" @click="quickOrderDialog=false"/>
         </v-card-title>
-        <v-card-text class="dialog-body">
-          <p class="dialog-hint">{{ boundId && boundId === quickOrderForm.productId ? 'Saved Ad binding' : 'Unattributed' }} · No automatic message</p>
-          <details v-if="boundId && boundId===quickOrderForm.productId" class="mb-3">
-            <summary>Customer checkout · COD, no delivery surcharge</summary>
-            <v-btn :disabled="preparing" @click="inviteCustomer(false)">Prepare link</v-btn>
-            <v-btn :disabled="preparing || invitation==='Sent'" @click="inviteCustomer(true)">Send in chat</v-btn>
-            <p v-if="invitation" style="overflow-wrap:anywhere;user-select:all">{{ invitation }}</p>
-          </details>
-          <label>Recipient<input class="order-input" v-model="recipient.name" /></label>
-          <label>Phone<input class="order-input" type="tel" v-model="recipient.phone" /></label>
-          <label>Delivery address<textarea class="order-input" v-model="recipient.address" /></label>
-          <label>Payment<select class="order-select mb-2" v-model="recipient.method"><option value="cod">COD · unpaid</option><option value="transfer">Transfer received</option></select></label>
-          <p role="alert" v-if="loadError">{{ loadError }}</p>
-          <div class="order-form-group mb-2">
-            <label class="order-label">{{ l({lo:'ຕັດສະຕ໋ອກຈາກສາງ / ໜ້າຮ້ານ',th:'ตัดสต็อกสินค้าจากคลัง / หน้าร้าน',en:'Deduct from Location'}) }} *</label>
-            <select v-model="quickOrderForm.warehouseId" class="order-select">
-              <option value="">-- {{ l({lo:'ເລືອກສາງເລີ່ມຕົ້ນ...',th:'เลือกคลังเริ่มต้น...',en:'Default Location...'}) }} --</option>
-              <option v-for="w in warehouses" :key="w.id" :value="w.id">
-                {{ w.name }} ({{ w.code }}) {{ w.isDefault ? l({ lo: '(ຄ່າເລີ່ມຕົ້ນ)', th: '(ค่าเริ่มต้น)', en: '(Default)' }) : '' }}
-              </option>
+        <v-card-text class="sale-fields">
+          <label>{{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Product'})}}
+            <select v-model="quickOrderForm.productId">
+              <option value="">—</option>
+              <option v-for="p in products" :key="p.id" :value="p.id">{{ p.name }} · {{ p.code }}</option>
             </select>
+          </label>
+          <small>{{ boundId && boundId===quickOrderForm.productId ? l({lo:'ຈາກໂຄສະນາ',th:'จากโฆษณา',en:'Saved Ad binding'}) : l({lo:'ບໍ່ລະບຸໂຄສະນາ',th:'ไม่ระบุโฆษณา',en:'Unattributed'}) }}</small>
+          <div class="sale-pair">
+            <label v-if="availableColorsForQuickOrder.length">{{l({lo:'ສີ',th:'สี',en:'Color'})}}<select v-model="quickOrderForm.color"><option v-for="c in availableColorsForQuickOrder" :key="c">{{c}}</option></select></label>
+            <label v-if="availableSizesForQuickOrder.length">{{l({lo:'ຂະໜາດ',th:'ขนาด',en:'Size'})}}<select v-model="quickOrderForm.size"><option v-for="size in availableSizesForQuickOrder" :key="size">{{size}}</option></select></label>
+            <label>{{l({lo:'ຈຳນວນ',th:'จำนวน',en:'Quantity'})}}<input type="number" min="1" v-model.number="quickOrderForm.quantity"></label>
           </div>
-
-          <div class="order-form-group">
-            <label class="order-label">{{ l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Product'}) }} *</label>
-            <select v-model="quickOrderForm.productId" class="order-select">
-              <option value="">-- {{ l({lo:'ເລືອກສິນຄ້າ...',th:'เลือกสินค้า...',en:'Select product...'}) }} --</option>
-              <option v-for="p in products" :key="p.id" :value="p.id">
-                {{ p.code ? `[#${p.code}] ` : '' }}{{ p.name }} - {{ p.salePrice != null ? p.salePrice : p.price }} {{ p.currency || 'LAK' }}
-              </option>
-            </select>
+          <small v-if="selectedOrderProduct && !quotedPrice">Check price and available stock for this option.</small>
+          <label>{{l({lo:'ຜູ້ຮັບ',th:'ผู้รับ',en:'Recipient'})}}<input v-model.trim="recipient.name" maxlength="255"></label>
+          <label>{{l({lo:'ເບີໂທ',th:'เบอร์โทร',en:'Phone'})}}<input v-model.trim="recipient.phone" type="tel" maxlength="50"></label>
+          <label>{{l({lo:'ທີ່ຢູ່',th:'ที่อยู่',en:'Delivery address'})}}<textarea v-model.trim="recipient.address" rows="2"/></label>
+          <div class="sale-pair">
+            <label>{{l({lo:'ການຊຳລະ',th:'การชำระเงิน',en:'Payment'})}}<select v-model="recipient.method"><option value="cod">COD</option><option value="transfer">Transfer received</option></select></label>
+            <label>{{l({lo:'ຄ່າສົ່ງ',th:'ค่าส่ง',en:'Delivery fee'})}}<input type="number" min="0" v-model.number="quickOrderForm.shippingFee"></label>
           </div>
-
-          <!-- Color and Size Selection for Quick Order -->
-          <div v-if="selectedOrderProduct && (availableColorsForQuickOrder.length || availableSizesForQuickOrder.length)" class="order-form-row mb-2">
-            <div v-if="availableColorsForQuickOrder.length" class="order-form-group flex-1">
-              <label class="order-label">{{ l({lo:'ສີ (Color)',th:'สี (Color)',en:'Color'}) }}</label>
-              <select v-model="quickOrderForm.color" class="order-select">
-                <option v-for="c in availableColorsForQuickOrder" :key="c" :value="c">{{ c }}</option>
-              </select>
-            </div>
-            <div v-if="availableSizesForQuickOrder.length" class="order-form-group flex-1">
-              <label class="order-label">{{ l({lo:'ເບີ / ໄຊສ໌ (Size)',th:'เบอร์/ไซส์ (Size)',en:'Size'}) }}</label>
-              <select v-model="quickOrderForm.size" class="order-select">
-                <option v-for="s in availableSizesForQuickOrder" :key="s" :value="s">{{ s }}</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="order-form-row">
-            <div class="order-form-group flex-1">
-              <label class="order-label">{{ l({lo:'ຈຳນວນ',th:'จำนวน',en:'Quantity'}) }}</label>
-              <div class="qty-stepper">
-                <button type="button" :aria-label="l({ lo: 'ຫຼຸດຈຳນວນ', th: 'ลดจำนวน', en: 'Decrease' })" @click="quickOrderForm.quantity = Math.max(1, quickOrderForm.quantity - 1)">-</button>
-                <input v-model.number="quickOrderForm.quantity" type="number" min="1" :aria-label="l({ lo: 'ຈຳນວນ', th: 'จำนวน', en: 'Quantity' })" class="qty-input"/>
-                <button type="button" :aria-label="l({ lo: 'ເພີ່ມຈຳນວນ', th: 'เพิ่มจำนวน', en: 'Increase' })" @click="quickOrderForm.quantity = quickOrderForm.quantity + 1">+</button>
-              </div>
-            </div>
-            <div class="order-form-group flex-1" v-if="selectedOrderProduct">
-              <label class="order-label">{{ l({lo:'ລາຄາຕໍ່ຊຸດ',th:'ราคาต่อชิ้น',en:'Unit Price'}) }}</label>
-              <div class="readonly-price">{{ selectedOrderProduct.salePrice != null ? selectedOrderProduct.salePrice : selectedOrderProduct.price }} {{ selectedOrderProduct.currency || 'LAK' }}</div>
-            </div>
-          </div>
-
-          <div class="order-form-row mt-2">
-            <div class="order-form-group flex-1">
-              <label class="order-label">{{ l({lo:'ບໍລິສັດຂົນສົ່ງ',th:'บริษัทขนส่ง',en:'Courier'}) }}</label>
-              <select v-model="quickOrderForm.deliveryCourier" :aria-label="l({lo:'ບໍລິສັດຂົນສົ່ງ',th:'บริษัทขนส่ง',en:'Courier'})" class="order-select">
+          <details><summary>{{ quickOrderForm.deliveryCourier }} · Warehouse & notes</summary>
+            <label>{{l({lo:'ສາງ',th:'คลัง',en:'Location'})}}<select v-model="quickOrderForm.warehouseId"><option value="">Default</option><option v-for="w in warehouses" :key="w.id" :value="w.id">{{ w.name }}</option></select></label>
+            <label>Courier<select v-model="quickOrderForm.deliveryCourier" :aria-label="l({lo:'ບໍລິສັດຂົນສົ່ງ',th:'บริษัทขนส่ง',en:'Courier'})" class="order-select">
                 <option value="Anousith Express">Anousith Express (ອານຸສິດ)</option>
                 <option value="HAL Logistics">HAL Logistics (ຮຸ່ງອາລຸນ)</option>
                 <option value="Houngaloun">Houngaloun (ຮຸ່ງອາລຸນ)</option>
                 <option value="Flash Express">Flash Express</option>
                 <option value="Kerry Express">Kerry Express</option>
                 <option value="Store Pickup">ຮັບເອງທີ່ຮ້ານ (Store Pickup)</option>
-              </select>
-            </div>
-            <div class="order-form-group flex-1">
-              <label class="order-label">{{ l({lo:'ຄ່າຈັດສົ່ງ',th:'ค่าจัดส่ง',en:'Shipping Fee'}) }}</label>
-              <input v-model.number="quickOrderForm.shippingFee" type="number" min="0" :aria-label="l({lo:'ຄ່າຈັດສົ່ງ',th:'ค่าจัดส่ง',en:'Shipping Fee'})" class="order-input"/>
-            </div>
-          </div>
-
-          <div class="order-form-group mt-2">
-            <label class="order-label">{{ l({lo:'ເລກພັດສະດຸ / Tracking (ທາງເລືອກ)',th:'เลขพัสดุ / Tracking (ตัวเลือก)',en:'Tracking # (Optional)'}) }}</label>
-            <input
-              v-model="quickOrderForm.deliveryTracking"
-              type="text"
-              class="order-input"
-              :aria-label="l({ lo: 'ເລກພັດສະດຸ', th: 'เลขพัสดุ', en: 'Tracking Number' })"
-              placeholder="AN123456..."
-            />
-          </div>
-
-          <div class="order-form-group mt-2">
-            <label class="order-label">{{ l({lo:'ໝາຍເຫດອໍເດີ (ທາງເລືອກ)',th:'หมายเหตุออเดอร์ (ตัวเลือก)',en:'Order Note (Optional)'}) }}</label>
-            <input
-              v-model="quickOrderForm.notes"
-              type="text"
-              class="order-input"
-              :aria-label="l({ lo: 'ໝາຍເຫດອໍເດີ', th: 'หมายเหตุออเดอร์', en: 'Order Note' })"
-              :placeholder="l({lo:'ເຊັ່ນ: ໄຊສ໌ M, ສີຂາວ, ສົ່ງດ່ວນ...',th:'เช่น ไซส์ M, สีขาว, ส่งด่วน...',en:'e.g. Size M, Color White...'})"
-            />
-          </div>
-
-          <!-- Total Calculation Box -->
-          <div class="order-summary-box" v-if="selectedOrderProduct">
-            <div class="summary-row">
-              <span>{{ l({lo:'ຍອດລວມທັງໝົດ:',th:'ยอดรวมทั้งหมด:',en:'Total Amount:'}) }}</span>
-              <strong class="total-price">{{ selectedOrderTotal }} {{ selectedOrderProduct.currency || 'LAK' }}</strong>
-            </div>
-          </div>
+              </select></label>
+            <label>{{l({lo:'ເລກພັດສະດຸ',th:'เลขพัสดุ',en:'Tracking'})}}<input v-model.trim="quickOrderForm.deliveryTracking"></label>
+            <label>{{l({lo:'ໝາຍເຫດ',th:'หมายเหตุ',en:'Notes'})}}<textarea rows="2" v-model="quickOrderForm.notes"/></label>
+          </details>
+          <details v-if="boundId && boundId===quickOrderForm.productId" class="mb-3">
+            <summary>Customer checkout · COD, no delivery surcharge</summary>
+            <v-btn :disabled="preparing" @click="inviteCustomer(false)">Prepare link</v-btn>
+            <v-btn :disabled="preparing || invitation==='Sent'" @click="inviteCustomer(true)">Send in chat</v-btn>
+            <p v-if="invitation" style="overflow-wrap:anywhere;user-select:all">{{ invitation }}</p>
+          </details>
         </v-card-text>
-        <v-card-actions class="dialog-actions-padding">
-          <v-btn variant="text" @click="quickOrderDialog = false">{{ l({lo:'ຍົກເລີກ',th:'ยกเลิก',en:'Cancel'}) }}</v-btn>
-          <v-btn
-            color="success"
-            variant="flat"
-            :loading="submittingOrder"
-            :disabled="!quotedPrice || !recipient.name.trim() || !recipient.phone.trim() || !recipient.address.trim() || !Number.isInteger(quickOrderForm.quantity) || quickOrderForm.quantity < 1 || submittingOrder"
-            @click="submitQuickOrder"
-          >
-            <v-icon icon="mdi-check-circle" class="mr-1"/>
-            {{ l({lo:'ຢືນຢັນອໍເດີ & ປິດການຂາຍ',th:'ยืนยันออเดอร์ & ปิดการขาย',en:'Confirm & Close Deal'}) }}
+        <div class="sale-footer">
+          <p v-if="orderError" role="alert">{{ orderError }}</p>
+          <template v-if="selectedOrderProduct">
+            <small>{{ selectedOrderProduct.name }} · {{ quickOrderForm.color }} {{ quickOrderForm.size }} × {{ quickOrderForm.quantity }}</small>
+            <strong>{{recipient.method==='cod'?'COD':'Paid'}} · {{ quotedPrice ? selectedOrderTotal : '—' }} {{selectedOrderProduct.currency || 'LAK'}}</strong>
+          </template>
+          <v-btn block color="primary" size="large" :loading="submittingOrder" :disabled="!quotedPrice || !recipient.name || !recipient.phone || !recipient.address || !Number.isInteger(quickOrderForm.quantity) || quickOrderForm.quantity<1 || quickOrderForm.shippingFee<0 || submittingOrder" @click="submitQuickOrder">
+            {{ l({lo:'ຢືນຢັນອໍເດີ',th:'ยืนยันออเดอร์',en:'Confirm order'}) }}
           </v-btn>
-        </v-card-actions>
+        </div>
       </v-card>
-    </v-dialog>
+    </AppEditorDialog>
 
-    <!-- Fullscreen Media Lightbox Viewer -->
     <v-dialog v-model="lightboxOpen" max-width="900" class="chat-media-lightbox">
       <v-card class="lightbox-card">
         <div class="lightbox-header">
@@ -3612,4 +3524,46 @@ const formatTime = (ts: string) => {
   border-radius: 6px;
   outline: none;
 }
+
+.sale-fields,.sale-footer{display:grid;gap:10px}
+.sale-fields label{display:block;min-width:0;font-size:14px}
+.sale-fields :is(input,select,textarea){display:block;width:100%;font-size:16px;border:1px solid var(--color-border);border-radius:9px;padding:9px;margin-top:4px;min-height:44px}
+.sale-fields summary{cursor:pointer;padding:8px 0;color:var(--color-primary)}
+.sale-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:8px}
+.sale-footer{padding:12px 20px;border-top:1px solid var(--color-border);overflow-wrap:anywhere}
+.sale-footer [role=alert]{color:var(--color-error)}
+.linked-order{padding:9px 14px;display:flex;align-items:center;gap:6px;color:var(--color-primary);background:#edf5ff;font-size:13px;overflow-wrap:anywhere}
+@media(max-width:640px){
+.chat-layout.mobile-in-chat{position:fixed;inset:0;margin:0;max-height:100dvh;min-height:0}
+.chat-header-actions{flex-wrap:wrap}
+.action-btn-order,.action-btn-crm{min-height:40px}
+}
+
+.chat-layout,.sale-fields,.sale-footer{font-family:"Noto Sans Lao","Noto Sans Thai",system-ui,sans-serif;color:#18243a;line-height:1.55}
+.chat-sidebar,.chat-main{min-width:0}
+.chat-header{padding:8px 16px;gap:8px;flex-wrap:wrap}
+.chat-header-actions{gap:8px;flex-wrap:wrap}
+.chat-layout :is(.current-status-btn,.action-btn-order,.action-btn-crm,.quick-reply-btn,.staff-filter-btn,.close-drawer-btn),.sale-fields summary,.sale-fields :deep(.v-btn),.sale-footer :deep(.v-btn){min-height:44px;min-width:44px;border-radius:8px}
+.chat-layout .filter-pill{min-height:44px;height:auto;border:0!important;border-bottom:2px solid transparent!important;border-radius:0;background:transparent!important;padding:8px 12px;color:#52627b!important}
+.chat-layout .filter-pill.active{border-bottom-color:#2459a5!important;color:#174d9b!important;font-weight:700}
+.chat-layout .conv-item.active{background:#edf4ff;box-shadow:inset 3px 0 #2459a5}
+.chat-layout .conv-item:focus-visible{outline:2px solid #2459a5;outline-offset:-2px}
+.chat-layout .conv-item:active,.chat-layout button:active,.sale-fields summary:active{filter:brightness(.94)}
+.chat-messages{background:#f4f6fa;padding:16px;gap:12px}
+.bubble-content{font-size:15px;line-height:1.6;border-radius:12px;padding:8px 12px;overflow-wrap:anywhere}
+.sale-fields{gap:16px}
+.sale-footer{padding:12px 16px calc(12px + env(safe-area-inset-bottom));gap:8px}
+.sale-fields label{font-weight:600}
+.sale-fields :is(input,textarea,select){font-weight:400;background:#fff}
+.sale-fields :is(input,textarea,select):focus-visible{outline:2px solid #2459a5}
+@media(max-width:640px){
+.chat-layout:not(.mobile-in-chat){max-height:calc(100dvh - 148px - env(safe-area-inset-bottom));min-height:0}
+.chat-header{padding:max(8px,env(safe-area-inset-top)) 12px 8px}
+.chat-header-actions{width:100%;justify-content:space-between}
+.chat-header-info{max-width:100%}
+.message-bubble{max-width:86%}
+.chat-input-wrapper{padding-bottom:max(8px,env(safe-area-inset-bottom))}
+}
+@media(prefers-reduced-motion:no-preference){.conv-item,.chat-layout button{transition:background-color .14s,filter .14s,box-shadow .14s}}
+@media(prefers-reduced-motion:reduce){.chat-layout *,.sale-fields *,.sale-footer *{transition:none!important;animation:none!important}}
 </style>

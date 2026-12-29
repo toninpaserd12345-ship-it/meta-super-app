@@ -32,6 +32,10 @@ func (h *Handler) createOrder(c fiber.Ctx) error {
 	if err := c.Bind().JSON(&in); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid request body"})
 	}
+	in.CreatorID = userID(c)
+	if in.CreatorID == "" {
+		return c.SendStatus(401)
+	}
 	order, err := h.Orders.CreateOrder(c.Context(), accountID, in)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})

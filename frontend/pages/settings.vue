@@ -7,7 +7,7 @@ const links = computed(() => [
   { to: '/settings', icon: 'mdi-account-outline', label: l({lo:'ໂປຣໄຟລ໌',th:'โปรไฟล์',en:'Profile'}) },
   { to: '/settings/team', icon: 'mdi-account-multiple-outline', label: l({lo:'ສະມາຊິກທີມ',th:'สมาชิกทีม',en:'Team members'}) },
   { to: '/settings/notifications', icon: 'mdi-bell-outline', label: l({lo:'ການແຈ້ງເຕືອນ',th:'การแจ้งเตือน',en:'Notifications'}) },
-  { to: '/settings/anousith', icon: 'mdi-truck-outline', label: 'Anousith Express' },
+  { to: '/settings/anousith', icon: 'mdi-truck-outline', label: 'Shipping / Anousith Express' },
   { to: '/settings/billing', icon: 'mdi-credit-card-outline', label: l({lo:'ການຊຳລະ ແລະແພັກເກດ',th:'การเรียกเก็บเงินและแพ็กเกจ',en:'Billing & plans'}) },
 ])
 definePageMeta({ middleware: 'auth' })

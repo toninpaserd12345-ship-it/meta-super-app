@@ -26,7 +26,7 @@ func (h *Handler) invite(c fiber.Ctx) error {
 		}
 		sender = h.meta
 	}
-	inv, e := h.Orders.Invite(c.Context(), c.Locals("accountID").(string), input.Lead, input.Warehouse, sender, origin)
+	inv, e := h.Orders.Invite(c.Context(), c.Locals("accountID").(string), input.Lead, input.Warehouse, sender, origin, userID(c))
 	if e != nil {
 		return c.SendStatus(409)
 	}

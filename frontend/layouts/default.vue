@@ -4,7 +4,7 @@ const appRoutes = ['/', '/products', '/meta-pages', '/replies', '/auto-replies']
 const corePage = computed(() => appRoutes.some(path => path === '/' ? route.path === path : route.path === path || route.path.startsWith(path + '/')))
 </script>
 <template>
-  <div class="app-layout" :class="{ 'core-workspace': corePage }">
+  <div class="app-layout" :class="{ 'core-workspace': corePage, 'operator-workspace': ['/orders','/live-chat','/settings/anousith'].includes(route.path) }">
     <AppSidebar/>
     <main class="app-main">
       <div class="workspace-bar"><AppHeader/></div>
@@ -23,4 +23,5 @@ const corePage = computed(() => appRoutes.some(path => path === '/' ? route.path
 .content-container{padding:12px 12px calc(92px + env(safe-area-inset-bottom))}
 .app-layout:has(.packdee-focus-editor) .workspace-bar{display:none}
 }
+.app-layout.operator-workspace{background:#f4f6fa}
 </style>

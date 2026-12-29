@@ -16,15 +16,16 @@ const scope={
   quickOrderForm:{productId,quantity:1,color:'red',size:'M'},activeSender:ref('test'),
   recipient:{name:'Synthetic',address:'Fixture',phone:'000',method:'cod'},
   conversations:ref({}),leads:ref({test:{id,pageId:'page'}}),submittingOrder:ref(false),
-  quickOrderDialog:ref(true),statusNotice:ref(''),loadError:ref(''),setTimeout:()=>{},
+  linkedOrder:ref(),orderError:ref(''),quickOrderDialog:ref(true),statusNotice:ref(''),loadError:ref(''),setTimeout:()=>{},
   $fetch:async(path,options)=>{
     assert.equal(path,'/api/proxy/api/v1/orders')
     assert.equal(options.method,'POST')
-    body=options.body
-    return {orderNumber:'TEST',totalAmount:105,currency:'LAK'}
+    body={...options.body,creatorId:"spoofed",origin:"spoofed",customerPlatform:"spoofed"}
+    return {id:'fixture',senderId:'test',fulfillmentStatus:'confirmed',orderNumber:'TEST',totalAmount:105,currency:'LAK'}
   }
 }
 await Function(...Object.keys(scope),js+';return submitQuickOrder()')(...Object.values(scope))
 assert.equal(scope.quickOrderDialog.value,false)
 assert.equal(body.items[0].unitPrice,105)
+assert.equal(scope.linkedOrder.value.id,'fixture')
 process.stdout.write(JSON.stringify(body))
