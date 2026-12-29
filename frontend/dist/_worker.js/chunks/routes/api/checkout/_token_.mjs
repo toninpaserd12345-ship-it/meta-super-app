@@ -1,0 +1,2 @@
+import{d as t,e as o,f as s,c as a,r as e,o as r}from"../../../nitro/nitro.mjs";import{g as i}from"../../../_/upstream.mjs";const n=t(async t=>{o(t,"Cache-Control","no-store");const n=s(t,"token")||"";if(!/^[a-f0-9-]{36}$/.test(n)||!["GET","POST"].includes(t.method))throw a({statusCode:404});const c="POST"===t.method?await e(t):void 0;try{return await r(i(t,"checkout/"+n),{method:t.method,body:c,retry:0})}catch{throw a({statusCode:409,statusMessage:"Check availability or request a new link"})}});export{n as default};
+//# sourceMappingURL=_token_.mjs.map

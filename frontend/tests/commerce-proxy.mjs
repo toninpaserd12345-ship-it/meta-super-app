@@ -1,0 +1,48 @@
+// Run from an isolated copy of the Nuxt source. No app credentials or live upstream.
+import {createServer} from 'node:http'
+import {spawn} from 'node:child_process'
+import assert from 'node:assert/strict'
+import {setTimeout as delay} from 'node:timers/promises'
+import {randomUUID} from 'node:crypto'
+const token=randomUUID()
+const mock=createServer(async(req,res)=>{
+  res.setHeader('Content-Type','application/json')
+  const send=data=>res.end(JSON.stringify(data))
+  if(req.url==='/auth/me' && req.headers.authorization==='Bearer test-session') return send({accounts:[{account:{id:'local'},claims:['*']}]})
+  if(req.url==='/checkout/'+token && !req.headers.authorization) return send(req.method==='POST'?{status:token}:{name:'Synthetic'})
+  if(req.url==='/status/'+token && !req.headers.authorization){res.setHeader('Content-Type','text/plain');return res.end('shipping')}
+  if(req.headers['x-account-id']==='local'){
+    if(req.url==='/api/v1/orders/bound/test')return send({productId:'synthetic'})
+    if(req.url==='/api/v1/orders/profit')return send([{Spend:6}])
+    if(req.url==='/api/v1/orders'&&req.method==='POST'){
+      let body=''
+      for await(const chunk of req)body+=chunk
+      return send({confirmed:JSON.parse(body).confirmed})
+    }
+  }
+  res.statusCode=403;send({})
+})
+await new Promise(resolve=>mock.listen(0,'127.0.0.1',resolve))
+const port=Number(process.env.TEST_PORT||41981)
+const origin='http://127.0.0.1:'+port
+const app=spawn('node_modules/.bin/nuxt',['dev','--no-fork','--host','127.0.0.1','--port',String(port)],{stdio:'inherit',env:{...process.env,NUXT_TELEMETRY_DISABLED:'1',NUXT_API_BASE_URL:'http://127.0.0.1:'+mock.address().port}})
+try{
+  const call=(path,body)=>fetch(origin+path,{headers:{cookie:'app_session=test-session; active_account=local','content-type':'application/json'},method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(10000)})
+  let ready=false
+  for(let i=0;i<50 && app.exitCode===null;i++){
+    await delay(500)
+    try { if((await call('/api/auth/me')).ok){ready=true;break} }catch{}
+  }
+  assert.ok(ready)
+  assert.equal((await call('/api/auth/account',{accountId:'foreign'})).status,403)
+  assert.equal((await (await call('/api/proxy/api/v1/orders/bound/test')).json()).productId,'synthetic')
+  assert.equal((await (await call('/api/proxy/api/v1/orders',{confirmed:true})).json()).confirmed,true)
+  assert.equal((await (await call('/api/proxy/api/v1/orders/profit')).json())[0].Spend,6)
+  assert.equal((await (await call('/api/checkout/'+token)).json()).name,'Synthetic')
+  assert.equal((await (await call('/api/checkout/'+token,{confirmed:true})).json()).status,token)
+  assert.equal(await (await call('/api/status/'+token)).text(),'shipping')
+  console.log('PASS Nitro commerce HTTP and membership rejection')
+} finally {
+  app.kill('SIGTERM')
+  mock.close()
+}

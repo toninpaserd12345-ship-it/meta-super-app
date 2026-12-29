@@ -79,6 +79,12 @@ export interface OrderItem {
 }
 
 export interface Order {
+  verifiedAd?: string
+  adAccount?: string
+  labelUrl?: string
+  statusToken?: string
+  actualShipping?: number
+  fees?: number
   id: string
   accountId: string
   orderNumber: string
@@ -109,7 +115,7 @@ export interface Order {
   codTransferStatus?: string
   paymentStatus: 'unpaid' | 'paid' | 'refunded'
   paymentMethod: string
-  fulfillmentStatus: 'pending' | 'confirmed' | 'shipping' | 'delivered' | 'cancelled'
+  fulfillmentStatus: 'pending' | 'confirmed' | 'shipping' | 'delivered' | 'returned' | 'cancelled'
   deliveryCourier?: string
   deliveryTracking?: string
   notes?: string

@@ -290,7 +290,37 @@ type WarehouseStockModel struct {
 	UpdatedAt      time.Time       `json:"updatedAt"`
 }
 
+// AdEvidence is independent of spend periods and does not imply zero spend.
+type AdEvidence struct {
+	AccountID                  string `gorm:"primaryKey;type:uuid"`
+	AdID                       string `gorm:"primaryKey"`
+	AdAccount, Campaign, AdSet string
+}
+
+type SpendSnapshot struct {
+	AccountID string    `gorm:"type:uuid;primaryKey" json:"-"`
+	AdID      string    `gorm:"primaryKey" json:"adId"`
+	AdAccount string    `json:"adAccount"`
+	Campaign  string    `json:"campaign"`
+	AdSet     string    `json:"adSet"`
+	Currency  string    `json:"currency"`
+	Spend     float64   `json:"spend"`
+	FX        float64   `json:"fx"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
 type OrderModel struct {
+	RequestKey     *string  `gorm:"uniqueIndex" json:"-"`
+	Fingerprint    string   `json:"-"`
+	StatusToken    *string  `gorm:"uniqueIndex" json:"statusToken,omitempty"`
+	AdAccount      string   `json:"adAccount"`
+	AdSet          string   `json:"adSet"`
+	VerifiedAd     string   `json:"verifiedAd"`
+	CostKnown      bool     `json:"costKnown"`
+	ActualShipping *float64 `json:"actualShipping"`
+	Fees           *float64 `json:"fees"`
+	LabelURL       string   `json:"labelUrl"`
+
 	ID                 string           `gorm:"type:uuid;primaryKey" json:"id"`
 	AccountID          string           `gorm:"type:uuid;index;not null" json:"accountId"`
 	Account            AccountModel     `gorm:"foreignKey:AccountID;constraint:OnDelete:CASCADE" json:"-"`

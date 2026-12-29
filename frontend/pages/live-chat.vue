@@ -511,8 +511,54 @@ const filteredCannedPhrases = computed(() => {
 })
 
 const selectedOrderProduct = computed(() => products.value.find(p => p.id === quickOrderForm.productId))
+const recipient = reactive({ name:'', phone:'', address:'', method:'cod' })
+const boundId = ref('')
+let requestKey = ''
+const invitation = ref('')
+const preparing = ref(false)
+async function inviteCustomer(send:boolean){
+  const lead=leads.value[activeSender.value || '']
+  const warehouse=quickOrderForm.warehouseId || warehouses.value.find((w: Warehouse)=>w.isDefault)?.id || warehouses.value[0]?.id
+  if (!lead || !warehouse || preparing.value) return
+  const key=requestKey
+  preparing.value=true
+  try {
+    const result=await $fetch<{token:string}>('/api/proxy/api/v1/orders/invite',{method:'POST',retry:0,body:{lead:lead.id,warehouse,send}})
+    if (requestKey===key) invitation.value=send?'Sent':location.origin+'/checkout#'+result.token
+  } catch { if (requestKey===key) invitation.value='Unavailable. Check inbound message window, binding and send permissions.' }
+  finally { preparing.value=false }
+}
+watch(()=>[quickOrderForm.warehouseId,quickOrderForm.productId],()=>{invitation.value=''})
+watch(activeSender, () => { quickOrderDialog.value = false })
+watch(quickOrderDialog, async (open, _, cleanup) => {
+  if (!open || !activeSender.value) return
+  let stale = false
+  cleanup(() => { stale = true })
+  const lead = leads.value[activeSender.value]
+  invitation.value=''
+  requestKey = crypto.randomUUID()
+  boundId.value = ''
+  loadError.value = ''
+  Object.assign(quickOrderForm, { productId:'', quantity:1, notes:'', deliveryTracking:'', shippingFee:0 })
+  Object.assign(recipient, { name:lead?.name || activeSenderSummary.value?.senderName || '', phone:lead?.phone || '', address:lead?.address || '', method:'cod' })
+  if (lead?.id && lead.sourceType === 'ad') {
+    const result = await $fetch<{productId:string}>('/api/proxy/api/v1/orders/bound/' + encodeURIComponent(lead.id)).catch(() => null)
+    if (!stale && result) {
+      boundId.value = result.productId
+      if (!quickOrderForm.productId) quickOrderForm.productId = result.productId
+    }
+  }
+})
+const quotedPrice = computed(() => {
+  const p = selectedOrderProduct.value
+  try {
+    const variants = JSON.parse(p?.variants || '[]') || []
+    const variant = variants.find((v:{color:string,size:string}) => v.color === (quickOrderForm.color || '-') && v.size === (quickOrderForm.size || '-'))
+    return Number(variant?.price ?? p?.salePrice ?? 0)
+  } catch { return 0 }
+})
 const selectedOrderTotal = computed(() => {
-  const price = Number(selectedOrderProduct.value?.salePrice ?? parseFloat(selectedOrderProduct.value?.price || '0') ?? 0)
+  const price = quotedPrice.value
   const sub = price * (quickOrderForm.quantity || 1)
   const total = sub + Number(quickOrderForm.shippingFee || 0)
   return total.toLocaleString()
@@ -733,14 +779,10 @@ const submitQuickOrder = async () => {
   try {
     const prod = products.value.find(p => p.id === quickOrderForm.productId)
     if (!prod) return
-    const prodName = prod.name || 'Product'
-    const unitPrice = Number(prod.salePrice ?? parseFloat(prod.price || '0') ?? 0)
-    const qty = quickOrderForm.quantity || 1
-    const subtotal = unitPrice * qty
+    const unitPrice = quotedPrice.value
+    const qty = quickOrderForm.quantity
     const shippingFee = Number(quickOrderForm.shippingFee || 0)
-    const totalAmount = subtotal + shippingFee
     const currency = prod.currency || 'LAK'
-
     const senderId = activeSender.value
     const msgs = conversations.value[senderId]
     const pageId = msgs?.find(m => m.page_id)?.page_id || leads.value[senderId]?.pageId || ''
@@ -749,12 +791,6 @@ const submitQuickOrder = async () => {
     const defaultWh = warehouses.value.find((w: Warehouse) => w.isDefault) || warehouses.value[0]
     const whId = quickOrderForm.warehouseId || defaultWh?.id || ''
 
-    const variantDetails = [
-      quickOrderForm.color ? `ສີ: ${quickOrderForm.color}` : '',
-      quickOrderForm.size ? `ເບີ: ${quickOrderForm.size}` : '',
-    ].filter(Boolean).join(', ')
-    const variantTag = variantDetails ? ` (${variantDetails})` : ''
-
     const createdOrder = await $fetch<Order>('/api/proxy/api/v1/orders', {
       method: 'POST',
       body: {
@@ -762,15 +798,13 @@ const submitQuickOrder = async () => {
         leadId: lead?.id || undefined,
         pageId: pageId || undefined,
         warehouseId: whId,
-        customerName: leadForm.name || lead?.name || activeSenderSummary.value?.senderName || 'Customer',
-        customerPhone: leadForm.phone || lead?.phone || '',
-        customerAddress: leadForm.address || lead?.address || '',
-        subtotal,
-        shippingFee,
-        totalAmount,
-        currency,
-        paymentStatus: 'paid',
-        paymentMethod: 'BCEL One / Transfer',
+        requestKey, confirmed:true,
+        customerName: recipient.name.trim(),
+        customerPhone: recipient.phone.trim(),
+        customerAddress: recipient.address.trim(),
+        shippingFee, currency,
+        paymentStatus: recipient.method === 'cod' ? 'unpaid' : 'paid',
+        paymentMethod: recipient.method,
         fulfillmentStatus: 'confirmed',
         deliveryCourier: quickOrderForm.deliveryCourier || 'Anousith Express',
         deliveryTracking: quickOrderForm.deliveryTracking || '',
@@ -779,7 +813,7 @@ const submitQuickOrder = async () => {
           {
             productId: prod.id,
             productCode: prod.code,
-            productName: prodName,
+            productName: prod.name,
             productImage: prod.imageUrl,
             color: quickOrderForm.color || '',
             size: quickOrderForm.size || '',
@@ -790,28 +824,8 @@ const submitQuickOrder = async () => {
       }
     })
 
-    const orderMemo = `[Order #${createdOrder.orderNumber}] ${prodName}${variantTag} x ${qty} (ລວມ: ${totalAmount.toLocaleString()} ${currency})`
-    const updatedNotes = lead?.notes ? `${lead.notes}\n${orderMemo}` : orderMemo
-
-    await updateLeadField(activeSender.value, {
-      status: 'purchased',
-      notes: updatedNotes,
-      tags: lead?.tags ? (lead.tags.includes('ໂອນແລ້ວ') ? lead.tags : `${lead.tags},ໂອນແລ້ວ`) : 'ໂອນແລ້ວ',
-    })
-
-    // Also send confirmation message into chat
-    await sendReply(l({
-      lo: `ຂອບໃຈຫຼາຍໆເຈົ້າ! ຢືນຢັນອໍເດີ #${createdOrder.orderNumber}: ${prodName}${variantTag} x ${qty} ຍອດລວມ: ${totalAmount.toLocaleString()} ${currency} ຕັດສະຕ໋ອກຮຽບຮ້ອຍແລ້ວເຈົ້າ `,
-      th: `ขอบพระคุณมากค่ะ! ยืนยันออเดอร์ #${createdOrder.orderNumber}: ${prodName}${variantTag} x ${qty} ยอดรวม: ${totalAmount.toLocaleString()} ${currency} ตัดสต็อกเรียบร้อยแล้วค่ะ `,
-      en: `Thank you! Order #${createdOrder.orderNumber} confirmed: ${prodName}${variantTag} x ${qty} (Total: ${totalAmount.toLocaleString()} ${currency}), stock deducted! `
-    }))
-
     quickOrderDialog.value = false
-    statusNotice.value = l({
-      lo: `ສ້າງອໍເດີ #${createdOrder.orderNumber} ສຳເລັດແລ້ວ! ຕັດສະຕ໋ອກ ແລະ ສົ່ງ Meta CAPI ຮຽບຮ້ອຍ`,
-      th: `สร้างออเดอร์ #${createdOrder.orderNumber} สำเร็จแล้ว! ตัดสต็อกและส่ง Meta CAPI เรียบร้อย`,
-      en: `Order #${createdOrder.orderNumber} created! Stock deducted and Meta CAPI sent.`
-    })
+    statusNotice.value = '#' + createdOrder.orderNumber + ' · ' + createdOrder.totalAmount.toLocaleString() + ' ' + createdOrder.currency
     setTimeout(() => { statusNotice.value = '' }, 4000)
   } catch (err: any) {
     console.error('Quick order failed', err)
@@ -1812,14 +1826,18 @@ const formatTime = (ts: string) => {
           <span>{{ l({lo:'ສ້າງອໍເດີດ່ວນ & ປິດການຂາຍ',th:'สร้างออเดอร์ด่วน & ปิดการขาย',en:'Quick Order & Close Deal'}) }}</span>
         </v-card-title>
         <v-card-text class="dialog-body">
-          <p class="dialog-hint">
-            {{ l({
-              lo: 'ເລືອກສິນຄ້າ ແລະ ສາງທີ່ຕ້ອງການຕັດສະຕ໋ອກ, ລະບົບຈະສ້າງອໍເດີ, ຕັດສະຕ໋ອກ, ປ່ຽນສະຖານະເປັນ “ປິດການຂາຍ”, ແລະ ສົ່ງ Meta CAPI ອັດຕະໂນມັດ:',
-              th: 'เลือกสินค้าและคลังที่ต้องการตัดสต็อก ระบบจะสร้างออเดอร์ ตัดสต็อก เปลี่ยนสถานะเป็น “ปิดการขาย” และส่ง Meta CAPI อัตโนมัติ:',
-              en: 'Select product and warehouse to deduct stock. The system will create the order, deduct stock, mark Purchased, and trigger Meta CAPI:'
-            }) }}
-          </p>
-
+          <p class="dialog-hint">{{ boundId && boundId === quickOrderForm.productId ? 'Saved Ad binding' : 'Unattributed' }} · No automatic message</p>
+          <details v-if="boundId && boundId===quickOrderForm.productId" class="mb-3">
+            <summary>Customer checkout · COD, no delivery surcharge</summary>
+            <v-btn :disabled="preparing" @click="inviteCustomer(false)">Prepare link</v-btn>
+            <v-btn :disabled="preparing || invitation==='Sent'" @click="inviteCustomer(true)">Send in chat</v-btn>
+            <p v-if="invitation" style="overflow-wrap:anywhere;user-select:all">{{ invitation }}</p>
+          </details>
+          <label>Recipient<input class="order-input" v-model="recipient.name" /></label>
+          <label>Phone<input class="order-input" type="tel" v-model="recipient.phone" /></label>
+          <label>Delivery address<textarea class="order-input" v-model="recipient.address" /></label>
+          <label>Payment<select class="order-select mb-2" v-model="recipient.method"><option value="cod">COD · unpaid</option><option value="transfer">Transfer received</option></select></label>
+          <p role="alert" v-if="loadError">{{ loadError }}</p>
           <div class="order-form-group mb-2">
             <label class="order-label">{{ l({lo:'ຕັດສະຕ໋ອກຈາກສາງ / ໜ້າຮ້ານ',th:'ตัดสต็อกสินค้าจากคลัง / หน้าร้าน',en:'Deduct from Location'}) }} *</label>
             <select v-model="quickOrderForm.warehouseId" class="order-select">
@@ -1925,7 +1943,7 @@ const formatTime = (ts: string) => {
             color="success"
             variant="flat"
             :loading="submittingOrder"
-            :disabled="!quickOrderForm.productId || submittingOrder"
+            :disabled="!quotedPrice || !recipient.name.trim() || !recipient.phone.trim() || !recipient.address.trim() || !Number.isInteger(quickOrderForm.quantity) || quickOrderForm.quantity < 1 || submittingOrder"
             @click="submitQuickOrder"
           >
             <v-icon icon="mdi-check-circle" class="mr-1"/>

@@ -32,7 +32,7 @@ function getPageName(pageId?: string) {
   return pages.value.find((p) => p.id === pageId)?.name || ''
 }
 
-const activeTab = ref<'all' | 'prepaid' | 'cod' | 'unpaid' | 'paid' | 'shipping' | 'delivered' | 'cancelled'>('all')
+const activeTab = ref<'all' | 'prepaid' | 'cod' | 'unpaid' | 'paid' | 'shipping' | 'delivered' | 'returned' | 'cancelled'>('all')
 const searchQuery = ref('')
 const selectedWarehouseFilter = ref<string>('all')
 
@@ -257,7 +257,7 @@ const updatingStatus = ref(false)
 const statusForm = reactive<{
   orderId: string
   paymentStatus: 'unpaid' | 'paid' | 'refunded'
-  fulfillmentStatus: 'pending' | 'confirmed' | 'shipping' | 'delivered' | 'cancelled'
+  fulfillmentStatus: 'pending' | 'confirmed' | 'shipping' | 'delivered' | 'returned' | 'cancelled'
   deliveryCourier: string
   deliveryTracking: string
   notes: string
@@ -565,7 +565,9 @@ ${o.notes ? `ໝາຍເຫດ: ${o.notes}\n` : ''}============================
   }, 2500)
 }
 
+const shipment = reactive({ labelUrl:'', actualShipping:'', fees:'', returnFee:'', codTransferStatus:'', link:'' })
 function openStatusModal(order: Order) {
+  Object.assign(shipment, {labelUrl:order.labelUrl || '', actualShipping:order.actualShipping ?? '', fees:order.fees ?? '', returnFee:order.returnFee ?? '', codTransferStatus:order.isCod ? order.codTransferStatus || 'pending' : '', link:order.statusToken ? location.origin + '/api/status/' + order.statusToken : ''})
   statusForm.orderId = order.id
   statusForm.paymentStatus = order.paymentStatus
   statusForm.fulfillmentStatus = order.fulfillmentStatus
@@ -583,6 +585,11 @@ async function saveStatusUpdate() {
     await $fetch(`/api/proxy/api/v1/orders/${statusForm.orderId}/status`, {
       method: 'PUT',
       body: {
+        labelUrl:shipment.labelUrl,
+        actualShipping:shipment.actualShipping === '' ? undefined : Number(shipment.actualShipping),
+        fees:shipment.fees === '' ? undefined : Number(shipment.fees),
+        returnFee:shipment.returnFee === '' ? undefined : Number(shipment.returnFee),
+        codTransferStatus:shipment.codTransferStatus || undefined,
         paymentStatus: statusForm.paymentStatus,
         fulfillmentStatus: statusForm.fulfillmentStatus,
         deliveryCourier: statusForm.deliveryCourier,
@@ -621,6 +628,7 @@ async function saveStatusUpdate() {
           {{ l({ lo: 'ສ້າງອໍເດີໃໝ່', th: 'สร้างออเดอร์ใหม่', en: 'New Order' }) }}
         </v-btn>
       </AppPageHeader>
+      <ProfitSummary :key="JSON.stringify([activeAccount?.id, orders.map(o => o.updatedAt)])" />
 
     <!-- Metrics Stats Cards -->
     <div class="app-kpi-grid mb-4">
@@ -799,7 +807,7 @@ async function saveStatusUpdate() {
               }"
             >
               {{
-                order.fulfillmentStatus === 'delivered'
+                order.fulfillmentStatus === 'returned' ? 'Returned' : order.fulfillmentStatus === 'delivered'
                   ? l({ lo: 'ຈັດສົ່ງສຳເລັດ', th: 'จัดส่งสำเร็จ', en: 'Delivered' })
                   : order.fulfillmentStatus === 'shipping'
                   ? l({ lo: 'ກຳລັງຈັດສົ່ງ', th: 'กำลังจัดส่ง', en: 'Shipping' })
@@ -853,6 +861,8 @@ async function saveStatusUpdate() {
               <v-icon icon="mdi-truck-outline" size="15" class="mr-1"/>
               <span>{{ order.deliveryCourier || '—' }}</span>
             </div>
+            <small>{{ order.verifiedAd ? 'Ad ' + order.verifiedAd + ' · ' + (order.adAccount || 'Unknown account') : 'Unattributed' }}</small>
+            <a v-if="order.labelUrl" :href="order.labelUrl" target="_blank" rel="noopener noreferrer">Carrier label</a>
             <div v-if="order.deliveryTracking" class="tracking-pill">
               <small>{{ l({ lo: 'Tracking:', th: 'Tracking:', en: 'Track:' }) }}</small>
               <strong>{{ order.deliveryTracking }}</strong>
@@ -1336,6 +1346,7 @@ async function saveStatusUpdate() {
               { value: 'pending', label: l({ lo: 'ລໍຖ້າດຳເນີນການ (Pending)', th: 'รอดำเนินการ (Pending)', en: 'Pending' }) },
               { value: 'confirmed', label: l({ lo: 'ຢືນຢັນແລ້ວ / ຕຽມແພັກ (Confirmed)', th: 'ยืนยันแล้ว / เตรียมแพ็ค (Confirmed)', en: 'Confirmed' }) },
               { value: 'shipping', label: l({ lo: 'ກຳລັງຈັດສົ່ງ (Shipping)', th: 'กำลังจัดส่ง (Shipping)', en: 'Shipping' }) },
+              { value: 'returned', label:'Returned' },
               { value: 'delivered', label: l({ lo: 'ຈັດສົ່ງສຳເລັດ (Delivered)', th: 'จัดส่งสำเร็จ (Delivered)', en: 'Delivered' }) },
               { value: 'cancelled', label: l({ lo: 'ຍົກເລີກອໍເດີ (Cancelled - ຄືນສະຕ໋ອກ)', th: 'ยกเลิกออเดอร์ (Cancelled - คืนสต็อก)', en: 'Cancelled (Auto Stock Restore)' }) },
             ]"
@@ -1380,6 +1391,13 @@ async function saveStatusUpdate() {
             variant="outlined"
           />
 
+          <p>Manual shipment · Enter carrier-issued details only</p>
+          <v-text-field v-model="shipment.labelUrl" label="Label URL (HTTPS)" />
+          <v-text-field v-model="shipment.actualShipping" type="number" min="0" label="Actual freight excluding fees" />
+          <v-text-field v-model="shipment.fees" type="number" min="0" label="All fees including COD, excluding returns" />
+          <v-text-field v-model="shipment.returnFee" type="number" min="0" label="Return fee" />
+          <v-select v-if="shipment.codTransferStatus" v-model="shipment.codTransferStatus" :items="['pending','settled']" label="COD transfer" />
+          <v-text-field v-if="shipment.link" readonly :model-value="shipment.link" label="Private status link" />
           <v-textarea
             v-model="statusForm.notes"
             :label="l({ lo: 'ໝາຍເຫດ', th: 'หมายเหตุ', en: 'Notes' })"

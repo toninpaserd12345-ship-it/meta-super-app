@@ -1,0 +1,1 @@
+import{_ as e,b as t,bt as n,k as r,mt as i,o as a,tr as o}from"./Car86Ubo.js";var s={class:`packdee-facts`},c=Object.assign(r({__name:`AppRecordFacts`,props:{items:{}},setup(r){return(c,l)=>(i(),t(`dl`,s,[(i(!0),t(a,null,n(r.items,n=>(i(),t(`div`,{key:n.label},[e(`dt`,null,o(n.label),1),e(`dd`,null,o(n.value),1)]))),128))]))}}),{__name:`AppRecordFacts`});export{c as t};

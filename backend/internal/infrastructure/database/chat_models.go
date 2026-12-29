@@ -3,6 +3,7 @@ package database
 import "time"
 
 type ChatMessageModel struct {
+	Inbound    bool
 	SeqID      uint64    `gorm:"autoIncrement;index:idx_chat_seq;not null"` // Auto-incrementing BigInt for high-performance sequential B-Tree ordering & cursor pagination
 	ID         string    `gorm:"type:uuid;primaryKey"`
 	MID        string    `gorm:"size:120;index:idx_chat_mid"` // Meta Message ID for deduplication
@@ -16,4 +17,20 @@ type ChatMessageModel struct {
 	Platform   string    `gorm:"size:20;not null"` // facebook, whatsapp, system (for outgoing)
 	Timestamp  string    `gorm:"size:20;not null"`
 	CreatedAt  time.Time `gorm:"index:idx_chat_acc_created,priority:2;index:idx_chat_thread,priority:3"`
+}
+
+type CheckoutInvite struct {
+	Token                                                                       string `gorm:"primaryKey;type:uuid"`
+	Source                                                                      string `gorm:"uniqueIndex"`
+	AccountID, LeadID, PageID, SenderID, AdID, ProductID, WarehouseID, Platform string
+	Expires                                                                     time.Time
+	Attempted                                                                   bool
+}
+type InsightSnapshot struct {
+	AccountID string `gorm:"primaryKey"`
+	AdAccount string `gorm:"primaryKey"`
+	Period    string `gorm:"primaryKey"`
+	Zone      string
+	Data      string
+	UpdatedAt time.Time
 }

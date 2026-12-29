@@ -6,6 +6,7 @@ import (
 )
 
 type ChatEvent struct {
+	Inbound    bool   `json:"-"`
 	SeqID      uint64 `json:"seq_id,omitempty"`
 	MID        string `json:"mid,omitempty"`
 	AccountID  string `json:"account_id"`

@@ -198,8 +198,8 @@ func (g *GraphConnector) processWhatsAppWebhook(ctx context.Context, body []byte
 						SenderID:  senderPhone,
 						Message:   textBody,
 						Type:      "text",
-						Timestamp: message.Timestamp,
-						Platform:  "whatsapp",
+						Inbound:   true, MID: message.ID, Timestamp: message.Timestamp,
+						Platform: "whatsapp",
 					})
 				}
 

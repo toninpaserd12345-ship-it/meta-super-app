@@ -936,7 +936,7 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 							broadcastContent = "Started chat from Ad / Post"
 						}
 						g.chatStream.Broadcast(accountID, usecase.ChatEvent{
-							MID:        message.Message.MID,
+							Inbound: !isSystem && !message.Message.IsEcho && message.Timestamp > 0 && message.Message.Text != "", MID: message.Message.MID,
 							AccountID:  accountID,
 							PageID:     entry.ID,
 							SenderID:   customerID,
@@ -3605,7 +3605,7 @@ func (g *GraphConnector) AdsInsights(ctx context.Context, _ string, accountID, a
 	if !strings.HasPrefix(adAccountID, "act_") {
 		adAccountID = "act_" + adAccountID
 	}
-	cacheKey := fmt.Sprintf("%s:%s:%s:%s", adAccountID, level, since, until)
+	cacheKey := fmt.Sprintf("%s:%s:%s:%s:%s", accountID, adAccountID, level, since, until)
 	g.mu.RLock()
 	if cached, ok := g.insightsCache[cacheKey]; ok && time.Now().Before(cached.expiresAt) {
 		g.mu.RUnlock()
@@ -4311,8 +4311,8 @@ func (g *GraphConnector) SendMessage(ctx context.Context, accountID, pageID, rec
 		}
 	}
 
-	_, page, found := g.findPage(pageID)
-	if !found || page.AccessToken == "" {
+	owner, page, found := g.findPage(pageID)
+	if !found || owner != accountID || !page.Connected || page.AccessToken == "" {
 		return errors.New("meta page not found or not connected")
 	}
 

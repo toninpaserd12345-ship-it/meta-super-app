@@ -84,7 +84,9 @@ func (h *Handler) App() *fiber.App {
 	app.Use(logger.New(logger.Config{
 		// Never log request/response bodies or authorization headers. Login bodies,
 		// JWTs, Meta access tokens and webhook payloads may contain secrets.
-		Format: "${time} ${ip} ${status} ${latency} ${method} ${path}\n",
+		Next: func(c fiber.Ctx) bool {
+			return strings.HasPrefix(c.Path(), "/checkout/") || strings.HasPrefix(c.Path(), "/status/")
+		}, Format: "${time} ${ip} ${status} ${latency} ${method} ${path}\n",
 	}), recover.New(), requestid.New(), responsetime.New(), helmet.New(), cors.New(cors.Config{AllowOrigins: []string{"*"}, AllowHeaders: []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Account-ID"}}))
 	app.Use(func(c fiber.Ctx) error { c.Set(fiber.HeaderCacheControl, "no-store"); return c.Next() })
 	app.Get("/health", func(c fiber.Ctx) error { return c.JSON(fiber.Map{"status": "ok"}) })
@@ -96,6 +98,16 @@ func (h *Handler) App() *fiber.App {
 
 	app.Get("/api/v1/meta/webhook", h.verifyMetaWebhook)
 	app.Post("/api/v1/meta/webhook", h.receiveMetaWebhook)
+	app.Get("/checkout/:token", h.checkout)
+	app.Post("/checkout/:token", h.checkout)
+	app.Get("/status/:token", func(c fiber.Ctx) error {
+		c.Set("Cache-Control", "no-store")
+		status, e := h.Orders.Status(c.Context(), c.Params("token"))
+		if e != nil {
+			return c.SendStatus(404)
+		}
+		return c.SendString(status)
+	})
 	auth := app.Group("", authenticate(h.tokens))
 	auth.Get("/auth/me", h.me)
 	auth.Get("/api/v1/accounts", h.accounts)
@@ -170,6 +182,39 @@ func (h *Handler) App() *fiber.App {
 	// Orders Management & Stock Deduction
 	auth.Get("/api/v1/orders", requireAccount(h.auth, domain.ClaimPagesRead), h.listOrders)
 	auth.Post("/api/v1/orders", requireAccount(h.auth, domain.ClaimPagesConnect), h.createOrder)
+	auth.Post("/api/v1/orders/invite", requireAccount(h.auth, domain.ClaimPagesConnect), h.invite)
+	auth.Get("/api/v1/orders/bound/:lead", requireAccount(h.auth, domain.ClaimPagesRead), func(c fiber.Ctx) error {
+		id, e := h.Orders.Bound(c.Context(), c.Locals("accountID").(string), c.Params("lead"))
+		if e != nil {
+			return c.SendStatus(404)
+		}
+		return c.JSON(fiber.Map{"productId": id})
+	})
+	auth.Post("/api/v1/orders/import-spend", requireAccount(h.auth, domain.ClaimPagesConnect), func(c fiber.Ctx) error {
+		var in usecase.SpendImport
+		if c.Bind().JSON(&in) != nil {
+			return c.SendStatus(400)
+		}
+		if h.Orders.ImportReport(c.Context(), h.meta, userID(c), c.Locals("accountID").(string), in) != nil {
+			return c.SendStatus(422)
+		}
+		return c.SendStatus(204)
+	})
+	auth.Get("/api/v1/orders/profit", requireAccount(h.auth, domain.ClaimPagesRead), func(c fiber.Ctx) error {
+		if c.Query("since") != "" || c.Query("until") != "" {
+			rows, e := h.Orders.PeriodProfit(c.Context(), c.Locals("accountID").(string), c.Query("since"), c.Query("until"))
+			if e != nil {
+				return c.SendStatus(422)
+			}
+			return c.JSON(rows)
+		}
+		rows, e := h.Orders.Profit(c.Context(), c.Locals("accountID").(string))
+		if e != nil {
+			return c.SendStatus(500)
+		}
+		return c.JSON(rows)
+	})
+	auth.Put("/api/v1/orders/spend", requireAccount(h.auth, domain.ClaimPagesConnect), h.saveSpend)
 	auth.Get("/api/v1/orders/:id", requireAccount(h.auth, domain.ClaimPagesRead), h.getOrder)
 	auth.Put("/api/v1/orders/:id/status", requireAccount(h.auth, domain.ClaimPagesConnect), h.updateOrderStatus)
 	auth.Delete("/api/v1/orders/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.deleteOrder)

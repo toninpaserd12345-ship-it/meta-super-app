@@ -2,6 +2,7 @@ package meta
 
 import (
 	"context"
+	"github.com/meta-super-app/backend/internal/usecase"
 	"io"
 	"net/http"
 	"strings"
@@ -14,6 +15,9 @@ import (
 func TestWhatsAppReplayDoesNotResendAfterReplyCooldown(t *testing.T) {
 	const secret = "synthetic-test-secret"
 	g := NewGraphConnector(GraphConfig{Version: "v23.0", AppSecret: secret}, nil)
+	stream := usecase.NewChatStream(nil)
+	g.SetChatStream(stream)
+	events := stream.Subscribe("test-account")
 	var sends int
 	g.client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.Method != http.MethodPost || req.URL.Path != "/v23.0/test-phone/messages" {
@@ -32,12 +36,20 @@ func TestWhatsAppReplayDoesNotResendAfterReplyCooldown(t *testing.T) {
 
 	deliver := func(messageID string) {
 		t.Helper()
-		payload := []byte(`{"object":"whatsapp_business_account","entry":[{"changes":[{"field":"messages","value":{"messaging_product":"whatsapp","metadata":{"phone_number_id":"test-phone"},"messages":[{"from":"test-sender","id":"` + messageID + `","type":"text","text":{"body":"help"}}]}}]}]}`)
+		payload := []byte(`{"object":"whatsapp_business_account","entry":[{"changes":[{"field":"messages","value":{"messaging_product":"whatsapp","metadata":{"phone_number_id":"test-phone"},"messages":[{"timestamp":"1700000000","from":"test-sender","id":"` + messageID + `","type":"text","text":{"body":"help"}}]}}]}]}`)
 		if err := g.ReceiveWebhook(context.Background(), payload, signPayload(secret, payload)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	deliver("first")
+	select {
+	case event := <-events:
+		if !event.Inbound || event.MID != "first" || event.Timestamp != "1700000000" || event.Platform != "whatsapp" {
+			t.Fatal("missing checkout evidence")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no inbound event")
+	}
 	g.firstReplies["whatsapp:test-phone:test-sender:reply-set-name:test-set"] = time.Now().Add(-time.Minute)
 	deliver("first")
 	if sends != 1 {

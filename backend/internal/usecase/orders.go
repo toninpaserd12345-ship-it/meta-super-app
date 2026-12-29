@@ -2,6 +2,9 @@ package usecase
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
+
 	"errors"
 	"fmt"
 	"strings"
@@ -38,6 +41,10 @@ type CreateOrderItemInput struct {
 }
 
 type CreateOrderInput struct {
+	invite    *database.CheckoutInvite
+	Key       string `json:"requestKey"`
+	Confirmed bool   `json:"confirmed"`
+
 	WarehouseID       string                 `json:"warehouseId"`
 	CustomerName      string                 `json:"customerName"`
 	CustomerPhone     string                 `json:"customerPhone"`
@@ -62,6 +69,10 @@ type CreateOrderInput struct {
 }
 
 type UpdateOrderStatusInput struct {
+	ActualShipping *float64 `json:"actualShipping"`
+	Fees           *float64 `json:"fees"`
+	LabelURL       *string  `json:"labelUrl"`
+
 	PaymentStatus     *string  `json:"paymentStatus"`
 	PaymentMethod     *string  `json:"paymentMethod"`
 	FulfillmentStatus *string  `json:"fulfillmentStatus"`
@@ -132,14 +143,23 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 
 	orderID := uuid.NewString()
 
-	// 2. Generate clean, human-friendly Order Number (ORD-YYYYMMDD-XXXX)
-	todayPrefix := fmt.Sprintf("ORD-%s", time.Now().Format("20060102"))
-	var countToday int64
-	_ = u.db.WithContext(ctx).Model(&database.OrderModel{}).
-		Where("account_id = ? AND order_number LIKE ?", accountID, todayPrefix+"%").
-		Count(&countToday)
-	orderNumber := fmt.Sprintf("%s-%04d", todayPrefix, countToday+1)
-
+	orderNumber := "ORD-" + time.Now().Format("20060102") + "-" + strings.ToUpper(orderID[:13])
+	quick := in.Key != "" || in.SenderID != ""
+	var key *string
+	var fingerprint, replay, verified, adAccount, adSet, campaign string
+	costKnown := true
+	token := uuid.NewString()
+	if quick {
+		if _, err := uuid.Parse(in.Key); err != nil || !in.Confirmed || len(in.Items) != 1 || in.SenderID == "" || in.PageID == "" || strings.TrimSpace(in.CustomerName) == "" || strings.TrimSpace(in.CustomerPhone) == "" || strings.TrimSpace(in.CustomerAddress) == "" || in.ShippingFee < 0 || in.Discount != 0 || in.PackagingCost != nil || in.StoreShippingCost != nil || fulStatus != "confirmed" || !(in.PaymentMethod == "cod" && payStatus == "unpaid" || in.PaymentMethod == "transfer" && payStatus == "paid") {
+			return nil, errors.New("invalid quick order")
+		}
+		k := accountID + ":" + in.Key
+		key = &k
+		b, _ := json.Marshal(in)
+		fingerprint = fmt.Sprintf("%x", sha256.Sum256(b))
+		in.AdID = ""
+		in.CampaignID = ""
+	}
 	var subtotal float64
 	var totalProductCost float64
 	var calcPackagingCost float64
@@ -148,13 +168,28 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 
 	// Transaction: create order, create items, deduct stock
 	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if quick {
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", *key).Error; err != nil {
+				return err
+			}
+			var prior database.OrderModel
+			if err := tx.Where("account_id=? AND request_key=?", accountID, *key).Take(&prior).Error; err == nil {
+				if prior.Fingerprint != fingerprint {
+					return errors.New("request already used")
+				}
+				replay = prior.ID
+				return nil
+			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+		}
 		var warehouse database.WarehouseModel
 		if err := tx.Where("id = ? AND account_id = ?", warehouseID, accountID).First(&warehouse).Error; err != nil {
 			return fmt.Errorf("resolve order warehouse: %w", err)
 		}
 		for _, itemIn := range in.Items {
-			if itemIn.Quantity <= 0 {
-				itemIn.Quantity = 1
+			if itemIn.Quantity <= 0 || itemIn.Quantity > 1000000 {
+				return errors.New("invalid quantity")
 			}
 
 			var prod database.ProductModel
@@ -162,7 +197,23 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 				return fmt.Errorf("product %s not found: %w", itemIn.ProductID, err)
 			}
 
+			if prod.Cost == nil {
+				costKnown = false
+			}
+			if prod.Quantity != nil && *prod.Quantity < int64(itemIn.Quantity) {
+				return errors.New("insufficient stock")
+			}
 			unitPrice := itemIn.UnitPrice
+			if quick {
+				price, err := adjustVariant(tx, prod, itemIn.Color, itemIn.Size, -itemIn.Quantity)
+				if err != nil {
+					return err
+				}
+				if price == nil || *price <= 0 || *price != itemIn.UnitPrice || prod.Status != "active" || (prod.Currency != "" && prod.Currency != currency) || (prod.Currency == "" && currency != "LAK") {
+					return errors.New("check price and currency")
+				}
+				unitPrice = *price
+			}
 			if unitPrice <= 0 && prod.SalePrice != nil {
 				unitPrice = *prod.SalePrice
 			}
@@ -197,22 +248,13 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 
 			// 3. Deduct stock from specific warehouse
 			var whStock database.WarehouseStockModel
-			whStockErr := tx.Where("account_id = ? AND product_id = ? AND warehouse_id = ?", accountID, prod.ID, warehouseID).First(&whStock).Error
+			whStockErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id = ? AND product_id = ? AND warehouse_id = ?", accountID, prod.ID, warehouseID).First(&whStock).Error
 			if errors.Is(whStockErr, gorm.ErrRecordNotFound) {
-				// Init stock if not present
-				whStock = database.WarehouseStockModel{
-					ID:             uuid.NewString(),
-					AccountID:      accountID,
-					ProductID:      prod.ID,
-					WarehouseID:    warehouseID,
-					Quantity:       -int64(itemIn.Quantity),
-					AlertThreshold: 5,
-					UpdatedAt:      time.Now(),
-				}
-				if createStockErr := tx.Create(&whStock).Error; createStockErr != nil {
-					return createStockErr
-				}
+				return errors.New("warehouse stock missing")
 			} else if whStockErr == nil {
+				if whStock.Quantity < int64(itemIn.Quantity) {
+					return errors.New("insufficient warehouse stock")
+				}
 				if updateStockErr := tx.Model(&whStock).Updates(map[string]any{
 					"quantity":   gorm.Expr("quantity - ?", itemIn.Quantity),
 					"updated_at": time.Now(),
@@ -246,16 +288,55 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 		campaignID := strings.TrimSpace(in.CampaignID)
 		if leadIDPtr != nil {
 			var lead database.LeadModel
-			if err := tx.Where("id = ? AND account_id = ?", *leadIDPtr, accountID).First(&lead).Error; err != nil {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND account_id = ?", *leadIDPtr, accountID).First(&lead).Error; err != nil {
 				return fmt.Errorf("resolve order lead: %w", err)
 			}
-			if lead.SourceType == "ad" && adID == "" {
+			if in.invite != nil && lead.Status == "purchased" {
+				return unavailable
+			}
+			if quick && (lead.SenderID != in.SenderID || lead.PageID != in.PageID) {
+				return errors.New("lead mismatch")
+			}
+			if lead.SourceType == "ad" && lead.SourceID != "" {
+				id, err := binding(tx, lead)
+				if err != nil {
+					return err
+				}
+				if id != "" && id == in.Items[0].ProductID && len(in.Items) == 1 {
+					verified = lead.SourceID
+					var evidence database.AdEvidence
+					if err := tx.Where("account_id=? AND ad_id=?", accountID, verified).Take(&evidence).Error; err == nil {
+						adAccount, campaign, adSet = evidence.AdAccount, evidence.Campaign, evidence.AdSet
+					} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+						return err
+					} else {
+						var snapshot database.SpendSnapshot
+						if err := tx.Where("account_id=? AND ad_id=?", accountID, verified).Take(&snapshot).Error; err == nil {
+							adAccount = snapshot.AdAccount
+							campaign = snapshot.Campaign
+							adSet = snapshot.AdSet
+						} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+							return err
+						}
+					}
+				}
+			}
+			if lead.SourceType == "ad" && adID == "" && !quick {
 				adID = lead.SourceID
 			} else if lead.SourceType == "campaign" && campaignID == "" {
 				campaignID = lead.SourceID
 			}
 		}
 
+		if quick || verified != "" {
+			adID = verified
+			if campaign != "" {
+				campaignID = campaign
+			}
+		}
+		if in.invite != nil && (verified != in.invite.AdID || !time.Now().Before(in.invite.Expires)) {
+			return unavailable
+		}
 		isCOD := strings.EqualFold(strings.TrimSpace(in.PaymentMethod), "cod")
 		prepaidAmount := 0.0
 		codAmount := 0.0
@@ -277,6 +358,7 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 		netProfitBeforeAds := totalAmount - totalVariableCost
 
 		orderRow := database.OrderModel{
+			RequestKey: key, Fingerprint: fingerprint, StatusToken: &token, CostKnown: costKnown, VerifiedAd: verified, AdAccount: adAccount, AdSet: adSet,
 			ID:                 orderID,
 			AccountID:          accountID,
 			OrderNumber:        orderNumber,
@@ -318,6 +400,11 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			return err
 		}
 
+		if quick && leadIDPtr != nil {
+			if err := tx.Model(&database.LeadModel{}).Where("id=? AND account_id=? AND sender_id=? AND page_id=?", *leadIDPtr, accountID, in.SenderID, in.PageID).Updates(map[string]any{"name": orderRow.CustomerName, "phone": orderRow.CustomerPhone, "address": orderRow.CustomerAddress, "status": "purchased", "follow_up_enabled": false}).Error; err != nil {
+				return err
+			}
+		}
 		for i := range orderItems {
 			if err := tx.Create(&orderItems[i]).Error; err != nil {
 				return err
@@ -332,58 +419,68 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 	}
 
 	// 5. Load complete order with preloads
-	order, _ := u.GetOrder(ctx, accountID, orderID)
-
-	// 6. Update or link Lead in CRM
-	senderOrPhone := in.SenderID
-	if senderOrPhone == "" {
-		senderOrPhone = in.CustomerPhone
+	if replay != "" {
+		return u.GetOrder(ctx, accountID, replay)
 	}
-	if senderOrPhone != "" {
-		memo := fmt.Sprintf("[Order %s] ຍອດລວມ: %.2f %s · ສະຖານະ: %s", orderNumber, order.TotalAmount, order.Currency, order.FulfillmentStatus)
-		statusVal := "purchased"
-		_, _ = u.leads.UpdateLeadDetails(ctx, accountID, senderOrPhone, LeadDetailsInput{
-			Name:    &in.CustomerName,
-			Phone:   &in.CustomerPhone,
-			Address: &in.CustomerAddress,
-			Status:  &statusVal,
-			Notes:   &memo,
-			Tags:    nil, // tag update handled in leads
-		})
+	order, err := u.GetOrder(ctx, accountID, orderID)
+	if err != nil {
+		return nil, err
 	}
+	if !quick {
 
-	// 7. Dispatch Meta CAPI (Purchase event)
-	go func() {
-		bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-
-		var targetLead database.LeadModel
-		if in.LeadID != "" {
-			_ = u.db.WithContext(bgCtx).Where("id = ? AND account_id = ?", in.LeadID, accountID).First(&targetLead).Error
-		} else if in.SenderID != "" {
-			_ = u.db.WithContext(bgCtx).Where("account_id = ? AND sender_id = ?", accountID, in.SenderID).First(&targetLead).Error
+		// 6. Update or link Lead in CRM
+		senderOrPhone := in.SenderID
+		if senderOrPhone == "" {
+			senderOrPhone = in.CustomerPhone
+		}
+		if senderOrPhone != "" {
+			memo := fmt.Sprintf("[Order %s] ຍອດລວມ: %.2f %s · ສະຖານະ: %s", orderNumber, order.TotalAmount, order.Currency, order.FulfillmentStatus)
+			statusVal := "purchased"
+			_, _ = u.leads.UpdateLeadDetails(ctx, accountID, senderOrPhone, LeadDetailsInput{
+				Name:    &in.CustomerName,
+				Phone:   &in.CustomerPhone,
+				Address: &in.CustomerAddress,
+				Status:  &statusVal,
+				Notes:   &memo,
+				Tags:    nil, // tag update handled in leads
+			})
 		}
 
-		if targetLead.ID == "" {
-			targetLead = database.LeadModel{
-				ID:         order.ID,
-				AccountID:  accountID,
-				PageID:     order.PageID,
-				SenderID:   order.SenderID,
-				Name:       order.CustomerName,
-				Phone:      order.CustomerPhone,
-				Address:    order.CustomerAddress,
-				SourceType: "order",
-				Status:     "purchased",
+	}
+	if !quick || (payStatus == "paid" && u.leads != nil) {
+		// 7. Dispatch Meta CAPI (Purchase event)
+		go func() {
+			bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+
+			var targetLead database.LeadModel
+			if in.LeadID != "" {
+				_ = u.db.WithContext(bgCtx).Where("id = ? AND account_id = ?", in.LeadID, accountID).First(&targetLead).Error
+			} else if in.SenderID != "" {
+				_ = u.db.WithContext(bgCtx).Where("account_id = ? AND sender_id = ?", accountID, in.SenderID).First(&targetLead).Error
 			}
-		}
 
-		if u.leads.sendCAPI(bgCtx, targetLead, "Purchase") {
-			_ = u.db.WithContext(bgCtx).Model(&database.OrderModel{}).
-				Where("id = ? AND account_id = ?", order.ID, accountID).Update("facebook_lead_sent", true).Error
-		}
-	}()
+			if targetLead.ID == "" {
+				targetLead = database.LeadModel{
+					ID:         order.ID,
+					AccountID:  accountID,
+					PageID:     order.PageID,
+					SenderID:   order.SenderID,
+					Name:       order.CustomerName,
+					Phone:      order.CustomerPhone,
+					Address:    order.CustomerAddress,
+					SourceType: "order",
+					Status:     "purchased",
+				}
+			}
 
+			if u.leads.sendCAPI(bgCtx, targetLead, "Purchase") {
+				_ = u.db.WithContext(bgCtx).Model(&database.OrderModel{}).
+					Where("id = ? AND account_id = ?", order.ID, accountID).Update("facebook_lead_sent", true).Error
+			}
+		}()
+
+	}
 	// 8. Broadcast SSE notification for instant frontend refresh
 	if u.stream != nil {
 		u.stream.Broadcast(accountID, ChatEvent{
@@ -412,6 +509,30 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 		oldFulStatus := order.FulfillmentStatus
 		updates := map[string]any{"updated_at": time.Now()}
 
+		if in.FulfillmentStatus != nil {
+			switch *in.FulfillmentStatus {
+			case "confirmed", "pending", "shipping", "delivered", "returned", "cancelled":
+			default:
+				return errors.New("invalid status")
+			}
+			if (oldFulStatus == "cancelled" || oldFulStatus == "returned") && *in.FulfillmentStatus != oldFulStatus {
+				return errors.New("terminal status")
+			}
+		}
+		if in.PaymentStatus != nil && *in.PaymentStatus != "paid" && *in.PaymentStatus != "unpaid" && *in.PaymentStatus != "refunded" {
+			return errors.New("invalid payment")
+		}
+		for k, v := range map[string]*float64{"actual_shipping": in.ActualShipping, "fees": in.Fees, "return_fee": in.ReturnFee} {
+			if v != nil {
+				if *v < 0 {
+					return errors.New("negative fee")
+				}
+				updates[k] = *v
+			}
+		}
+		if err := applyShipment(manualCarrier{}, order, in, updates); err != nil {
+			return err
+		}
 		if in.PaymentStatus != nil && strings.TrimSpace(*in.PaymentStatus) != "" {
 			updates["payment_status"] = strings.TrimSpace(*in.PaymentStatus)
 		}
@@ -431,12 +552,6 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 		if in.FulfillmentStatus != nil && strings.TrimSpace(*in.FulfillmentStatus) != "" {
 			updates["fulfillment_status"] = strings.TrimSpace(*in.FulfillmentStatus)
 		}
-		if in.DeliveryCourier != nil {
-			updates["delivery_courier"] = strings.TrimSpace(*in.DeliveryCourier)
-		}
-		if in.DeliveryTracking != nil {
-			updates["delivery_tracking"] = strings.TrimSpace(*in.DeliveryTracking)
-		}
 		if in.Notes != nil {
 			updates["notes"] = strings.TrimSpace(*in.Notes)
 		}
@@ -453,6 +568,15 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 		// Keep cancellation and stock restoration in the same transaction.
 		if updates["fulfillment_status"] == "cancelled" && oldFulStatus != "cancelled" {
 			for _, item := range order.Items {
+				if order.RequestKey != nil {
+					var p database.ProductModel
+					if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND id=?", accountID, item.ProductID).First(&p).Error; err != nil {
+						return err
+					}
+					if _, err := adjustVariant(tx, p, item.Color, item.Size, item.Quantity); err != nil {
+						return err
+					}
+				}
 				if err := tx.Model(&database.ProductModel{}).
 					Where("id = ? AND account_id = ? AND quantity IS NOT NULL", item.ProductID, accountID).
 					Update("quantity", gorm.Expr("quantity + ?", item.Quantity)).Error; err != nil {
@@ -477,5 +601,12 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 }
 
 func (u *Orders) DeleteOrder(ctx context.Context, accountID, id string) error {
-	return u.db.WithContext(ctx).Where("id = ? AND account_id = ?", id, accountID).Delete(&database.OrderModel{}).Error
+	result := u.db.WithContext(ctx).Where("id = ? AND account_id = ? AND request_key IS NULL", id, accountID).Delete(&database.OrderModel{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return errors.New("order unavailable or requires cancellation")
+	}
+	return nil
 }

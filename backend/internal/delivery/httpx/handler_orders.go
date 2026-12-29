@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"github.com/gofiber/fiber/v3"
+	"github.com/meta-super-app/backend/internal/infrastructure/database"
 	"github.com/meta-super-app/backend/internal/usecase"
 )
 
@@ -59,4 +60,12 @@ func (h *Handler) deleteOrder(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
 	return c.JSON(fiber.Map{"status": "deleted"})
+}
+
+func (h *Handler) saveSpend(c fiber.Ctx) error {
+	var s database.SpendSnapshot
+	if c.Bind().JSON(&s) != nil || h.Orders.SaveSpend(c.Context(), c.Locals("accountID").(string), s) != nil {
+		return c.SendStatus(400)
+	}
+	return c.SendStatus(204)
 }

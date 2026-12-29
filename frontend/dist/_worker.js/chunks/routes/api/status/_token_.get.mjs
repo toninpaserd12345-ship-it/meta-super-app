@@ -1,0 +1,2 @@
+import{d as t,f as e,c as o,e as r}from"../../../nitro/nitro.mjs";import{g as s}from"../../../_/upstream.mjs";const a=t(async t=>{const a=e(t,"token")||"";if(!/^[a-f0-9-]{36}$/.test(a))throw o({statusCode:404});return r(t,"Cache-Control","no-store"),r(t,"Referrer-Policy","no-referrer"),r(t,"Content-Type","text/plain"),$fetch(s(t,"status/"+a)).catch(()=>{throw o({statusCode:404})})});export{a as default};
+//# sourceMappingURL=_token_.get.mjs.map
