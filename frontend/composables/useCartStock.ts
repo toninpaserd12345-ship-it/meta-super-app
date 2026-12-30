@@ -6,6 +6,7 @@ export function useCartStock() {
   const { activeAccount } = useAuth()
   const balances = ref<Record<string, number>>({})
   const skuBalances=ref<Record<string,Record<string,number>>>({})
+  const configured=ref<string[]>([])
   const loading = ref(false)
   const failed = ref(false)
   let generation = 0
@@ -26,6 +27,20 @@ export function useCartStock() {
     } catch { if(n===generation) failed.value=true }
     finally { if(n===generation) loading.value=false }
   }
+  async function refreshLocation(warehouse:string) {
+    const n=++generation,account=activeAccount.value?.id
+    balances.value={};skuBalances.value={};configured.value=[];failed.value=false;loading.value=!!warehouse&&!!account
+    if(!loading.value)return
+    try{
+      const data=await $fetch<ItemsResponse<WarehouseStock>>('/api/proxy/api/v1/warehouses/'+encodeURIComponent(warehouse)+'/stock',{retry:0,headers:{'X-Packdee-Workspace':account!}})
+      const rows=data.items||[]
+      if(n!==generation||account!==activeAccount.value?.id)return
+      balances.value=Object.fromEntries(rows.map(r=>[r.productId,r.quantity]))
+      skuBalances.value=Object.fromEntries(rows.filter(r=>r.skuStock).map(r=>[r.productId,JSON.parse(r.skuStock!)]))
+      configured.value=rows.map(r=>r.productId)
+    }catch{if(n===generation)failed.value=true}
+    finally{if(n===generation)loading.value=false}
+  }
   const skuKey=(color?:string,size?:string)=>JSON.stringify([color==="-"?"":color||"",size==="-"?"":size||""])
   function check(lines:{productId:string;quantity:number;color?:string;size?:string}[]) {
     if(loading.value||failed.value) return false
@@ -35,6 +50,6 @@ export function useCartStock() {
     for(const row of lines)if(skuBalances.value[row.productId]){const k=skuKey(row.color,row.size);const group=sku[row.productId]??(sku[row.productId]={});group[k]=(group[k]||0)+Number(row.quantity)}
     return Object.entries(qty).every(([id,n])=>Number.isInteger(n)&&n>0&&(balances.value[id]??-1)>=n)&&Object.entries(sku).every(([id,group])=>Object.entries(group).every(([k,n])=>(skuBalances.value[id]?.[k]??-1)>=n))
   }
-  watch(()=>activeAccount.value?.id,()=>{generation++;balances.value={};skuBalances.value={};loading.value=false;failed.value=false})
-  return {balances,skuBalances,skuKey,loading,failed,refresh,check}
+  watch(()=>activeAccount.value?.id,()=>{generation++;balances.value={};skuBalances.value={};configured.value=[];loading.value=false;failed.value=false})
+  return {balances,skuBalances,configured,skuKey,loading,failed,refresh,refreshLocation,check}
 }

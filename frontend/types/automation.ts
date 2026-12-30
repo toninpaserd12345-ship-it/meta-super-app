@@ -135,6 +135,8 @@ export interface Order {
   discount: number
   shippingFee: number
   totalAmount: number
+  cashReceived?: number
+  changeAmount?: number
   currency: string
   productCost?: number
   packagingCost?: number

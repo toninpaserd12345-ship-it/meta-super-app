@@ -7,19 +7,21 @@
   margin-bottom: 16px;
 }
 .packdee-page-title { min-width: 0; flex: 1 1 180px; }
-.packdee-page-title h1 { margin: 0; font-size: clamp(20px, 5vw, 26px); line-height: 1.45; overflow-wrap: anywhere; }
+.packdee-page-title h1 { margin: 0; font-size: 1.5rem; line-height: 1.45; overflow-wrap: anywhere; }
 .packdee-page-title p { margin: 4px 0 0; color: var(--color-text-secondary); font-size: 13px; }
 .packdee-page-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .packdee-list-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; min-width: 0; }
 .packdee-list-controls > .v-input { flex: 1 1 144px; min-width: 0; }
 .packdee-list-controls .v-field { background: var(--color-surface); }
-.packdee-list-controls input.v-field__input { border: 0; background: transparent; }
+.packdee-list-controls input.v-field__input { border: 0; background: transparent; min-height:44px; font-size:1rem; }
 .packdee-list-filter { position: relative; display: flex; min-width: 0; max-width: 100%; }
 .packdee-list-filter select { appearance: none; min-height: 44px; max-width: 100%; padding: 0 32px 0 12px; font-size: 16px; color: var(--color-text); }
 .packdee-list-filter .v-icon { position: absolute; inset-inline-end: 8px; top: 50%; transform: translateY(-50%); pointer-events: none; }
 .packdee-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 640px) {
-  .packdee-page-title p { display: none; }
+  .packdee-page-title h1 { font-size:1.25rem; }
+  .packdee-page-title p { display:none; }
+  .packdee-page-actions .v-btn { min-height:44px; text-transform:none; letter-spacing:normal; }
   .packdee-page-actions { flex: 0 1 auto; }
 }
 
@@ -112,3 +114,9 @@ button.packdee-record-copy { appearance:none; border:0; background:transparent; 
 .automation-detail-title { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:6px; align-items:center; }
 .automation-detail-actions > .v-btn { flex:1 1 0; min-width:0; }
 .packdee-experience .automation-create { border-radius:50% !important; }
+
+/* Shared keyboard and touch feedback; no focus indicator on ordinary pointer taps. */
+.app-main :is(button,a,input,select,textarea):focus-visible {outline:2px solid var(--color-primary);outline-offset:2px}
+.packdee-record-actions .v-btn {min-height:44px;min-width:44px}
+.packdee-editor-dialog .v-card-actions .v-btn {min-height:44px;text-transform:none;letter-spacing:normal}
+@media (prefers-reduced-motion:reduce){.packdee-record,.packdee-page-actions .v-btn {transition:none}}

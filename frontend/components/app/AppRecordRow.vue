@@ -1,12 +1,15 @@
 <script setup lang="ts">
-defineProps<{ title: string; subtitle?: string; image?: string; icon: string; to?: string }>()
-defineEmits<{ open: []; imageError: [] }>()
+const props=defineProps<{ title: string; subtitle?: string; image?: string; icon: string; to?: string }>()
+const emit=defineEmits<{ open: []; imageError: [] }>()
+const imageFailed=ref(false)
+watch(()=>props.image,()=>{imageFailed.value=false})
+function onImageError(){imageFailed.value=true;emit('imageError')}
 </script>
 
 <template>
   <article class="packdee-record" :class="{ 'packdee-record-card': $slots.facts }">
     <span class="packdee-record-icon">
-      <img v-if="image" :src="image" alt="" loading="lazy" referrerpolicy="no-referrer" @error="$emit('imageError')"/>
+      <img v-if="image&&!imageFailed" :src="image" alt="" loading="lazy" referrerpolicy="no-referrer" @error="onImageError"/>
       <v-icon v-else :icon="icon" size="21" aria-hidden="true"/>
     </span>
     <NuxtLink v-if="to" :to="to" class="packdee-record-copy"><strong>{{ title }}</strong><small v-if="subtitle">{{ subtitle }}</small></NuxtLink>

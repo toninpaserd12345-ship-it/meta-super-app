@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import type {ItemsResponse, Product, ProductVariant, Warehouse, Order} from '~/types/automation'
+import type { ItemsResponse, Product, ProductVariant, Warehouse, Order } from '~/types/automation'
 definePageMeta({middleware:'auth'})
 const {can,activeAccount}=useAuth()
 const {l}=useLocale()
 if(!can('pages:connect'))throw createError({statusCode:403,statusMessage:'POS permission required'})
-const [{data:productData,refresh:refreshProducts},{data:warehouseData}]=await Promise.all([
+const [{data:productData,pending:productsLoading,error:productsError,refresh:refreshProducts},{data:warehouseData,error:warehouseError,refresh:refreshWarehouses}]=await Promise.all([
   useApi<ItemsResponse<Product>>('/proxy/api/v1/products'),
   useApi<ItemsResponse<Warehouse>>('/proxy/api/v1/warehouses')
 ])
@@ -12,87 +12,160 @@ const warehouses=computed(()=> (warehouseData.value?.items||[]).filter(w=>w.isAc
 const products=computed(()=> (productData.value?.items||[]).filter(p=>p.status==='active'))
 const warehouse=ref(warehouses.value.find(w=>w.isDefault)?.id||warehouses.value[0]?.id||'')
 const search=ref('')
-const results=computed(()=>products.value.filter(p=>[p.name,p.code,p.barcode,p.category].some(v=>v?.toLowerCase().includes(search.value.trim().toLowerCase()))))
+const category=ref('')
+const categories=computed(()=>[...new Set(products.value.map(p=>p.category).filter((x):x is string=>!!x))].sort())
+function productVariants(p:Product):ProductVariant[]{
+  try{const rows=JSON.parse(p.variants||'[]');if(Array.isArray(rows)&&rows.length)return rows}catch{return []}
+  const colors=p.colors?.split(',').map(v=>v.trim()).filter(Boolean)||[]
+  const sizes=p.sizes?.split(',').map(v=>v.trim()).filter(Boolean)||[]
+  return (colors.length?colors:['']).flatMap(color=>(sizes.length?sizes:['']).map(size=>({color,size,quantity:p.quantity??0,price:p.salePrice??0})))
+}
+const results=computed(()=>products.value.filter(p=>(!category.value||p.category===category.value)&&[p.name,p.code,p.barcode,...productVariants(p).map(v=>v.sku)].some(v=>v?.toLowerCase().includes(search.value.trim().toLowerCase()))))
 type Line={productId:string;color:string;size:string;quantity:number;unitPrice:number;key:string}
 const lines=ref<Line[]>([])
 const stock=useCartStock()
-const {balances,skuBalances,loading,failed}=stock
+const {balances,skuBalances,configured,loading,failed}=stock
 const selection=ref<Product>()
-const choices=computed<ProductVariant[]>(()=>{
-  try {const rows=JSON.parse(selection.value?.variants||'[]');if(Array.isArray(rows)&&rows.length)return rows}catch{return []}
-  const p=selection.value;if(!p)return []
-  return (p.colors?.split(',').map(v=>v.trim()).filter(Boolean)||['']).flatMap(color=>(p.sizes?.split(',').map(v=>v.trim()).filter(Boolean)||['']).map(size=>({color,size,quantity:p.quantity??0,price:p.salePrice??0})))
-})
+const choices=computed(()=>selection.value?productVariants(selection.value):[])
 const currency=computed(()=>products.value.find(p=>p.id===lines.value[0]?.productId)?.currency||'LAK')
-const subtotal=computed(()=>lines.value.reduce((a,i)=>a+i.quantity*i.unitPrice,0))
-const discount=ref(0);const payment=ref<'cash'|'transfer'>('cash');const received=ref<number|null>(null)
-const total=computed(()=>subtotal.value-Number(discount.value||0))
-const customer=ref(''); const phone=ref(''); const error=ref(''); const busy=ref(false); const complete=ref<Order>()
-let key=''
-const ids=computed(()=>[...new Set(lines.value.map(i=>i.productId))].sort())
-watch([ids,warehouse],()=>stock.refresh(ids.value,warehouse.value),{immediate:true})
-watch(()=>activeAccount.value?.id,()=>{lines.value=[];selection.value=undefined;complete.value=undefined;warehouse.value='';key='';error.value=''})
+const round=(n:number)=>Math.round((n+Number.EPSILON)*100)/100
+const subtotal=computed(()=>round(lines.value.reduce((a,i)=>a+i.quantity*i.unitPrice,0)))
+const count=computed(()=>lines.value.reduce((a,i)=>a+(Number(i.quantity)||0),0))
+const discount=ref(0)
+const payment=ref<'cash'|'transfer'>('cash')
+const received=ref<number|null>(null)
+const total=computed(()=>round(subtotal.value-Number(discount.value||0)))
+const customer=ref('');const phone=ref('');const error=ref('');const busy=ref(false);const complete=ref<Order>()
+const pendingRequest=ref<Record<string,unknown>>()
+const screen=ref<'catalog'|'cart'>('catalog')
+const brokenImages=ref<string[]>([])
+const money=(n:number,c=currency.value)=>new Intl.NumberFormat(undefined,{maximumFractionDigits:2}).format(n)+' '+c
+const locked=computed(()=>busy.value||!!pendingRequest.value)
+function loadStock(){return stock.refreshLocation(warehouse.value)}
+function retryCatalog(){return Promise.all([refreshProducts(),refreshWarehouses(),loadStock()])}
+watch(warehouse,()=>{if(import.meta.client)void loadStock()})
+watch(()=>activeAccount.value?.id,()=>{lines.value=[];selection.value=undefined;complete.value=undefined;warehouse.value='';pendingRequest.value=undefined;error.value='';screen.value='catalog'})
 watch(warehouses,w=>{if(!w.some(x=>x.id===warehouse.value))warehouse.value=w.find(x=>x.isDefault)?.id||w[0]?.id||''})
-function add(p:Product,v:ProductVariant) {
-  if(lines.value.length&&currency.value!==(p.currency||'LAK')){error.value='Use one currency per bill';return}
-  const price=Number(v.price??p.salePrice);if(!(price>0)) {error.value='Set sale price first';return}
-  const color=v.color==='-'?'':v.color;const size=v.size==='-'?'':v.size
-  const found=lines.value.find(i=>i.productId===p.id&&i.color===color&&i.size===size)
-  if(found){if(found.quantity<v.quantity)found.quantity++}
-  else if(lines.value.length<30&&v.quantity>0)lines.value.push({productId:p.id,color,size,quantity:1,unitPrice:price,key:crypto.randomUUID()})
-  selection.value=undefined
+onMounted(()=>{void loadStock()})
+function variantAvailable(p:Product,v:ProductVariant){
+ const local=balances.value[p.id]??0
+ const sku=skuBalances.value[p.id]?.[stock.skuKey(v.color,v.size)]
+ const hasVariants=!!p.variants&&p.variants!=='[]'
+ return Math.max(0,Math.min(local,sku??(hasVariants?Number(v.quantity||0):local)))
+}
+const product=(id:string)=>products.value.find(p=>p.id===id)
+function limit(i:Line){
+ const p=product(i.productId);if(!p)return 0
+ const v=productVariants(p).find(v=>stock.skuKey(v.color,v.size)===stock.skuKey(i.color,i.size))
+ return v?variantAvailable(p,v):0
+}
+function add(p:Product,v:ProductVariant){
+ if(locked.value||loading.value||failed.value)return
+ if(lines.value.length&&currency.value!==(p.currency||'LAK')){error.value=l({lo:'1 ບິນ ໃຊ້ໄດ້ສະກຸນເງິນດຽວ',th:'หนึ่งบิลใช้สกุลเงินเดียว',en:'Use one currency per receipt'});return}
+ const price=Number(v.price??p.salePrice);if(!(price>0)){error.value=l({lo:'ຕັ້ງລາຄາຂາຍກ່ອນ',th:'ตั้งราคาขายก่อน',en:'Set sale price first'});return}
+ const color=v.color==='-'?'':v.color;const size=v.size==='-'?'':v.size
+ const existing=lines.value.find(i=>i.productId===p.id&&i.color===color&&i.size===size)
+ const next=existing?lines.value.map(i=>i.key===existing.key?{...i,quantity:i.quantity+1}:i):[...lines.value,{productId:p.id,color,size,quantity:1,unitPrice:price,key:crypto.randomUUID()}]
+ if(next.length>30||!stock.check(next)||next.some(i=>i.quantity>limit(i))){error.value=l({lo:'Stock ຂອງ SKU ນີ້ບໍ່ພໍ',th:'สต็อก SKU นี้ไม่พอ',en:'Insufficient SKU stock'});return}
+ lines.value=next;selection.value=undefined;error.value=''
 }
 function select(p:Product){error.value='';selection.value=p;if(choices.value.length===1)add(p,choices.value[0]!)}
-const product=(id:string)=>products.value.find(p=>p.id===id)
-function variantLimit(i:Line) {
-  const p=product(i.productId);if(!p)return 0
-  try {const rows=JSON.parse(p.variants||'[]') as ProductVariant[];if(rows.length){const total=rows.find(v=>(v.color==='-'?'':v.color)===i.color&&(v.size==='-'?'':v.size)===i.size)?.quantity??0;return Math.min(total,skuBalances.value[i.productId]?.[stock.skuKey(i.color,i.size)]??total)}}catch{return 0}
-  return Math.min(p.quantity??0,balances.value[i.productId]??p.quantity??0)
+function scan(){
+ const query=search.value.trim().toLowerCase();if(!query)return
+ const exact=products.value.find(p=>p.code?.toLowerCase()===query||p.barcode?.toLowerCase()===query||productVariants(p).some(v=>v.sku?.toLowerCase()===query))
+ if(!exact)return
+ const sku=productVariants(exact).find(v=>v.sku?.toLowerCase()===query)
+ if(sku)add(exact,sku);else select(exact)
+ search.value=''
 }
-const valid=computed(()=>!!warehouse.value&&lines.value.length>0&&stock.check(lines.value)&&lines.value.every(i=>i.quantity<=variantLimit(i)&&i.unitPrice>0)&&Number.isFinite(discount.value)&&discount.value>=0&&total.value>=0&&(payment.value==='transfer'||(received.value??0)>=total.value))
-const money=(n:number)=>new Intl.NumberFormat().format(n)+' '+currency.value
+const cartValid=computed(()=>!!warehouse.value&&lines.value.length>0&&stock.check(lines.value)&&lines.value.every(i=>Number.isInteger(i.quantity)&&i.quantity>0&&i.quantity<=limit(i)&&i.unitPrice>0)&&Number.isFinite(discount.value)&&discount.value>=0&&total.value>=0)
+const valid=computed(()=>cartValid.value&&(payment.value==='transfer'||(Number.isFinite(received.value)&&(received.value??-1)>=total.value)))
+const change=computed(()=>round(Math.max(0,(received.value??0)-total.value)))
+function increase(i:Line){if(stock.check(lines.value.map(x=>x.key===i.key?{...x,quantity:x.quantity+1}:x))&&i.quantity<limit(i))i.quantity++}
+function status(p:Product){
+ if(loading.value)return l({lo:'ກຳລັງກວດ...',th:'กำลังตรวจ...',en:'Checking…'})
+ if(failed.value)return l({lo:'ກວດ Stock ບໍ່ໄດ້',th:'ตรวจสต็อกไม่ได้',en:'Stock unavailable'})
+ if(!configured.value.includes(p.id))return l({lo:'ຍັງບໍ່ໄດ້ນັບ Stock',th:'ยังไม่ได้นับสต็อก',en:'Stock not counted'})
+ return (balances.value[p.id]||0)>0?l({lo:'ມີ '+balances.value[p.id]+' ອັນ',th:'มี '+balances.value[p.id]+' ชิ้น',en:balances.value[p.id]+' available'}):l({lo:'ສິນຄ້າໝົດ',th:'สินค้าหมด',en:'Out of stock'})
+}
 async function checkout(){
-  if(!valid.value||busy.value)return
-  busy.value=true;error.value=''
-  const workspace=activeAccount.value?.id
-  try{
-    await stock.refresh(ids.value,warehouse.value)
-    if(workspace!==activeAccount.value?.id||!valid.value)throw new Error('Stock changed. Review the cart.')
-    if(!key)key=crypto.randomUUID()
-    const order=await $fetch<Order>('/api/proxy/api/v1/orders',{method:'POST',retry:0,body:{pos:true,requestKey:key,confirmed:true,warehouseId:warehouse.value,customerName:customer.value.trim()||'Walk-in',customerPhone:phone.value.trim(),currency:currency.value,discount:Number(discount.value),shippingFee:0,paymentMethod:payment.value,paymentStatus:'paid',fulfillmentStatus:'delivered',deliveryCourier:'Store Pickup',items:lines.value.map(({key,...i})=>i)}})
-    if(workspace!==activeAccount.value?.id)return
-    complete.value=order;lines.value=[];key='';discount.value=0;received.value=null;customer.value='';phone.value=''
-    clearApiCache('/proxy/api/v1/products');await refreshProducts()
-  }catch(e:any){error.value=e?.data?.message||e?.statusMessage||e?.message||'Checkout failed. Check stock and retry the same cart.'}
-  finally{busy.value=false}
+ if(busy.value||(!valid.value&&!pendingRequest.value))return
+ busy.value=true;error.value=''
+ const workspace=activeAccount.value?.id
+ try{
+  if(!pendingRequest.value){
+    await loadStock()
+    if(workspace!==activeAccount.value?.id||!valid.value)throw new Error(l({lo:'Stock ປ່ຽນແປງ. ກວດບິນຄືນ.',th:'สต็อกเปลี่ยน กรุณาตรวจบิล',en:'Stock changed. Review the cart.'}))
+    pendingRequest.value={pos:true,requestKey:crypto.randomUUID(),confirmed:true,warehouseId:warehouse.value,customerName:customer.value.trim()||'Walk-in',customerPhone:phone.value.trim(),currency:currency.value,discount:Number(discount.value),shippingFee:0,paymentMethod:payment.value,paymentStatus:'paid',fulfillmentStatus:'delivered',deliveryCourier:'Store Pickup',...(payment.value==='cash'?{cashReceived:received.value}:{}),items:lines.value.map(({key,...i})=>i)}
+  }
+  const order=await $fetch<Order>('/api/proxy/api/v1/orders',{method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace||''},body:pendingRequest.value})
+  if(workspace!==activeAccount.value?.id)return
+  complete.value=order;lines.value=[];pendingRequest.value=undefined;discount.value=0;received.value=null;customer.value='';phone.value='';screen.value='catalog'
+  clearApiCache('/proxy/api/v1/products');await Promise.all([refreshProducts(),loadStock()])
+ }catch(e:any){
+   const http=e?.statusCode||e?.response?.status
+   if(http===400||http===403||http===422)pendingRequest.value=undefined
+   error.value=pendingRequest.value?l({lo:'ຍັງບໍ່ຢືນຢັນຜົນ. ກົດລອງບິນເດີມອີກຄັ້ງ (ບໍ່ຊ້ຳບິນ).',th:'ยังไม่ยืนยันผล กดลองบิลเดิมอีกครั้ง (ไม่สร้างซ้ำ)',en:'Result unconfirmed. Retry the same receipt, without duplication.'}):e?.data?.message||e?.statusMessage||e?.message||'Checkout failed'
+ }finally{busy.value=false}
 }
 </script>
 <template>
-  <div class="pos-page">
-    <header class="pos-header"><div><h1>POS</h1><p>{{l({lo:'ຂາຍໜ້າຮ້ານ · ກວດ Stock ກ່ອນອອກບິນ',th:'ขายหน้าร้าน · ตรวจสต็อกก่อนออกบิล',en:'Counter sales · Check stock before checkout'})}}</p></div><NuxtLink to="/orders">{{l({lo:'ປະຫວັດບິນ',th:'ประวัติบิล',en:'Receipts'})}} ›</NuxtLink></header>
-    <label class="location">{{l({lo:'ສາງ / ສາຂາ',th:'คลัง / สาขา',en:'Stock location'})}} <select v-model="warehouse" :disabled="busy"><option value="">—</option><option v-for="w in warehouses" :key="w.id" :value="w.id">{{w.name}}</option></select></label>
-    <div v-if="complete" class="success"><strong>{{l({lo:'ອອກບິນສຳເລັດ',th:'ออกบิลสำเร็จ',en:'Sale complete'})}} #{{complete.orderNumber}}</strong> <NuxtLink :to="{path:'/orders',query:{order:complete.id}}">{{l({lo:'ເບິ່ງ / ພິມບິນ',th:'ดู / พิมพ์บิล',en:'View / print receipt'})}} ›</NuxtLink></div>
-    <div class="pos-grid">
-      <section class="catalog"><input v-model="search" :placeholder="l({lo:'ຄົ້ນຫາສິນຄ້າ, SKU, Barcode',th:'ค้นหาสินค้า SKU หรือบาร์โค้ด',en:'Search item, SKU or barcode'})" type="search"/>
-        <div class="product-grid"><button v-for="p in results" :key="p.id" type="button" class="product" :disabled="busy||!warehouse||p.quantity===0" @click="select(p)"><img v-if="p.imageUrl" :src="p.imageUrl" alt="" loading="lazy"/><v-icon v-else icon="mdi-package-variant" size="36"/><span>{{p.name}}</span><small>{{p.code||p.barcode}} · {{p.quantity??'—'}} {{l({lo:'ຄົງເຫຼືອລວມ',th:'คงเหลือรวม',en:'total stock'})}}</small><strong>{{Number(p.salePrice||0).toLocaleString()}} {{p.currency||'LAK'}}</strong></button></div>
-        <p v-if="!results.length">{{l({lo:'ບໍ່ພົບສິນຄ້າ',th:'ไม่พบสินค้า',en:'No products found'})}}</p>
-        <NuxtLink to="/products">{{l({lo:'ຈັດການສິນຄ້າ / Stock',th:'จัดการสินค้า / สต็อก',en:'Manage products / stock'})}} ›</NuxtLink>
-        <div v-if="selection" class="variant-picker"><strong>{{selection.name}}</strong><button v-for="v in choices" :key="v.color+':'+v.size" :disabled="v.quantity<=0" @click="add(selection!,v)">{{[v.color,v.size].filter(Boolean).join(' · ')||'Standard'}} · {{v.quantity}}</button><button @click="selection=undefined">Cancel</button></div>
-      </section>
-      <section class="cart"><h2>{{l({lo:'ລາຍການຂາຍ',th:'รายการขาย',en:'Cart'})}} ({{lines.length}})</h2><p v-if="!lines.length">{{l({lo:'ເລືອກສິນຄ້າເພື່ອເລີ່ມຂາຍ',th:'เลือกสินค้าเพื่อเริ่มขาย',en:'Select a product to start'})}}</p>
-        <article v-for="i in lines" :key="i.key" class="line"><div><strong>{{product(i.productId)?.name}}</strong><small>{{[i.color,i.size].filter(Boolean).join(' · ')}} · {{money(i.unitPrice)}}</small><small :class="{bad:!loading&&(balances[i.productId]??0)<i.quantity}">{{l({lo:'Stock ສາງ',th:'สต็อกคลัง',en:'Location stock'})}}: {{loading?'…':balances[i.productId]??'—'}} · SKU: {{variantLimit(i)}}</small></div><div class="step"><button :disabled="busy||i.quantity<=1" @click="i.quantity--">−</button><input v-model.number="i.quantity" type="number" min="1" :disabled="busy" aria-label="Quantity"/><button :disabled="busy||i.quantity>=variantLimit(i)||!stock.check(lines.map(x=>x.key===i.key?{...x,quantity:x.quantity+1}:x))" @click="i.quantity++">+</button></div><strong>{{money(i.quantity*i.unitPrice)}}</strong><button :disabled="busy" aria-label="Remove item" @click="lines=lines.filter(x=>x.key!==i.key)">×</button></article>
-        <p v-if="failed||lines.length&&!loading&&!stock.check(lines)" class="bad">{{l({lo:'Stock ບໍ່ພໍ ຫຼື ໂຫຼດບໍ່ໄດ້',th:'สต็อกไม่พอหรือโหลดไม่ได้',en:'Insufficient stock or balance unavailable'})}} <button @click="stock.refresh(ids,warehouse)">Retry</button></p>
-        <label>{{l({lo:'ສ່ວນຫຼຸດ',th:'ส่วนลด',en:'Discount'})}}<input v-model.number="discount" type="number" min="0" :max="subtotal" :disabled="busy"/></label>
-        <div class="total"><span>{{l({lo:'ຍອດຊຳລະ',th:'ยอดชำระ',en:'Total'})}}</span><strong>{{money(total)}}</strong></div>
-        <label>{{l({lo:'ວິທີຊຳລະ',th:'วิธีชำระ',en:'Payment'})}}<select v-model="payment" :disabled="busy"><option value="cash">{{l({lo:'ເງິນສົດ',th:'เงินสด',en:'Cash'})}}</option><option value="transfer">{{l({lo:'ໄດ້ຮັບເງິນໂອນແລ້ວ',th:'ได้รับเงินโอนแล้ว',en:'Transfer received'})}}</option></select></label>
-        <label v-if="payment==='cash'">{{l({lo:'ຮັບເງິນ',th:'รับเงิน',en:'Cash received'})}}<input v-model.number="received" type="number" min="0" :disabled="busy"/><small>{{l({lo:'ເງິນທອນ',th:'เงินทอน',en:'Change'})}}: {{money(Math.max(0,(received||0)-total))}}</small></label>
-        <details><summary>{{l({lo:'ຂໍ້ມູນລູກຄ້າ (ບໍ່ບັງຄັບ)',th:'ข้อมูลลูกค้า (ไม่บังคับ)',en:'Customer (optional)'})}}</summary><input v-model="customer" placeholder="Name" :disabled="busy"/><input v-model="phone" type="tel" placeholder="Phone" :disabled="busy"/></details>
-        <p v-if="error" class="bad" role="alert">{{error}}</p>
-        <button class="checkout" :disabled="!valid||busy" @click="checkout">{{busy?'…':l({lo:'ຢືນຢັນຮັບເງິນ ແລະ ອອກບິນ',th:'ยืนยันรับเงินและออกบิล',en:'Confirm payment & issue receipt'})}}</button>
-      </section>
-    </div>
+ <div class="pos-page" :class="'show-'+screen">
+  <header class="pos-header">
+   <div><h1>{{l({lo:'ຂາຍໜ້າຮ້ານ',th:'ขายหน้าร้าน',en:'Point of sale'})}}</h1><p>{{l({lo:'ເລືອກສິນຄ້າ ແລະ ອອກບິນ',th:'เลือกสินค้าและออกบิล',en:'Select products and issue a receipt'})}}</p></div>
+   <NuxtLink class="history" to="/orders"><v-icon icon="mdi-receipt-text-outline" size="20"/>{{l({lo:'ບິນ',th:'บิล',en:'Receipts'})}}</NuxtLink>
+  </header>
+  <div class="location"><v-icon icon="mdi-warehouse" size="20"/><label for="pos-warehouse">{{l({lo:'ສາງ / ສາຂາ',th:'คลัง / สาขา',en:'Stock location'})}}</label><select id="pos-warehouse" v-model="warehouse" :disabled="locked"><option value="">—</option><option v-for="w in warehouses" :key="w.id" :value="w.id">{{w.name}}</option></select></div>
+  <div v-if="warehouseError||!warehouse" class="notice" role="status">{{l({lo:'ເລືອກສາງທີ່ໃຊ້ຂາຍກ່ອນ',th:'เลือกคลังที่ใช้ขายก่อน',en:'Select an active stock location first'})}} <NuxtLink to="/warehouses">{{l({lo:'ຈັດການສາງ',th:'จัดการคลัง',en:'Manage locations'})}}</NuxtLink></div>
+  <div v-if="complete" class="success" role="status"><v-icon icon="mdi-check-circle-outline" size="22"/><div><strong>{{l({lo:'ອອກບິນສຳເລັດ',th:'ออกบิลสำเร็จ',en:'Sale complete'})}}</strong><small>{{complete.orderNumber}} · {{money(complete.totalAmount,complete.currency)}}</small></div><NuxtLink :to="{path:'/orders',query:{order:complete.id}}">{{l({lo:'ເບິ່ງບິນ',th:'ดูบิล',en:'Receipt'})}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink></div>
+  <div class="mobile-switch" role="group" :aria-label="l({lo:'ຂາຍ',th:'ขาย',en:'Sale'})">
+   <button :aria-pressed="screen==='catalog'" @click="screen='catalog'"><v-icon icon="mdi-package-variant" size="20"/>{{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Catalog'})}}</button>
+   <button :aria-pressed="screen==='cart'" @click="screen='cart'"><v-icon icon="mdi-cart-outline" size="20"/>{{l({lo:'ບິນ',th:'ตะกร้า',en:'Cart'})}} <span v-if="count">{{count}}</span></button>
   </div>
+  <div class="pos-grid">
+   <section class="catalog">
+    <form class="search" @submit.prevent="scan"><v-icon icon="mdi-magnify" size="22"/><input v-model="search" :aria-label="l({lo:'ຄົ້ນຫາສິນຄ້າ SKU Barcode',th:'ค้นหาสินค้า SKU บาร์โค้ด',en:'Search item, SKU or barcode'})" :placeholder="l({lo:'ຊື່ສິນຄ້າ, SKU, Barcode',th:'ชื่อสินค้า SKU หรือบาร์โค้ด',en:'Item name, SKU or barcode'})" type="search" :disabled="locked"/><button type="submit" :disabled="locked||!search.trim()" :aria-label="l({lo:'ເພີ່ມຈາກ Barcode',th:'เพิ่มจากบาร์โค้ด',en:'Add by barcode'})"><v-icon icon="mdi-barcode-scan" size="22"/></button></form>
+    <div v-if="categories.length" class="categories" role="group" :aria-label="l({lo:'ໝວດສິນຄ້າ',th:'หมวดสินค้า',en:'Categories'})"><button :aria-pressed="!category" @click="category=''">{{l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'})}}</button><button v-for="c in categories" :key="c" :aria-pressed="category===c" @click="category=c">{{c}}</button></div>
+    <div v-if="productsError||failed" class="notice" role="alert">{{l({lo:'ໂຫຼດສິນຄ້າ ຫຼື Stock ບໍ່ໄດ້',th:'โหลดสินค้า/สต็อกไม่ได้',en:'Could not load products or stock'})}} <button @click="retryCatalog">{{l({lo:'ລອງໃໝ່',th:'ลองใหม่',en:'Retry'})}}</button></div>
+    <div v-if="selection" class="sku-select"><div class="sku-title"><strong>{{selection.name}}</strong><button @click="selection=undefined" aria-label="Close SKU selection"><v-icon icon="mdi-close" size="20"/></button></div><p>{{l({lo:'ເລືອກສີ / ຂະໜາດ',th:'เลือกสี / ขนาด',en:'Choose color / size'})}}</p><button v-for="v in choices" :key="stock.skuKey(v.color,v.size)" class="sku-option" :disabled="locked||variantAvailable(selection,v)<=0" @click="add(selection,v)"><div><strong>{{[v.color,v.size].filter(x=>x&&x!=='-').join(' · ')||'Standard'}}</strong><small>{{v.sku||'SKU'}} · {{variantAvailable(selection,v)}} {{l({lo:'ອັນ',th:'ชิ้น',en:'available'})}}</small></div><strong>{{money(Number(v.price??selection.salePrice??0),selection.currency||'LAK')}}</strong><v-icon icon="mdi-plus-circle-outline" size="22"/></button></div>
+    <div v-if="productsLoading" class="product-grid"><div v-for="n in 4" :key="n" class="placeholder"/></div>
+    <div v-else class="product-grid">
+     <button v-for="p in results" :key="p.id" class="product" :class="{unavailable:!loading&&!((balances[p.id]??0)>0)}" type="button" :disabled="locked||loading||failed||!warehouse||!((balances[p.id]??0)>0)" @click="select(p)">
+      <div class="product-media"><img v-if="p.imageUrl&&!brokenImages.includes(p.id)" :src="p.imageUrl" alt="" loading="lazy" @error="brokenImages.push(p.id)"/><v-icon v-else icon="mdi-package-variant-closed" size="32"/></div>
+      <div class="product-copy"><strong>{{p.name}}</strong><small v-if="p.code||p.barcode">{{p.code||p.barcode}}</small><span class="availability" :class="{ok:!loading&&(balances[p.id]??0)>0}">{{status(p)}}</span><b>{{money(Number(p.salePrice||0),p.currency||'LAK')}}</b></div>
+      <v-icon class="add-icon" icon="mdi-plus" size="20"/>
+     </button>
+    </div>
+    <div v-if="!productsLoading&&!results.length" class="empty"><v-icon icon="mdi-package-variant" size="32"/><p>{{l({lo:'ບໍ່ພົບສິນຄ້າ',th:'ไม่พบสินค้า',en:'No products found'})}}</p><button v-if="search||category" @click="search='';category=''">{{l({lo:'ລ້າງການຄົ້ນຫາ',th:'ล้างการค้นหา',en:'Clear search'})}}</button><NuxtLink v-else to="/products">{{l({lo:'ເພີ່ມສິນຄ້າ',th:'เพิ่มสินค้า',en:'Add product'})}}</NuxtLink></div>
+    <NuxtLink class="stock-link" to="/products"><v-icon icon="mdi-package-variant-closed" size="18"/>{{l({lo:'ຈັດການສິນຄ້າ / Stock',th:'จัดการสินค้า / สต็อก',en:'Manage products / stock'})}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
+   </section>
+   <section class="cart">
+    <header class="cart-head"><div><h2>{{l({lo:'ລາຍການຂາຍ',th:'รายการขาย',en:'Current sale'})}}</h2><small>{{count}} {{l({lo:'ອັນ',th:'ชิ้น',en:'items'})}}</small></div><button class="add-more" type="button" @click="screen='catalog'"><v-icon icon="mdi-plus" size="20"/>{{l({lo:'ເພີ່ມ',th:'เพิ่ม',en:'Add'})}}</button></header>
+    <div v-if="!lines.length" class="empty"><v-icon icon="mdi-cart-outline" size="36"/><strong>{{l({lo:'ຍັງບໍ່ມີສິນຄ້າ',th:'ยังไม่มีสินค้า',en:'Your cart is empty'})}}</strong><small>{{l({lo:'ເລືອກສິນຄ້າ ຫຼື Scan Barcode',th:'เลือกสินค้าหรือสแกนบาร์โค้ด',en:'Choose a product or scan its barcode'})}}</small></div>
+    <article v-for="i in lines" :key="i.key" class="line">
+     <div class="line-info"><strong>{{product(i.productId)?.name}}</strong><small>{{[i.color,i.size].filter(Boolean).join(' · ')}} · {{money(i.unitPrice)}}</small><small :class="{bad:!loading&&i.quantity>limit(i)}">{{l({lo:'ຄົງເຫຼືອ',th:'คงเหลือ',en:'Available'})}} {{loading?'…':limit(i)}}</small></div>
+     <strong>{{money(i.quantity*i.unitPrice)}}</strong><div class="step"><button :disabled="locked||i.quantity<=1" @click="i.quantity--" aria-label="Decrease quantity"><v-icon icon="mdi-minus" size="18"/></button><input v-model.number="i.quantity" type="number" inputmode="numeric" min="1" :max="limit(i)" :disabled="locked" aria-label="Quantity"/><button :disabled="locked||i.quantity>=limit(i)||!stock.check(lines.map(x=>x.key===i.key?{...x,quantity:x.quantity+1}:x))" @click="increase(i)" aria-label="Increase quantity"><v-icon icon="mdi-plus" size="18"/></button></div>
+     <button class="remove" :disabled="locked" aria-label="Remove item" @click="lines=lines.filter(x=>x.key!==i.key)"><v-icon icon="mdi-delete-outline" size="19"/></button>
+    </article>
+    <p v-if="lines.length&&!loading&&!stock.check(lines)" class="notice" role="alert">{{l({lo:'Stock ບໍ່ພໍ ກວດຈຳນວນໃໝ່',th:'สต็อกไม่พอ ตรวจจำนวนอีกครั้ง',en:'Insufficient stock. Review quantity.'})}} <button @click="loadStock()">{{l({lo:'ກວດຄືນ',th:'ตรวจใหม่',en:'Retry'})}}</button></p>
+    <div v-if="lines.length" class="payment">
+     <div class="summary-row"><span>{{l({lo:'ລວມສິນຄ້າ',th:'รวมสินค้า',en:'Subtotal'})}}</span><b>{{money(subtotal)}}</b></div>
+     <label class="summary-row" for="pos-discount">{{l({lo:'ສ່ວນຫຼຸດ',th:'ส่วนลด',en:'Discount'})}}<input id="pos-discount" v-model.number="discount" type="number" inputmode="decimal" min="0" :max="subtotal" :disabled="locked"/></label>
+     <div class="total"><span>{{l({lo:'ຍອດຊຳລະ',th:'ยอดชำระ',en:'Total due'})}}</span><strong>{{money(total)}}</strong></div>
+     <div class="payment-method" role="group" :aria-label="l({lo:'ວິທີຊຳລະ',th:'วิธีชำระ',en:'Payment method'})"><button :aria-pressed="payment==='cash'" :disabled="locked" @click="payment='cash'"><v-icon icon="mdi-cash" size="22"/>{{l({lo:'ເງິນສົດ',th:'เงินสด',en:'Cash'})}}</button><button :aria-pressed="payment==='transfer'" :disabled="locked" @click="payment='transfer'"><v-icon icon="mdi-bank-transfer" size="22"/>{{l({lo:'ເງິນໂອນ',th:'เงินโอน',en:'Transfer'})}}</button></div>
+     <template v-if="payment==='cash'"><label for="pos-cash">{{l({lo:'ຮັບເງິນ',th:'รับเงิน',en:'Cash received'})}}</label><div class="cash"><input id="pos-cash" v-model.number="received" type="number" inputmode="decimal" min="0" :disabled="locked"/><button :disabled="locked" @click="received=total">{{l({lo:'ພໍດີ',th:'พอดี',en:'Exact'})}}</button></div><div class="summary-row"><span>{{l({lo:'ເງິນທອນ',th:'เงินทอน',en:'Change'})}}</span><b>{{money(change)}}</b></div></template>
+     <p v-else class="hint">{{l({lo:'ຢືນຢັນຫຼັງເຫັນເງິນເຂົ້າແລ້ວ',th:'ยืนยันหลังตรวจสอบเงินเข้าแล้ว',en:'Confirm only after payment is received.'})}}</p>
+     <details><summary>{{l({lo:'ຂໍ້ມູນລູກຄ້າ (ບໍ່ບັງຄັບ)',th:'ข้อมูลลูกค้า (ไม่บังคับ)',en:'Customer (optional)'})}}</summary><label for="pos-name">{{l({lo:'ຊື່',th:'ชื่อ',en:'Name'})}}</label><input id="pos-name" v-model="customer" :disabled="locked"/><label for="pos-phone">{{l({lo:'ເບີໂທ',th:'เบอร์โทร',en:'Phone'})}}</label><input id="pos-phone" v-model="phone" type="tel" :disabled="locked"/></details>
+    </div>
+    <p v-if="error" class="notice" role="alert">{{error}}</p>
+    <button v-if="lines.length||pendingRequest" class="checkout" :disabled="busy||(!valid&&!pendingRequest)" @click="checkout"><v-icon icon="mdi-check-circle-outline" size="20"/>{{busy?l({lo:'ກຳລັງອອກບິນ...',th:'กำลังออกบิล...',en:'Issuing receipt…'}):pendingRequest?l({lo:'ກວດບິນເດີມອີກຄັ້ງ',th:'ลองบิลเดิมอีกครั้ง',en:'Retry same receipt'}):l({lo:'ຢືນຢັນຮັບເງິນ ແລະ ອອກບິນ',th:'ยืนยันรับเงินและออกบิล',en:'Confirm payment & issue receipt'})}}</button>
+   </section>
+  </div>
+  <div v-if="screen==='catalog'&&count" class="mobile-cartbar"><div><small>{{count}} {{l({lo:'ອັນ',th:'ชิ้น',en:'items'})}}</small><strong>{{money(total)}}</strong></div><button @click="screen='cart'"><v-icon icon="mdi-cart-outline" size="20"/>{{l({lo:'ເບິ່ງບິນ',th:'ดูตะกร้า',en:'View cart'})}} <v-icon icon="mdi-chevron-right" size="20"/></button></div>
+ </div>
 </template>
 <style scoped>
-.pos-page{max-width:1180px;margin:auto;padding:16px;color:var(--color-text)}.pos-header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px}.pos-header h1{font-size:24px;margin:0}.pos-header p{font-size:13px;margin:4px 0;color:var(--color-text-muted)}.pos-page a{color:var(--color-primary);font-weight:600}.pos-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,380px);gap:16px;align-items:start}.catalog,.cart{background:var(--color-surface);border:1px solid var(--color-border);border-radius:12px;padding:16px;min-width:0}.pos-page input,.pos-page select{min-height:44px;border:1px solid var(--color-border);background:var(--color-surface);border-radius:8px;padding:8px;width:100%;color:inherit;font:inherit}.location{display:flex;align-items:center;gap:12px;margin-bottom:16px}.location select{max-width:340px}.product-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:10px;margin:14px 0}.product{display:flex;flex-direction:column;align-items:start;text-align:left;border:1px solid var(--color-border);border-radius:10px;padding:10px;gap:5px;background:transparent;color:inherit;overflow:hidden}.product img{width:100%;aspect-ratio:4/3;object-fit:contain;border-radius:6px}.product small,.line small{font-size:12px;color:var(--color-text-muted);display:block}.product:disabled,.checkout:disabled{opacity:.45}.cart h2{font-size:18px;margin:0 0 12px}.line{border-bottom:1px solid var(--color-border);padding:12px 0;display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center}.step{display:flex;align-items:center;gap:4px}.step input{width:56px;text-align:center;padding:4px}.step button,.line>button,.variant-picker button{border:1px solid var(--color-border);border-radius:8px;min-width:44px;min-height:44px;background:transparent;color:inherit}.cart label{display:block;margin:12px 0}.total{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--color-border);padding-top:12px;font-size:18px}.checkout{width:100%;min-height:48px;background:var(--color-primary);color:white;border-radius:10px;font-weight:700;margin-top:16px}.bad{color:#b42318!important;font-size:13px}.success{background:#ecfdf3;color:#126b42;padding:12px;border-radius:10px;margin-bottom:12px;display:flex;flex-wrap:wrap;gap:10px}.variant-picker{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px}.variant-picker button{padding:8px}@media(max-width:720px){.pos-page{padding:12px 12px 100px}.pos-grid{grid-template-columns:1fr}.product-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.catalog,.cart{padding:12px}.pos-header{align-items:start}}
+.pos-page{max-width:1200px;margin:auto;padding:0;color:var(--color-text);font-variant-numeric:tabular-nums}.pos-header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 16px}.pos-header h1{font-size:1.5rem;margin:0;line-height:1.4;font-weight:750}.pos-header p{font-size:.85rem;margin:2px 0;color:var(--color-text-muted)}.pos-page a{color:var(--color-primary);font-weight:650;text-decoration:none}.history,.stock-link{display:inline-flex;align-items:center;gap:6px;min-height:44px;white-space:nowrap}.location{display:flex;align-items:center;gap:8px;margin-bottom:16px;min-width:0}.location label{white-space:nowrap;font-size:.85rem;font-weight:650}.pos-page input,.pos-page select{min-height:44px;border:1px solid var(--color-border);background:var(--color-surface);border-radius:8px;padding:8px 10px;width:100%;min-width:0;color:inherit;font:inherit}.pos-page input:focus-visible,.pos-page select:focus-visible,.pos-page button:focus-visible,.pos-page a:focus-visible{outline:2px solid var(--color-primary);outline-offset:2px}.location select{max-width:440px;flex:1}.pos-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,390px);gap:18px;align-items:start}.catalog,.cart{min-width:0}.catalog{padding:0}.cart{background:var(--color-surface);border:1px solid var(--color-border);border-radius:12px;padding:16px}.search{display:flex;align-items:center;gap:8px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:10px;padding:0 8px 0 12px}.search input{border:0;flex:1;padding-left:0}.search button,.sku-title button,.remove,.step button,.cash button,.add-more{border:0;background:transparent;color:var(--color-primary);min-width:44px;min-height:44px;display:inline-flex;justify-content:center;align-items:center;gap:4px}.categories{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:10px 0}.categories button{border:1px solid var(--color-border);background:var(--color-surface);border-radius:8px;padding:8px 12px;min-height:44px;font:inherit;font-size:.875rem;white-space:nowrap;color:inherit}.categories button[aria-pressed=true],.mobile-switch button[aria-pressed=true],.payment-method button[aria-pressed=true]{background:var(--color-primary-soft,#eaf2ff);border-color:var(--color-primary);color:var(--color-primary);font-weight:700}.product-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(142px,1fr));gap:10px;margin:12px 0}.product{display:flex;flex-direction:column;align-items:start;text-align:left;position:relative;border:1px solid var(--color-border);border-radius:12px;padding:8px;gap:8px;background:var(--color-surface);color:inherit;overflow:hidden;min-height:140px}.product:hover:not(:disabled){border-color:var(--color-primary)}.product:disabled{cursor:default}.product-media{width:100%;aspect-ratio:4/3;background:var(--color-background);border-radius:8px;display:grid;place-items:center;overflow:hidden;color:var(--color-text-muted)}.product img{width:100%;height:100%;object-fit:contain}.product-copy{display:flex;flex-direction:column;width:100%;gap:3px;min-width:0}.product-copy strong{font-size:.9rem;line-height:1.4;overflow-wrap:anywhere}.product-copy small,.line small,.success small,.cart-head small,.empty small,.sku-option small{font-size:.8rem;color:var(--color-text-muted);display:block}.product-copy b{font-size:.95rem;line-height:1.5;max-width:100%;overflow-wrap:anywhere}.availability{color:var(--color-text-muted);font-size:.75rem;line-height:1.4}.availability.ok{color:#157347}.add-icon{position:absolute;right:8px;top:8px;border:1px solid var(--color-border);border-radius:8px;background:var(--color-surface);padding:3px;box-sizing:content-box;color:var(--color-primary)}.unavailable .add-icon{display:none}.unavailable .product-media{opacity:.65}.placeholder{min-height:160px;border-radius:12px;background:var(--color-border-subtle)}.stock-link{font-size:.875rem;margin-top:2px}.sku-select{background:var(--color-surface);border:1px solid var(--color-border);border-radius:12px;padding:12px;margin-top:12px}.sku-title{display:flex;justify-content:space-between;align-items:center}.sku-select p{font-size:.85rem;color:var(--color-text-muted);margin-bottom:8px}.sku-option{display:flex;width:100%;align-items:center;gap:10px;text-align:left;padding:10px 0;border-bottom:1px solid var(--color-border);background:transparent;color:inherit;min-height:52px}.sku-option:last-child{border-bottom:0}.sku-option div{flex:1}.sku-option:disabled,.checkout:disabled{opacity:.45}.sku-option .v-icon{color:var(--color-primary)}.cart-head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--color-border)}.cart h2{font-size:1.1rem;margin:0}.add-more{display:none}.empty{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:32px 12px;color:var(--color-text-muted)}.empty strong{color:var(--color-text)}.line{border-bottom:1px solid var(--color-border);padding:12px 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;align-items:center}.line-info{min-width:0;overflow-wrap:anywhere}.step{display:flex;align-items:center;gap:4px}.step input{width:56px;text-align:center;padding:4px}.step button,.cash button{border:1px solid var(--color-border);border-radius:8px}.step button:disabled{opacity:.35}.remove{justify-self:end;color:var(--color-text-muted)}.payment{padding-top:12px}.summary-row,.total{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0}.summary-row input{max-width:112px;text-align:right}.total{border-top:1px solid var(--color-border);font-size:1.125rem;font-weight:750;padding:12px 0}.total strong{color:var(--color-primary)}.payment-method{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 12px}.payment-method button{border:1px solid var(--color-border);border-radius:8px;background:transparent;color:inherit;min-height:48px;display:flex;align-items:center;justify-content:center;gap:6px;font:inherit}.cash{display:flex;gap:8px;margin:6px 0}.cash button{padding:0 12px;white-space:nowrap}.payment label,.hint{font-size:.875rem}.payment details{margin:10px 0}.payment summary{min-height:44px;padding:12px 0;font-size:.85rem;cursor:pointer}.checkout{width:100%;min-height:48px;background:var(--color-primary);color:white;border-radius:10px;font-weight:700;margin-top:16px;display:flex;align-items:center;justify-content:center;gap:8px;padding:10px}.bad{color:#b42318!important}.notice{background:#fff4e5;color:#7a3410;border-radius:8px;padding:10px;font-size:.85rem;margin:8px 0}.notice button,.empty button{color:var(--color-primary);min-height:44px;text-decoration:underline;font-weight:650}.success{background:#ecfdf3;color:#126b42;padding:12px;border-radius:10px;margin-bottom:12px;display:flex;align-items:center;gap:10px}.success>div{flex:1;min-width:0;overflow-wrap:anywhere}.mobile-switch,.mobile-cartbar{display:none}
+@media(max-width:760px){.pos-header h1{font-size:1.25rem}.pos-header p{font-size:.8rem}.location{flex-wrap:wrap;margin-bottom:10px;gap:6px}.location select{min-width:100%}.pos-grid{display:block}.mobile-switch{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--color-border);border-radius:10px;margin:10px 0 12px;padding:3px;gap:4px;background:var(--color-surface)}.mobile-switch button{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;border:1px solid transparent;border-radius:8px;color:inherit;background:transparent;font-weight:650}.show-catalog .cart,.show-cart .catalog{display:none}.product-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.product{padding:8px}.product-media{aspect-ratio:5/3}.product-copy b{font-size:.9rem}.cart{padding:12px}.add-more{display:inline-flex}.mobile-cartbar{display:flex;position:fixed;left:0;right:0;bottom:calc(66px + env(safe-area-inset-bottom));z-index:79;align-items:center;justify-content:space-between;gap:8px;padding:10px 16px;background:var(--color-surface);border-top:1px solid var(--color-border)}.mobile-cartbar small,.mobile-cartbar strong{display:block}.mobile-cartbar small{font-size:.75rem}.mobile-cartbar button{min-height:46px;padding:0 12px;border-radius:9px;background:var(--color-primary);color:white;display:flex;align-items:center;gap:5px;font-weight:700}.show-catalog:has(.mobile-cartbar){padding-bottom:75px}.show-cart{padding-bottom:8px}}
+@media(min-width:641px) and (max-width:760px){.mobile-cartbar{bottom:0;left:72px}.show-catalog:has(.mobile-cartbar){padding-bottom:75px}}
 </style>

@@ -392,6 +392,8 @@ type OrderModel struct {
 	Discount           float64          `gorm:"type:decimal(18,2);default:0" json:"discount"`
 	ShippingFee        float64          `gorm:"type:decimal(18,2);default:0" json:"shippingFee"`
 	TotalAmount        float64          `gorm:"type:decimal(18,2);default:0" json:"totalAmount"`
+	CashReceived       *float64         `gorm:"type:decimal(18,2)" json:"cashReceived,omitempty"`
+	ChangeAmount       *float64         `gorm:"type:decimal(18,2)" json:"changeAmount,omitempty"`
 	ProductCost        float64          `gorm:"type:decimal(18,2);default:0" json:"productCost"`
 	PackagingCost      float64          `gorm:"type:decimal(18,2);default:0" json:"packagingCost"`
 	StoreShippingCost  float64          `gorm:"type:decimal(18,2);default:0" json:"storeShippingCost"`

@@ -121,8 +121,12 @@ func TestMultiChannelCartDB(t *testing.T) {
 			t.Fatalf("stock mismatch for %s %d wanted %d", id, row.Quantity, want)
 		}
 	}
-	pos := usecase.CreateOrderInput{POS: true, Key: uuid.NewString(), Confirmed: true, WarehouseID: w, Currency: "LAK", PaymentMethod: "cash", PaymentStatus: "paid", FulfillmentStatus: "delivered", DeliveryCourier: "Store Pickup", Discount: 5, Items: []usecase.CreateOrderItemInput{{ProductID: p, Color: "red", Size: "M", Quantity: 1, UnitPrice: 105}, {ProductID: q, Quantity: 1, UnitPrice: 200}}}
+	tender := 500.0
+	pos := usecase.CreateOrderInput{POS: true, CashReceived: &tender, Key: uuid.NewString(), Confirmed: true, WarehouseID: w, Currency: "LAK", PaymentMethod: "cash", PaymentStatus: "paid", FulfillmentStatus: "delivered", DeliveryCourier: "Store Pickup", Discount: 5, Items: []usecase.CreateOrderItemInput{{ProductID: p, Color: "red", Size: "M", Quantity: 1, UnitPrice: 105}, {ProductID: q, Quantity: 1, UnitPrice: 200}}}
 	sale := post(pos, 201)
+	if sale.CashReceived == nil || *sale.CashReceived != 500 || sale.ChangeAmount == nil || *sale.ChangeAmount != 200 {
+		t.Fatal("cash receipt does not reconcile")
+	}
 	if sale.Origin != "pos" || sale.TotalAmount != 300 || sale.CreatorID != staff || !(sale.CustomerName == "Walk-in") || sale.PageID != "" {
 		t.Fatal("POS receipt mismatch")
 	}
@@ -138,6 +142,11 @@ func TestMultiChannelCartDB(t *testing.T) {
 	pos.Items[1].UnitPrice = 200
 	pos.Discount = 1000
 	post(pos, 400)
+	pos.Discount = 0
+	short := 1.0
+	pos.CashReceived = &short
+	post(pos, 400)
+	pos.CashReceived = &tender
 	for id, want := range map[string]int64{p: 7, q: 5} {
 		var row db.WarehouseStockModel
 		check(g.Where("account_id=? AND warehouse_id=? AND product_id=?", a, w, id).First(&row).Error)
@@ -190,6 +199,14 @@ func TestMultiChannelCartDB(t *testing.T) {
 	post(pos, 201)
 	count := usecase.StockAdjustment{RequestKey: uuid.NewString(), WarehouseID: w2, Reason: "count", Note: "Physical count", Counts: []usecase.SKUCount{{Color: "black", Size: "42", Quantity: 1}, {Color: "white", Size: "42", Quantity: 8}}}
 	check(inv.AdjustStock(ctx, a, shoes, staff, count))
+	rows, e := inv.LocationStocks(ctx, a, w2)
+	check(e)
+	if len(rows) != 1 || rows[0].ProductID != shoes || rows[0].Quantity != 9 {
+		t.Fatal("location stock snapshot mismatch")
+	}
+	if _, e = inv.LocationStocks(ctx, uuid.NewString(), w2); e == nil {
+		t.Fatal("location stocks leaked across account")
+	}
 	var final db.ProductModel
 	check(g.Where("id=?", shoes).First(&final).Error)
 	if final.Quantity == nil || *final.Quantity != 11 {

@@ -37,7 +37,7 @@ watch(() => route.path, () => {
           <span>P</span>
           <div class="brand-text">
             <strong>Packdee</strong>
-            <small>{{ t('nav.dashboard') }}</small>
+            <small>{{ t('nav.overview') }}</small>
           </div>
         </NuxtLink>
         <button class="drawer-close-btn" :aria-label="t('common.close')" @click="close">

@@ -193,6 +193,18 @@ func (u *Inventory) GetProductStocks(ctx context.Context, accountID, productID s
 	return stocks, err
 }
 
+// LocationStocks is one tenant-scoped inventory snapshot for POS, rather
+// than one HTTP request per product. An unknown location is not an empty stock.
+func (u *Inventory) LocationStocks(ctx context.Context, accountID, warehouseID string) ([]database.WarehouseStockModel, error) {
+	var wh database.WarehouseModel
+	if err := u.db.WithContext(ctx).Where("account_id=? AND id=? AND is_active=true", accountID, warehouseID).First(&wh).Error; err != nil {
+		return nil, err
+	}
+	rows := []database.WarehouseStockModel{}
+	err := u.db.WithContext(ctx).Table("warehouse_stock_models").Select("warehouse_stock_models.*").Joins("JOIN product_models ON product_models.id=warehouse_stock_models.product_id AND product_models.account_id=warehouse_stock_models.account_id").Where("warehouse_stock_models.account_id=? AND warehouse_stock_models.warehouse_id=?", accountID, warehouseID).Find(&rows).Error
+	return rows, err
+}
+
 func (u *Inventory) SetProductStock(ctx context.Context, accountID, productID, warehouseID string, quantity int64, alertThreshold *int64) error {
 	if quantity < 0 || (alertThreshold != nil && *alertThreshold < 0) {
 		return errors.New("stock and alert threshold must be nonnegative")

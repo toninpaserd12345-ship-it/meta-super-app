@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Repeatable release gate, using only newly-created localhost fixtures.
+# Usage: bash scripts/readiness.sh [quick|full]
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+MODE="${1:-quick}"
+[[ "$MODE" == quick || "$MODE" == full ]] || { echo 'Usage: readiness.sh [quick|full]';exit 2; }
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/packdee-readiness.XXXXXX")"
+PG_STARTED=0
+cleanup(){ if [[ "$PG_STARTED" == 1 ]]; then "$PG_BIN/pg_ctl" -D "$WORK/db" -m fast -w stop >/dev/null 2>&1 || true; fi; }
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+echo "Packdee source: $(git -C "$ROOT" rev-parse --short HEAD)"
+echo "Logs: $WORK"
+step(){ local label="$1";shift; local log="$WORK/test-$label.log"; if "$@" >"$log" 2>&1;then echo "PASS $label";else echo "FAIL $label ($log)";tail -20 "$log";return 1;fi; }
+PG_BIN="${PG_BIN:-}"
+if [[ -z "$PG_BIN" ]];then
+  if command -v initdb >/dev/null && command -v pg_ctl >/dev/null;then PG_BIN="$(dirname "$(command -v initdb)")";else
+    for candidate in /opt/homebrew/opt/postgresql@18/bin /opt/homebrew/opt/postgresql@17/bin /opt/homebrew/opt/postgresql@16/bin /usr/local/opt/postgresql@16/bin /usr/lib/postgresql/16/bin;do
+      if [[ -x "$candidate/initdb" ]];then PG_BIN="$candidate";break;fi
+    done
+  fi
+fi
+[[ -x "$PG_BIN/initdb" && -x "$PG_BIN/pg_ctl" ]] || { echo 'NOT TESTED PostgreSQL: install PostgreSQL or pass PG_BIN';exit 2; }
+mkdir "$WORK/socket"
+step init-disposable-db "$PG_BIN/initdb" -D "$WORK/db" -A trust -U "$(whoami)"
+step start-disposable-db "$PG_BIN/pg_ctl" -D "$WORK/db" -l "$WORK/postgres.log" -o "-k $WORK/socket -h ''" -w start
+PG_STARTED=1
+# No production DSN is read, and Go integration tests explicitly bind this temporary socket.
+(cd "$ROOT/backend";step backend-postgres env PACKDEE_TEST_SOCKET="$WORK/socket" go test ./... -count=1;step backend-vet go vet ./...)
+# Avoid generated Nuxt output and dist changes in the working checkout.
+mkdir "$WORK/frontend"
+rsync -a --exclude='.env*' --exclude='node_modules' --exclude='.nuxt' --exclude='.output' --exclude='dist' --exclude='.git' "$ROOT/frontend/" "$WORK/frontend/"
+ln -s "$ROOT/frontend/node_modules" "$WORK/frontend/node_modules"
+(cd "$WORK/frontend";step frontend-typecheck npm run typecheck;step frontend-proxy node tests/commerce-proxy.mjs;step auto-reply node tests/auto-reply-flow.mjs;step shipment-review node tests/shipment-review.mjs
+if [[ "$MODE" == full ]];then
+  step node-build env NITRO_PRESET=node-server npm run build
+  step facebook-session node tests/facebook-session.mjs
+  step anousith-screen node tests/anousith-screen.mjs
+  step cloudflare-build env NITRO_PRESET=cloudflare-pages npm run build
+fi)
+(cd "$ROOT";step git-diff git diff --check)
+echo 'PASS: isolated automated release gate'
+echo 'NOT TESTED: real customer sends, live payments, real shipment creation, physical stock count, real production checkout.'

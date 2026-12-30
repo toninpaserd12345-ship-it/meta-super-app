@@ -7,6 +7,7 @@ import (
 
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -62,6 +63,7 @@ type CreateOrderInput struct {
 	CampaignID        string                 `json:"campaignId"`
 	Currency          string                 `json:"currency"`
 	Discount          float64                `json:"discount"`
+	CashReceived      *float64               `json:"cashReceived,omitempty"`
 	ShippingFee       float64                `json:"shippingFee"`
 	PackagingCost     *float64               `json:"packagingCost,omitempty"`
 	StoreShippingCost *float64               `json:"storeShippingCost,omitempty"`
@@ -374,6 +376,17 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			totalAmount = 0
 		}
 
+		var cashReceived, changeAmount *float64
+		if in.CashReceived != nil {
+			if !in.POS || in.PaymentMethod != "cash" || math.IsNaN(*in.CashReceived) || math.IsInf(*in.CashReceived, 0) || math.Round(*in.CashReceived*100) < math.Round(totalAmount*100) || *in.CashReceived < 0 {
+				return errors.New("cash tender is less than total or invalid")
+			}
+			tender := math.Round(*in.CashReceived*100) / 100
+			change := math.Round((tender-totalAmount)*100) / 100
+			cashReceived = &tender
+			changeAmount = &change
+		}
+
 		var leadIDPtr *string
 		if in.LeadID != "" {
 			leadIDPtr = &in.LeadID
@@ -484,22 +497,23 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			BranchID: in.BranchID, BranchName: branch["branch_name"].(string), BranchAddress: branch["branch_address"].(string), BranchProvinceID: branch["branch_province_id"].(string),
 			CreatorID: in.CreatorID, Origin: origin, CustomerPlatform: platform,
 			RequestKey: key, Fingerprint: fingerprint, StatusToken: &token, CostKnown: costKnown, VerifiedAd: verified, AdAccount: adAccount, AdSet: adSet,
-			ID:                 orderID,
-			AccountID:          accountID,
-			OrderNumber:        orderNumber,
-			LeadID:             leadIDPtr,
-			AdID:               adID,
-			CampaignID:         campaignID,
-			SenderID:           strings.TrimSpace(in.SenderID),
-			PageID:             strings.TrimSpace(in.PageID),
-			WarehouseID:        warehouseID,
-			CustomerName:       strings.TrimSpace(in.CustomerName),
-			CustomerPhone:      strings.TrimSpace(in.CustomerPhone),
-			CustomerAddress:    strings.TrimSpace(in.CustomerAddress),
-			Subtotal:           subtotal,
-			Discount:           in.Discount,
-			ShippingFee:        in.ShippingFee,
-			TotalAmount:        totalAmount,
+			ID:              orderID,
+			AccountID:       accountID,
+			OrderNumber:     orderNumber,
+			LeadID:          leadIDPtr,
+			AdID:            adID,
+			CampaignID:      campaignID,
+			SenderID:        strings.TrimSpace(in.SenderID),
+			PageID:          strings.TrimSpace(in.PageID),
+			WarehouseID:     warehouseID,
+			CustomerName:    strings.TrimSpace(in.CustomerName),
+			CustomerPhone:   strings.TrimSpace(in.CustomerPhone),
+			CustomerAddress: strings.TrimSpace(in.CustomerAddress),
+			Subtotal:        subtotal,
+			Discount:        in.Discount,
+			ShippingFee:     in.ShippingFee,
+			TotalAmount:     totalAmount,
+			CashReceived:    cashReceived, ChangeAmount: changeAmount,
 			ProductCost:        totalProductCost,
 			PackagingCost:      finalPkgCost,
 			StoreShippingCost:  finalStoreShipCost,

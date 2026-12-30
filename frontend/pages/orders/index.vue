@@ -130,6 +130,7 @@ watch(selectedProductToAdd, (p) => {
 const receiptDialog = ref(false)
 const selectedOrder = ref<Order | null>(null)
 const copiedReceipt = ref(false)
+const printingReceipt=ref(false)
 
 // Shop / Sender Information for Waybill & Receipt Printing
 const senderShopName = ref('')
@@ -137,64 +138,20 @@ const senderShopPhone = ref('')
 const senderShopAddress = ref('')
 const senderSavedNotice = ref(false)
 
+function senderKey(o?:Order|null){return ['packdee:receipt',activeAccount.value?.id||'',o?.warehouseId||'',o?.pageId||''].join(':')}
 function initSenderInfo(order?: Order | null) {
-  const savedPhone = typeof localStorage !== 'undefined' ? localStorage.getItem('meta_shop_phone') : ''
-  const savedAddress = typeof localStorage !== 'undefined' ? localStorage.getItem('meta_shop_address') : ''
-  const savedName = typeof localStorage !== 'undefined' ? localStorage.getItem('meta_shop_name') : ''
-
-  // 1. "ຊື່ page ໃດ ອອກຊື່ນັ້ນ" (If order originated from a Facebook Page, prioritize that Page's exact Name!)
-  if (order?.pageId) {
-    const page = pages.value.find((p) => p.id === order.pageId)
-    if (page?.name) {
-      senderShopName.value = page.name
-      senderShopPhone.value = order.warehouse?.phone || savedPhone || '020 5555 7777'
-      senderShopAddress.value = order.warehouse?.address || savedAddress || 'ນະຄອນຫຼວງວຽງຈັນ (Vientiane)'
-      return
-    }
-  }
-
-  // 2. If order explicitly belongs to a Shop warehouse
-  if (order?.warehouse?.type === 'shop' && order.warehouse.name) {
-    senderShopName.value = order.warehouse.name
-    senderShopPhone.value = order.warehouse.phone || savedPhone || '020 5555 7777'
-    senderShopAddress.value = order.warehouse.address || savedAddress || 'ນະຄອນຫຼວງວຽງຈັນ (Vientiane)'
-    return
-  }
-
-  // 3. If connected to Facebook Pages, default to the first connected Page's name!
-  if (pages.value.length > 0 && pages.value[0]?.name && !savedName) {
-    senderShopName.value = pages.value[0].name
-    const firstShop = warehouses.value.find((w) => w.type === 'shop')
-    senderShopPhone.value = firstShop?.phone || order?.warehouse?.phone || savedPhone || '020 5555 7777'
-    senderShopAddress.value = firstShop?.address || order?.warehouse?.address || savedAddress || 'ນະຄອນຫຼວງວຽງຈັນ (Vientiane)'
-    return
-  }
-
-  // 4. If saved in localStorage previously
-  if (savedName) {
-    senderShopName.value = savedName
-    senderShopPhone.value = savedPhone || '020 5555 7777'
-    senderShopAddress.value = savedAddress || 'ນະຄອນຫຼວງວຽງຈັນ (Vientiane)'
-    return
-  }
-
-  // 5. Fallback to first shop in warehouses list, or activeAccount, or warehouse
-  const firstShop = warehouses.value.find((w) => w.type === 'shop')
-  senderShopName.value = firstShop?.name || activeAccount.value?.name || order?.warehouse?.name || 'ຮ້ານຄ້າ (My Shop)'
-  senderShopPhone.value = firstShop?.phone || order?.warehouse?.phone || '020 5555 7777'
-  senderShopAddress.value = firstShop?.address || order?.warehouse?.address || 'ນະຄອນຫຼວງວຽງຈັນ (Vientiane)'
+  // An in-store sale has no Meta source. Never choose another Page or made-up phone.
+  let saved:{name?:string;phone?:string;address?:string}={}
+  if(import.meta.client)try{saved=JSON.parse(localStorage.getItem(senderKey(order))||'{}')}catch{}
+  const location=order?.warehouse||warehouses.value.find(w=>w.id===order?.warehouseId)
+  const page=order?.pageId?pages.value.find(p=>p.id===order.pageId):undefined
+  senderShopName.value=page?.name||saved.name||(location?.type==='shop'?location.name:'')||activeAccount.value?.name||location?.name||''
+  senderShopPhone.value=location?.phone||saved.phone||''
+  senderShopAddress.value=location?.address||saved.address||''
 }
-
-function saveSenderAsDefault() {
-  if (typeof localStorage !== 'undefined') {
-    localStorage.setItem('meta_shop_name', senderShopName.value.trim())
-    localStorage.setItem('meta_shop_phone', senderShopPhone.value.trim())
-    localStorage.setItem('meta_shop_address', senderShopAddress.value.trim())
-  }
-  senderSavedNotice.value = true
-  setTimeout(() => {
-    senderSavedNotice.value = false
-  }, 2500)
+function saveSenderAsDefault(){
+  if(import.meta.client&&activeAccount.value?.id)localStorage.setItem(senderKey(waybillOrder.value||selectedOrder.value),JSON.stringify({name:senderShopName.value.trim(),phone:senderShopPhone.value.trim(),address:senderShopAddress.value.trim()}))
+  senderSavedNotice.value=true;setTimeout(()=>{senderSavedNotice.value=false},2500)
 }
 
 function applyPageToSender(p: MetaPage) {
@@ -203,8 +160,8 @@ function applyPageToSender(p: MetaPage) {
 
 function applyWarehouseToSender(w: Warehouse) {
   senderShopName.value = w.name
-  if (w.phone) senderShopPhone.value = w.phone
-  if (w.address) senderShopAddress.value = w.address
+  senderShopPhone.value = w.phone||''
+  senderShopAddress.value = w.address||''
 }
 
 // Anousith Express Waybill Printing Modal
@@ -213,6 +170,7 @@ const waybillOrder = ref<Order | null>(null)
 const waybillPrintSize = ref<'thermal' | 'a4'>('thermal')
 
 function openWaybill(order: Order) {
+  if(order.origin==='pos'){openReceipt(order);void printSalesReceipt();return}
   waybillOrder.value = order
   initSenderInfo(order)
   waybillDialog.value = true
@@ -347,10 +305,11 @@ function payment(o:Order){
   if(o.isCod)return settled(o)?l({lo:'ຮັບເງິນ COD ແລ້ວ',th:'รับเงิน COD แล้ว',en:'COD settled'}):o.fulfillmentStatus==='delivered'?statusNames.value.awaitingCOD:'COD'
   return statusNames.value[o.paymentStatus]||o.paymentStatus
 }
+let openedReceiptId=''
 watch([()=>route.query.order,orders],([id,list])=>{
-  if(typeof id!=='string')return
+  if(typeof id!=='string'){openedReceiptId='';return}
   const row=list.find(o=>o.id===id)
-  if(row)searchQuery.value=row.orderNumber
+  if(row&&openedReceiptId!==id){openedReceiptId=id;searchQuery.value=row.orderNumber;openReceipt(row)}
 },{immediate:true})
 
 const lanes=['all','prepare','drafts','shipping','awaitingCOD','returned'] as const
@@ -604,7 +563,14 @@ function openReceipt(order: Order) {
   copiedReceipt.value = false
 }
 
-function copyReceiptText() {
+async function printSalesReceipt(){
+  if(!selectedOrder.value||!import.meta.client)return
+  printingReceipt.value=true
+  await nextTick()
+  try{window.print()}finally{printingReceipt.value=false}
+}
+
+async function copyReceiptText() {
   if (!selectedOrder.value) return
   const o = selectedOrder.value
   initSenderInfo(o)
@@ -619,8 +585,7 @@ function copyReceiptText() {
 ==============================
  ໃບບິນຄຳສັ່ງຊື້ / ORDER RECEIPT
  ຮ້ານ: ${senderShopName.value}
- ເບີໂທຮ້ານ: ${senderShopPhone.value}
-${senderShopAddress.value ? ` ທີ່ຢູ່ຮ້ານ: ${senderShopAddress.value}\n` : ''}------------------------------
+${senderShopPhone.value?' ເບີໂທຮ້ານ: '+senderShopPhone.value+'\n':''}${senderShopAddress.value ? ` ທີ່ຢູ່ຮ້ານ: ${senderShopAddress.value}\n` : ''}------------------------------
 ເລກທີ: ${o.orderNumber}
 ວັນທີ: ${formatDate(o.createdAt)}
 ------------------------------
@@ -635,14 +600,14 @@ ${itemsText}
 ຄ່າຈັດສົ່ງ: ${formatMoney(o.shippingFee, o.currency)}
 ສ່ວນຫຼຸດ: ${formatMoney(o.discount, o.currency)}
  ຍອດຊຳລະທັງໝົດ: ${formatMoney(o.totalAmount, o.currency)}
-------------------------------
+${o.cashReceived!=null?'ຮັບເງິນສົດ: '+formatMoney(o.cashReceived,o.currency)+'\nເງິນທອນ: '+formatMoney(o.changeAmount,o.currency)+'\n':''}------------------------------
  ສະຖານະຊຳລະ: ${o.paymentStatus === 'paid' ? 'ຊຳລະແລ້ວ (PAID)' : 'ຍັງບໍ່ຊຳລະ'} (${o.paymentMethod || '—'})
  ຂົນສົ່ງ: ${o.deliveryCourier || '—'} ${o.deliveryTracking ? `(Track: ${o.deliveryTracking})` : ''}
 ${o.notes ? `ໝາຍເຫດ: ${o.notes}\n` : ''}==============================
 ຂອບໃຈທີ່ໃຊ້ບໍລິການ!
 `.trim()
 
-  navigator.clipboard.writeText(text)
+  try{await navigator.clipboard.writeText(text)}catch{noticeType.value='error';notice.value=l({lo:'ຄັດລອກບໍ່ໄດ້',th:'คัดลอกไม่สำเร็จ',en:'Unable to copy receipt'});return}
   copiedReceipt.value = true
   setTimeout(() => {
     copiedReceipt.value = false
@@ -806,7 +771,7 @@ async function saveStatusUpdate() {
           <button v-if="can('pages:connect')" type="button" @click="openStatusModal(order)">{{l({lo:'ອັບເດດ',th:'อัปเดต',en:'Update'})}}</button>
           <button type="button" data-testid="edit-shipment-draft" v-if="order.shipmentDraft && canPrepare(order) && can('pages:connect')" @click="prepare(order)">{{l({lo:'ແກ້ຮ່າງ',th:'แก้ไขร่าง',en:'Edit draft'})}}</button>
           <button type="button" aria-label="Order details" @click="openReceipt(order)"><v-icon icon="mdi-chevron-right" size="20"/></button>
-          <button type="button" aria-label="Print waybill" title="Print waybill" @click="openWaybill(order)"><v-icon icon="mdi-printer-outline" size="18"/></button>
+          <button v-if="order.origin!=='pos'" type="button" aria-label="Print waybill" title="Print waybill" @click="openWaybill(order)"><v-icon icon="mdi-printer-outline" size="18"/></button>
         </div>
       </article>
     </section>
@@ -1103,7 +1068,7 @@ async function saveStatusUpdate() {
             <v-icon icon="mdi-receipt" color="primary" class="mr-2"/>
             <div>
               <h3 class="mb-0">{{ l({ lo: 'ໃບບິນຄຳສັ່ງຊື້', th: 'ใบเสร็จรับเงิน', en: 'Order Receipt' }) }}</h3>
-              <div class="text-caption font-weight-bold text-primary"> {{ senderShopName }} ·  {{ senderShopPhone }}</div>
+              <div class="text-caption font-weight-bold text-primary"> {{ senderShopName }}<template v-if="senderShopPhone"> · {{senderShopPhone}}</template></div>
             </div>
           </div>
           <span class="receipt-order-no">#{{ selectedOrder.orderNumber }}</span>
@@ -1120,7 +1085,7 @@ async function saveStatusUpdate() {
           </div>
           <details class="order-source"><summary>{{l({lo:'ທີ່ມາ ແລະ ຂໍ້ມູນຮ້ານ',th:'ที่มาและร้านค้า',en:'Source and shop details'})}}</summary>
           <p>{{ statusNames[selectedOrder.fulfillmentStatus] }} · {{ payment(selectedOrder) }} · {{ selectedOrder.warehouse?.name }}</p>
-          <p>{{ selectedOrder.origin==='live_chat'?'Live Chat':selectedOrder.origin==='customer_checkout'?'Customer checkout':selectedOrder.origin==='manual'?'Manual':selectedOrder.origin==='pos'?'POS':'Unknown source' }} · {{platformLabel(selectedOrder.customerPlatform)}}<template v-if="selectedOrder.pageId"> · {{getPageName(selectedOrder.pageId)}} <small>({{selectedOrder.pageId}})</small></template></p>
+          <p>{{ selectedOrder.origin==='live_chat'?'Live Chat':selectedOrder.origin==='customer_checkout'?'Customer checkout':selectedOrder.origin==='manual'?'Manual':selectedOrder.origin==='pos'?'POS':'Unknown source' }} · <template v-if="selectedOrder.customerPlatform">{{platformLabel(selectedOrder.customerPlatform)}}</template><template v-if="selectedOrder.pageId"> · {{getPageName(selectedOrder.pageId)}} <small>({{selectedOrder.pageId}})</small></template></p>
           <p>{{selectedOrder.verifiedAd ? 'Ad '+selectedOrder.verifiedAd+' · '+(selectedOrder.adAccount || 'Unknown account') : 'Unattributed'}}</p>
           <p v-if="selectedOrder.branchId">{{selectedOrder.branchName}} · {{selectedOrder.branchAddress}}</p>
           <p v-if="selectedOrder.carrierCategoryId">{{selectedOrder.carrierCategoryTitle}} · Reference only {{selectedOrder.carrierReferencePrice?.toLocaleString() ?? '—'}}</p>
@@ -1176,6 +1141,7 @@ async function saveStatusUpdate() {
               <strong>{{ l({ lo: 'ຍອດລວມ:', th: 'ยอดรวม:', en: 'Total:' }) }}</strong>
               <strong>{{ formatMoney(selectedOrder.totalAmount, selectedOrder.currency) }}</strong>
             </div>
+            <template v-if="selectedOrder.cashReceived != null"><div class="rc-line"><span>{{l({lo:'ຮັບເງິນສົດ',th:'รับเงินสด',en:'Cash received'})}}</span><span>{{formatMoney(selectedOrder.cashReceived,selectedOrder.currency)}}</span></div><div class="rc-line"><span>{{l({lo:'ເງິນທອນ',th:'เงินทอน',en:'Change'})}}</span><span>{{formatMoney(selectedOrder.changeAmount,selectedOrder.currency)}}</span></div></template>
           </div>
 
           <div class="receipt-badges">
@@ -1193,7 +1159,8 @@ async function saveStatusUpdate() {
           <v-btn variant="outlined" prepend-icon="mdi-content-copy" @click="copyReceiptText">
             {{ copiedReceipt ? l({ lo: 'ຄັດລອກແລ້ວ! ✓', th: 'คัดลอกแล้ว! ✓', en: 'Copied! ✓' }) : l({ lo: 'ຄັດລອກຂໍ້ຄວາມໃບບິນ', th: 'คัดลอกข้อความใบเสร็จ', en: 'Copy Receipt Text' }) }}
           </v-btn>
-          <v-btn color="primary" variant="text" prepend-icon="mdi-printer" @click="openWaybill(selectedOrder)">
+          <v-btn v-if="selectedOrder.origin==='pos'" color="primary" variant="flat" prepend-icon="mdi-printer" @click="printSalesReceipt">{{l({lo:'ພິມບິນ',th:'พิมพ์ใบเสร็จ',en:'Print receipt'})}}</v-btn>
+          <v-btn v-else color="primary" variant="text" prepend-icon="mdi-printer" @click="openWaybill(selectedOrder)">
             {{ l({ lo: 'ພິມໃບຝາກ', th: 'พิมพ์ใบส่ง', en: 'Print waybill' }) }}
           </v-btn>
           <v-spacer/>
@@ -1204,6 +1171,21 @@ async function saveStatusUpdate() {
         </v-card-actions>
       </v-card>
     </AppEditorDialog>
+
+    <Teleport to="body">
+      <section v-if="printingReceipt&&selectedOrder" id="pos-receipt-print">
+        <h2>{{senderShopName}}</h2>
+        <p v-if="senderShopPhone">{{senderShopPhone}}</p><p v-if="senderShopAddress">{{senderShopAddress}}</p>
+        <h3>{{l({lo:'ໃບບິນຂາຍ',th:'ใบเสร็จรับเงิน',en:'Sales receipt'})}}</h3><p>{{selectedOrder.orderNumber}} · {{formatDate(selectedOrder.createdAt)}}</p>
+        <p>{{selectedOrder.customerName}}</p>
+        <div v-for="line in selectedOrder.items" :key="line.id" class="pos-print-line"><div>{{line.productName}} <span>{{[line.color,line.size].filter(Boolean).join(' · ')}}</span><small>{{line.quantity}} × {{formatMoney(line.unitPrice,selectedOrder.currency)}}</small></div><strong>{{formatMoney(line.totalPrice,selectedOrder.currency)}}</strong></div>
+        <div class="pos-print-total"><span>{{l({lo:'ລວມ',th:'รวม',en:'Subtotal'})}}</span><strong>{{formatMoney(selectedOrder.subtotal,selectedOrder.currency)}}</strong></div>
+        <div v-if="selectedOrder.discount" class="pos-print-total"><span>{{l({lo:'ສ່ວນຫຼຸດ',th:'ส่วนลด',en:'Discount'})}}</span><strong>-{{formatMoney(selectedOrder.discount,selectedOrder.currency)}}</strong></div>
+        <div class="pos-print-total"><b>{{l({lo:'ຍອດຊຳລະ',th:'ยอดชำระ',en:'Total'})}}</b><b>{{formatMoney(selectedOrder.totalAmount,selectedOrder.currency)}}</b></div>
+        <template v-if="selectedOrder.cashReceived!=null"><div class="pos-print-total"><span>{{l({lo:'ຮັບເງິນສົດ',th:'รับเงินสด',en:'Cash received'})}}</span><span>{{formatMoney(selectedOrder.cashReceived,selectedOrder.currency)}}</span></div><div class="pos-print-total"><span>{{l({lo:'ເງິນທອນ',th:'เงินทอน',en:'Change'})}}</span><span>{{formatMoney(selectedOrder.changeAmount,selectedOrder.currency)}}</span></div></template>
+        <p>{{payment(selectedOrder)}} · {{selectedOrder.paymentMethod}}</p>
+      </section>
+    </Teleport>
 
     <!-- Change Status Dialog -->
     <AppEditorDialog v-model="statusDialog" max-width="560" :persistent="updatingStatus || carrierBusy">
@@ -3089,4 +3071,18 @@ async function saveStatusUpdate() {
 @media(max-width:600px){.queue-actions{gap:2px}.queue-actions button{padding:6px;font-size:13px}.receipt-actions{gap:0}.receipt-actions :deep(.v-btn){padding-inline:6px}.queue-tools{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(prefers-reduced-motion:no-preference){.work-lanes button{transition:color .15s,border-color .15s}}
 .order-source-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}.order-source-filters select{min-width:0;width:100%;min-height:44px;border:1px solid var(--color-border,#d9e1ea);border-radius:9px;background:white;color:#304966;padding:8px 10px;font-size:13px}.source-line{color:#426585!important;overflow-wrap:anywhere}
+</style>
+
+<style>
+#pos-receipt-print{display:none}
+@media print{
+ @page sales-receipt{size:auto;margin:3mm}
+ body:has(#pos-receipt-print)>*:not(#pos-receipt-print){display:none!important}
+ body:has(#pos-receipt-print) #pos-receipt-print,body:has(#pos-receipt-print) #pos-receipt-print *{visibility:visible!important}
+ #pos-receipt-print{page:sales-receipt;display:block!important;width:74mm;max-width:100%;color:#000;background:#fff;padding:2mm;font-size:11px;line-height:1.5;overflow-wrap:anywhere}
+ #pos-receipt-print h2,#pos-receipt-print h3,#pos-receipt-print p{margin:3px 0}
+ #pos-receipt-print h2,#pos-receipt-print h3{text-align:center}
+ .pos-print-line,.pos-print-total{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px dashed #999}
+ .pos-print-line small{display:block}
+}
 </style>

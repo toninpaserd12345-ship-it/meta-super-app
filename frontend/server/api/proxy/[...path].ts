@@ -11,6 +11,8 @@ export default defineEventHandler(async (event) => {
   let forwarding=false
   try {
     const context = await getAuthContext(event)
+    const requestedWorkspace=getHeader(event,'x-packdee-workspace')
+    if(requestedWorkspace && requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403,statusMessage:'Workspace changed; reopen this screen.'})
     const carrier = ['api/v1/anousith','api/v1/anousith/branches','api/v1/anousith/verification','api/v1/anousith/requested'].includes(path) || /^api\/v1\/orders\/[^/]+\/anousith$/.test(path)
     if (carrier) {
       if (getHeader(event,'x-packdee-workspace') !== context.activeAccount.id) throw createError({statusCode:403})

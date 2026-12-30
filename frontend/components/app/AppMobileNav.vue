@@ -8,12 +8,13 @@ const labels = computed(()=>[
   l({lo:'ໜ້າຫຼັກ',th:'หน้าหลัก',en:'Home'}),
   l({lo:'ແຊັດ',th:'แชท',en:'Chat'}),
   l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'}),
-  t('nav.products'),l({lo:'ອັດຕະໂນມັດ',th:'อัตโนมัติ',en:'Automation'})
+  l({lo:'ຂາຍ',th:'ขาย',en:'POS'}), t('nav.products'),l({lo:'ອັດຕະໂນມັດ',th:'อัตโนมัติ',en:'Automation'})
 ])
-const primaryRoutes = ['/', '/live-chat', '/orders', '/products', '/auto-replies']
+const primaryRoutes = ['/', '/live-chat', '/orders', '/pos', '/products', '/auto-replies']
 const allItems = computed(() => appNavigation.filter(item => !item.claim || can(item.claim)))
 const items = computed(() => {
-  return primaryRoutes
+  const routes=can('pages:connect')?primaryRoutes.filter(p=>p!=='/auto-replies'):primaryRoutes.filter(p=>p!=='/pos')
+  return routes
     .map(path => allItems.value.find(item => item.to === path))
     .filter((item): item is NonNullable<typeof item> => Boolean(item))
 })

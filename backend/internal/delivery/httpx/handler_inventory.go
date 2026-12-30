@@ -94,3 +94,11 @@ func (h *Handler) adjustStock(c fiber.Ctx) error {
 	}
 	return c.JSON(fiber.Map{"status": "updated"})
 }
+
+func (h *Handler) locationStocks(c fiber.Ctx) error {
+	rows, e := h.Inventory.LocationStocks(c.Context(), c.Locals("accountID").(string), c.Params("id"))
+	if e != nil {
+		return c.Status(400).JSON(fiber.Map{"error": fiber.Map{"message": "Stock location unavailable"}})
+	}
+	return c.JSON(fiber.Map{"items": rows})
+}
