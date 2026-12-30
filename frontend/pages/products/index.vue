@@ -55,6 +55,7 @@ const form = reactive<Product & { code?: string; salePrice: number | null; cost:
   category: '',
   unit: 'ຊິ້ນ',
   weight: null,
+    packageLengthCm:null,packageWidthCm:null,packageHeightCm:null,
   minStock: null,
   status: 'active',
   galleryUrls: '',
@@ -210,6 +211,7 @@ function openCreate() {
     category: '',
     unit: 'ຊິ້ນ',
     weight: null,
+    packageLengthCm:null,packageWidthCm:null,packageHeightCm:null,
     minStock: null,
     status: 'active',
     galleryUrls: '',
@@ -236,6 +238,7 @@ function openEdit(product: Product) {
       category: '',
       unit: 'ຊິ້ນ',
       weight: null,
+    packageLengthCm:null,packageWidthCm:null,packageHeightCm:null,
       minStock: null,
       status: 'active',
       galleryUrls: '',
@@ -401,6 +404,10 @@ async function uploadProductImage(event: Event) {
 
 async function saveProduct() {
   if (saving.value || uploading.value || !can('pages:connect') || !form.name.trim() || (form.salePrice == null && !form.price.trim())) return
+  const dims=[form.packageLengthCm,form.packageWidthCm,form.packageHeightCm].map(x=>String(x??'').trim()===''?null:Number(x))
+  if(dims.some(x=>x!==null) && !dims.every(x=>typeof x==='number'&&Number.isFinite(x)&&x>0&&x<=350)){
+    noticeType.value='error';notice.value=l({lo:'ໃສ່ຂະໜາດຫໍ່ທັງ 3 ຄ່າ ຫຼືປະຫວ່າງໄວ້',th:'กรอกขนาดทั้งสามค่าหรือเว้นทั้งหมด',en:'Enter all three dimensions or leave all blank.'});return
+  }
   saving.value = true
   notice.value = ''
   try {
@@ -425,6 +432,7 @@ async function saveProduct() {
         category: form.category?.trim() || undefined,
         unit: form.unit?.trim() || undefined,
         weight: form.weight,
+        packageLengthCm:dims[0],packageWidthCm:dims[1],packageHeightCm:dims[2],
         minStock: form.minStock,
         status: form.status || 'active',
         galleryUrls: form.galleryUrls?.trim() || undefined,
@@ -781,6 +789,12 @@ function goToProductAds(productId: string) {
             <v-text-field v-model.number="form.minStock" type="number" min="0" step="1" :label="l({ lo: 'ແຈ້ງເຕືອນສະຕ໋ອກຂັ້ນຕ່ຳ', th: 'แจ้งเตือนสต็อกขั้นต่ำ', en: 'Min Stock Alert' })" hide-details/>
           </div>
 
+          <p class="text-caption">{{l({lo:'ຂະໜາດຫໍ່ສິນຄ້າ 1 ອັນ (cm) · ແກ້ໄດ້ຕອນຝາກ',th:'ขนาดแพ็คสินค้า 1 ชิ้น (cm) · ปรับตอนฝากได้',en:'Default packed size per item (cm) · editable at shipping'})}}</p>
+          <div class="fields-3col mb-2">
+            <v-text-field v-model.number="form.packageLengthCm" type="number" min="0.01" step="0.1" :label="l({lo:'ຍາວ',th:'ยาว',en:'Length'})" hide-details/>
+            <v-text-field v-model.number="form.packageWidthCm" type="number" min="0.01" step="0.1" :label="l({lo:'ກວ້າງ',th:'กว้าง',en:'Width'})" hide-details/>
+            <v-text-field v-model.number="form.packageHeightCm" type="number" min="0.01" step="0.1" :label="l({lo:'ສູງ',th:'สูง',en:'Height'})" hide-details/>
+          </div>
           <v-text-field
             v-model="form.price"
             :label="l({ lo: 'ລາຄາສຳລັບຂໍ້ຄວາມ (ບໍ່ບັງຄັບ)', th: 'ราคาที่แสดงในข้อความ (ไม่บังคับ)', en: 'Reply display price (optional)' })"

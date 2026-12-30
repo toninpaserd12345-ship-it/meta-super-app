@@ -356,20 +356,23 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			calcStoreShippingCost += prod.ShippingCostStore
 
 			orderItems = append(orderItems, database.OrderItemModel{
-				ID:           uuid.NewString(),
-				OrderID:      orderID,
-				ProductID:    prod.ID,
-				ProductCode:  prod.Code,
-				ProductName:  prod.Name,
-				ProductImage: prod.ImageUrl,
-				Color:        itemIn.Color,
-				Size:         itemIn.Size,
-				Quantity:     itemIn.Quantity,
-				UnitPrice:    unitPrice,
-				TotalPrice:   itemTotal,
-				WeightKg:     prod.Weight,
-				CostPrice:    unitCost,
-				TotalCost:    itemTotalCost,
+				ID:              uuid.NewString(),
+				OrderID:         orderID,
+				ProductID:       prod.ID,
+				ProductCode:     prod.Code,
+				ProductName:     prod.Name,
+				ProductImage:    prod.ImageUrl,
+				Color:           itemIn.Color,
+				Size:            itemIn.Size,
+				Quantity:        itemIn.Quantity,
+				UnitPrice:       unitPrice,
+				TotalPrice:      itemTotal,
+				WeightKg:        prod.Weight,
+				PackageLengthCM: prod.PackageLengthCM,
+				PackageWidthCM:  prod.PackageWidthCM,
+				PackageHeightCM: prod.PackageHeightCM,
+				CostPrice:       unitCost,
+				TotalCost:       itemTotalCost,
 			})
 
 			// 3. Deduct stock from specific warehouse

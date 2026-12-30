@@ -340,13 +340,13 @@ func TestMultiChannelCartDB(t *testing.T) {
 	rawDir, err := json.Marshal(dir)
 	check(err)
 	check(g.Create(&db.AnousithDirectory{AccountID: a, Revision: revision, Expires: time.Now().Add(time.Hour), Data: rawDir}).Error)
-	check(g.Model(&db.ProductModel{}).Where("account_id=? AND id=?", a, q).Update("weight", 0.25).Error)
+	check(g.Model(&db.ProductModel{}).Where("account_id=? AND id=?", a, q).Updates(map[string]any{"weight": 0.25, "package_length_cm": 25, "package_width_cm": 20, "package_height_cm": 5}).Error)
 	savedDefault := usecase.CreateOrderInput{Key: uuid.NewString(), Confirmed: true, WarehouseID: w, PageID: "page", SenderID: "test", LeadID: fb, CustomerName: "Fixture", CustomerPhone: "02012345678", CustomerAddress: "", RememberDestination: true, BranchID: "12", ShippingOriginBranchID: "11", RememberOrigin: true, ShippingFee: 10, CarrierCategoryID: "46", DeliveryCourier: "Anousith Express", Currency: "LAK", PaymentStatus: "unpaid", PaymentMethod: "cod", FulfillmentStatus: "confirmed", Items: []usecase.CreateOrderItemInput{{ProductID: q, Quantity: 1, UnitPrice: 200}}}
 	newOrder := post(savedDefault, 201)
 	if newOrder.ShippingOriginBranchID != "11" || newOrder.ShippingOriginBranchName != "Fixture origin" || newOrder.CODAmount != 210 || newOrder.TotalAmount != 210 || newOrder.Warehouse == nil || newOrder.Warehouse.DefaultAnousithOriginID != "11" {
 		t.Fatal("origin and COD freight not persisted")
 	}
-	if !strings.Contains(newOrder.CustomerAddress, "Fixture branch") || len(newOrder.Items) != 1 || newOrder.Items[0].WeightKg == nil || *newOrder.Items[0].WeightKg != 0.25 {
+	if !strings.Contains(newOrder.CustomerAddress, "Fixture branch") || len(newOrder.Items) != 1 || newOrder.Items[0].WeightKg == nil || *newOrder.Items[0].WeightKg != 0.25 || newOrder.Items[0].PackageLengthCM == nil || *newOrder.Items[0].PackageLengthCM != 25 || newOrder.Items[0].PackageWidthCM == nil || *newOrder.Items[0].PackageWidthCM != 20 || newOrder.Items[0].PackageHeightCM == nil || *newOrder.Items[0].PackageHeightCM != 5 {
 		t.Fatal("branch address derivation or weight snapshot failed")
 	}
 	if post(savedDefault, 201).ID != newOrder.ID {

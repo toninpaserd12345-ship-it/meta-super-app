@@ -91,6 +91,9 @@ type ProductModel struct {
 	Category          string    `gorm:"size:100;index" json:"category"`
 	Unit              string    `gorm:"size:30" json:"unit"`
 	Weight            *float64  `gorm:"type:decimal(10,2)" json:"weight"`
+	PackageLengthCM   *float64  `gorm:"type:decimal(10,2)" json:"packageLengthCm,omitempty"`
+	PackageWidthCM    *float64  `gorm:"type:decimal(10,2)" json:"packageWidthCm,omitempty"`
+	PackageHeightCM   *float64  `gorm:"type:decimal(10,2)" json:"packageHeightCm,omitempty"`
 	GalleryURLs       string    `gorm:"type:text" json:"galleryUrls"`
 	MinStock          *int64    `json:"minStock"`
 	Status            string    `gorm:"size:30;default:'active'" json:"status"`
@@ -433,19 +436,22 @@ type OrderModel struct {
 }
 
 type OrderItemModel struct {
-	ID           string        `gorm:"type:uuid;primaryKey" json:"id"`
-	OrderID      string        `gorm:"type:uuid;index;not null" json:"orderId"`
-	ProductID    string        `gorm:"type:uuid;index;not null" json:"productId"`
-	Product      *ProductModel `gorm:"foreignKey:ProductID;constraint:OnDelete:SET NULL" json:"product,omitempty"`
-	ProductCode  string        `gorm:"size:50" json:"productCode"`
-	ProductName  string        `gorm:"size:255;not null" json:"productName"`
-	ProductImage string        `gorm:"size:1000" json:"productImage"`
-	Color        string        `gorm:"size:60" json:"color"`
-	Size         string        `gorm:"size:60" json:"size"`
-	Quantity     int           `gorm:"not null;default:1" json:"quantity"`
-	UnitPrice    float64       `gorm:"type:decimal(18,2);not null" json:"unitPrice"`
-	TotalPrice   float64       `gorm:"type:decimal(18,2);not null" json:"totalPrice"`
-	WeightKg     *float64      `gorm:"type:decimal(10,2)" json:"weightKg,omitempty"`
+	ID              string        `gorm:"type:uuid;primaryKey" json:"id"`
+	OrderID         string        `gorm:"type:uuid;index;not null" json:"orderId"`
+	ProductID       string        `gorm:"type:uuid;index;not null" json:"productId"`
+	Product         *ProductModel `gorm:"foreignKey:ProductID;constraint:OnDelete:SET NULL" json:"product,omitempty"`
+	ProductCode     string        `gorm:"size:50" json:"productCode"`
+	ProductName     string        `gorm:"size:255;not null" json:"productName"`
+	ProductImage    string        `gorm:"size:1000" json:"productImage"`
+	Color           string        `gorm:"size:60" json:"color"`
+	Size            string        `gorm:"size:60" json:"size"`
+	Quantity        int           `gorm:"not null;default:1" json:"quantity"`
+	UnitPrice       float64       `gorm:"type:decimal(18,2);not null" json:"unitPrice"`
+	TotalPrice      float64       `gorm:"type:decimal(18,2);not null" json:"totalPrice"`
+	WeightKg        *float64      `gorm:"type:decimal(10,2)" json:"weightKg,omitempty"`
+	PackageLengthCM *float64      `gorm:"type:decimal(10,2)" json:"packageLengthCm,omitempty"`
+	PackageWidthCM  *float64      `gorm:"type:decimal(10,2)" json:"packageWidthCm,omitempty"`
+	PackageHeightCM *float64      `gorm:"type:decimal(10,2)" json:"packageHeightCm,omitempty"`
 
 	CostPrice float64 `gorm:"type:decimal(18,2);default:0" json:"costPrice"`
 	TotalCost float64 `gorm:"type:decimal(18,2);default:0" json:"totalCost"`

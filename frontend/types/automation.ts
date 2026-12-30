@@ -26,6 +26,9 @@ export interface Product {
   category?: string
   unit?: string
   weight?: number | null
+  packageLengthCm?:number|null
+  packageWidthCm?:number|null
+  packageHeightCm?:number|null
   galleryUrls?: string
   minStock?: number | null
   status?: string
@@ -78,6 +81,9 @@ export interface OrderItem {
   unitPrice: number
   totalPrice: number
   weightKg?:number|null
+  packageLengthCm?:number|null
+  packageWidthCm?:number|null
+  packageHeightCm?:number|null
   costPrice?: number
   totalCost?: number
 }

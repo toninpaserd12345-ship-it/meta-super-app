@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/meta-super-app/backend/internal/domain"
@@ -44,6 +45,22 @@ func (u *Product) SaveProduct(ctx context.Context, userID, accountID string, pro
 		return nil, errors.New("product fields exceed the allowed length")
 	}
 
+	if product.Weight != nil && (math.IsNaN(*product.Weight) || math.IsInf(*product.Weight, 0) || *product.Weight < 0 || *product.Weight > 100000) {
+		return nil, errors.New("invalid product weight")
+	}
+	dims := []*float64{product.PackageLengthCM, product.PackageWidthCM, product.PackageHeightCM}
+	count := 0
+	for _, d := range dims {
+		if d != nil {
+			if math.IsNaN(*d) || math.IsInf(*d, 0) || *d <= 0 || *d > 350 {
+				return nil, errors.New("invalid package dimensions")
+			}
+			count++
+		}
+	}
+	if count != 0 && count != 3 {
+		return nil, errors.New("provide all package dimensions or leave all blank")
+	}
 	return u.repo.SaveProduct(ctx, accountID, product)
 }
 

@@ -26,12 +26,20 @@ const error=ref('')
 const rememberOrigin=ref(true)
 const editingRecipient=ref(!order.customerName||!order.customerPhone)
 const estimatedWeight=order.items?.length&&order.items.every(x=>typeof x.weightKg==='number'&&x.weightKg>0)?Math.round(order.items.reduce((sum,x)=>sum+Number(x.weightKg)*x.quantity,0)*100)/100:null
+// Conservative stacking estimate: keep the largest footprint and add heights
+// for every unit. Missing measurements are never guessed or submitted.
+const estimatedSize=(()=>{
+ const items=order.items||[]
+ if(!items.length||!items.every(x=>[x.packageLengthCm,x.packageWidthCm,x.packageHeightCm].every(v=>typeof v==='number'&&Number.isFinite(v)&&v>0)))return null
+ const dims={lengthCm:Math.max(...items.map(x=>Number(x.packageLengthCm))),widthCm:Math.max(...items.map(x=>Number(x.packageWidthCm))),heightCm:Math.round(items.reduce((sum,x)=>sum+Number(x.packageHeightCm)*x.quantity,0)*100)/100}
+ return dims.lengthCm+dims.widthCm+dims.heightCm<=350?dims:null
+})()
 const parcelLabel=order.items?.map(i=>[i.productName,i.color,i.size,'× '+i.quantity].filter(Boolean).join(' · ')).join(', ')||''
 const eligibleBillChat=!!order.pageId&&!!order.senderId&&['facebook','whatsapp'].includes(order.customerPlatform||'')
 const draft=reactive<ShipmentDraft>(order.shipmentDraft ? {...order.shipmentDraft} : {
   originBranchId:order.shippingOriginBranchId||order.warehouse?.defaultAnousithOriginId||'',parcelName:parcelLabel,
   recipient:order.customerName,phone:order.customerPhone || '',feePaid:false,
-  autoSendBill:eligibleBillChat,weightKg:estimatedWeight,lengthCm:null,widthCm:null,heightCm:null,cod:!!order.isCod,codAmount:order.codAmount ?? 0
+  autoSendBill:eligibleBillChat,weightKg:estimatedWeight,lengthCm:estimatedSize?.lengthCm??null,widthCm:estimatedSize?.widthCm??null,heightCm:estimatedSize?.heightCm??null,cod:!!order.isCod,codAmount:order.codAmount ?? 0
 })
 draft.autoSendBill=eligibleBillChat&&!!draft.autoSendBill
 draft.cod=!!order.isCod
@@ -115,6 +123,7 @@ async function save(sync=false){
      </div>
      <AnousithPicker compact ref="destination" v-model:branch="branch" v-model:category="category" :saved="saved"/>
      <h3>{{l({lo:'ພັດສະດຸ',th:'พัสดุ',en:'Parcel'})}}</h3>
+     <small v-if="estimatedSize || estimatedWeight">{{l({lo:"ຄ່າຈາກສິນຄ້າແມ່ນຄ່າປະມານ. ກວດຫໍ່ຈິງ ແລະແກ້ກ່ອນ Sync.",th:"ค่าจากสินค้าเป็นค่าประมาณ ตรวจกล่องจริงและปรับก่อน Sync",en:"Product defaults are estimates. Check the actual parcel and edit before sync."})}}</small>
      <label v-if="customSize">{{l({lo:'ຊື່ພັດສະດຸ',th:'ชื่อพัสดุ',en:'Contents'})}}<input v-model="draft.parcelName"></label>
      <div v-if="customSize" class="pair">
       <label v-for="(key,i) in measurements" :key="key">{{labels[i]}}<input type="number" min="0" inputmode="decimal" step="any" v-model.number="draft[key]"></label>
