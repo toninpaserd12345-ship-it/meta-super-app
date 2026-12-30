@@ -1,0 +1,75 @@
+// Test the real SSR route and Nitro proxy against a loopback-only Packdee fixture.
+import {createServer} from 'node:http'
+import {spawn} from 'node:child_process'
+import {setTimeout as delay} from 'node:timers/promises'
+import assert from 'node:assert/strict'
+let mode='disconnected',reads=0,writes=0
+const mock=createServer(async(req,res)=>{
+ res.setHeader('content-type','application/json')
+ const send=(code,data={})=>{res.statusCode=code;res.end(JSON.stringify(data))}
+ if(req.headers.authorization!=='Bearer fixture')return send(401)
+ if(req.url==='/auth/me')return send(200,{id:'test',accounts:[{account:{id:'shop',name:'Test shop'},claims:mode==='staff'?['orders:read']:['*']}]})
+ if(req.url==='/api/v1/anousith'&&req.method==='GET'){
+   reads++
+   if(mode==='timeout')return
+   if(typeof mode==='number')return send(mode)
+   return send(200,mode==='connected'?{state:mode,maskedAccount:'••••71'}:{state:mode==='staff'?'disconnected':mode})
+ }
+ if(req.url.startsWith('/api/v1/anousith'))writes++
+ if(req.url==='/api/v1/anousith' && req.method==='POST'){
+   let raw=''
+   for await(const chunk of req)raw+=chunk
+   assert.deepEqual(JSON.parse(raw),payload)
+   assert.equal(req.headers['x-account-id'],'shop')
+   assert.match(req.headers['content-type'],/application\/json/)
+   if(mode==='reset')return req.socket.destroy()
+   if(mode==='slow')return
+   if(mode==='html'){res.writeHead(502,{'Content-Type':'text/html'});return res.end('<html>gateway</html>')}
+   if(mode===429)res.setHeader('retry-after','60')
+   if(mode===200)return send(200,{state:'connected'})
+   return send(mode,{error:{message:'do-not-reflect',code:'unavailable'}})
+ }
+ send(404)
+})
+await new Promise(resolve=>mock.listen(0,'127.0.0.1',resolve))
+const app=spawn(process.execPath,['.output/server/index.mjs'],{env:{PATH:process.env.PATH,HOST:'127.0.0.1',PORT:'41957',NUXT_API_BASE_URL:'http://127.0.0.1:'+mock.address().port},stdio:'ignore'})
+const payload={workspace:'shop',username:'02000000000',password:'fixture-only'}
+const base='http://127.0.0.1:41957'
+const headers={cookie:'app_session=fixture; active_account=shop','x-packdee-workspace':'shop'}
+try{
+ for(let i=0;i<60;i++){try{await fetch(base+'/api/auth/me');break}catch{await delay(100)}}
+ const url=base+'/settings/anousith'
+ assert.equal((await fetch(url,{redirect:'manual'})).headers.get('location'),'/login')
+ for(mode of ['disconnected','connected','reconnect',502,401,403,'staff','timeout']){
+  reads=0
+  const r=await fetch(url,{headers:{cookie:headers.cookie},redirect:'manual',signal:AbortSignal.timeout(15000)})
+  assert.equal(r.status,200)
+  const html=(await r.text()).split('<script type="application/json"')[0]
+  const unknown=mode===502||mode==='timeout'
+  const form=unknown||mode==='disconnected'||mode==='reconnect'
+  const has=x=>html.includes(x)
+  console.log(mode,reads,has('id="merchant-phone"'),has('data-testid="open-anousith-login"'))
+  assert.equal(has('id="merchant-phone"')&&has('id="merchant-password"'),form)
+  assert.equal(has('data-testid="open-anousith-login"'),unknown)
+  if(unknown)assert.ok(has('data-status="unavailable"') && has('<details'))
+  if(mode===401)assert.ok(has('data-status="signed-out"'))
+  if(mode===403)assert.ok(has('data-status="forbidden"'))
+  if(mode==='connected')assert.ok(has('••••71'))
+  if(mode==='staff')assert.equal((await fetch(base+'/api/proxy/api/v1/anousith',{method:'POST',headers})).status,403)
+  assert.equal(reads,1)
+  assert.equal(writes,0)
+ }
+ for(const [scenario,expected] of [[200,200],[422,422],[429,429],[503,503],['html',503],['reset',503],['slow',504]]){
+  mode=scenario
+  writes=0
+  const res=await fetch(base+'/api/proxy/api/v1/anousith',{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(35000)})
+  const body=await res.text()
+  console.log(scenario,res.status,writes)
+  assert.equal(writes,1)
+  assert.equal(res.status,expected)
+  assert.doesNotMatch(body,/do-not-reflect|fixture-only|02000000000|<html>/)
+  assert.match(res.headers.get('content-type'),/json/)
+  if(scenario===429)assert.equal(res.headers.get('retry-after'),'60')
+ }
+ console.log('PASS Anousith screen and permission checks')
+}finally{app.kill();mock.closeAllConnections();mock.close()}

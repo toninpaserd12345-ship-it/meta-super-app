@@ -7,6 +7,7 @@ export default defineEventHandler(async (event) => {
   if (!path || path.split('/').some((part) => part === '..')) {
     throw createError({ statusCode: 400, statusMessage: 'Invalid API path.' })
   }
+  const merchantLogin=path==='api/v1/anousith' && event.method==='POST'
   try {
     const context = await getAuthContext(event)
     const carrier = ['api/v1/anousith','api/v1/anousith/branches','api/v1/anousith/verification','api/v1/anousith/requested'].includes(path) || /^api\/v1\/orders\/[^/]+\/anousith$/.test(path)
@@ -67,7 +68,7 @@ export default defineEventHandler(async (event) => {
         Accept: 'application/json',
         ...(contentType ? { 'Content-Type': contentType } : {}),
       },
-      timeout: 120_000,
+      timeout: path==='api/v1/anousith' && event.method==='GET' ? 5000 : merchantLogin ? 30_000 : 120_000,
       cache: 'no-store',
     })
   } catch (error) {
@@ -85,6 +86,22 @@ export default defineEventHandler(async (event) => {
         const safeMessage = /^(?:the selected (?:Page|Product|Reply Set) |selected (?:post|ad target) |could not verify (?:Page connection|the selected Product|post ownership|ad account|campaign|ad)$|(?:campaign|ad) overlaps |an enabled Reply Set |replySetId is required$|an active automation already uses this trigger$|automation target )/.test(message)
         if (safeMessage) throw createError({ statusCode, statusMessage: message })
       }
+    }
+    if(merchantLogin){
+      // Only return fixed messages. Upstream response bodies may include credentials.
+      const failure=error as {statusCode?:number;cause?:{name?:string}}
+      const status=upstream?.status || failure.statusCode
+      const timedOut=status===504 || ['TimeoutError','AbortError'].includes(failure.cause?.name || '')
+      const statusCode=timedOut ? 504 : status && [400,401,403,409,422,429].includes(status) ? status : 503
+      const messages:Record<number,string>={
+        400:'Invalid login request.',401:'Sign in to Packdee again.',403:'Workspace access denied.',
+        409:'Another merchant is connected.',422:'Check the Anousith phone number and password.',
+        429:'Anousith requests are paused.',503:'Login service unavailable. Check connection status before retrying.',
+        504:'Login timed out. Check connection status before retrying.'
+      }
+      setHeader(event,'Cache-Control','no-store')
+      setResponseStatus(event,statusCode)
+      return {statusCode,message:messages[statusCode]}
     }
     throw upstreamError(error)
   }

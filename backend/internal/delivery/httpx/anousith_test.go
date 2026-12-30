@@ -129,6 +129,15 @@ func (f *fixtureCarrier) RoundTrip(r *http.Request) (*http.Response, error) {
 			return nil, fmt.Errorf("wrong login contract")
 		}
 		body = `{"data":{"customerLogin":{"accessToken":"synthetic-token","data":{"id_list":"771","isActive":true}}}}`
+		switch f.mode {
+		case "deadline":
+			return nil, context.DeadlineExceeded
+		case "internal":
+			body = `{"errors":[{"message":"synthetic-private","extensions":{"code":"INTERNAL_SERVER_ERROR"}}]}`
+		case "gateway":
+			status = 502
+			body = "synthetic-private"
+		}
 		if f.mode == "bad" {
 			body = `{"errors":[{"message":"synthetic-password synthetic-token"}]}`
 		}
@@ -215,7 +224,9 @@ func TestAnousithDB(t *testing.T) {
 		app.Get("/api/v1/anousith/"+suffix, h.carrierAction)
 	}
 	app.Get("/account", h.carrierAction)
+	app.Get("/api/v1/anousith", h.carrierAction)
 	app.Post("/account", h.carrierAction)
+	app.Post("/api/v1/anousith", h.carrierAction)
 	app.Delete("/account", h.carrierAction)
 	app.Post("/orders/:id/anousith", h.carrierAction)
 	call := func(account, method, path string, code int, want string) {
@@ -237,7 +248,27 @@ func TestAnousithDB(t *testing.T) {
 		}
 	}
 	path := "/orders/" + order.ID + "/anousith"
-	call(a, "GET", "/account", 200, "disconnected")
+	call(a, "GET", "/api/v1/anousith", 200, "disconnected")
+	call(a, "GET", "/api/v1/anousith/branches", 422, "reconnect")
+	call(a, "GET", "/api/v1/anousith/verification", 422, "reconnect")
+	call(a, "GET", "/api/v1/anousith/requested?date=2030-12-31", 422, "reconnect")
+	call(a, "POST", path, 422, "reconnect")
+	if fake.calls != 0 {
+		t.Fatal("provider contacted before login")
+	}
+	for _, mode := range []string{"internal", "deadline", "gateway"} {
+		fake.mode = mode
+		before := fake.calls
+		if mode == "deadline" {
+			call(a, "POST", "/api/v1/anousith", 504, "login_timeout")
+		} else {
+			call(a, "POST", "/api/v1/anousith", 503, "login_unavailable")
+		}
+		call(a, "GET", "/api/v1/anousith", 200, "disconnected")
+		if fake.calls != before+1 {
+			t.Fatal("repeated provider login")
+		}
+	}
 	for _, mode := range []string{"bad", "expired"} {
 		fake.mode = mode
 		call(a, "POST", "/account", 422, "reconnect")
@@ -271,7 +302,11 @@ func TestAnousithDB(t *testing.T) {
 	// Existing rows can have a stale, locally assigned expiry.
 	check(g.Model(&saved).Update("expires_at", time.Now().Add(-48*time.Hour)).Error)
 	h.anousith = newService()
-	call(a, "GET", "/account", 200, "••••71")
+	statusCalls := fake.calls
+	call(a, "GET", "/api/v1/anousith", 200, "••••71")
+	if fake.calls != statusCalls {
+		t.Fatal("status contacted provider after restart")
+	}
 	call(a, "POST", "/account", 200, "connected")
 	if fake.logins != initial+1 {
 		t.Fatal("unexpected login after restart")

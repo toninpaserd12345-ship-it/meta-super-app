@@ -88,6 +88,11 @@ func (h *Handler) carrierAction(c fiber.Ctx) error {
 		return c.SendStatus(404)
 	case errors.Is(e, usecase.ErrShipmentConflict):
 		return fail(c, 409, "conflict", "Check the linked merchant, tracking number and order status.")
+	case c.Method() == "POST" && c.Params("id") == "":
+		if errors.Is(e, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return fail(c, 504, "login_timeout", "Login timed out. Check workspace connection status before retrying.")
+		}
+		return fail(c, 503, "login_unavailable", "Login unavailable. Check workspace connection status before retrying.")
 	default:
 		return fail(c, 502, "unavailable", "Anousith unavailable. Existing shipment details were preserved.")
 	}

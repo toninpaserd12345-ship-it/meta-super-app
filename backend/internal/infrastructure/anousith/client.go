@@ -59,6 +59,7 @@ func (c Client) call(ctx context.Context, op, query, token string, variables map
 		return Unavailable
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Cache-Control", "no-store")
 	req.Header.Set("Origin", "https://app.anousith.express")
 	req.Header.Set("Referer", "https://app.anousith.express/")
@@ -67,6 +68,9 @@ func (c Client) call(ctx context.Context, op, query, token string, variables map
 	}
 	client := http.Client{Transport: c.Transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, e := client.Do(req)
+	if errors.Is(e, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
 	if e != nil {
 		return Unavailable
 	}
@@ -88,6 +92,9 @@ func (c Client) call(ctx context.Context, op, query, token string, variables map
 		}
 	}
 	b, e := io.ReadAll(io.LimitReader(res.Body, 2<<20))
+	if errors.Is(e, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
 	if e != nil || json.Unmarshal(b, &out) != nil {
 		return Unavailable
 	}
@@ -99,6 +106,12 @@ func (c Client) call(ctx context.Context, op, query, token string, variables map
 			}
 			if issue.Extensions.Code == "RATE_LIMITED" || issue.Extensions.Code == "TOO_MANY_REQUESTS" {
 				return cooldown(res.Header.Get("Retry-After"), false)
+			}
+		}
+		for _, issue := range out.Errors {
+			switch issue.Extensions.Code {
+			case "INTERNAL_SERVER_ERROR", "GRAPHQL_VALIDATION_FAILED", "SERVICE_UNAVAILABLE":
+				return Unavailable
 			}
 		}
 		if op == "CustomerLogin" || out.Errors[0].Extensions.Code == "UNAUTHENTICATED" {
