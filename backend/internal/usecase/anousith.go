@@ -127,6 +127,16 @@ func checkCooldown(g *gorm.DB, a string, manualLogin ...bool) error {
 	}
 	if limit.AccountID != "" {
 		if limit.LocalBackoff {
+			// Legacy local-only windows last one hour. A successful, newer
+			// provider login must not leave its newly authenticated queries blocked
+			// by a prior session's invented backoff. A newer error still applies.
+			var session db.AnousithConnection
+			if e := g.Where("account_id=? AND updated_at>? AND ciphertext IS NOT NULL", a, limit.RetryAt.Add(-time.Hour)).Limit(1).Find(&session).Error; e != nil {
+				return e
+			}
+			if session.AccountID != "" && len(session.Ciphertext) > 0 {
+				return nil
+			}
 			return &carrier.RateLimit{}
 		}
 		return &carrier.RateLimit{Until: limit.RetryAt}
@@ -190,7 +200,12 @@ func (u *Anousith) Connect(ctx context.Context, a, user, password string) (Conne
 			}
 			c.Ciphertext = u.vault.Seal(nil, nil, []byte(token), identity(c))
 			status = connected(c)
-			return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&c).Error
+			if e := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&c).Error; e != nil {
+				return e
+			}
+			// A confirmed new provider session invalidates a prior local-only backoff.
+			// Never delete a real provider Retry-After or another workspace's row.
+			return tx.Where("account_id=? AND local_backoff = true", a).Delete(&db.AnousithCooldown{}).Error
 		})
 		if err != nil {
 			var limit *carrier.RateLimit

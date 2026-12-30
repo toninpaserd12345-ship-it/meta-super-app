@@ -7,8 +7,60 @@ import (
 	"time"
 )
 
-const branchQuery = `query Branches($limit: Int, $skip: Int, $orderBy: OrderByInput, $where: BranchWhereInput) { branches(limit: $limit, skip: $skip, orderBy: $orderBy, where: $where) { data { branch_name id_branch branch_address branch_code mainBranches address_info provinceID { id_state provinceName } districtName public } } }`
-const provinceQuery = `query Provinces($where: ProvinceWhereInput, $orderBy: OrderByInput, $skip: Int, $limit: Int) { provinces(where: $where, orderBy: $orderBy, skip: $skip, limit: $limit) { data { id_state provinceName provinceCode province_map_lat province_map_lng addressInfo section } } }`
+const branchQuery = `query Branches($limit: Int, $skip: Int, $orderBy: OrderByInput, $where: BranchWhereInput) {
+  branches(limit: $limit, skip: $skip, orderBy: $orderBy, where: $where) {
+    data {
+      branch_name
+      id_branch
+      branch_address
+      branch_code
+      mainBranches
+      address_info
+      provinceID {
+        id_state
+        provinceName
+      }
+      districtName
+      public
+    }
+  }
+}`
+const provinceQuery = `query Provinces($where: ProvinceWhereInput, $orderBy: OrderByInput, $skip: Int, $limit: Int) {
+  provinces(where: $where, orderBy: $orderBy, skip: $skip, limit: $limit) {
+    data {
+      id_state
+      provinceName
+      provinceCode
+      province_map_lat
+      province_map_lng
+      addressInfo
+      section
+    }
+  }
+}`
+
+// The first page omits skip, matching the provider's original request. Page
+// continuations include an offset, without changing the GraphQL document.
+type lookupVariables struct {
+	Where any `json:"where"`
+	Limit int `json:"limit,omitempty"`
+	Skip  int `json:"skip,omitempty"`
+}
+type categoryWhere struct {
+	ProviderID string `json:"providerId"`
+	IsExtra    int    `json:"isExtra"`
+}
+type villageWhere struct {
+	StatusGlobal string `json:"status_global"`
+	StatusRoute  string `json:"status_route"`
+	IsDeleted    int    `json:"isDeleted"`
+}
+type requestedWhere struct {
+	CustomerID json.Number `json:"customerId"`
+	ItemStatus string      `json:"itemStatus"`
+	From       string      `json:"createdDate_gte"`
+	To         string      `json:"createdDate_lt"`
+}
 
 type Location struct {
 	ID         string `json:"id"`
@@ -48,7 +100,7 @@ func (c Client) locations(ctx context.Context, token string, branch bool) ([]Loc
 	seen := map[string]bool{}
 	for skip := 0; skip < 10000; skip += limit {
 		var response map[string]json.RawMessage
-		if e := c.call(ctx, op, query, token, map[string]any{"where": where, "limit": limit, "skip": skip}, &response); e != nil {
+		if e := c.call(ctx, op, query, token, lookupVariables{Where: where, Limit: limit, Skip: skip}, &response); e != nil {
 			return nil, e
 		}
 		var page struct{ Data []map[string]any }
@@ -122,11 +174,41 @@ func (c Client) Directory(ctx context.Context, token string) (Directory, error) 
 	return d, nil
 }
 
-const categoryQuery = `query ItemCategory($skip: Int, $limit: Int, $orderBy: OrderByInput, $where: ItemCategoryWhereInput) { itemCategory(skip: $skip, limit: $limit, orderBy: $orderBy, where: $where) { total data { _id title icon packagePrice } } }`
-const villageQuery = `query DeliveryRouteVillage($where: DeliveryRouteVillageWhereInput, $skip: Int, $limit: Int) { deliveryRouteVillage(where: $where, skip: $skip, limit: $limit) { total data { _id price description } } }`
+const categoryQuery = `query ItemCategory($skip: Int, $limit: Int, $orderBy: OrderByInput, $where: ItemCategoryWhereInput) {
+  itemCategory(skip: $skip, limit: $limit, orderBy: $orderBy, where: $where) {
+    total
+    data {
+      _id
+      title
+      icon
+      packagePrice
+    }
+  }
+}`
+const villageQuery = `query DeliveryRouteVillage($where: DeliveryRouteVillageWhereInput, $skip: Int, $limit: Int) {
+  deliveryRouteVillage(where: $where, skip: $skip, limit: $limit) {
+    total
+    data {
+      _id
+      price
+      description
+    }
+  }
+}`
 
-// Request only the two fields needed for merchant verification.
-const verificationQuery = `query Customers($where: CustomerWhereInput, $orderBy: OrderByInput, $skip: Int, $limit: Int) { customers(where: $where, orderBy: $orderBy, skip: $skip, limit: $limit) { data { id_list isVerify } } }`
+// Match the verified provider query. Only identity and verification are decoded; bank/contact data is never stored or returned.
+const verificationQuery = `query Customers($where: CustomerWhereInput, $orderBy: OrderByInput, $skip: Int, $limit: Int) {
+  customers(where: $where, orderBy: $orderBy, skip: $skip, limit: $limit) {
+    data {
+      id_list
+      Bank_KIP
+      BANK_THB
+      BANK_USD
+      isVerify
+      contact_info
+    }
+  }
+}`
 
 type Category struct {
 	ID           string   `json:"id"`
@@ -163,7 +245,7 @@ func (c Client) categories(ctx context.Context, token string) ([]Category, error
 				}
 			}
 		}
-		e := c.call(ctx, "ItemCategory", categoryQuery, token, map[string]any{"where": map[string]any{"providerId": "1", "isExtra": 1}, "limit": 500, "skip": skip}, &r)
+		e := c.call(ctx, "ItemCategory", categoryQuery, token, lookupVariables{Where: categoryWhere{ProviderID: "1", IsExtra: 1}, Limit: 500, Skip: skip}, &r)
 		if e != nil {
 			return nil, e
 		}
@@ -203,7 +285,7 @@ func (c Client) village(ctx context.Context, token string) (*Village, error) {
 			}
 		}
 	}
-	e := c.call(ctx, "DeliveryRouteVillage", villageQuery, token, map[string]any{"where": map[string]any{"status_global": "GLOBAL", "status_route": "SEND_TO_DESTINATION", "isDeleted": 0}, "limit": 1}, &r)
+	e := c.call(ctx, "DeliveryRouteVillage", villageQuery, token, lookupVariables{Where: villageWhere{StatusGlobal: "GLOBAL", StatusRoute: "SEND_TO_DESTINATION", IsDeleted: 0}, Limit: 1}, &r)
 	if e != nil {
 		return nil, e
 	}
@@ -228,7 +310,7 @@ func (c Client) Verified(ctx context.Context, token, merchant string) (bool, err
 	if merchant == "" || token == "" {
 		return false, Unauthorized
 	}
-	e := c.call(ctx, "Customers", verificationQuery, token, map[string]any{"where": map[string]any{"id_list": json.Number(merchant)}, "limit": 1}, &out)
+	e := c.call(ctx, "Customers", verificationQuery, token, lookupVariables{Where: map[string]any{"id_list": json.Number(merchant)}, Limit: 1}, &out)
 	if e != nil {
 		return false, e
 	}
@@ -236,9 +318,9 @@ func (c Client) Verified(ctx context.Context, token, merchant string) (bool, err
 		return false, Unavailable
 	}
 	switch out.Customers.Data[0].IsVerify {
-	case true, "1", float64(1), "true":
+	case true, "1", float64(1), "true", "PASS":
 		return true, nil
-	case false, "0", float64(0), "false":
+	case false, "0", float64(0), "false", "NOT_RQUEST", "NOT_REQUEST":
 		return false, nil
 	}
 	return false, Unavailable
@@ -249,7 +331,15 @@ type Parcel struct {
 	Tracking string `json:"trackingId"`
 }
 
-const requestedQuery = `query ItemsFinalCustomers($where: ItemFinalCustomerWhereInput) { itemsFinalCustomers(where: $where) { total data { _id trackingId } } }`
+const requestedQuery = `query ItemsFinalCustomers($where: ItemFinalCustomerWhereInput) {
+  itemsFinalCustomers(where: $where) {
+    total
+    data {
+      _id
+      trackingId
+    }
+  }
+}`
 
 func (c Client) Requested(ctx context.Context, token, merchant string, date time.Time) ([]Parcel, error) {
 	var r struct {
@@ -264,8 +354,8 @@ func (c Client) Requested(ctx context.Context, token, merchant string, date time
 	if merchant == "" || token == "" {
 		return nil, Unauthorized
 	}
-	where := map[string]any{"customerId": json.Number(merchant), "itemStatus": "REQUESTED", "createdDate_gte": date.Format(time.DateOnly), "createdDate_lt": date.AddDate(0, 0, 1).Format(time.DateOnly)}
-	if e := c.call(ctx, "ItemsFinalCustomers", requestedQuery, token, map[string]any{"where": where}, &r); e != nil {
+	where := requestedWhere{CustomerID: json.Number(merchant), ItemStatus: "REQUESTED", From: date.Format(time.DateOnly), To: date.AddDate(0, 0, 1).Format(time.DateOnly)}
+	if e := c.call(ctx, "ItemsFinalCustomers", requestedQuery, token, lookupVariables{Where: where}, &r); e != nil {
 		return nil, e
 	}
 	page := r.ItemsFinalCustomers

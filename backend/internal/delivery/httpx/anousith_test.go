@@ -63,7 +63,7 @@ func (f *fixtureCarrier) RoundTrip(r *http.Request) (*http.Response, error) {
 	if e := json.NewDecoder(r.Body).Decode(&in); e != nil {
 		return nil, e
 	}
-	if r.Header.Get("Content-Type") != "application/json" || !strings.Contains(in.Query, " "+in.OperationName+"(") {
+	if r.Header.Get("Content-Type") != "application/json" || r.Header.Get("Referer") != "https://app.anousith.express/" || !strings.Contains(in.Query, " "+in.OperationName+"(") {
 		return nil, fmt.Errorf("invalid GraphQL request")
 	}
 	if in.OperationName != "CustomerLogin" && r.Header.Get("Authorization") != "synthetic-token" {
@@ -71,6 +71,9 @@ func (f *fixtureCarrier) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	body := ""
 	status := 200
+	if in.OperationName != "itemsFinalCustomers" && in.OperationName != "CustomerLogin" && !strings.Contains(in.Query, "\n  ") {
+		return nil, fmt.Errorf("lookup query must preserve verified multiline document")
+	}
 	switch in.OperationName {
 	case "Provinces", "Branches":
 		v := in.Variables
@@ -113,7 +116,7 @@ func (f *fixtureCarrier) RoundTrip(r *http.Request) (*http.Response, error) {
 		if in.Variables.Where.ID != 771 || in.Variables.Limit != 1 {
 			return nil, fmt.Errorf("merchant")
 		}
-		body = `{"data":{"customers":{"data":[{"id_list":"771","isVerify":1,"Bank_KIP":"synthetic-private"}]}}}`
+		body = `{"data":{"customers":{"data":[{"id_list":"771","isVerify":"PASS","Bank_KIP":"synthetic-private"}]}}}`
 	case "ItemsFinalCustomers":
 		w := in.Variables.Where
 		if w.CustomerID != 771 || w.ItemStatus != "REQUESTED" || w.Start != "2030-12-31" || w.End != "2031-01-01" {
@@ -462,6 +465,23 @@ func TestAnousithDB(t *testing.T) {
 	}
 	fake.mode = ""
 	h.anousith = newService()
+	// Successful manual login clears its old invented local window, allowing
+	// all six authenticated queries without touching other workspaces.
+	c := uuid.NewString()
+	fake.mode = "daily"
+	call(c, "POST", "/account", 429, "carrier_limit")
+	fake.mode = ""
+	call(c, "POST", "/account", 200, "connected")
+	var cooldowns int64
+	check(g.Model(&db.AnousithCooldown{}).Where("account_id=?", c).Count(&cooldowns).Error)
+	if cooldowns != 0 {
+		t.Fatal("successful login retained stale local backoff")
+	}
+	// Existing deployments may already have both a newer session and a legacy row.
+	check(g.Create(&db.AnousithCooldown{AccountID: c, RetryAt: time.Now().Add(30 * time.Minute), LocalBackoff: true}).Error)
+	call(c, "GET", dirURL+"?refresh=1", 200, "branches")
+	call(c, "GET", "/api/v1/anousith/verification", 200, "true")
+	call(c, "GET", "/api/v1/anousith/requested?date=2030-12-31", 200, "[]")
 	count := fake.logins
 	_, err = h.anousith.Sync(context.Background(), a, order.ID, "FX001")
 	if err != usecase.ErrShipmentConflict || fake.logins != count {

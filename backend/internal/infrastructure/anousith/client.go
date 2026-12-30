@@ -96,8 +96,12 @@ func (c Client) transport() http.RoundTripper {
 	return directTransport
 }
 
-func (c Client) call(ctx context.Context, op, query, token string, variables map[string]any, target any) error {
-	body, e := json.Marshal(map[string]any{"operationName": op, "query": query, "variables": variables})
+func (c Client) call(ctx context.Context, op, query, token string, variables any, target any) error {
+	body, e := json.Marshal(struct {
+		OperationName string `json:"operationName"`
+		Variables     any    `json:"variables"`
+		Query         string `json:"query"`
+	}{op, variables, query})
 	if e != nil {
 		return Unavailable
 	}
