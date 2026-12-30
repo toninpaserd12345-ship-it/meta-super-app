@@ -66,8 +66,7 @@ func (h *Handler) updateLeadStatus(c fiber.Ctx) error {
 	}
 	ctx, cancel := requestContext(c)
 	defer cancel()
-	// id is actually sender_id
-	if err := h.Leads.UpdateStatus(ctx, c.Locals("accountID").(string), c.Params("id"), body.Status); err != nil {
+	if _, err := h.Leads.UpdateLeadDetailsForPage(ctx, c.Locals("accountID").(string), c.Query("pageId"), c.Params("id"), usecase.LeadDetailsInput{Status: &body.Status}); err != nil {
 		return usecaseError(c, err)
 	}
 	return c.JSON(fiber.Map{"status": "success"})
@@ -80,7 +79,7 @@ func (h *Handler) updateLeadDetails(c fiber.Ctx) error {
 	}
 	ctx, cancel := requestContext(c)
 	defer cancel()
-	lead, err := h.Leads.UpdateLeadDetails(ctx, c.Locals("accountID").(string), c.Params("id"), body)
+	lead, err := h.Leads.UpdateLeadDetailsForPage(ctx, c.Locals("accountID").(string), c.Query("pageId"), c.Params("id"), body)
 	if err != nil {
 		return usecaseError(c, err)
 	}

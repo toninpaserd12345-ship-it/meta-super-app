@@ -94,7 +94,7 @@ func testInviteAndImport(t *testing.T, g *gorm.DB, a, p, w string) {
 		t.Fatal("invite leak")
 	}
 	check(g.Model(&db.ProductModel{}).Where("id=?", p).Updates(map[string]any{"quantity": 1, "variants": `[{"color":"red","size":"M","price":105,"quantity":1}]`}).Error)
-	check(g.Model(&db.WarehouseStockModel{}).Where("product_id=?", p).Update("quantity", 1).Error)
+	check(g.Model(&db.WarehouseStockModel{}).Where("product_id=?", p).Updates(map[string]any{"quantity": 1, "sku_stock": ""}).Error)
 	h := Handler{Orders: u}
 	app := fiber.New()
 	app.Get("/checkout/:token", h.checkout)
@@ -123,7 +123,7 @@ func testInviteAndImport(t *testing.T, g *gorm.DB, a, p, w string) {
 	if len(req("GET", path, nil, 200)) != 3 {
 		t.Fatal("offer exposes extra fields")
 	}
-	c := usecase.Confirmation{Name: "Test", Address: "Fixture", Phone: "000", Color: "red", Size: "M", Quantity: 1, Price: 105, Currency: "LAK"}
+	c := usecase.Confirmation{Name: "Test", Address: "Fixture", Phone: "02012345678", Color: "red", Size: "M", Quantity: 1, Price: 105, Currency: "LAK"}
 	req("POST", path, c, 409)
 	c.Confirmed = true
 	status := req("POST", path, c, 200)["status"]

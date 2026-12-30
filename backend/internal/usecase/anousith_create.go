@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -17,7 +16,6 @@ import (
 
 var ErrCarrierDraft = errors.New("invalid or unconfirmed domestic shipment draft")
 var ErrCarrierCOD = errors.New("COD requires verified Anousith account")
-var carrierPhone = regexp.MustCompile(`^[0-9]{7,8}$`)
 
 // Domestic reference fee from the carrier form: the final measured fee can differ.
 func domesticQuote(size, weight int, origin, dest string) float64 {
@@ -94,14 +92,11 @@ func buildCarrierItem(o db.OrderModel, merchant string, d carrier.Directory) (ca
 			category = c
 		}
 	}
-	if origin.ID == "" || dest.ID == "" || origin.ProvinceID == "" || dest.ProvinceID == "" || category.ID == "" {
+	if origin.ID == "" || dest.ID == "" || !carrier.IsDomesticProvince(origin.ProvinceID, origin.Province) || !carrier.IsDomesticProvince(dest.ProvinceID, dest.Province) || category.ID == "" {
 		return carrier.ItemInput{}, ErrCarrierDraft
 	}
-	phone := strings.TrimPrefix(strings.TrimSpace(p.Phone), "+856")
-	if len(phone) > 8 && (strings.HasPrefix(phone, "20") || strings.HasPrefix(phone, "30")) {
-		phone = phone[2:]
-	}
-	if !carrierPhone.MatchString(phone) || strings.TrimSpace(p.Recipient) == "" || strings.TrimSpace(p.ParcelName) == "" {
+	phone := anousithSubscriber(p.Phone)
+	if phone == "" || strings.TrimSpace(p.Recipient) == "" || strings.TrimSpace(p.ParcelName) == "" {
 		return carrier.ItemInput{}, ErrCarrierDraft
 	}
 	item := carrier.ItemInput{ItemName: p.ParcelName, ReceiverName: p.Recipient, ReceiverPhone: phone, ItemStatus: "REQUESTED", IsCustomerCreated: 1, CategoryID: category.ID, OriginProvinceID: origin.ProvinceID, DestProvinceID: dest.ProvinceID, DestBranchID: dest.ID, OriginBranchID: origin.ID, CustomerID: merchant, IsCOD: "0"}

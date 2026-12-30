@@ -2,8 +2,11 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/google/uuid"
+	"gorm.io/gorm/clause"
+	"strings"
 
 	"github.com/meta-super-app/backend/internal/domain"
 	"github.com/meta-super-app/backend/internal/infrastructure/database"
@@ -18,23 +21,23 @@ func (r *GormRepository) ListProducts(ctx context.Context, accountID string) ([]
 	result := make([]domain.Product, len(models))
 	for i, m := range models {
 		result[i] = domain.Product{
-			ID:          m.ID,
-			Code:        m.Code,
-			Name:        m.Name,
-			Price:       m.Price,
-			SalePrice:   m.SalePrice,
-			Cost:        m.Cost,
-			Quantity:    m.Quantity,
-			Currency:    m.Currency,
-			Description: m.Description,
-			ImageUrl:    m.ImageUrl,
-			Barcode:     m.Barcode,
-			Category:    m.Category,
-			Unit:        m.Unit,
-			Weight:      m.Weight,
-			GalleryURLs: m.GalleryURLs,
-			MinStock:    m.MinStock,
-			Status:      m.Status,
+			ID:                m.ID,
+			Code:              m.Code,
+			Name:              m.Name,
+			Price:             m.Price,
+			SalePrice:         m.SalePrice,
+			Cost:              m.Cost,
+			Quantity:          m.Quantity,
+			Currency:          m.Currency,
+			Description:       m.Description,
+			ImageUrl:          m.ImageUrl,
+			Barcode:           m.Barcode,
+			Category:          m.Category,
+			Unit:              m.Unit,
+			Weight:            m.Weight,
+			GalleryURLs:       m.GalleryURLs,
+			MinStock:          m.MinStock,
+			Status:            m.Status,
 			Colors:            m.Colors,
 			Sizes:             m.Sizes,
 			Variants:          m.Variants,
@@ -80,19 +83,97 @@ func (r *GormRepository) SaveProduct(ctx context.Context, accountID string, prod
 		TargetProfit:      product.TargetProfit,
 	}
 
-	if isCreate {
-		if err := r.db.WithContext(ctx).Create(&model).Error; err != nil {
-			return nil, err
+	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var old database.ProductModel
+		if !isCreate {
+			if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND account_id=?", model.ID, accountID).First(&old).Error; e != nil {
+				return e
+			}
 		}
-	} else {
-		// Update existing
-		res := r.db.WithContext(ctx).Model(&database.ProductModel{}).Where("id = ? AND account_id = ?", product.ID, accountID).Select("*").Updates(model)
-		if res.Error != nil {
-			return nil, res.Error
+		// Catalog edits do not change physical stock. New items start at zero;
+		// receiving/counting goods uses inventory actions rather than metadata.
+		zero := int64(0)
+		model.Quantity = &zero
+		if !isCreate {
+			model.Quantity = old.Quantity
 		}
-		if res.RowsAffected == 0 {
-			return nil, errors.New("product not found")
+		parse := func(text string) ([]map[string]any, error) {
+			var rows []map[string]any
+			if text != "" {
+				if e := json.Unmarshal([]byte(text), &rows); e != nil {
+					return nil, e
+				}
+			}
+			return rows, nil
 		}
+		prior, e := parse(old.Variants)
+		if e != nil {
+			return e
+		}
+		next, e := parse(model.Variants)
+		if e != nil {
+			return e
+		}
+		identity := func(row map[string]any) string {
+			c, _ := row["color"].(string)
+			s, _ := row["size"].(string)
+			if c == "-" {
+				c = ""
+			}
+			if s == "-" {
+				s = ""
+			}
+			id, _ := json.Marshal([]string{strings.TrimSpace(c), strings.TrimSpace(s)})
+			return string(id)
+		}
+		qty := map[string]any{}
+		for _, v := range prior {
+			qty[identity(v)] = v["quantity"]
+		}
+		// Preserve variant identities once stock exists or location balances have
+		// been allocated. A warehouse recount is required before restructuring.
+		var allocated int64
+		if !isCreate {
+			if e := tx.Model(&database.WarehouseStockModel{}).Where("account_id=? AND product_id=? AND (quantity>0 OR COALESCE(sku_stock,'')<>'')", accountID, model.ID).Count(&allocated).Error; e != nil {
+				return e
+			}
+		}
+		locked := !isCreate && (allocated > 0 || old.Quantity != nil && *old.Quantity > 0)
+		seen := map[string]bool{}
+		for _, v := range next {
+			k := identity(v)
+			if seen[k] {
+				return errors.New("duplicate SKU color and size")
+			}
+			seen[k] = true
+			oldQty, exists := qty[k]
+			if locked && !exists {
+				return errors.New("clear stock before changing SKU structure")
+			}
+			if exists {
+				v["quantity"] = oldQty
+			} else {
+				v["quantity"] = 0
+			}
+		}
+		if locked && len(seen) != len(qty) {
+			return errors.New("clear stock before changing SKU structure")
+		}
+		if len(next) > 0 {
+			raw, e := json.Marshal(next)
+			if e != nil {
+				return e
+			}
+			model.Variants = string(raw)
+		}
+		product.Quantity = model.Quantity
+		product.Variants = model.Variants
+		if isCreate {
+			return tx.Create(&model).Error
+		}
+		return tx.Model(&database.ProductModel{}).Where("id=? AND account_id=?", model.ID, accountID).Select("*").Updates(model).Error
+	}); err != nil {
+		return nil, err
 	}
 
 	return &product, nil

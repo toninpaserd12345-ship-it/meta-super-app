@@ -71,8 +71,11 @@ func (r *GormChat) CustomerPlatform(ctx context.Context, workspace, page, sender
 	err := r.db.WithContext(ctx).Model(&database.ChatMessageModel{}).
 		Where("account_id=? AND page_id=? AND sender_id=? AND platform IN ?", workspace, page, sender, []string{"facebook", "instagram", "whatsapp"}).
 		Distinct("platform").Limit(2).Pluck("platform", &platforms).Error
-	if err != nil || len(platforms) != 1 {
+	if err != nil || len(platforms) == 0 {
 		return ""
+	}
+	if len(platforms) > 1 {
+		return "ambiguous"
 	}
 	return platforms[0]
 }

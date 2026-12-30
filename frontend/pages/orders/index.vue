@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { validOrderPhone } from "~/utils/order-phone"
+import { platformLabel } from "~/utils/chat-channel"
 import { supportsAutomaticShipping } from "~/utils/shipping-providers"
 import { describeAnousithError } from "~/utils/anousith-error"
 import type { ItemsResponse, MetaPage, Order, OrderItem, Product, Warehouse } from '~/types/automation'
@@ -21,7 +23,7 @@ const [
   useApi<ItemsResponse<Order>>('/proxy/api/v1/orders'),
   useApi<ItemsResponse<Warehouse>>('/proxy/api/v1/warehouses'),
   useApi<ItemsResponse<Product>>('/proxy/api/v1/products'),
-  useApi<ItemsResponse<MetaPage>>('/proxy/api/v1/meta/pages'),
+  useApi<ItemsResponse<MetaPage>>('/proxy/api/v1/meta/pages?source=saved'),
 ])
 
 const orders = computed(() => ordersData.value?.items || [])
@@ -31,12 +33,16 @@ const pages = computed(() => pagesData.value?.items || [])
 
 function getPageName(pageId?: string) {
   if (!pageId) return ''
-  return pages.value.find((p) => p.id === pageId)?.name || ''
+  return pages.value.find((p) => p.id === pageId)?.name || pageId
 }
 
 const activeTab = ref<typeof statuses[number]>('all')
 const searchQuery = ref('')
 const selectedWarehouseFilter = ref<string>('all')
+const orderChannelFilter=ref('all')
+const orderPageFilter=ref('all')
+const orderPageOptions=computed(()=>[...new Set(orders.value.filter(o=>orderChannelFilter.value==='all'||o.customerPlatform===orderChannelFilter.value).map(o=>o.pageId).filter((id):id is string=>!!id))].map(id=>({id,name:getPageName(id)})))
+watch(orderChannelFilter,()=>{orderPageFilter.value='all'})
 
 const notice = ref('')
 const noticeType = ref<'success' | 'error'>('success')
@@ -44,6 +50,7 @@ const noticeType = ref<'success' | 'error'>('success')
 // Create Order Dialog
 const createDialog = ref(false)
 const creating = ref(false)
+let createRequestKey=""
 
 interface OrderFormItem {
   productId: string
@@ -380,6 +387,8 @@ watch(()=>activeAccount.value?.id,()=>{preparing.value=undefined;statusDialog.va
 // Filtered Orders
 const filteredOrders = computed(() => {
   return orders.value.filter((order) => {
+    if(orderChannelFilter.value!=='all' && (order.origin==='pos'?'pos':order.customerPlatform||'unknown')!==orderChannelFilter.value)return false
+    if(orderPageFilter.value!=='all'&&order.pageId!==orderPageFilter.value)return false
     if(activeTab.value==='prepare' && (!canPrepare(order)||order.shipmentDraft))return false
     if(activeTab.value==='drafts' && (!canPrepare(order)||!order.shipmentDraft))return false
     if (activeTab.value==='awaitingCOD' && (!order.isCod || settled(order) || order.fulfillmentStatus!=='delivered' || order.paymentStatus==='refunded'))return false
@@ -432,7 +441,8 @@ function formatDate(iso?: string) {
 function openCreateOrder() {
   const defaultWh = warehouses.value.find((w) => w.isDefault) || warehouses.value[0]
   orderForm.warehouseId = defaultWh ? defaultWh.id : ''
-  orderForm.pageId = pages.value[0]?.id || ''
+  orderForm.pageId = ''
+  createRequestKey=crypto.randomUUID()
   orderForm.customerName = ''
   orderForm.customerPhone = ''
   orderForm.customerAddress = ''
@@ -455,8 +465,13 @@ function openCreateOrder() {
 function addProductToForm() {
   if (!selectedProductToAdd.value) return
   const p = selectedProductToAdd.value
+  if(orderForm.items.length&&orderForm.currency!==(p.currency||"LAK")){noticeType.value="error";notice.value="Use one currency per order";return}
+  if(!orderForm.items.length)orderForm.currency=p.currency||"LAK"
   const c = selectedColorToAdd.value.trim()
   const s = selectedSizeToAdd.value.trim()
+  let unitPrice=Number(p.salePrice??0)
+  try{const variants=JSON.parse(p.variants||"[]");if(variants.length){const v=variants.find((v:any)=>(v.color||"-")===(c||"-")&&(v.size||"-")===(s||"-"));if(!v||v.quantity<=0){noticeType.value="error";notice.value="Select an available SKU";return};unitPrice=Number(v.price??p.salePrice)}}catch{return}
+  if(!(unitPrice>0))return
   const existing = orderForm.items.find(
     (i) => i.productId === p.id && (i.color || '') === (c || '') && (i.size || '') === (s || '')
   )
@@ -471,7 +486,7 @@ function addProductToForm() {
       color: c || undefined,
       size: s || undefined,
       quantity: 1,
-      unitPrice: p.salePrice ?? (parseFloat(p.price) || 0),
+      unitPrice,
     })
   }
   selectedProductToAdd.value = null
@@ -483,13 +498,17 @@ function removeFormItem(index: number) {
   orderForm.items.splice(index, 1)
 }
 
+const manualStock=useCartStock()
+const manualIds=computed(()=>[...new Set(orderForm.items.map(i=>i.productId))].sort())
+watch([manualIds,()=>orderForm.warehouseId,createDialog],()=>{if(createDialog.value)void manualStock.refresh(manualIds.value,orderForm.warehouseId)})
 async function submitCreateOrder() {
-  if (!orderForm.customerName.trim() || !orderForm.customerPhone.trim()) {
+  if(creating.value)return
+  if (!orderForm.customerName.trim() || !validOrderPhone(orderForm.customerPhone,orderForm.deliveryCourier)) {
     noticeType.value = 'error'
     notice.value = l({
       lo: 'ກະລຸນາປ້ອນຊື່ ແລະ ເບີໂທລູກຄ້າ',
       th: 'โปรดกรอกชื่อและเบอร์โทรศัพท์ลูกค้า',
-      en: 'Please enter customer name and phone.',
+      en: 'Please enter a name and valid customer phone.',
     })
     return
   }
@@ -515,9 +534,12 @@ async function submitCreateOrder() {
   creating.value = true
   notice.value = ''
   try {
+    await manualStock.refresh(manualIds.value,orderForm.warehouseId)
+    if(!manualStock.check(orderForm.items)){noticeType.value="error";notice.value="Check stock for each SKU in this warehouse";return}
     const payload = {
+      requestKey:createRequestKey,confirmed:true,
       warehouseId: orderForm.warehouseId,
-      pageId: orderForm.pageId || undefined,
+      pageId: undefined,
       customerName: orderForm.customerName.trim(),
       customerPhone: orderForm.customerPhone.trim(),
       customerAddress: orderForm.customerAddress.trim(),
@@ -550,7 +572,7 @@ async function submitCreateOrder() {
     }
 
     const created = await $fetch<Order>('/api/proxy/api/v1/orders', {
-      method: 'POST',
+      method: 'POST',retry:0,
       body: payload,
     })
 
@@ -717,6 +739,7 @@ async function saveStatusUpdate() {
 <template>
   <div class="orders-page">
     <AppPageHeader :title="l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})">
+        <v-btn v-if="can('pages:connect')" variant="outlined" prepend-icon="mdi-cash-register" to="/pos">POS</v-btn>
         <v-btn v-if="can('pages:connect')" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openCreateOrder">
           {{ l({ lo: 'ສ້າງອໍເດີໃໝ່', th: 'สร้างออเดอร์ใหม่', en: 'New Order' }) }}
         </v-btn>
@@ -742,6 +765,10 @@ async function saveStatusUpdate() {
     <nav class="work-lanes" data-testid="order-queue" aria-label="Order queues">
       <button v-for="lane in lanes" :key="lane" type="button" :aria-pressed="activeTab===lane" @click="activeTab=lane">{{statusNames[lane]}}</button>
     </nav>
+    <div class="order-source-filters">
+      <select v-model="orderChannelFilter" :aria-label="l({lo:'ຊ່ອງທາງ',th:'ช่องทาง',en:'Channel'})"><option value="all">{{l({lo:'ທຸກຊ່ອງທາງ',th:'ทุกช่องทาง',en:'All channels'})}}</option><option value="facebook">Facebook Page</option><option value="whatsapp">WhatsApp</option><option value="instagram">Instagram</option><option value="pos">POS</option><option value="unknown">{{l({lo:'ອື່ນໆ',th:'อื่น ๆ',en:'Other / unknown'})}}</option></select>
+      <select v-model="orderPageFilter" :aria-label="l({lo:'Page / ເບີ',th:'เพจ / เบอร์',en:'Page / phone'})"><option value="all">{{l({lo:'ທຸກ Page / ເບີ',th:'ทุกเพจ / เบอร์',en:'All pages / numbers'})}}</option><option v-for="p in orderPageOptions" :key="p.id" :value="p.id">{{p.name}}</option></select>
+    </div>
     <div class="queue-tools">
       <input type="search" v-model="searchQuery" aria-label="Search orders" :placeholder="l({lo:'ຄົ້ນຫາ ອໍເດີ, ຊື່, ເບີໂທ, ພັດສະດຸ',th:'ค้นหาออเดอร์ ชื่อ โทรศัพท์ พัสดุ',en:'Order, name, phone, item or tracking'})">
       <OrderFilter v-model="activeTab" icon="mdi-filter-variant" label="Order status" :items="statusOptions"/>
@@ -759,6 +786,8 @@ async function saveStatusUpdate() {
           <strong>{{order.customerName || order.orderNumber}}</strong>
           <small>{{order.customerPhone}} · {{formatDate(order.createdAt)}}</small>
           <small>{{order.orderNumber}}</small>
+          <small v-if="order.pageId" class="source-line" :title="order.pageId">{{platformLabel(order.customerPlatform)}} · {{getPageName(order.pageId)}}</small>
+          <small v-else class="source-line">{{order.origin==='pos'?'POS':order.origin==='manual'?l({lo:'ສ້າງເອງ',th:'สร้างเอง',en:'Manual'}):platformLabel(order.customerPlatform)}}</small>
         </button>
         <div><strong>{{formatMoney(order.totalAmount,order.currency)}}</strong>
           <small>{{order.items?.[0]?.productName}} × {{order.items?.[0]?.quantity}} {{(order.items?.length||0)>1?' + '+(order.items.length-1):''}}</small>
@@ -812,22 +841,6 @@ async function saveStatusUpdate() {
             </template>
           </v-select>
 
-          <v-select
-            v-if="pages.length > 0"
-            v-model="orderForm.pageId"
-            :items="pages"
-            item-title="name"
-            item-value="id"
-            :label="l({ lo: ' Facebook Page ທີ່ຮັບອໍເດີ (ຊື່ຮ້ານໃນບິນ)', th: ' Facebook Page ที่รับออเดอร์ (ชื่อร้านในบิล)', en: ' Order Facebook Page (Shop on Bill)' })"
-            density="compact"
-            variant="outlined"
-            clearable
-            class="mb-3"
-          >
-            <template #prepend-inner>
-              <v-icon icon="mdi-facebook" class="facebook-color" size="20"/>
-            </template>
-          </v-select>
 
           <div class="fields-row-2 mb-2">
             <v-text-field
@@ -943,8 +956,8 @@ async function saveStatusUpdate() {
                 <button type="button" class="qty-btn" :aria-label="l({ lo: 'ເພີ່ມຈຳນວນ', th: 'เพิ่มจำนวน', en: 'Increase' })" @click="it.quantity++">+</button>
               </div>
               <div class="item-unit-price">
-                <input v-model.number="it.unitPrice" type="number" :aria-label="l({ lo: 'ລາຄາຕໍ່ໜ່ວຍ', th: 'ราคาต่อหน่วย', en: 'Unit Price' })" class="price-input" min="0"/>
-                <small>{{ orderForm.currency }}</small>
+                <input v-model.number="it.unitPrice" readonly type="number" :aria-label="l({ lo: 'ລາຄາຕໍ່ໜ່ວຍ', th: 'ราคาต่อหน่วย', en: 'Unit Price' })" class="price-input" min="0"/>
+                <small>{{ orderForm.currency }} · Stock {{manualStock.balances.value[it.productId]??"—"}}</small>
               </div>
               <div class="item-total">
                 <strong>{{ formatMoney(it.quantity * it.unitPrice, orderForm.currency) }}</strong>
@@ -979,7 +992,7 @@ async function saveStatusUpdate() {
               variant="outlined"
             />
             <v-text-field
-              v-model="orderForm.currency"
+              v-model="orderForm.currency" readonly
               :label="l({ lo: 'ສະກຸນເງິນ', th: 'สกุลเงิน', en: 'Currency' })"
               density="compact"
               variant="outlined"
@@ -1031,28 +1044,7 @@ async function saveStatusUpdate() {
             />
           </div>
 
-          <!-- COD vs Prepaid Amount Breakdown -->
-          <div v-if="orderForm.paymentMethod === 'COD'" class="fields-2col mb-2">
-            <v-text-field
-              v-model.number="orderForm.prepaidAmount"
-              type="number"
-              min="0"
-              :label="l({ lo: 'ລູກຄ້າໂອນມາກ່ອນ (ມັດຈຳ/ຄ່າສົ່ງ)', th: 'ลูกค้าโอนมาก่อน (มัดจำ/ค่าส่ง)', en: 'Prepaid amount' })"
-              :suffix="orderForm.currency"
-              density="compact"
-              variant="outlined"
-              hide-details
-            />
-            <v-text-field
-              :model-value="formatMoney(Math.max(0, formTotal - (orderForm.prepaidAmount || 0)), orderForm.currency)"
-              readonly
-              :label="l({ lo: 'ຍອດເກັບປາຍທາງຕົວຈິງ (COD)', th: 'ยอดเก็บปลายทางจริง (COD)', en: 'Actual COD Amount' })"
-              density="compact"
-              variant="outlined"
-              hide-details
-            />
-          </div>
-
+          <p v-if="orderForm.paymentMethod==='COD'">{{l({lo:'ຍອດ COD',th:'ยอด COD',en:'COD amount'})}}: <strong>{{formatMoney(formTotal,orderForm.currency)}}</strong></p>
           <v-textarea
             v-model="orderForm.notes"
             :label="l({ lo: 'ໝາຍເຫດເພີ່ມເຕີມ', th: 'หมายเหตุเพิ่มเติม', en: 'Notes' })"
@@ -1092,7 +1084,7 @@ async function saveStatusUpdate() {
           <v-btn
             color="primary"
             :loading="creating"
-            :disabled="!orderForm.customerName.trim() || !orderForm.customerPhone.trim() || orderForm.items.length === 0"
+            :disabled="!orderForm.customerName.trim() || !validOrderPhone(orderForm.customerPhone,orderForm.deliveryCourier) || orderForm.items.length === 0"
             @click="submitCreateOrder"
           >
             <v-icon icon="mdi-check" class="mr-1"/>
@@ -1128,7 +1120,7 @@ async function saveStatusUpdate() {
           </div>
           <details class="order-source"><summary>{{l({lo:'ທີ່ມາ ແລະ ຂໍ້ມູນຮ້ານ',th:'ที่มาและร้านค้า',en:'Source and shop details'})}}</summary>
           <p>{{ statusNames[selectedOrder.fulfillmentStatus] }} · {{ payment(selectedOrder) }} · {{ selectedOrder.warehouse?.name }}</p>
-          <p>{{ selectedOrder.origin==='live_chat'?'Live Chat':selectedOrder.origin==='customer_checkout'?'Customer checkout':selectedOrder.origin==='manual'?'Manual':'Unknown source' }} · {{selectedOrder.customerPlatform || '—'}}</p>
+          <p>{{ selectedOrder.origin==='live_chat'?'Live Chat':selectedOrder.origin==='customer_checkout'?'Customer checkout':selectedOrder.origin==='manual'?'Manual':selectedOrder.origin==='pos'?'POS':'Unknown source' }} · {{platformLabel(selectedOrder.customerPlatform)}}<template v-if="selectedOrder.pageId"> · {{getPageName(selectedOrder.pageId)}} <small>({{selectedOrder.pageId}})</small></template></p>
           <p>{{selectedOrder.verifiedAd ? 'Ad '+selectedOrder.verifiedAd+' · '+(selectedOrder.adAccount || 'Unknown account') : 'Unattributed'}}</p>
           <p v-if="selectedOrder.branchId">{{selectedOrder.branchName}} · {{selectedOrder.branchAddress}}</p>
           <p v-if="selectedOrder.carrierCategoryId">{{selectedOrder.carrierCategoryTitle}} · Reference only {{selectedOrder.carrierReferencePrice?.toLocaleString() ?? '—'}}</p>
@@ -3096,4 +3088,5 @@ async function saveStatusUpdate() {
 .queue-line strong{font-variant-numeric:tabular-nums}
 @media(max-width:600px){.queue-actions{gap:2px}.queue-actions button{padding:6px;font-size:13px}.receipt-actions{gap:0}.receipt-actions :deep(.v-btn){padding-inline:6px}.queue-tools{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(prefers-reduced-motion:no-preference){.work-lanes button{transition:color .15s,border-color .15s}}
+.order-source-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}.order-source-filters select{min-width:0;width:100%;min-height:44px;border:1px solid var(--color-border,#d9e1ea);border-radius:9px;background:white;color:#304966;padding:8px 10px;font-size:13px}.source-line{color:#426585!important;overflow-wrap:anywhere}
 </style>

@@ -46,7 +46,7 @@ func TestCheckoutDB(t *testing.T) {
 	staff := uuid.NewString()
 	app.Post("/api/v1/orders", func(c fiber.Ctx) error { c.Locals(userIDKey, staff); c.Locals("accountID", a); return h.createOrder(c) })
 	ctx := t.Context()
-	in := usecase.CreateOrderInput{Key: uuid.NewString(), Confirmed: true, WarehouseID: w, SenderID: "test", PageID: "page", CustomerName: "Synthetic", CustomerAddress: "Fixture", CustomerPhone: "000", PaymentMethod: "cod", PaymentStatus: "unpaid", Items: []usecase.CreateOrderItemInput{{ProductID: p, Color: "red", Size: "M", Quantity: 1, UnitPrice: 105}}}
+	in := usecase.CreateOrderInput{Key: uuid.NewString(), Confirmed: true, WarehouseID: w, SenderID: "test", PageID: "page", CustomerName: "Synthetic", CustomerAddress: "Fixture", CustomerPhone: "02012345678", PaymentMethod: "cod", PaymentStatus: "unpaid", Items: []usecase.CreateOrderItemInput{{ProductID: p, Color: "red", Size: "M", Quantity: 1, UnitPrice: 105}}}
 	post := func(code int) db.OrderModel {
 		t.Helper()
 		b, _ := json.Marshal(in)

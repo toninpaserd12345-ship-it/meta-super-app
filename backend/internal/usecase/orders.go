@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -48,6 +49,7 @@ type CreateOrderInput struct {
 	invite            *database.CheckoutInvite
 	Key               string `json:"requestKey"`
 	Confirmed         bool   `json:"confirmed"`
+	POS               bool   `json:"pos"`
 
 	WarehouseID       string                 `json:"warehouseId"`
 	CustomerName      string                 `json:"customerName"`
@@ -121,6 +123,12 @@ func (u *Orders) GetOrder(ctx context.Context, accountID, id string) (*database.
 }
 
 func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrderInput) (*database.OrderModel, error) {
+	if strings.TrimSpace(in.DeliveryCourier) == "Anousith Express" && anousithSubscriber(in.CustomerPhone) == "" {
+		return nil, errors.New("invalid Lao recipient phone")
+	}
+	if !in.POS && (in.Key != "" || in.SenderID != "") && !usableContactPhone(in.CustomerPhone) {
+		return nil, errors.New("invalid recipient phone")
+	}
 	if len(in.Items) == 0 {
 		return nil, errors.New("order must contain at least one product")
 	}
@@ -153,15 +161,35 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 	orderID := uuid.NewString()
 
 	orderNumber := "ORD-" + time.Now().Format("20060102") + "-" + strings.ToUpper(orderID[:13])
-	quick := in.Key != "" || in.SenderID != ""
+	quick := !in.POS && (in.SenderID != "" || in.invite != nil)
+	manualStrict := !in.POS && !quick && in.Key != ""
+	strict := quick || in.POS || manualStrict
 	var key *string
 	var fingerprint, replay, verified, adAccount, adSet, campaign string
 	costKnown := true
 	token := uuid.NewString()
 	if quick {
-		if _, err := uuid.Parse(in.Key); err != nil || !in.Confirmed || len(in.Items) != 1 || in.SenderID == "" || in.PageID == "" || strings.TrimSpace(in.CustomerName) == "" || strings.TrimSpace(in.CustomerPhone) == "" || strings.TrimSpace(in.CustomerAddress) == "" || in.ShippingFee < 0 || in.Discount != 0 || in.PackagingCost != nil || in.StoreShippingCost != nil || fulStatus != "confirmed" || !(in.PaymentMethod == "cod" && payStatus == "unpaid" || in.PaymentMethod == "transfer" && payStatus == "paid") {
+		if _, err := uuid.Parse(in.Key); err != nil || !in.Confirmed || (len(in.Items) > 30 || in.invite != nil && len(in.Items) != 1) || in.SenderID == "" || in.PageID == "" || strings.TrimSpace(in.CustomerName) == "" || strings.TrimSpace(in.CustomerPhone) == "" || strings.TrimSpace(in.CustomerAddress) == "" || in.ShippingFee < 0 || in.Discount != 0 || in.PackagingCost != nil || in.StoreShippingCost != nil || fulStatus != "confirmed" || !(in.PaymentMethod == "cod" && payStatus == "unpaid" || in.PaymentMethod == "transfer" && payStatus == "paid") {
 			return nil, errors.New("invalid quick order")
 		}
+	}
+	if in.POS {
+		if _, err := uuid.Parse(in.Key); err != nil || !in.Confirmed || len(in.Items) > 30 || in.WarehouseID == "" || in.SenderID != "" || in.PageID != "" || in.LeadID != "" || in.AdID != "" || in.CampaignID != "" || in.Discount < 0 || in.ShippingFee != 0 || in.PackagingCost != nil || in.StoreShippingCost != nil || in.DeliveryCourier != "Store Pickup" || in.DeliveryTracking != "" || in.BranchID != "" || in.CarrierCategoryID != "" || fulStatus != "delivered" || payStatus != "paid" || !(in.PaymentMethod == "cash" || in.PaymentMethod == "transfer") {
+			return nil, errors.New("invalid POS checkout")
+		}
+		if strings.TrimSpace(in.CustomerPhone) != "" && !usableContactPhone(in.CustomerPhone) {
+			return nil, errors.New("invalid customer phone")
+		}
+		if strings.TrimSpace(in.CustomerName) == "" {
+			in.CustomerName = "Walk-in"
+		}
+	}
+	if manualStrict {
+		if _, e := uuid.Parse(in.Key); e != nil || !in.Confirmed || len(in.Items) > 30 || in.WarehouseID == "" || in.LeadID != "" || in.AdID != "" || in.CampaignID != "" || in.PageID != "" || in.ShippingFee < 0 || in.Discount < 0 || in.PackagingCost != nil || in.StoreShippingCost != nil || strings.TrimSpace(in.CustomerName) == "" || !usableContactPhone(in.CustomerPhone) {
+			return nil, errors.New("invalid manual checkout")
+		}
+	}
+	if strict {
 		k := accountID + ":" + in.Key
 		key = &k
 		b, _ := json.Marshal(in)
@@ -170,6 +198,9 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 		in.CampaignID = ""
 	}
 	origin, platform := "manual", ""
+	if in.POS {
+		origin = "pos"
+	}
 	if quick {
 		origin = "live_chat"
 		if in.invite != nil {
@@ -186,7 +217,7 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 
 	// Transaction: create order, create items, deduct stock
 	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if quick {
+		if strict {
 			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", *key).Error; err != nil {
 				return err
 			}
@@ -201,6 +232,9 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 				return err
 			}
 		}
+		if quick && platform == "ambiguous" {
+			return errors.New("ambiguous customer channel")
+		}
 		if quick && platform == "" && in.LeadID == "" {
 			return errors.New("no matching customer in this workspace")
 		}
@@ -211,6 +245,26 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 		var warehouse database.WarehouseModel
 		if err := tx.Where("id = ? AND account_id = ?", warehouseID, accountID).First(&warehouse).Error; err != nil {
 			return fmt.Errorf("resolve order warehouse: %w", err)
+		}
+		if in.POS && !warehouse.IsActive {
+			return errors.New("warehouse inactive")
+		}
+		if strict {
+			productIDs := make([]string, 0, len(in.Items))
+			seen := map[string]bool{}
+			for _, line := range in.Items {
+				if !seen[line.ProductID] {
+					productIDs = append(productIDs, line.ProductID)
+					seen[line.ProductID] = true
+				}
+			}
+			sort.Strings(productIDs)
+			for _, id := range productIDs {
+				var locked database.ProductModel
+				if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND account_id=?", id, accountID).First(&locked).Error; e != nil {
+					return errors.New("product unavailable")
+				}
+			}
 		}
 		for _, itemIn := range in.Items {
 			if itemIn.Quantity <= 0 || itemIn.Quantity > 1000000 {
@@ -229,7 +283,7 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 				return errors.New("insufficient stock")
 			}
 			unitPrice := itemIn.UnitPrice
-			if quick {
+			if strict {
 				price, err := adjustVariant(tx, prod, itemIn.Color, itemIn.Size, -itemIn.Quantity)
 				if err != nil {
 					return err
@@ -238,6 +292,9 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 					return errors.New("check price and currency")
 				}
 				unitPrice = *price
+			}
+			if !strict && prod.Variants != "" && prod.Variants != "[]" {
+				return errors.New("use updated order checkout for variant products")
 			}
 			if unitPrice <= 0 && prod.SalePrice != nil {
 				unitPrice = *prod.SalePrice
@@ -280,6 +337,16 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 				if whStock.Quantity < int64(itemIn.Quantity) {
 					return errors.New("insufficient warehouse stock")
 				}
+				skuStock, e := moveLocationSKU(tx, prod, whStock, itemIn.Color, itemIn.Size, -int64(itemIn.Quantity))
+				if e != nil {
+					return e
+				}
+				if skuStock != "" {
+					if e := tx.Model(&whStock).Update("sku_stock", skuStock).Error; e != nil {
+						return e
+					}
+				}
+
 				if updateStockErr := tx.Model(&whStock).Updates(map[string]any{
 					"quantity":   gorm.Expr("quantity - ?", itemIn.Quantity),
 					"updated_at": time.Now(),
@@ -299,6 +366,9 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			}
 		}
 
+		if strict && in.Discount > subtotal+in.ShippingFee {
+			return errors.New("discount exceeds subtotal")
+		}
 		totalAmount := subtotal + in.ShippingFee - in.Discount
 		if totalAmount < 0 {
 			totalAmount = 0
@@ -322,12 +392,35 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			if quick && (lead.SenderID != in.SenderID || lead.PageID != in.PageID) {
 				return errors.New("lead mismatch")
 			}
+			if quick && platform == "" {
+				// Existing account/page relation must never be guessed from a sender ID.
+				var wa, fb int64
+				if err := tx.Model(&database.MetaWhatsAppConnectionModel{}).Where("account_id=? AND phone_number_id=?", accountID, in.PageID).Count(&wa).Error; err != nil {
+					return err
+				}
+				if err := tx.Model(&database.MetaPageTokenModel{}).Where("account_id=? AND page_id=?", accountID, in.PageID).Count(&fb).Error; err != nil {
+					return err
+				}
+				if wa > 0 && fb == 0 {
+					platform = "whatsapp"
+				} else if fb > 0 && wa == 0 {
+					platform = "facebook"
+				}
+			}
+
 			if lead.SourceType == "ad" && lead.SourceID != "" {
 				id, err := binding(tx, lead)
 				if err != nil {
 					return err
 				}
-				if id != "" && id == in.Items[0].ProductID && len(in.Items) == 1 {
+				boundIncluded := false
+				for _, item := range in.Items {
+					if id != "" && item.ProductID == id {
+						boundIncluded = true
+						break
+					}
+				}
+				if boundIncluded {
 					verified = lead.SourceID
 					var evidence database.AdEvidence
 					if err := tx.Where("account_id=? AND ad_id=?", accountID, verified).Take(&evidence).Error; err == nil {
@@ -353,6 +446,9 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			}
 		}
 
+		if quick && platform == "" {
+			return errors.New("customer channel unavailable; select the correct Page or WhatsApp conversation")
+		}
 		if quick || verified != "" {
 			adID = verified
 			if campaign != "" {
@@ -455,7 +551,7 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 	if err != nil {
 		return nil, err
 	}
-	if !quick {
+	if !strict && u.leads != nil {
 
 		// 6. Update or link Lead in CRM
 		senderOrPhone := in.SenderID
@@ -476,7 +572,7 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 		}
 
 	}
-	if !quick || (payStatus == "paid" && u.leads != nil) {
+	if !in.POS && !manualStrict && u.leads != nil && (!quick || payStatus == "paid") {
 		// 7. Dispatch Meta CAPI (Purchase event)
 		go func() {
 			bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -486,7 +582,7 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			if in.LeadID != "" {
 				_ = u.db.WithContext(bgCtx).Where("id = ? AND account_id = ?", in.LeadID, accountID).First(&targetLead).Error
 			} else if in.SenderID != "" {
-				_ = u.db.WithContext(bgCtx).Where("account_id = ? AND sender_id = ?", accountID, in.SenderID).First(&targetLead).Error
+				_ = u.db.WithContext(bgCtx).Where("account_id = ? AND page_id=? AND sender_id = ?", accountID, in.PageID, in.SenderID).First(&targetLead).Error
 			}
 
 			if targetLead.ID == "" {
@@ -599,7 +695,7 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 			d := *in.ShipmentDraft
 			d.Recipient = strings.TrimSpace(d.Recipient)
 			d.ParcelName = strings.TrimSpace(d.ParcelName)
-			if courier != "Anousith Express" || branchID == "" || category == "" || d.OriginBranchID == "" || d.Recipient == "" || len(d.Recipient) > 600 || d.ParcelName == "" || len(d.ParcelName) > 1200 || !draftPhone.MatchString(d.Phone) || in.PaymentMethod != nil || d.CODAmount < 0 || (d.COD && (order.Currency != "LAK" || d.CODAmount <= 0)) || (!d.COD && d.CODAmount != 0) {
+			if courier != "Anousith Express" || branchID == "" || category == "" || d.OriginBranchID == "" || d.Recipient == "" || len(d.Recipient) > 600 || d.ParcelName == "" || len(d.ParcelName) > 1200 || (!draftPhone.MatchString(d.Phone) || anousithSubscriber(d.Phone) == "") || in.PaymentMethod != nil || d.CODAmount < 0 || (d.COD && (order.Currency != "LAK" || d.CODAmount <= 0)) || (!d.COD && d.CODAmount != 0) {
 				return errors.New("invalid domestic shipment draft")
 			}
 			for _, v := range []float64{d.WeightKg, d.WidthCM, d.LengthCM, d.HeightCM} {
@@ -678,6 +774,19 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 					var p database.ProductModel
 					if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND id=?", accountID, item.ProductID).First(&p).Error; err != nil {
 						return err
+					}
+					var row database.WarehouseStockModel
+					if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND product_id=? AND warehouse_id=?", accountID, item.ProductID, order.WarehouseID).First(&row).Error; e != nil {
+						return e
+					}
+					sku, e := moveLocationSKU(tx, p, row, item.Color, item.Size, int64(item.Quantity))
+					if e != nil {
+						return e
+					}
+					if sku != "" {
+						if e := tx.Model(&row).Update("sku_stock", sku).Error; e != nil {
+							return e
+						}
 					}
 					if _, err := adjustVariant(tx, p, item.Color, item.Size, item.Quantity); err != nil {
 						return err

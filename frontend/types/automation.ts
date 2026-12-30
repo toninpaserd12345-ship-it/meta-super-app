@@ -59,6 +59,7 @@ export interface WarehouseStock {
   warehouse?: Warehouse
   quantity: number
   alertThreshold: number
+  skuStock?: string
   updatedAt?: string
 }
 
@@ -108,7 +109,7 @@ export interface Order {
   carrierCategoryTitle?:string
   carrierReferencePrice?:number
 
-  origin?: 'manual' | 'live_chat' | 'customer_checkout'
+  origin?: 'manual' | 'live_chat' | 'customer_checkout' | 'pos'
   creatorId?: string
   customerPlatform?: string
   verifiedAd?: string

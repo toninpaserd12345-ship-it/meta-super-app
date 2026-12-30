@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/meta-super-app/backend/internal/infrastructure/database"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Inventory struct {
@@ -193,15 +194,30 @@ func (u *Inventory) GetProductStocks(ctx context.Context, accountID, productID s
 }
 
 func (u *Inventory) SetProductStock(ctx context.Context, accountID, productID, warehouseID string, quantity int64, alertThreshold *int64) error {
-	var stock database.WarehouseStockModel
-	err := u.db.WithContext(ctx).Where("account_id = ? AND product_id = ? AND warehouse_id = ?", accountID, productID, warehouseID).First(&stock).Error
-
+	if quantity < 0 || (alertThreshold != nil && *alertThreshold < 0) {
+		return errors.New("stock and alert threshold must be nonnegative")
+	}
 	threshold := int64(5)
 	if alertThreshold != nil {
 		threshold = *alertThreshold
 	}
 
 	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var product database.ProductModel
+		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND account_id=?", productID, accountID).First(&product).Error; e != nil {
+			return errors.New("product unavailable")
+		}
+		if catalog, _, e := catalogCounts(product); e != nil {
+			return e
+		} else if len(catalog) > 0 {
+			return errors.New("adjust stock by SKU instead")
+		}
+		var warehouse database.WarehouseModel
+		if e := tx.Where("id=? AND account_id=? AND is_active=true", warehouseID, accountID).First(&warehouse).Error; e != nil {
+			return errors.New("warehouse unavailable")
+		}
+		var stock database.WarehouseStockModel
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND product_id=? AND warehouse_id=?", accountID, productID, warehouseID).First(&stock).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			stock = database.WarehouseStockModel{
 				ID:             uuid.NewString(),
@@ -231,9 +247,9 @@ func (u *Inventory) SetProductStock(ctx context.Context, accountID, productID, w
 		var totalQty int64
 		if sumErr := tx.Model(&database.WarehouseStockModel{}).
 			Where("account_id = ? AND product_id = ?", accountID, productID).
-			Select("COALESCE(SUM(quantity), 0)").Scan(&totalQty).Error; sumErr == nil {
-			_ = tx.Model(&database.ProductModel{}).Where("id = ? AND account_id = ?", productID, accountID).Update("quantity", totalQty)
+			Select("COALESCE(SUM(quantity), 0)").Scan(&totalQty).Error; sumErr != nil {
+			return sumErr
 		}
-		return nil
+		return tx.Model(&database.ProductModel{}).Where("id = ? AND account_id = ?", productID, accountID).Update("quantity", totalQty).Error
 	})
 }

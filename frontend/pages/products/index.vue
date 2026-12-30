@@ -47,7 +47,7 @@ const form = reactive<Product & { code?: string; salePrice: number | null; cost:
   packagingCost: null,
   shippingCostStore: null,
   targetProfit: null,
-  quantity: null,
+  quantity: 0,
   currency: 'LAK',
   description: '',
   imageUrl: '',
@@ -86,6 +86,24 @@ const stockForm = reactive<{
   alertThreshold: 5,
 })
 
+const stockReason=ref<'received'|'damaged'|'count'>('received')
+const stockNote=ref('')
+const stockSKU=ref('')
+const stockCounts=ref<Record<string,number>>({})
+const stockHistory=ref<{id:string;reason:string;sku?:string;delta:number;balance:number;note?:string;createdAt:string}[]>([])
+let adjustmentKey=''
+const skuKey=(v:{color:string;size:string})=>JSON.stringify([v.color==='-'?'':v.color,v.size==='-'?'':v.size])
+const stockVariants=computed<ProductVariant[]>(()=>{try{return JSON.parse(selectedProductForStock.value?.variants||'[]')}catch{return []}})
+const currentLocation=computed(()=>currentProductStocks.value.find(s=>s.warehouseId===stockForm.warehouseId))
+const allocation=computed<Record<string,number>>(()=>{try{const row=currentLocation.value;if(row?.skuStock)return JSON.parse(row.skuStock);if(row?.quantity&&currentProductStocks.value.filter(s=>s.quantity>0).length===1&&stockVariants.value.reduce((n,v)=>n+v.quantity,0)===row.quantity)return Object.fromEntries(stockVariants.value.map(v=>[skuKey(v),v.quantity]));return {}}catch{return {}}})
+function resetStockAdjustment(){
+ stockReason.value=stockVariants.value.length&&currentLocation.value?.quantity&&!Object.keys(allocation.value).length?'count':'received'
+ stockNote.value='';stockSKU.value=stockVariants.value[0]?skuKey(stockVariants.value[0]):'';stockForm.quantity=0
+ stockCounts.value=Object.fromEntries(stockVariants.value.map(v=>[skuKey(v),allocation.value[skuKey(v)]??0]))
+ adjustmentKey=''
+}
+const canAdjust=computed(()=>!!stockForm.warehouseId&&!stockSaving.value&&!stockLoading.value&&!stockError.value&&(stockReason.value==='received'||!!stockNote.value.trim())&&(stockReason.value==='count'&&stockVariants.value.length?stockVariants.value.every(v=>Number.isInteger(stockCounts.value[skuKey(v)])&&stockCounts.value[skuKey(v)]!>=0):Number.isInteger(stockForm.quantity)&&stockForm.quantity>=(stockReason.value==='count'?0:1)&&(!stockVariants.value.length||!!stockSKU.value)))
+async function refreshStockHistory(){if(selectedProductForStock.value)try{const r=await $fetch<ItemsResponse<typeof stockHistory.value[number]>>('/api/proxy/api/v1/products/'+selectedProductForStock.value.id+'/stock/history');stockHistory.value=r.items||[]}catch{stockHistory.value=[]}}
 // Product detail modal
 const detailDialog = ref(false)
 const selectedProductForDetail = ref<Product | null>(null)
@@ -151,7 +169,7 @@ function openCreate() {
     packagingCost: null,
     shippingCostStore: null,
     targetProfit: null,
-    quantity: null,
+    quantity: 0,
     currency: 'LAK',
     description: '',
     imageUrl: '',
@@ -353,7 +371,8 @@ async function saveProduct() {
   saving.value = true
   notice.value = ''
   try {
-    await $fetch('/api/proxy/api/v1/products', {
+    const wasNew=!form.id
+    const saved=await $fetch<{item:Product}>('/api/proxy/api/v1/products', {
       method: 'POST',
       body: {
         id: form.id || undefined,
@@ -388,6 +407,7 @@ async function saveProduct() {
       : l({ lo: 'ສ້າງສິນຄ້າແລ້ວ ແລະ ພ້ອມໃຊ້ກັບ Auto Reply', th: 'สร้างสินค้าแล้วและพร้อมใช้กับ Auto Reply', en: 'Product created and ready for Auto Replies.' })
     clearApiCache('/proxy/api/v1/products')
     await refresh()
+    if(wasNew&&saved.item)await openWarehouseStock(saved.item)
   } catch (error) {
     noticeType.value = 'error'
     notice.value = errorMessage(error, l({ lo: 'ບັນທຶກສິນຄ້າບໍ່ສຳເລັດ', th: 'บันทึกสินค้าไม่สำเร็จ', en: 'Unable to save the product.' }))
@@ -401,6 +421,7 @@ async function openWarehouseStock(product: Product) {
   selectedProductForStock.value = product
   stockDialog.value = true
   stockError.value = false
+  stockHistory.value=[]
   currentProductStocks.value = []
   stockLoading.value = true
   try {
@@ -411,6 +432,7 @@ async function openWarehouseStock(product: Product) {
     const current = currentProductStocks.value.find((s) => s.warehouseId === stockForm.warehouseId)
     stockForm.quantity = current ? current.quantity : 0
     stockForm.alertThreshold = current ? current.alertThreshold : 5
+    resetStockAdjustment();await refreshStockHistory()
   } catch (err) {
     stockError.value = true
     noticeType.value = 'error'
@@ -424,19 +446,17 @@ function onWarehouseSelectChanged() {
   const current = currentProductStocks.value.find((s) => s.warehouseId === stockForm.warehouseId)
   stockForm.quantity = current ? current.quantity : 0
   stockForm.alertThreshold = current ? current.alertThreshold : 5
+  resetStockAdjustment()
 }
 
 async function saveWarehouseStock() {
-  if (!selectedProductForStock.value || !stockForm.warehouseId || stockLoading.value || stockError.value || stockSaving.value || !can('pages:connect') || !Number.isInteger(stockForm.quantity) || stockForm.quantity < 0 || !Number.isInteger(stockForm.alertThreshold) || stockForm.alertThreshold < 0) return
-  stockSaving.value = true
+  if(!selectedProductForStock.value||!can('pages:connect')||!canAdjust.value)return
+  stockSaving.value=true
   try {
-    await $fetch(`/api/proxy/api/v1/products/${selectedProductForStock.value.id}/stock`, {
-      method: 'POST',
-      body: {
-        warehouseId: stockForm.warehouseId,
-        quantity: Number(stockForm.quantity),
-        alertThreshold: Number(stockForm.alertThreshold),
-      },
+    if(!adjustmentKey)adjustmentKey=crypto.randomUUID()
+    const [color,size]=stockSKU.value?JSON.parse(stockSKU.value):['','']
+    await $fetch('/api/proxy/api/v1/products/'+selectedProductForStock.value.id+'/stock/adjust',{
+      method:'POST',retry:0,body:{requestKey:adjustmentKey,warehouseId:stockForm.warehouseId,reason:stockReason.value,note:stockNote.value.trim(),quantity:Number(stockForm.quantity),color,size,counts:stockReason.value==='count'?stockVariants.value.map(v=>({color:v.color,size:v.size,quantity:Number(stockCounts.value[skuKey(v)])})):[]}
     })
     noticeType.value = 'success'
     notice.value = l({ lo: 'ອັບເດດສະຕ໋ອກສາງຮຽບຮ້ອຍແລ້ວ', th: 'อัปเดตสต็อกคลังเรียบร้อยแล้ว', en: 'Warehouse stock updated.' })
@@ -445,6 +465,8 @@ async function saveWarehouseStock() {
     currentProductStocks.value = res.items || []
     clearApiCache('/proxy/api/v1/products')
     await refresh()
+    selectedProductForStock.value=products.value.find(p=>p.id===selectedProductForStock.value?.id)||selectedProductForStock.value
+    resetStockAdjustment();await refreshStockHistory()
   } catch (err) {
     noticeType.value = 'error'
     notice.value = errorMessage(err, l({ lo: 'ອັບເດດສະຕ໋ອກບໍ່ສຳເລັດ', th: 'อัปเดตสต็อกไม่สำเร็จ', en: 'Failed to update stock.' }))
@@ -605,6 +627,7 @@ function goToProductAds(productId: string) {
         :image="product.imageUrl" icon="mdi-package-variant-closed"
         :subtitle="product.category || product.code"
         @open="openProductDetail(product)">
+        <v-btn v-if="can('pages:connect')" variant="outlined" size="small" @click.stop="openWarehouseStock(product)">Stock</v-btn>
         <v-menu>
           <template #activator="{ props }"><v-btn v-bind="props" variant="text" icon="mdi-dots-vertical" aria-label="More"/></template>
           <v-list>
@@ -689,9 +712,10 @@ function goToProductAds(productId: string) {
 
           <div class="money-grid mb-2">
             <v-text-field v-model.number="form.cost" type="number" min="0" :label="l({ lo: 'ຕົ້ນທຶນຕໍ່ໜ່ວຍ', th: 'ต้นทุนต่อหน่วย', en: 'Cost per unit' })" hide-details/>
-            <v-text-field v-model.number="form.quantity" type="number" min="0" step="1" :label="l({ lo: 'ຈຳນວນຄົງເຫຼືອທັງໝົດ', th: 'จำนวนคงเหลือทั้งหมด', en: 'Total Stock' })" hide-details/>
+            <div class="text-caption">{{l({lo:'Stock ລວມ',th:'สต็อกรวม',en:'Total stock'})}}: {{form.quantity??0}} · {{l({lo:'ປັບຢູ່ໜ້າ Stock',th:'ปรับในหน้า Stock',en:'Managed in Stock'})}}</div>
           </div>
 
+          <details class="mb-3"><summary>{{l({lo:'ຂໍ້ມູນເພີ່ມເຕີມ',th:'ข้อมูลเพิ่มเติม',en:'Additional details'})}}</summary>
           <div class="fields-3col mb-2">
             <v-text-field v-model.number="form.packagingCost" type="number" min="0" :label="l({ lo: 'ຄ່າແພັກ/ໜ່ວຍ', th: 'ค่าแพ็ค/หน่วย', en: 'Packaging cost' })" suffix="₭" hide-details/>
             <v-text-field v-model.number="form.shippingCostStore" type="number" min="0" :label="l({ lo: 'ຄ່າສົ່ງຮ້ານອອກ/ໜ່ວຍ', th: 'ค่าส่งร้านออก', en: 'Store shipping subsidy' })" suffix="₭" hide-details/>
@@ -712,6 +736,7 @@ function goToProductAds(productId: string) {
             class="mb-2"
           />
 
+          </details>
           <!-- Variants Section (Colors & Sizes & Quantities) -->
           <div class="variant-builder-box mb-3">
             <div class="variant-builder-header mb-2">
@@ -762,14 +787,14 @@ function goToProductAds(productId: string) {
               <div class="variant-table-header">
                 <span>{{ l({ lo: 'ສີ', th: 'สี', en: 'Color' }) }}</span>
                 <span>{{ l({ lo: 'ເບີ/ໄຊສ໌', th: 'เบอร์/ไซส์', en: 'Size' }) }}</span>
-                <span>{{ l({ lo: 'ຈຳນວນ', th: 'จำนวน', en: 'Qty' }) }} *</span>
+                <span>{{ l({ lo: 'ລາຄາ SKU', th: 'ราคา SKU', en: 'SKU price' }) }}</span>
                 <span>SKU</span>
                 <span></span>
               </div>
               <div v-for="(v, idx) in variantsList" :key="idx" class="variant-table-row">
                 <input v-model="v.color" type="text" class="variant-input" :aria-label="l({ lo: 'ສີ', th: 'สี', en: 'Color' })" :placeholder="l({ lo: 'ສີ', th: 'สี', en: 'Color' })" @input="syncVariants"/>
                 <input v-model="v.size" type="text" class="variant-input" :aria-label="l({ lo: 'ເບີ', th: 'เบอร์', en: 'Size' })" :placeholder="l({ lo: 'ເບີ', th: 'เบอร์', en: 'Size' })" @input="syncVariants"/>
-                <input placeholder="Qty" v-model.number="v.quantity" type="number" min="0" class="variant-input qty-box" :aria-label="l({ lo: 'ຈຳນວນ', th: 'จำนวน', en: 'Qty' })" @input="syncVariants"/>
+                <input placeholder="Price" v-model.number="v.price" type="number" min="0" class="variant-input qty-box" :aria-label="l({lo:'ລາຄາ SKU',th:'ราคา SKU',en:'SKU price'})" @input="syncVariants"/>
                 <input v-model="v.sku" type="text" class="variant-input" aria-label="SKU" placeholder="SKU" @input="syncVariants"/>
                 <button type="button" class="btn-del-variant" @click="removeVariant(idx)" :title="l({ lo: 'ລຶບແຖວ', th: 'ลบแถว', en: 'Remove' })">
                   <v-icon icon="mdi-trash-can-outline" size="14"/>
@@ -779,7 +804,7 @@ function goToProductAds(productId: string) {
                 <small class="text-grey">
                   {{ l({ lo: 'ລວມສະຕ໋ອກທັງໝົດ:', th: 'รวมสต็อกทั้งหมด:', en: 'Total variant stock:' }) }}
                   <strong>{{ variantsList.reduce((acc, it) => acc + (Number(it.quantity) || 0), 0) }}</strong>
-                  ({{ l({ lo: 'ອັບເດດລົງຊ່ອງຈຳນວນລວມແລ້ວ', th: 'อัปเดตลงช่องจำนวนรวมแล้ว', en: 'synced with Total Stock' }) }})
+                  · {{l({lo:'ປັບຢູ່ໜ້າ Stock',th:'ปรับในหน้า Stock',en:'Managed in Stock'})}}
                 </small>
               </div>
             </div>
@@ -852,33 +877,20 @@ function goToProductAds(productId: string) {
               class="mb-2"
               @update:model-value="onWarehouseSelectChanged"
             />
-            <div class="fields-2col mb-2">
-              <v-text-field
-                v-model.number="stockForm.quantity"
-                type="number"
-                min="0"
-                :label="l({ lo: 'ຈຳນວນຄົງເຫຼືອ', th: 'จำนวนคงเหลือ', en: 'Stock Quantity' })"
-                density="compact"
-                variant="outlined"
-              />
-              <v-text-field
-                v-model.number="stockForm.alertThreshold"
-                type="number"
-                min="0"
-                :label="l({ lo: 'ແຈ້ງເຕືອນຂັ້ນຕ່ຳ', th: 'แจ้งเตือนขั้นต่ำ', en: 'Alert Threshold' })"
-                density="compact"
-                variant="outlined"
-              />
+            <div class="stock-reasons">
+              <v-btn v-for="reason in (['received','damaged','count'] as const)" :key="reason" :variant="stockReason===reason?'flat':'outlined'" :color="stockReason===reason?'primary':undefined" :disabled="stockSaving" @click="stockReason=reason;stockForm.quantity=0">{{reason==='received'?l({lo:'ຮັບເຂົ້າ',th:'รับเข้า',en:'Receive'}):reason==='damaged'?l({lo:'ເຄື່ອງເສຍ',th:'สินค้าเสีย',en:'Damage'}):l({lo:'ນັບຈິງ',th:'นับจริง',en:'Count'})}}</v-btn>
             </div>
-            <v-btn
-              color="indigo"
-              block
-              :loading="stockSaving"
-              :disabled="!stockForm.warehouseId || !Number.isInteger(stockForm.quantity) || stockForm.quantity < 0 || !Number.isInteger(stockForm.alertThreshold) || stockForm.alertThreshold < 0"
-              @click="saveWarehouseStock"
-            >
-              {{ l({ lo: 'ບັນທຶກສະຕ໋ອກສາງນີ້', th: 'บันทึกสต็อกคลังนี้', en: 'Update This Location Stock' }) }}
-            </v-btn>
+            <v-alert v-if="stockVariants.length&&currentLocation?.quantity&&!Object.keys(allocation).length" type="warning" variant="tonal" class="mb-3">{{l({lo:'ກະລຸນານັບຈຳນວນທຸກ SKU ໃນສາງນີ້ກ່ອນຂາຍ',th:'นับทุก SKU ในคลังนี้ก่อนขาย',en:'Count every SKU in this location before selling.'})}}</v-alert>
+            <div v-if="stockReason==='count'&&stockVariants.length">
+              <v-text-field v-for="v in stockVariants" :key="skuKey(v)" v-model.number="stockCounts[skuKey(v)]" type="number" min="0" density="compact" variant="outlined" :label="[v.sku,v.color,v.size].filter(Boolean).join(' · ')" :disabled="stockSaving"/>
+            </div>
+            <template v-else>
+              <v-select v-if="stockVariants.length" v-model="stockSKU" :items="stockVariants.map(v=>({value:skuKey(v),title:[v.sku,v.color,v.size].filter(Boolean).join(' · ')+' · Stock: '+(allocation[skuKey(v)]??'—')}))" :disabled="stockSaving" label="SKU" density="compact" variant="outlined"/>
+              <v-text-field v-model.number="stockForm.quantity" type="number" min="0" :disabled="stockSaving" :label="l({lo:'ຈຳນວນ',th:'จำนวน',en:'Quantity'})" density="compact" variant="outlined"/>
+            </template>
+            <v-text-field v-model="stockNote" :disabled="stockSaving" :label="l({lo:'ໝາຍເຫດ / ສາເຫດ',th:'หมายเหตุ / สาเหตุ',en:'Note / reason'})" density="compact" variant="outlined"/>
+            <v-btn color="primary" block :loading="stockSaving" :disabled="!canAdjust" @click="saveWarehouseStock">{{l({lo:'ບັນທຶກ Stock',th:'บันทึกสต็อก',en:'Save stock movement'})}}</v-btn>
+            <details v-if="stockHistory.length" class="mt-3"><summary>{{l({lo:'ປະຫວັດການປັບ Stock',th:'ประวัติปรับสต็อก',en:'Stock adjustment history'})}}</summary><div v-for="m in stockHistory" :key="m.id" class="stock-location-item"><div><strong>{{m.reason}} · {{m.delta>0?'+':''}}{{m.delta}}</strong><small>{{m.note}} · {{new Date(m.createdAt).toLocaleString()}}</small></div><span>{{m.balance}}</span></div></details>
           </div>
         </v-card-text>
         <v-card-actions>
@@ -1419,6 +1431,7 @@ function goToProductAds(productId: string) {
 </template>
 
 <style scoped>
+.stock-reasons{display:flex;gap:6px;margin:8px 0 14px;flex-wrap:wrap}.stock-reasons :deep(.v-btn){flex:1;min-height:44px;text-transform:none}.stock-location-item small{display:block}
 .products-page {
   padding-bottom: 40px;
 }

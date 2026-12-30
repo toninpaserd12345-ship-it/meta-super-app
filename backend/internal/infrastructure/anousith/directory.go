@@ -387,3 +387,8 @@ func (c Client) Requested(ctx context.Context, token, merchant string, date time
 	}
 	return result, nil
 }
+
+// Next-day domestic form excludes Thailand origin/destination (Nong Khai id 35).
+func IsDomesticProvince(id, name string) bool {
+	return id != "" && id != "35" && !strings.HasPrefix(strings.TrimSpace(name), "จังหวัด")
+}

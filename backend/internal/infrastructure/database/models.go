@@ -286,8 +286,24 @@ type WarehouseStockModel struct {
 	WarehouseID    string          `gorm:"type:uuid;index;not null" json:"warehouseId"`
 	Warehouse      *WarehouseModel `gorm:"foreignKey:WarehouseID;constraint:OnDelete:CASCADE" json:"warehouse,omitempty"`
 	Quantity       int64           `gorm:"not null;default:0" json:"quantity"`
+	SKUStock       string          `gorm:"type:text" json:"skuStock,omitempty"`
 	AlertThreshold int64           `gorm:"default:5" json:"alertThreshold"`
 	UpdatedAt      time.Time       `json:"updatedAt"`
+}
+
+// StockMovement is an immutable physical inventory audit event.
+type StockMovement struct {
+	ID          string    `gorm:"type:uuid;primaryKey" json:"id"`
+	AccountID   string    `gorm:"type:uuid;index;not null" json:"-"`
+	ProductID   string    `gorm:"type:uuid;index;not null" json:"productId"`
+	WarehouseID string    `gorm:"type:uuid;index;not null" json:"warehouseId"`
+	ActorID     string    `gorm:"size:100" json:"actorId"`
+	Reason      string    `gorm:"size:30" json:"reason"`
+	Note        string    `gorm:"type:text" json:"note"`
+	SKU         string    `gorm:"type:text" json:"sku,omitempty"`
+	Delta       int64     `json:"delta"`
+	Balance     int64     `json:"balance"`
+	CreatedAt   time.Time `json:"createdAt"`
 }
 
 // AdEvidence is independent of spend periods and does not imply zero spend.

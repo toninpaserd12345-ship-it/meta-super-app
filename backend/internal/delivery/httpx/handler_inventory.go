@@ -76,3 +76,21 @@ func (h *Handler) setProductStock(c fiber.Ctx) error {
 	}
 	return c.JSON(fiber.Map{"status": "updated"})
 }
+
+func (h *Handler) stockHistory(c fiber.Ctx) error {
+	rows, e := h.Inventory.StockHistory(c.Context(), c.Locals("accountID").(string), c.Params("id"))
+	if e != nil {
+		return c.SendStatus(500)
+	}
+	return c.JSON(fiber.Map{"items": rows})
+}
+func (h *Handler) adjustStock(c fiber.Ctx) error {
+	var in usecase.StockAdjustment
+	if c.Bind().JSON(&in) != nil {
+		return c.SendStatus(400)
+	}
+	if e := h.Inventory.AdjustStock(c.Context(), c.Locals("accountID").(string), c.Params("id"), userID(c), in); e != nil {
+		return c.Status(400).JSON(fiber.Map{"error": fiber.Map{"message": e.Error()}})
+	}
+	return c.JSON(fiber.Map{"status": "updated"})
+}

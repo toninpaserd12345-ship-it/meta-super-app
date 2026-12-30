@@ -34,6 +34,16 @@ func TestBuildCarrierItem(t *testing.T) {
 	if e != nil || item.Width != 40 || item.Weight != 1 || item.PackagePrice != 8000 || item.ReceiverPhone != "12345678" || item.OriginProvinceID != "1" || item.DestProvinceID != "2" || item.IsCOD != "0" {
 		t.Fatalf("custom payload: %+v %v", item, e)
 	}
+	o.ShipmentDraft.Phone = "02000000000"
+	if _, e = buildCarrierItem(o, "123", d); !errors.Is(e, ErrCarrierDraft) {
+		t.Fatal("all-zero phone accepted")
+	}
+	o.ShipmentDraft.Phone = "+8562012345678"
+	d.Branches[1].ProvinceID = "35"
+	if _, e = buildCarrierItem(o, "123", d); !errors.Is(e, ErrCarrierDraft) {
+		t.Fatal("Thailand destination accepted in domestic booking")
+	}
+	d.Branches[1].ProvinceID = "2"
 	o.CarrierCategoryID = "50"
 	o.ShipmentDraft.FeePaid = true
 	o.ShipmentDraft.COD = true

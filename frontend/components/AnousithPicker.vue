@@ -47,10 +47,13 @@ async function load(refresh=false){
     const data=await $fetch<Directory>('/api/anousith/branches',{headers:{'X-Packdee-Workspace':workspace},query:{refresh:refresh?1:0},credentials:'same-origin',cache:'no-store',retry:0})
     if(workspace!==activeAccount.value?.id)return
     if(!Array.isArray(data?.branches)||!Array.isArray(data?.provinces)||!Array.isArray(data?.categories))throw {statusCode:502,data:{code:'packdee_response'}}
-    directory.value=data
+    const provinces=data.provinces.filter(p=>p.id&&p.id!=='35'&&!p.name.trim().startsWith('จังหวัด'))
+    const allowed=new Set(provinces.map(p=>p.id))
+    directory.value={...data,provinces,branches:data.branches.filter(b=>!!b.provinceId&&allowed.has(b.provinceId))}
+    if(!props.origin&&!category.value&&data.categories.some(c=>c.id==='46'))category.value='46'
     if(selected.value)province.value=data.provinces.some(p=>p.id===selected.value?.provinceId)?selected.value.provinceId || '':''
     district.value=''
-    if((branch.value&&!selected.value)||(category.value&&!parcel.value))error.value='Saved option unavailable. Choose another or clear it.'
+    if((branch.value&&!selected.value)||(category.value&&!parcel.value))error.value=l({lo:'ທາງເລືອກເດີມບໍ່ຮອງຮັບ. ເລືອກໃໝ່.',th:'ตัวเลือกเดิมไม่รองรับ กรุณาเลือกใหม่',en:'Saved option unavailable. Choose another.'})
   }catch(e:any){
     if(workspace!==activeAccount.value?.id)return
     const problem=describeAnousithError(e)

@@ -10,12 +10,14 @@ const filename='components/AnousithShipmentPreparation.vue'
 const {descriptor}=parse(readFileSync(filename,'utf8'),{filename})
 const script=compileScript(descriptor,{id:'shipment'})
 const js=ts.transpileModule(script.content,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
+const phoneExports={}
+new Function('exports',ts.transpile(readFileSync(new URL('../utils/order-phone.ts',import.meta.url),'utf8'),{module:ts.ModuleKind.CommonJS}))(phoneExports)
 const calls=[],exports={},activeAccount=vue.ref({id:'shop'})
-const inject={exports,require:name=>name==='vue'?vue:{},useLocale:()=>({l:x=>x.en}),useAuth:()=>({activeAccount}),
+const inject={exports,require:name=>name==='vue'?vue:name.includes('order-phone')?phoneExports:{},useLocale:()=>({l:x=>x.en}),useAuth:()=>({activeAccount}),
   $fetch:async(path,opts)=>{calls.push({path,...opts});return {state:'accepted',parcelId:'fixture-id'}},...Object.fromEntries(['ref','reactive','computed','nextTick','onMounted'].map(k=>[k,vue[k]]))}
 new Function(...Object.keys(inject),js)(...Object.values(inject))
 const component=exports.default
-const order={id:'synthetic',customerName:'Fixture',customerPhone:'02000000000',items:[{productName:'Scarf'}],currency:'LAK',isCod:true,codAmount:10000,branchId:'to',carrierCategoryId:'46'}
+const order={id:'synthetic',customerName:'Fixture',customerPhone:'02012345678',items:[{productName:'Scarf'}],currency:'LAK',isCod:true,codAmount:10000,branchId:'to',carrierCategoryId:'46'}
 let vm,saved=0
 const app=vue.createSSRApp({...component,setup(props,ctx){vm=component.setup(props,ctx);return ()=>vue.h('div',vm.draft.recipient)}},
  {order,onSaved:()=>saved++})
@@ -26,6 +28,11 @@ await vm.save()
 assert.ok(vm.error.value)
 assert.equal(vm.reviewing.value,false)
 Object.assign(vm.draft,{originBranchId:'from',lengthCm:20,widthCm:10,heightCm:10,weightKg:1})
+vm.phone.value='2000000000'
+await vm.save()
+assert.equal(vm.reviewing.value,false)
+assert.equal(calls.length,0)
+vm.phone.value='2012345678'
 await vm.save()
 assert.equal(vm.reviewing.value,true)
 assert.equal(calls.length,0)
@@ -43,7 +50,7 @@ assert.equal(call.headers['X-Packdee-Workspace'],'shop')
 assert.deepEqual(Object.keys(call.body).sort(),['branchId','carrierCategoryId','deliveryCourier','shipmentDraft'])
 assert.equal(call.body.branchId,'to')
 assert.equal(call.body.shipmentDraft.originBranchId,'from')
-assert.equal(call.body.shipmentDraft.phone,'+8562000000000')
+assert.equal(call.body.shipmentDraft.phone,'+8562012345678')
 calls.length=0
 await vm.save(true)
 assert.equal(calls.length,2)

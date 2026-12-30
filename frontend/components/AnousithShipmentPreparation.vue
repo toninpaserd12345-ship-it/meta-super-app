@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { anousithNationalPhone, anousithSubscriber } from "~/utils/order-phone"
 import AnousithPicker from './AnousithPicker.vue'
 import type {Order,ShipmentDraft} from '~/types/automation'
 const props=defineProps<{order:Order}>()
@@ -29,7 +30,7 @@ const draft=reactive<ShipmentDraft>(order.shipmentDraft ? {...order.shipmentDraf
 })
 draft.cod=!!order.isCod
 draft.codAmount=order.isCod?order.codAmount??0:0
-const phone=ref(draft.phone.replace(/[\s()-]/g,'').replace(/^(\+856|00856|856|0)/,''))
+const phone=ref(anousithNationalPhone(draft.phone))
 const measurements=['weightKg','lengthCm','widthCm','heightCm'] as const
 const labels=computed(()=>[l({lo:'ນ້ຳໜັກ',th:'น้ำหนัก',en:'Weight'})+' · kg',l({lo:'ຍາວ',th:'ยาว',en:'Length'})+' · cm',l({lo:'ກວ້າງ',th:'กว้าง',en:'Width'})+' · cm',l({lo:'ສູງ',th:'สูง',en:'Height'})+' · cm'])
 const from=computed(()=>origin.value?.selected?.name || (order.shipmentDraft?.originBranchId===draft.originBranchId?order.shipmentDraft?.originBranchName:'') || draft.originBranchId)
@@ -60,7 +61,7 @@ const totalSize=computed(()=>Math.ceil(Number(draft.lengthCm||0)+Number(draft.wi
 async function save(sync=false){
   if(pending.value || !workspace || workspace!==activeAccount.value?.id)return
   if(!branch.value||!category.value||!draft.originBranchId||!draft.recipient.trim()||!effectiveParcelName.value.trim()||
-    !/^\d{7,12}$/.test(phone.value)||(customSize.value && (measurements.some(k=>!(Number(draft[k])>0))||totalSize.value<40||totalSize.value>350||Number(draft.weightKg)>80))||
+    !anousithSubscriber(phone.value)||(customSize.value && (measurements.some(k=>!(Number(draft[k])>0))||totalSize.value<40||totalSize.value>350||Number(draft.weightKg)>80))||
     (draft.cod && (order.currency!=='LAK'||!(draft.codAmount>0)))){
     error.value=l({lo:'ກວດທັງສອງສາຂາ, ປະເພດ, ຂະໜາດ, ຜູ້ຮັບ, ເບີໂທ ແລະ COD',th:'ตรวจสอบสาขา ประเภท ขนาด ผู้รับ เบอร์โทร และ COD',en:'Check both branches, category, measurements, recipient, Lao phone and COD.'})
     return

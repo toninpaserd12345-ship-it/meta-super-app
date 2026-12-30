@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -148,7 +149,14 @@ func (u *Leads) List(ctx context.Context, accountID string) ([]database.LeadMode
 
 func (u *Leads) GetLeadBySender(ctx context.Context, accountID, senderID string) (*database.LeadModel, error) {
 	var lead database.LeadModel
-	err := u.db.WithContext(ctx).Where("account_id=? AND sender_id=?", accountID, senderID).Order("updated_at desc").First(&lead).Error
+	var matches []database.LeadModel
+	err := u.db.WithContext(ctx).Where("account_id=? AND sender_id=?", accountID, senderID).Limit(2).Find(&matches).Error
+	if err == nil {
+		if len(matches) != 1 {
+			return nil, errors.New("sender is missing or ambiguous; select a Page")
+		}
+		lead = matches[0]
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -338,9 +346,33 @@ func (u *Leads) sendCAPI(ctx context.Context, lead database.LeadModel, eventName
 }
 
 func (u *Leads) UpdateLeadDetails(ctx context.Context, accountID, senderID string, in LeadDetailsInput) (*database.LeadModel, error) {
+	return u.UpdateLeadDetailsForPage(ctx, accountID, "", senderID, in)
+}
+func (u *Leads) UpdateLeadDetailsForPage(ctx context.Context, accountID, pageID, senderID string, in LeadDetailsInput) (*database.LeadModel, error) {
 	var lead database.LeadModel
-	err := u.db.WithContext(ctx).Where("account_id=? AND (sender_id=? OR id=?)", accountID, senderID, senderID).First(&lead).Error
-	if err != nil {
+	var matches []database.LeadModel
+	query := u.db.WithContext(ctx).Where("account_id=?", accountID)
+	if pageID != "" {
+		query = query.Where("page_id=? AND sender_id=?", pageID, senderID)
+	} else if _, err := uuid.Parse(senderID); err == nil {
+		query = query.Where("(sender_id=? OR id=?)", senderID, senderID)
+	} else {
+		query = query.Where("sender_id=?", senderID)
+	}
+	if err := query.Limit(2).Find(&matches).Error; err != nil {
+		return nil, err
+	}
+	if len(matches) > 1 {
+		return nil, errors.New("ambiguous customer; select a Page")
+	}
+	if len(matches) == 1 {
+		lead = matches[0]
+	}
+	if len(matches) == 0 {
+		if pageID != "" && (u.chatStream == nil || u.chatStream.customerPlatform(ctx, accountID, pageID, senderID) == "" || u.chatStream.customerPlatform(ctx, accountID, pageID, senderID) == "ambiguous") {
+			return nil, errors.New("conversation not found in workspace")
+		}
+
 		statusVal := "new"
 		if in.Status != nil && *in.Status != "" {
 			statusVal = *in.Status
@@ -348,6 +380,7 @@ func (u *Leads) UpdateLeadDetails(ctx context.Context, accountID, senderID strin
 		lead = database.LeadModel{
 			ID:         uuid.NewString(),
 			AccountID:  accountID,
+			PageID:     pageID,
 			SenderID:   senderID,
 			Status:     statusVal,
 			SourceType: "message",
@@ -373,7 +406,14 @@ func (u *Leads) UpdateLeadDetails(ctx context.Context, accountID, senderID strin
 		if in.AssignedUserID != nil {
 			lead.AssignedUserID = *in.AssignedUserID
 		}
-		if createErr := u.db.WithContext(ctx).Create(&lead).Error; createErr != nil {
+		create := u.db.WithContext(ctx)
+		if lead.AssignedUserID == "" {
+			create = create.Omit("AssignedUserID")
+		}
+		if lead.ProductID == "" {
+			create = create.Omit("ProductID")
+		}
+		if createErr := create.Create(&lead).Error; createErr != nil {
 			return nil, createErr
 		}
 	} else {

@@ -1,0 +1,314 @@
+package usecase
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"github.com/google/uuid"
+	db "github.com/meta-super-app/backend/internal/infrastructure/database"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"strings"
+	"time"
+)
+
+type SKUCount struct {
+	Color    string `json:"color"`
+	Size     string `json:"size"`
+	Quantity int64  `json:"quantity"`
+}
+type StockAdjustment struct {
+	WarehouseID string     `json:"warehouseId"`
+	Reason      string     `json:"reason"`
+	Note        string     `json:"note"`
+	Quantity    int64      `json:"quantity"`
+	Color       string     `json:"color"`
+	Size        string     `json:"size"`
+	Counts      []SKUCount `json:"counts"`
+	RequestKey  string     `json:"requestKey"`
+}
+
+func skuKey(color, size string) string {
+	if color == "-" {
+		color = ""
+	}
+	if size == "-" {
+		size = ""
+	}
+	b, _ := json.Marshal([]string{color, size})
+	return string(b)
+}
+func catalogCounts(p db.ProductModel) (map[string]int64, []map[string]any, error) {
+	var entries []map[string]any
+	if p.Variants != "" && json.Unmarshal([]byte(p.Variants), &entries) != nil {
+		return nil, nil, errors.New("invalid product variants")
+	}
+	out := map[string]int64{}
+	for _, v := range entries {
+		c, _ := v["color"].(string)
+		s, _ := v["size"].(string)
+		q, ok := v["quantity"].(float64)
+		k := skuKey(c, s)
+		if !ok || q < 0 || q != float64(int64(q)) {
+			return nil, nil, errors.New("invalid variant count")
+		}
+		if _, exists := out[k]; exists {
+			return nil, nil, errors.New("duplicate variant")
+		}
+		out[k] = int64(q)
+	}
+	return out, entries, nil
+}
+func countSum(values map[string]int64) int64 {
+	var n int64
+	for _, q := range values {
+		n += q
+	}
+	return n
+}
+func decodeSKU(raw string, catalog map[string]int64) (map[string]int64, error) {
+	var values map[string]int64
+	if json.Unmarshal([]byte(raw), &values) != nil || len(values) != len(catalog) {
+		return nil, errors.New("count each SKU in this warehouse first")
+	}
+	for k, q := range values {
+		if _, ok := catalog[k]; !ok || q < 0 {
+			return nil, errors.New("invalid location SKU counts")
+		}
+	}
+	return values, nil
+}
+
+// Resolve legacy stock only when its location is unambiguous. Never invent
+// color/size allocations across separate shops or warehouses.
+func locationSKU(tx *gorm.DB, p db.ProductModel, row db.WarehouseStockModel, catalog map[string]int64) (map[string]int64, error) {
+	if row.SKUStock != "" {
+		v, e := decodeSKU(row.SKUStock, catalog)
+		if e != nil {
+			return nil, e
+		}
+		if countSum(v) != row.Quantity {
+			return nil, errors.New("warehouse SKU count mismatch")
+		}
+		return v, nil
+	}
+	out := map[string]int64{}
+	for k := range catalog {
+		out[k] = 0
+	}
+	if row.Quantity == 0 {
+		return out, nil
+	}
+	var other int64
+	if e := tx.Model(&db.WarehouseStockModel{}).Where("account_id=? AND product_id=? AND id<>? AND quantity>0", row.AccountID, row.ProductID, row.ID).Count(&other).Error; e != nil {
+		return nil, e
+	}
+	if other != 0 || countSum(catalog) != row.Quantity {
+		return nil, errors.New("count each SKU by warehouse before selling")
+	}
+	for k, q := range catalog {
+		out[k] = q
+	}
+	return out, nil
+}
+func moveLocationSKU(tx *gorm.DB, p db.ProductModel, row db.WarehouseStockModel, color, size string, delta int64) (string, error) {
+	catalog, _, e := catalogCounts(p)
+	if e != nil {
+		return "", e
+	}
+	if len(catalog) == 0 {
+		return "", nil
+	}
+	// Refuse ambiguous legacy multi-location quantities until each location has been counted.
+	var locations []db.WarehouseStockModel
+	if e := tx.Where("account_id=? AND product_id=?", row.AccountID, row.ProductID).Find(&locations).Error; e != nil {
+		return "", e
+	}
+	for _, r := range locations {
+		if _, e := locationSKU(tx, p, r, catalog); e != nil {
+			return "", e
+		}
+	}
+	values, e := locationSKU(tx, p, row, catalog)
+	if e != nil {
+		return "", e
+	}
+	k := skuKey(color, size)
+	if _, ok := values[k]; !ok || values[k]+delta < 0 {
+		return "", errors.New("insufficient stock for this SKU in selected warehouse")
+	}
+	values[k] += delta
+	b, e := json.Marshal(values)
+	return string(b), e
+}
+func movement(tx *gorm.DB, a, p, w, actor, key, reason, note, sku string, delta, balance int64) error {
+	return tx.Create(&db.StockMovement{ID: key, AccountID: a, ProductID: p, WarehouseID: w, ActorID: actor, Reason: reason, Note: note, SKU: sku, Delta: delta, Balance: balance, CreatedAt: time.Now()}).Error
+}
+func (u *Inventory) StockHistory(ctx context.Context, a, p string) ([]db.StockMovement, error) {
+	var rows []db.StockMovement
+	e := u.db.WithContext(ctx).Where("account_id=? AND product_id=?", a, p).Order("created_at desc,id desc").Limit(100).Find(&rows).Error
+	return rows, e
+}
+func (u *Inventory) AdjustStock(ctx context.Context, a, p, actor string, in StockAdjustment) error {
+	key, e := uuid.Parse(in.RequestKey)
+	if e != nil || actor == "" || in.WarehouseID == "" || in.Quantity < 0 || in.Quantity > 1000000 {
+		return errors.New("invalid stock adjustment")
+	}
+	if in.Reason != "received" && in.Reason != "damaged" && in.Reason != "count" {
+		return errors.New("select stock adjustment reason")
+	}
+	if in.Reason != "received" && strings.TrimSpace(in.Note) == "" {
+		return errors.New("reason note required")
+	}
+	if in.Reason != "count" && in.Quantity <= 0 {
+		return errors.New("quantity must be positive")
+	}
+	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var prod db.ProductModel
+		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND id=?", a, p).First(&prod).Error; e != nil {
+			return errors.New("product unavailable")
+		}
+		var prior db.StockMovement
+		if e := tx.Where("id=? AND account_id=? AND product_id=?", key.String(), a, p).Take(&prior).Error; e == nil {
+			return nil
+		} else if !errors.Is(e, gorm.ErrRecordNotFound) {
+			return e
+		}
+		var wh db.WarehouseModel
+		if e := tx.Where("account_id=? AND id=? AND is_active=true", a, in.WarehouseID).First(&wh).Error; e != nil {
+			return errors.New("warehouse unavailable")
+		}
+		var row db.WarehouseStockModel
+		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND product_id=? AND warehouse_id=?", a, p, wh.ID).First(&row).Error; errors.Is(e, gorm.ErrRecordNotFound) {
+			row = db.WarehouseStockModel{ID: uuid.NewString(), AccountID: a, ProductID: p, WarehouseID: wh.ID}
+			if e := tx.Create(&row).Error; e != nil {
+				return e
+			}
+		} else if e != nil {
+			return e
+		}
+		old := row.Quantity
+		catalog, entries, e := catalogCounts(prod)
+		if e != nil {
+			return e
+		}
+		delta := in.Quantity
+		if in.Reason == "damaged" {
+			delta = -delta
+		}
+		sku := ""
+		if len(catalog) > 0 {
+			// Persist any unambiguous old single-warehouse allocation before
+			// adding stock to a second location.
+			var existing []db.WarehouseStockModel
+			if e := tx.Where("account_id=? AND product_id=? AND id<>?", a, p, row.ID).Find(&existing).Error; e != nil {
+				return e
+			}
+			for _, r := range existing {
+				if r.SKUStock == "" {
+					if v, e := locationSKU(tx, prod, r, catalog); e == nil {
+						b, _ := json.Marshal(v)
+						if e := tx.Model(&r).Update("sku_stock", string(b)).Error; e != nil {
+							return e
+						}
+					}
+				}
+			}
+			var values map[string]int64
+			if in.Reason == "count" && len(in.Counts) > 0 {
+				values = map[string]int64{}
+				for _, c := range in.Counts {
+					k := skuKey(c.Color, c.Size)
+					if _, ok := catalog[k]; !ok || c.Quantity < 0 || c.Quantity > 1000000 {
+						return errors.New("invalid SKU count")
+					}
+					if _, ok := values[k]; ok {
+						return errors.New("duplicate count")
+					}
+					values[k] = c.Quantity
+				}
+				if len(values) != len(catalog) {
+					return errors.New("count every SKU")
+				}
+			} else {
+				values, e = locationSKU(tx, prod, row, catalog)
+				if e != nil {
+					return e
+				}
+				sku = skuKey(in.Color, in.Size)
+				if _, ok := values[sku]; !ok {
+					return errors.New("select valid SKU")
+				}
+				if in.Reason == "count" {
+					values[sku] = in.Quantity
+				} else {
+					values[sku] += delta
+				}
+				if values[sku] < 0 {
+					return errors.New("not enough stock")
+				}
+			}
+			b, e := json.Marshal(values)
+			if e != nil {
+				return e
+			}
+			row.SKUStock = string(b)
+			if in.Reason == "count" && len(in.Counts) > 0 {
+				sku = string(b)
+			}
+			row.Quantity = countSum(values)
+		} else {
+			if len(in.Counts) > 0 || in.Color != "" || in.Size != "" {
+				return errors.New("product has no SKU variants")
+			}
+			if in.Reason == "count" {
+				row.Quantity = in.Quantity
+			} else {
+				row.Quantity += delta
+			}
+			if row.Quantity < 0 {
+				return errors.New("not enough stock")
+			}
+		}
+		if e := tx.Model(&row).Updates(map[string]any{"quantity": row.Quantity, "sku_stock": row.SKUStock, "updated_at": time.Now()}).Error; e != nil {
+			return e
+		}
+		var all []db.WarehouseStockModel
+		if e := tx.Where("account_id=? AND product_id=?", a, p).Find(&all).Error; e != nil {
+			return e
+		}
+		total := int64(0)
+		merged := map[string]int64{}
+		complete := true
+		for _, r := range all {
+			total += r.Quantity
+			if len(catalog) > 0 {
+				v, err := locationSKU(tx, prod, r, catalog)
+				if err != nil {
+					complete = false
+					continue
+				}
+				for k, q := range v {
+					merged[k] += q
+				}
+			}
+		}
+		updates := map[string]any{"quantity": total}
+		if complete && len(catalog) > 0 {
+			for _, v := range entries {
+				c, _ := v["color"].(string)
+				s, _ := v["size"].(string)
+				v["quantity"] = merged[skuKey(c, s)]
+			}
+			b, e := json.Marshal(entries)
+			if e != nil {
+				return e
+			}
+			updates["variants"] = string(b)
+		}
+		if e := tx.Model(&prod).Updates(updates).Error; e != nil {
+			return e
+		}
+		return movement(tx, a, p, wh.ID, actor, key.String(), in.Reason, in.Note, sku, row.Quantity-old, row.Quantity)
+	})
+}

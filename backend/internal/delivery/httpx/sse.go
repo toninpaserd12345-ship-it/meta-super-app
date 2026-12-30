@@ -169,18 +169,7 @@ func (h *Handler) resolvePageID(ctx context.Context, accountID, recipientID stri
 			return lead.PageID
 		}
 	}
-	if h.meta != nil {
-		if pages, err := h.meta.ListPages(ctx, "", accountID); err == nil {
-			for _, p := range pages {
-				if p.Connected && p.ID != "" {
-					return p.ID
-				}
-			}
-			if len(pages) > 0 {
-				return pages[0].ID
-			}
-		}
-	}
+
 	return ""
 }
 
@@ -200,6 +189,9 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 
 	if strings.TrimSpace(body.PageID) == "" {
 		body.PageID = h.resolvePageID(c.Context(), accountID, body.RecipientID)
+	}
+	if strings.TrimSpace(body.PageID) == "" {
+		return fail(c, 400, "page_required", "Select the exact Page or WhatsApp channel.")
 	}
 
 	// Check if admin entered a code matching a Reply Set or requested a specific set

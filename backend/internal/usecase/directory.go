@@ -115,7 +115,7 @@ func branchFields(tx *gorm.DB, a, courier, id, category string) (map[string]any,
 		return fields, nil
 	}
 	for _, b := range d.Branches {
-		if b.ID != id {
+		if b.ID != id || !carrier.IsDomesticProvince(b.ProvinceID, b.Province) {
 			continue
 		}
 		parts := []string{}

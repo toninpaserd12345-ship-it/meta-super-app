@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { conversationKey, platformLabel } from "~/utils/chat-channel"
+import { validOrderPhone } from "~/utils/order-phone"
 import { supportsAutomaticShipping } from "~/utils/shipping-providers"
 import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import type { ItemsResponse, Order, Product, ReplySet, Warehouse } from '~/types/automation'
@@ -33,7 +35,7 @@ interface ChatMessage {
   message: string
   type: string
   timestamp: string
-  platform: 'facebook' | 'whatsapp' | 'system'
+  platform: 'facebook' | 'whatsapp' | 'instagram' | 'system' | 'unknown'
   page_id: string
 }
 
@@ -56,13 +58,23 @@ const [
   { data: productsData },
   { data: warehouseData },
   { data: teamData },
+  { data: channelData },
 ] = await Promise.all([
   useApi<ReplySet[]>('/proxy/api/v1/replies'),
   useApi<ItemsResponse<Product>>('/proxy/api/v1/products'),
   useApi<ItemsResponse<Warehouse>>('/proxy/api/v1/warehouses').catch(() => ({ value: { items: [] } } as any)),
   useApi<any[]>('/proxy/api/v1/team').catch(() => ({ value: [] } as any)),
+  useApi<ItemsResponse<{id:string;name:string;category?:string;phoneNumber?:string}>>('/proxy/api/v1/meta/pages?source=saved'),
 ])
 const replySets = computed(() => replySetsData.value || [])
+const channelNames=computed(()=>new Map((channelData.value?.items||[]).map(p=>[p.id,p.name||p.phoneNumber||p.id])))
+const channelLabel=(id:string)=>channelNames.value.get(id)||id||l({lo:'ບໍ່ຮູ້ຊ່ອງທາງ',th:'ไม่ทราบช่องทาง',en:'Unknown channel'})
+const savedPlatform=(id:string)=>{
+ const page=(channelData.value?.items||[]).find(p=>p.id===id)
+ if(page?.phoneNumber||/whatsapp/i.test(page?.category||''))return 'whatsapp' as const
+ if(page)return 'facebook' as const
+ return 'unknown' as const
+}
 const products = computed(() => productsData.value?.items || [])
 const warehouses = computed(() => warehouseData.value?.items || [])
 const teamMembers = computed(() => (Array.isArray(teamData?.value) ? teamData.value : []).map((m: any) => ({
@@ -89,7 +101,7 @@ async function shippingSaved(result?:{state:string;parcelId?:string;trackingId?:
  if(!order||!workspace||order.accountId!==workspace)return
  if(result&&linkedOrder.value?.id===order.id)linkedOrder.value={...linkedOrder.value,carrierSyncState:result.state as Order['carrierSyncState'],carrierParcelId:result.parcelId,deliveryTracking:result.trackingId||''}
  try{const current=await $fetch<Order>('/api/proxy/api/v1/orders/'+order.id,{retry:0,headers:{'X-Packdee-Workspace':workspace}})
- if(activeAccount.value?.id===workspace&&activeSender.value===order.senderId)linkedOrder.value=current}catch{}
+ if(activeAccount.value?.id===workspace&&activeSender.value===conversationKey(order.pageId||'',order.senderId||''))linkedOrder.value=current}catch{}
 }
 const orderError=ref('')
 const canOrder=computed(()=>can('pages:connect'))
@@ -105,6 +117,19 @@ const quickOrderForm = reactive({
   deliveryTracking: '',
   notes: '',
 })
+type CartLine={key:string;productId:string;color:string;size:string;quantity:number}
+const extraItems=ref<CartLine[]>([])
+function addCartLine(){
+ if(extraItems.value.length>=29)return
+ extraItems.value.push({key:crypto.randomUUID(),productId:'',color:'',size:'',quantity:1})
+}
+function setCartProduct(line:CartLine){
+ const p=products.value.find(p=>p.id===line.productId)
+ line.color=(p?.colors||'').split(',').map(s=>s.trim()).filter(Boolean)[0]||''
+ line.size=(p?.sizes||'').split(',').map(s=>s.trim()).filter(Boolean)[0]||''
+}
+const cartColors=(id:string)=>(products.value.find(p=>p.id===id)?.colors||'').split(',').map(s=>s.trim()).filter(Boolean)
+const cartSizes=(id:string)=>(products.value.find(p=>p.id===id)?.sizes||'').split(',').map(s=>s.trim()).filter(Boolean)
 const copiedField = ref('')
 
 interface CannedPhrase {
@@ -383,28 +408,10 @@ const changeLeadStatus = async (senderId: string, newStatus: string) => {
   if (!senderId || updatingStatus.value) return
   updatingStatus.value = true
   try {
-    await $fetch(`/api/proxy/api/v1/leads/${senderId}/status`, {
-      method: 'PUT',
-      body: { status: newStatus }
-    })
-    if (!leads.value[senderId]) {
-      const msgs = conversations.value[senderId]
-      const pageId = msgs?.find(m => m.page_id)?.page_id || ''
-      leads.value[senderId] = {
-        id: senderId,
-        accountId: '',
-        pageId,
-        senderId,
-        sourceType: 'message',
-        sourceId: '',
-        name: getSenderName(msgs),
-        status: newStatus,
-        updatedAt: new Date().toISOString()
-      }
-    } else {
-      leads.value[senderId].status = newStatus
-      leads.value[senderId].updatedAt = new Date().toISOString()
-    }
+    const channel=allConversationsList.value.find(c=>c.key===senderId)
+    if(!channel?.pageId)throw new Error('channel unavailable')
+    const updated=await $fetch<{lead:Lead}>(`/api/proxy/api/v1/leads/${encodeURIComponent(channel.senderId)}/details`,{method:'PUT',query:{pageId:channel.pageId},body:{status:newStatus}})
+    if(updated.lead)leads.value[senderId]=updated.lead
     const info = getStatusInfo(newStatus)
     statusNotice.value = l({
       lo: `ປ່ຽນສະຖານະເປັນ “${l(info.label)}” ສຳເລັດ`,
@@ -422,8 +429,10 @@ const changeLeadStatus = async (senderId: string, newStatus: string) => {
 const updateLeadField = async (senderId: string, fields: Partial<Lead>) => {
   if (!senderId) return
   try {
-    const res = await $fetch<{ status: string; lead: Lead }>(`/api/proxy/api/v1/leads/${senderId}/details`, {
-      method: 'PUT',
+    const channel=allConversationsList.value.find(c=>c.key===senderId)
+    if(!channel?.pageId)throw new Error('channel unavailable')
+    const res = await $fetch<{ status: string; lead: Lead }>(`/api/proxy/api/v1/leads/${encodeURIComponent(channel.senderId)}/details`, {
+      method: 'PUT',query:{pageId:channel.pageId},
       body: fields
     })
     if (res.lead) {
@@ -542,9 +551,9 @@ async function inviteCustomer(send:boolean){
   } catch { if (requestKey===key) invitation.value='Unavailable. Check inbound message window, binding and send permissions.' }
   finally { preparing.value=false }
 }
-watch(()=>[quickOrderForm.warehouseId,quickOrderForm.productId],()=>{invitation.value=''})
+watch(()=>[quickOrderForm.warehouseId,quickOrderForm.productId,extraItems.value.length],()=>{invitation.value=''})
 watch(activeSender, () => { shippingOrder.value=undefined; quickOrderDialog.value = false; pancakeDrawerOpen.value=false })
-watch(()=>activeAccount.value?.id,()=>{linkedOrder.value=undefined; shippingOrder.value=undefined; quickOrderDialog.value=false})
+watch(()=>activeAccount.value?.id,()=>{linkedOrder.value=undefined;shippingOrder.value=undefined;quickOrderDialog.value=false;leads.value={};conversations.value={};activeSender.value=null;evtSource.value?.close();if(import.meta.client)connectLiveChat()})
 watch(quickOrderDialog, async (open, _, cleanup) => {
   if (!open || !activeSender.value) return
   let stale = false
@@ -554,6 +563,7 @@ watch(quickOrderDialog, async (open, _, cleanup) => {
   invitation.value=''
   requestKey = crypto.randomUUID()
   boundId.value = ''
+  extraItems.value=[]
   loadError.value = ''
   Object.assign(quickOrderForm, { branchId:'',carrierCategoryId:'',productId:'', quantity:1, notes:'', warehouseId:'',deliveryCourier:'Anousith Express',deliveryTracking:'', shippingFee:0 })
   Object.assign(recipient, { name:lead?.name || conversations.value[activeSender.value]?.find(m=>m.platform!=='system' && m.sender_name)?.sender_name || '', phone:lead?.phone || '', address:lead?.address || '', method:'cod' })
@@ -565,21 +575,42 @@ watch(quickOrderDialog, async (open, _, cleanup) => {
     }
   }
 })
-const quotedPrice = computed(() => {
-  const p = selectedOrderProduct.value
-  try {
-    const variants = JSON.parse(p?.variants || '[]') || []
-    const variant = variants.find((v:{color:string,size:string}) => v.color === (quickOrderForm.color || '-') && v.size === (quickOrderForm.size || '-'))
-    if (variants.length && (!variant || variant.quantity<quickOrderForm.quantity)) return 0
-    return Number(variant?.price ?? p?.salePrice ?? 0)
-  } catch { return 0 }
+const quotedPrice = computed(() => cartUnitPrice(selectedOrderProduct.value,quickOrderForm))
+function cartUnitPrice(p:Product|undefined,line:{quantity:number;color:string;size:string}){
+ if(!p)return 0
+ try {
+  const variants=JSON.parse(p.variants||'[]')||[]
+  const variant=variants.find((v:{color:string,size:string})=>v.color===(line.color||'-')&&v.size===(line.size||'-'))
+  if(variants.length&&(!variant||variant.quantity<line.quantity))return 0
+  return Number(variant?.price??p.salePrice??0)
+ }catch{return 0}
+}
+const extraQuote=(line:CartLine)=>cartUnitPrice(products.value.find(p=>p.id===line.productId),line)
+const cartItems=computed(()=>[quickOrderForm,...extraItems.value].map(line=>{
+ const product=products.value.find(p=>p.id===line.productId)
+ return {line,product,price:cartUnitPrice(product,line)}
+}))
+const cartSubtotal=computed(()=>cartItems.value.reduce((sum,item)=>sum+item.price*Number(item.line.quantity||0),0))
+const cartQuantity=computed(()=>cartItems.value.reduce((sum,item)=>sum+Number(item.line.quantity||0),0))
+const quickOrderPicker=ref<{selected?:{name:string;province?:string;district?:string;address?:string}}>()
+const quickDeliveryAddress=computed(()=>recipient.address.trim() || (quickOrderForm.deliveryCourier==='Anousith Express'&&quickOrderForm.branchId&&quickOrderPicker.value?.selected?[quickOrderPicker.value.selected.name,quickOrderPicker.value.selected.district,quickOrderPicker.value.selected.province].filter(Boolean).join(' · '):''))
+const quickOrderIssue=computed(()=>{
+  if(!quickOrderForm.productId)return l({lo:'ເລືອກສິນຄ້າກ່ອນ',th:'เลือกสินค้าก่อน',en:'Choose a product.'})
+  if(cartItems.value.some(i=>!i.product||!Number.isFinite(i.price)||i.price<=0||!Number.isInteger(i.line.quantity)||i.line.quantity<1))return l({lo:'ກວດສິນຄ້າ, ລາຄາ ແລະ ຈຳນວນທຸກລາຍການ',th:'ตรวจสินค้า ราคา และจำนวนทุกรายการ',en:'Check each product, price and quantity.'})
+  if(cartItems.value.some(i=>(i.product?.currency||'LAK')!==(selectedOrderProduct.value?.currency||'LAK')))return l({lo:'ສິນຄ້າຕ້ອງໃຊ້ສະກຸນເງິນດຽວກັນ',th:'สินค้าต้องใช้สกุลเงินเดียวกัน',en:'All items must use the same currency.'})
+  if(!quickWarehouse.value||!quickStock.check(cartItems.value.map(i=>i.line)))return l({lo:'ກວດ Stock ຂອງສາງທີ່ເລືອກ',th:'ตรวจสอบสต็อกคลังที่เลือก',en:'Check available stock in the selected warehouse.'})
+  if(!recipient.name.trim())return l({lo:'ປ້ອນຊື່ຜູ້ຮັບ',th:'กรอกชื่อผู้รับ',en:'Enter recipient name.'})
+  if(!validOrderPhone(recipient.phone,quickOrderForm.deliveryCourier||'Anousith Express'))return l({lo:'ກວດເບີໂທຜູ້ຮັບ (020 / 030)',th:'ตรวจสอบเบอร์ผู้รับ',en:'Enter a valid recipient phone.'})
+  if(!quickDeliveryAddress.value)return l({lo:'ເລືອກສາຂາປາຍທາງ ຫຼື ໃສ່ທີ່ຢູ່',th:'เลือกสาขาปลายทางหรือใส่ที่อยู่',en:'Select a destination branch or enter an address.'})
+  if(!Number.isFinite(Number(quickOrderForm.shippingFee||0))||Number(quickOrderForm.shippingFee||0)<0)return l({lo:'ກວດຄ່າສົ່ງ',th:'ตรวจค่าส่ง',en:'Check delivery fee.'})
+  return ''
 })
-const selectedOrderTotal = computed(() => {
-  const price = quotedPrice.value
-  const sub = price * (quickOrderForm.quantity || 1)
-  const total = sub + Number(quickOrderForm.shippingFee || 0)
-  return total.toLocaleString()
-})
+const selectedOrderTotal=computed(()=> (cartSubtotal.value+Number(quickOrderForm.shippingFee||0)).toLocaleString())
+const quickStock=useCartStock()
+const {balances:quickBalances,loading:quickStockLoading,failed:quickStockFailed}=quickStock
+const quickWarehouse=computed(()=>quickOrderForm.warehouseId||warehouses.value.find((w:Warehouse)=>w.isDefault)?.id||warehouses.value[0]?.id||'')
+const quickIds=computed(()=>[...new Set(cartItems.value.map(i=>i.line.productId).filter(Boolean))].sort())
+watch([quickIds,quickWarehouse,quickOrderDialog],()=>{if(quickOrderDialog.value)void quickStock.refresh(quickIds.value,quickWarehouse.value)})
 
 const availableColorsForQuickOrder = computed(() => {
   if (!selectedOrderProduct.value?.colors) return []
@@ -633,6 +664,8 @@ watch(() => leads.value[activeSender.value || ''], (l) => {
 
 const searchQuery = ref('')
 const selectedStatusFilter = ref<string>('all')
+const selectedChannelFilter=ref('all')
+const selectedPageFilter=ref('all')
 
 const parseTimestamp = (ts: string | number | undefined): number => {
   if (!ts) return 0
@@ -644,6 +677,7 @@ const parseTimestamp = (ts: string | number | undefined): number => {
 }
 
 interface ConversationSummary {
+  key:string
   senderId: string
   messages: ChatMessage[]
   lastMessage: ChatMessage | null
@@ -652,16 +686,18 @@ interface ConversationSummary {
   status: string
   senderName: string
   senderPic?: string
-  platform: 'facebook' | 'whatsapp' | 'system'
+  platform: 'facebook' | 'whatsapp' | 'instagram' | 'system' | 'unknown'
   pageId: string
 }
 
 const allConversationsList = computed<ConversationSummary[]>(() => {
   const map = new Map<string, ConversationSummary>()
 
-  for (const [senderId, msgs] of Object.entries(conversations.value)) {
+  for (const [key, msgs] of Object.entries(conversations.value)) {
+    const senderId=msgs[0]?.sender_id||''
+    if(!senderId)continue
     const lastMsg = (msgs && msgs.length > 0) ? msgs[msgs.length - 1] : null
-    const lead = leads.value[senderId]
+    const lead = leads.value[key]
     const lastMsgTime = parseTimestamp(lastMsg?.timestamp)
     const leadUpdatedTime = parseTimestamp(lead?.updatedAt)
     const leadCreatedTime = parseTimestamp(lead?.createdAt)
@@ -669,11 +705,12 @@ const allConversationsList = computed<ConversationSummary[]>(() => {
     const status = (lead?.status || 'new').toLowerCase()
     const senderName = getSenderName(msgs) || lead?.name || `${l({lo:'ລູກຄ້າ',th:'ลูกค้า',en:'Customer'})} · ${senderId.slice(-4)}`
     const senderPic = getSenderPic(msgs)
-    const platform = msgs?.[0]?.platform || (lead?.sourceType === 'whatsapp' ? 'whatsapp' : 'facebook')
-    const pageId = msgs?.find(m => m.page_id)?.page_id || lead?.pageId || ''
+    const pageId=msgs.find(m=>m.page_id)?.page_id||lead?.pageId||''
+    const platforms=[...new Set(msgs.map(m=>m.platform).filter(p=>['facebook','instagram','whatsapp'].includes(p)))]
+    const platform=platforms.length===1?platforms[0]!:platforms.length>1?'unknown':savedPlatform(pageId)
 
-    map.set(senderId, {
-      senderId,
+    map.set(key, {
+      key,senderId,
       messages: msgs || [],
       lastMessage: lastMsg || null,
       lastTime,
@@ -686,14 +723,15 @@ const allConversationsList = computed<ConversationSummary[]>(() => {
     })
   }
 
-  for (const [senderId, lead] of Object.entries(leads.value)) {
-    if (!map.has(senderId)) {
+  for (const [key, lead] of Object.entries(leads.value)) {
+    const senderId=lead.senderId
+    if (!map.has(key) && lead.pageId) {
       const lastTime = Math.max(parseTimestamp(lead.updatedAt), parseTimestamp(lead.createdAt), 0)
       const senderName = lead.name || `${l({lo:'ລູກຄ້າ',th:'ลูกค้า',en:'Customer'})} · ${senderId.slice(-4)}`
-      const platform = lead.sourceType === 'whatsapp' ? 'whatsapp' : 'facebook'
+      const platform = lead.sourceType === 'whatsapp' ? 'whatsapp' : savedPlatform(lead.pageId)
 
-      map.set(senderId, {
-        senderId,
+      map.set(key, {
+        key,senderId,
         messages: [],
         lastMessage: null,
         lastTime,
@@ -713,8 +751,12 @@ const allConversationsList = computed<ConversationSummary[]>(() => {
   return list
 })
 
+const pageFilterOptions=computed(()=>[...new Set(allConversationsList.value.filter(c=>selectedChannelFilter.value==='all'||c.platform===selectedChannelFilter.value).map(c=>c.pageId).filter(Boolean))].map(id=>({id,name:channelLabel(id)})))
+watch(selectedChannelFilter,()=>{selectedPageFilter.value='all'})
 const filteredConversations = computed<ConversationSummary[]>(() => {
   let list = allConversationsList.value
+  if(selectedChannelFilter.value!=='all')list=list.filter(c=>c.platform===selectedChannelFilter.value)
+  if(selectedPageFilter.value!=='all')list=list.filter(c=>c.pageId===selectedPageFilter.value)
 
   if (selectedStatusFilter.value !== 'all') {
     list = list.filter(c => c.status === selectedStatusFilter.value)
@@ -731,7 +773,7 @@ const filteredConversations = computed<ConversationSummary[]>(() => {
     list = list.filter(c => {
       const matchName = c.senderName.toLowerCase().includes(q)
       const matchId = c.senderId.toLowerCase().includes(q)
-      const matchPage = c.pageId.toLowerCase().includes(q)
+      const matchPage = (c.pageId+' '+channelLabel(c.pageId)).toLowerCase().includes(q)
       const matchAd = (c.lead?.sourceId || '').toLowerCase().includes(q)
       const matchPhone = (c.lead?.phone || '').toLowerCase().includes(q)
       const matchText = (c.lastMessage?.message || '').toLowerCase().includes(q)
@@ -756,7 +798,7 @@ const statusCounts = computed(() => {
 
 const activeSenderSummary = computed(() => {
   if (!activeSender.value) return null
-  return allConversationsList.value.find(c => c.senderId === activeSender.value) || null
+  return allConversationsList.value.find(c => c.key === activeSender.value) || null
 })
 
 const activeLeadStatus = computed(() => {
@@ -791,22 +833,23 @@ const formatPancakeTime = (ts: string | number | undefined) => {
 
 const submittingOrder = ref(false)
 const submitQuickOrder = async () => {
-  if (!activeSender.value || !quickOrderForm.productId || submittingOrder.value) return
+  if (!activeSender.value || submittingOrder.value) return
+  if(quickOrderIssue.value){orderError.value=quickOrderIssue.value;return}
   submittingOrder.value = true
   try {
+    await quickStock.refresh(quickIds.value,quickWarehouse.value)
+    if(quickOrderIssue.value){orderError.value=quickOrderIssue.value;return}
     const prod = products.value.find(p => p.id === quickOrderForm.productId)
     if (!prod) return
-    const unitPrice = quotedPrice.value
-    const qty = quickOrderForm.quantity
-    const shippingFee = Number(quickOrderForm.shippingFee || 0)
+        const shippingFee = Number(quickOrderForm.shippingFee || 0)
     const currency = prod.currency || 'LAK'
-    const senderId = activeSender.value
+    const key=activeSender.value
+    const channel=activeSenderSummary.value
     const workspace=activeAccount.value?.id
-    const msgs = conversations.value[senderId]
-    const lead = leads.value[senderId]
-    const pages = [...new Set((msgs||[]).map(m=>m.page_id).filter(Boolean))]
-    const pageId = lead?.pageId || (pages.length===1 ? pages[0] : '')
-    if (!pageId || pages.length>1 || (pages.length===1 && pages[0]!==pageId)) {
+    const senderId=channel?.senderId
+    const lead=leads.value[key]
+    const pageId=channel?.pageId
+    if(!senderId||!pageId||channel?.platform==='unknown'||channel?.platform==='system'||lead&&lead.pageId!==pageId){
       orderError.value='Select a conversation with one verified channel.'
       return
     }
@@ -815,7 +858,7 @@ const submitQuickOrder = async () => {
     const whId = quickOrderForm.warehouseId || defaultWh?.id || ''
 
     const createdOrder = await $fetch<Order>('/api/proxy/api/v1/orders', {
-      method: 'POST',
+      method: 'POST',retry:0,
       body: {
         senderId,
         leadId: lead?.id || undefined,
@@ -824,7 +867,7 @@ const submitQuickOrder = async () => {
         requestKey, confirmed:true,
         customerName: recipient.name.trim(),
         customerPhone: recipient.phone.trim(),
-        customerAddress: recipient.address.trim(),
+        customerAddress: quickDeliveryAddress.value,
         shippingFee, currency,
         paymentStatus: recipient.method === 'cod' ? 'unpaid' : 'paid',
         paymentMethod: recipient.method,
@@ -834,22 +877,14 @@ const submitQuickOrder = async () => {
         deliveryCourier: quickOrderForm.deliveryCourier || 'Anousith Express',
         deliveryTracking: quickOrderForm.deliveryTracking || '',
         notes: quickOrderForm.notes,
-        items: [
-          {
-            productId: prod.id,
-            productCode: prod.code,
-            productName: prod.name,
-            productImage: prod.imageUrl,
-            color: quickOrderForm.color || '',
-            size: quickOrderForm.size || '',
-            quantity: qty,
-            unitPrice,
-          }
-        ]
+        items:cartItems.value.map(({line,product,price})=>({
+          productId:line.productId,productCode:product?.code,productName:product?.name,productImage:product?.imageUrl,
+          color:line.color||'',size:line.size||'',quantity:line.quantity,unitPrice:price
+        }))
       }
     })
 
-    if(workspace!==activeAccount.value?.id||senderId!==activeSender.value)return
+    if(workspace!==activeAccount.value?.id||key!==activeSender.value)return
     linkedOrder.value=createdOrder
     quickOrderDialog.value = false
     if(supportsAutomaticShipping(createdOrder.deliveryCourier)&&!createdOrder.deliveryTracking&&!createdOrder.carrierSyncState){
@@ -867,9 +902,10 @@ const sendReply = async (explicitCode?: string, explicitReplySetId?: string) => 
   const msgToSend = (explicitCode !== undefined ? explicitCode : inputMessage.value).trim()
   if (!msgToSend || !activeSender.value || sending.value) return
 
-  const senderId = activeSender.value
-  const msgs = conversations.value[senderId]
-  const pageId = msgs?.find(m => m.page_id)?.page_id || leads.value[senderId]?.pageId || ''
+  const senderId=activeSender.value
+  const channel=activeSenderSummary.value
+  const pageId=channel?.pageId
+  if(!pageId||!channel?.senderId||channel.platform==='unknown')return
 
   // Optimistically bump timestamp for instant top ranking!
   if (conversations.value[senderId]?.length) {
@@ -888,7 +924,7 @@ const sendReply = async (explicitCode?: string, explicitReplySetId?: string) => 
       method: 'POST',
       body: {
         page_id: pageId,
-        recipient_id: activeSender.value,
+        recipient_id: channel.senderId,
         message: msgToSend,
         reply_set_id: explicitReplySetId || ''
       },
@@ -947,6 +983,9 @@ const handleMediaSelected = async (event: Event) => {
   const target = event.target as HTMLInputElement
   const rawFile = target.files?.[0]
   if (!rawFile || !activeSender.value) return
+  const targetChannel=activeSenderSummary.value
+  const targetWorkspace=activeAccount.value?.id
+  if(!targetChannel?.pageId||!targetChannel.senderId||targetChannel.platform==='unknown')return
 
   uploadingMedia.value = true
   loadError.value = ''
@@ -990,9 +1029,9 @@ const handleMediaSelected = async (event: Event) => {
       body: formData,
     })
 
-    const senderId = activeSender.value
-    const msgs = conversations.value[senderId]
-    const pageId = msgs?.find(m => m.page_id)?.page_id || leads.value[senderId]?.pageId || ''
+    if(activeAccount.value?.id!==targetWorkspace)return
+    const senderId=targetChannel.senderId
+    const pageId=targetChannel.pageId
 
     await $fetch('/api/proxy/api/v1/chat/send', {
       method: 'POST',
@@ -1036,7 +1075,7 @@ const mergeMessages = (items: ChatMessage[]) => {
   for (const list of Object.values(conversations.value)) for (const item of list) byKey.set(messageKey(item), item)
   for (const item of items) byKey.set(messageKey(item), { ...item, id: messageKey(item) })
   const next: Record<string, ChatMessage[]> = {}
-  for (const item of byKey.values()) (next[item.sender_id] ||= []).push(item)
+  for (const item of byKey.values()) if(item.page_id&&item.sender_id)(next[conversationKey(item.page_id,item.sender_id)] ||= []).push(item)
   for (const list of Object.values(next)) {
     list.sort((a,b) => {
       const timeA = a.timestamp === 'now' ? Date.now() : (Number(a.timestamp) || new Date(a.timestamp).getTime() || 0)
@@ -1045,23 +1084,32 @@ const mergeMessages = (items: ChatMessage[]) => {
     })
   }
   conversations.value = next
-  if (!activeSender.value && allConversationsList.value.length) {
+  if(activeSender.value&&!allConversationsList.value.some(c=>c.key===activeSender.value)){
+    const raw=activeSender.value
+    const matches=allConversationsList.value.filter(c=>c.senderId===raw)
+    activeSender.value=matches.length===1?matches[0]!.key:null
+  }
+  if (!activeSender.value && !route.query.c && allConversationsList.value.length) {
     if (typeof window !== 'undefined' && window.innerWidth > 640) {
-      activeSender.value = allConversationsList.value[0]?.senderId || null
+      activeSender.value = allConversationsList.value[0]?.key || null
     }
   }
   scrollToBottom()
 }
 
 const fetchHistoryAndLeads = async (silent = false) => {
+  const workspace=activeAccount.value?.id
   try {
     const [historyRes, leadsRes] = await Promise.all([
       $fetch<{items: ChatMessage[]}>('/api/proxy/api/v1/chat/history').catch(()=>({items:[]})),
       $fetch<{items: Lead[]}>('/api/proxy/api/v1/leads').catch(()=>({items:[]}))
     ])
 
+    if(workspace!==activeAccount.value?.id)return
     const leadsList = leadsRes.items || []
-    leadsList.forEach(l => { leads.value[l.senderId] = l })
+    const fresh:Record<string,Lead>={}
+    for(const lead of leadsList){if(!lead.pageId||!lead.senderId)continue;const key=conversationKey(lead.pageId,lead.senderId);const old=fresh[key];if(!old||parseTimestamp(old.updatedAt)<parseTimestamp(lead.updatedAt))fresh[key]=lead}
+    leads.value=fresh
 
     const history = historyRes.items || []
     mergeMessages(history)
@@ -1076,17 +1124,20 @@ const connectLiveChat = () => {
     evtSource.value = null
   }
 
+  const streamWorkspace=activeAccount.value?.id
   const url = '/api/proxy/api/v1/chat/stream'
   try {
     const es = new EventSource(url)
     evtSource.value = es
 
     es.onopen = async () => {
+      if(streamWorkspace!==activeAccount.value?.id){es.close();return}
       liveConnected.value = true
       await fetchHistoryAndLeads(true)
     }
 
     es.onmessage = (event) => {
+      if(streamWorkspace!==activeAccount.value?.id){es.close();return}
       let data: ChatMessage
       try {
         data = JSON.parse(event.data) as ChatMessage
@@ -1100,6 +1151,7 @@ const connectLiveChat = () => {
     }
 
     es.onerror = () => {
+      if(streamWorkspace!==activeAccount.value?.id){es.close();return}
       liveConnected.value = false
       es.close()
       evtSource.value = null
@@ -1206,6 +1258,14 @@ const formatTime = (ts: string) => {
         </div>
       </div>
 
+      <div class="channel-filters">
+        <select v-model="selectedChannelFilter" :aria-label="l({lo:'ຊ່ອງທາງ',th:'ช่องทาง',en:'Channel'})">
+          <option value="all">{{l({lo:'ທຸກຊ່ອງທາງ',th:'ทุกช่องทาง',en:'All channels'})}}</option><option value="facebook">Facebook Page</option><option value="whatsapp">WhatsApp</option><option value="instagram">Instagram</option>
+        </select>
+        <select v-model="selectedPageFilter" :aria-label="l({lo:'Page / ເບີ',th:'เพจ / เบอร์',en:'Page / phone'})">
+          <option value="all">{{l({lo:'ທຸກ Page / ເບີ',th:'ทุกเพจ / เบอร์',en:'All pages / numbers'})}}</option><option v-for="p in pageFilterOptions" :key="p.id" :value="p.id">{{p.name}}</option>
+        </select>
+      </div>
       <div class="conversation-list">
         <ClientOnly>
           <div v-if="filteredConversations.length === 0" class="empty-list">
@@ -1214,12 +1274,12 @@ const formatTime = (ts: string) => {
           </div>
           <div
             v-for="item in filteredConversations"
-            :key="item.senderId"
+            :key="item.key"
             class="conv-item" tabindex="0" role="button"
-            :aria-current="activeSender===item.senderId?'true':undefined"
-            @keydown.enter.prevent="selectConversation(item.senderId)" @keydown.space.prevent="selectConversation(item.senderId)"
-            :class="{ active: activeSender === item.senderId }"
-            @click="selectConversation(item.senderId)"
+            :aria-current="activeSender===item.key?'true':undefined"
+            @keydown.enter.prevent="selectConversation(item.key)" @keydown.space.prevent="selectConversation(item.key)"
+            :class="{ active: activeSender === item.key }"
+            @click="selectConversation(item.key)"
           >
             <div class="conv-avatar">
               <img
@@ -1228,9 +1288,9 @@ const formatTime = (ts: string) => {
                 alt="Profile"
                 class="avatar-img"
               />
-              <v-icon v-else :icon="item.platform === 'whatsapp' ? 'mdi-whatsapp' : 'mdi-facebook-messenger'" />
+              <v-icon v-else :icon="item.platform==='whatsapp'?'mdi-whatsapp':item.platform==='instagram'?'mdi-instagram':'mdi-facebook-messenger'" />
               <span class="platform-mini-badge" :class="item.platform">
-                <v-icon :icon="item.platform === 'whatsapp' ? 'mdi-whatsapp' : 'mdi-facebook-messenger'" size="9"/>
+                <v-icon :icon="item.platform==='whatsapp'?'mdi-whatsapp':item.platform==='instagram'?'mdi-instagram':'mdi-facebook-messenger'" size="9"/>
               </span>
             </div>
             <div class="conv-details">
@@ -1254,9 +1314,9 @@ const formatTime = (ts: string) => {
                   {{ item.lastMessage?.message || (item.lastMessage?.type === 'image' ? (locale === 'lo' ? ' ຮູບພາບ' : ' รูปภาพ') : '...') }}
                 </span>
               </div>
-              <div class="conv-meta" v-if="item.lead">
-                <span class="meta-tag page-tag" v-if="item.pageId"><v-icon icon="mdi-flag" size="10"/> {{ item.pageId }}</span>
-                <span class="meta-tag ad-tag" v-if="item.lead.sourceType === 'ad' && item.lead.sourceId"><v-icon icon="mdi-bullhorn" size="10"/> Ad: {{ item.lead.sourceId }}</span>
+              <div class="conv-meta">
+                <span class="meta-tag page-tag" v-if="item.pageId"><v-icon icon="mdi-flag" size="10"/> {{ platformLabel(item.platform) }} · {{channelLabel(item.pageId)}}</span>
+                <span class="meta-tag ad-tag" v-if="item.lead?.sourceType === 'ad' && item.lead.sourceId"><v-icon icon="mdi-bullhorn" size="10"/> Ad: {{ item.lead.sourceId }}</span>
               </div>
             </div>
           </div>
@@ -1274,10 +1334,10 @@ const formatTime = (ts: string) => {
             <h3>{{ activeSenderSummary?.senderName || getSenderName(conversations[activeSender]) }}</h3>
             <div class="chat-header-sub">
               <span class="platform-badge" :class="activeSenderSummary?.platform">
-                {{ activeSenderSummary?.platform }}
+                {{ platformLabel(activeSenderSummary?.platform) }}
               </span>
               <span class="header-page-id" v-if="activeSenderSummary?.pageId">
-                <v-icon icon="mdi-flag" size="12"/> {{ activeSenderSummary.pageId }}
+                <v-icon icon="mdi-flag" size="12"/> {{ channelLabel(activeSenderSummary.pageId) }}
               </span>
             </div>
           </div>
@@ -1350,9 +1410,9 @@ const formatTime = (ts: string) => {
           </button>
         </div>
       </div>
-      <NuxtLink v-if="linkedOrder && linkedOrder.senderId===activeSender" class="linked-order" :to="{path:'/orders',query:{order:linkedOrder.id}}">
+      <NuxtLink v-if="linkedOrder && conversationKey(linkedOrder.pageId||'',linkedOrder.senderId||'')===activeSender" class="linked-order" :to="{path:'/orders',query:{order:linkedOrder.id}}">
         <v-icon icon="mdi-check-circle-outline" size="17"/> {{ linkedOrder.orderNumber }} · {{ linkedOrder.fulfillmentStatus }} · {{ linkedOrder.totalAmount.toLocaleString() }} {{ linkedOrder.currency }}
-        <v-icon icon="mdi-chevron-right" size="17"/>
+        <span class="bill-link-label">{{l({lo:'ເບິ່ງບິນ',th:'ดูบิล',en:'View bill'})}}</span><v-icon icon="mdi-chevron-right" size="17"/>
       </NuxtLink>
       <div v-if="statusNotice" class="status-notice-bar">
         <v-icon icon="mdi-check-circle" size="15"/>
@@ -1571,10 +1631,10 @@ const formatTime = (ts: string) => {
             </div>
             <div class="customer-id-row">
               <span class="platform-chip" :class="activeSenderSummary.platform">
-                {{ activeSenderSummary.platform }}
+                {{ platformLabel(activeSenderSummary.platform) }}
               </span>
-              <span class="customer-id-text" :title="activeSender">ID: {{ activeSender.slice(-8) }}</span>
-              <button type="button" class="icon-btn-mini" @click="copyToClipboard(activeSender, 'ID')" :title="l({lo:'ກັອບປີ້ ID',th:'คัดลอก ID',en:'Copy ID'})">
+              <span class="customer-id-text" :title="activeSenderSummary.senderId">ID: {{ activeSenderSummary.senderId.slice(-8) }}</span>
+              <button type="button" class="icon-btn-mini" @click="copyToClipboard(activeSenderSummary.senderId, 'ID')" :title="l({lo:'ກັອບປີ້ ID',th:'คัดลอก ID',en:'Copy ID'})">
                 <v-icon :icon="copiedField === 'ID' ? 'mdi-check' : 'mdi-content-copy'" size="13"/>
               </button>
             </div>
@@ -1833,6 +1893,9 @@ const formatTime = (ts: string) => {
         </v-card-title>
         <v-card-text class="sale-fields">
           <h3>{{l({lo:'ລາຍການຂາຍ',th:'รายการขาย',en:'Order items'})}}</h3>
+          <label>{{l({lo:'ສາງຕັດ Stock',th:'คลังตัดสต็อก',en:'Stock location'})}}<select v-model="quickOrderForm.warehouseId"><option value="">{{l({lo:'ສາງຫຼັກ',th:'คลังหลัก',en:'Default warehouse'})}}</option><option v-for="w in warehouses" :key="w.id" :value="w.id">{{w.name}}</option></select></label>
+          <small v-if="quickStockLoading">{{l({lo:'ກຳລັງກວດ Stock',th:'กำลังตรวจสต็อก',en:'Checking stock'})}}…</small>
+          <button v-if="quickStockFailed" type="button" @click="quickStock.refresh(quickIds,quickWarehouse)">Retry stock</button>
           <label>{{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Product'})}}
             <select v-model="quickOrderForm.productId">
               <option value="">—</option>
@@ -1849,20 +1912,29 @@ const formatTime = (ts: string) => {
            <input id="quick-qty" type="number" inputmode="numeric" min="1" v-model.number="quickOrderForm.quantity">
            <button type="button" aria-label="+1" @click="quickOrderForm.quantity++">+</button>
           </div>
+          <small v-if="quickOrderForm.productId">Stock: {{quickStockLoading?'…':quickBalances[quickOrderForm.productId]??'—'}} · {{(quotedPrice*quickOrderForm.quantity).toLocaleString()}} {{selectedOrderProduct?.currency||'LAK'}}</small>
           <small v-if="selectedOrderProduct && !quotedPrice">{{l({lo:'ກວດລາຄາ ແລະ ສິນຄ້າໃນສາງ',th:'ตรวจสอบราคาและสต็อก',en:'Check price and stock for this option.'})}}</small>
+          <div v-for="(line,index) in extraItems" :key="line.key" class="cart-line">
+            <div class="cart-line-head"><strong>{{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Item'})}} {{index+2}}</strong><button type="button" :aria-label="l({lo:'ລຶບລາຍການ',th:'ลบรายการ',en:'Remove item'})" @click="extraItems.splice(index,1)"><v-icon icon="mdi-close" size="20"/></button></div>
+            <label>{{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Product'})}}<select v-model="line.productId" @change="setCartProduct(line)"><option value="">{{l({lo:'ເລືອກສິນຄ້າ',th:'เลือกสินค้า',en:'Choose product'})}}</option><option v-for="p in products" :key="p.id" :value="p.id">{{p.name}} · {{p.code}}</option></select></label>
+            <div class="sale-pair"><label v-if="cartColors(line.productId).length">{{l({lo:'ສີ',th:'สี',en:'Color'})}}<select v-model="line.color"><option v-for="c in cartColors(line.productId)" :key="c">{{c}}</option></select></label><label v-if="cartSizes(line.productId).length">{{l({lo:'ຂະໜາດ',th:'ขนาด',en:'Size'})}}<select v-model="line.size"><option v-for="size in cartSizes(line.productId)" :key="size">{{size}}</option></select></label></div>
+            <div class="qty"><label :for="'qty-'+line.key">{{l({lo:'ຈຳນວນ',th:'จำนวน',en:'Quantity'})}}</label><button type="button" :disabled="line.quantity<=1" @click="line.quantity--">−</button><input :id="'qty-'+line.key" type="number" inputmode="numeric" min="1" v-model.number="line.quantity"><button type="button" @click="line.quantity++">+</button></div>
+            <small v-if="line.productId">Stock: {{quickStockLoading?'…':quickBalances[line.productId]??'—'}} · {{extraQuote(line)?(extraQuote(line)*line.quantity).toLocaleString():l({lo:'ກວດລາຄາ ແລະ Stock',th:'ตรวจราคาและสต็อก',en:'Check price and stock'})}} {{products.find(p=>p.id===line.productId)?.currency||'LAK'}}</small>
+          </div>
+          <button type="button" class="add-cart-line" :disabled="extraItems.length>=29" @click="addCartLine"><v-icon icon="mdi-plus" size="20"/> {{l({lo:'ເພີ່ມສິນຄ້າ',th:'เพิ่มสินค้า',en:'Add product'})}}</button>
           <h3>{{l({lo:'ການຈັດສົ່ງ',th:'การจัดส่ง',en:'Delivery'})}}</h3>
           <label>{{l({lo:'ຜູ້ຮັບ',th:'ผู้รับ',en:'Recipient'})}}<input v-model.trim="recipient.name" maxlength="255"></label>
           <label>{{l({lo:'ເບີໂທ',th:'เบอร์โทร',en:'Phone'})}}<input v-model.trim="recipient.phone" type="tel" maxlength="50"></label>
-          <label>{{l({lo:'ທີ່ຢູ່',th:'ที่อยู่',en:'Delivery address'})}}<textarea v-model.trim="recipient.address" rows="2"/></label>
+          <label>{{l({lo:'ທີ່ຢູ່',th:'ที่อยู่',en:'Delivery address'})}}<textarea v-model.trim="recipient.address" :placeholder="quickDeliveryAddress||l({lo:'ເລືອກສາຂາ ຫຼື ໃສ່ທີ່ຢູ່',th:'เลือกสาขาหรือใส่ที่อยู่',en:'Select a branch or enter an address'})" rows="2"/></label>
           <h3>{{l({lo:'ຍອດເກັບເງິນ',th:'ยอดเรียกเก็บ',en:'Amount due'})}}</h3>
           <div class="sale-pair">
-            <label>{{l({lo:'ການຊຳລະ',th:'การชำระเงิน',en:'Payment'})}}<select v-model="recipient.method"><option value="cod">COD</option><option value="transfer">Transfer received</option></select></label>
+            <label>{{l({lo:'ການຊຳລະ',th:'การชำระเงิน',en:'Payment'})}}<select v-model="recipient.method"><option value="cod">COD</option><option value="transfer">{{l({lo:'ໄດ້ຮັບເງິນໂອນແລ້ວ',th:'ได้รับเงินโอนแล้ว',en:'Transfer received'})}}</option></select></label>
             <label>{{l({lo:'ຄ່າສົ່ງ',th:'ค่าส่ง',en:'Delivery fee'})}}<input type="number" min="0" v-model.number="quickOrderForm.shippingFee"></label>
           </div>
-          <AnousithPicker v-if="quickOrderForm.deliveryCourier==='Anousith Express'" v-model:branch="quickOrderForm.branchId" v-model:category="quickOrderForm.carrierCategoryId"/>
+          <AnousithPicker ref="quickOrderPicker" v-if="quickOrderForm.deliveryCourier==='Anousith Express'" v-model:branch="quickOrderForm.branchId" v-model:category="quickOrderForm.carrierCategoryId"/>
           <details><summary>{{ quickOrderForm.deliveryCourier }} · {{l({lo:'ສາງ ແລະ ໝາຍເຫດ',th:'คลังและบันทึก',en:'Warehouse & notes'})}}</summary>
-            <label>{{l({lo:'ສາງ',th:'คลัง',en:'Location'})}}<select v-model="quickOrderForm.warehouseId"><option value="">Default</option><option v-for="w in warehouses" :key="w.id" :value="w.id">{{ w.name }}</option></select></label>
-            <label>Courier<select v-model="quickOrderForm.deliveryCourier" :aria-label="l({lo:'ບໍລິສັດຂົນສົ່ງ',th:'บริษัทขนส่ง',en:'Courier'})" class="order-select">
+
+            <label>{{l({lo:'ຂົນສົ່ງ',th:'ขนส่ง',en:'Courier'})}}<select v-model="quickOrderForm.deliveryCourier" :aria-label="l({lo:'ບໍລິສັດຂົນສົ່ງ',th:'บริษัทขนส่ง',en:'Courier'})" class="order-select">
                 <option value="Anousith Express">Anousith Express (ອານຸສິດ)</option>
                 <option value="HAL Logistics">HAL Logistics (ຮຸ່ງອາລຸນ)</option>
                 <option value="Houngaloun">Houngaloun (ຮຸ່ງອາລຸນ)</option>
@@ -1873,7 +1945,7 @@ const formatTime = (ts: string) => {
             <label>{{l({lo:'ເລກພັດສະດຸ',th:'เลขพัสดุ',en:'Tracking'})}}<input v-model.trim="quickOrderForm.deliveryTracking"></label>
             <label>{{l({lo:'ໝາຍເຫດ',th:'หมายเหตุ',en:'Notes'})}}<textarea rows="2" v-model="quickOrderForm.notes"/></label>
           </details>
-          <details v-if="boundId && boundId===quickOrderForm.productId" class="mb-3">
+          <details v-if="boundId && boundId===quickOrderForm.productId && !extraItems.length" class="mb-3">
             <summary>Customer checkout · COD, no delivery surcharge</summary>
             <v-btn :disabled="preparing" @click="inviteCustomer(false)">Prepare link</v-btn>
             <v-btn :disabled="preparing || invitation==='Sent'" @click="inviteCustomer(true)">Send in chat</v-btn>
@@ -1883,10 +1955,11 @@ const formatTime = (ts: string) => {
         <div class="sale-footer">
           <p v-if="orderError" role="alert">{{ orderError }}</p>
           <template v-if="selectedOrderProduct">
-            <small>{{ selectedOrderProduct.name }} · {{ quickOrderForm.color }} {{ quickOrderForm.size }} × {{ quickOrderForm.quantity }}</small>
-            <strong>{{recipient.method==='cod'?'COD':'Paid'}} · {{ quotedPrice ? selectedOrderTotal : '—' }} {{selectedOrderProduct.currency || 'LAK'}}</strong>
+            <small>{{cartItems.length}} {{l({lo:'ລາຍການ',th:'รายการ',en:'items'})}} · {{cartQuantity}} {{l({lo:'ອັນ',th:'ชิ้น',en:'units'})}}</small>
+            <strong>{{recipient.method==='cod'?'COD':'Paid'}} · {{ cartSubtotal ? selectedOrderTotal : '—' }} {{selectedOrderProduct.currency || 'LAK'}}</strong>
           </template>
-          <v-btn block color="primary" size="large" :loading="submittingOrder" :disabled="!quotedPrice || !recipient.name || !recipient.phone || !recipient.address || !Number.isInteger(quickOrderForm.quantity) || quickOrderForm.quantity<1 || quickOrderForm.shippingFee<0 || submittingOrder" @click="submitQuickOrder">
+          <small v-if="quickOrderIssue&&!orderError" aria-live="polite">{{quickOrderIssue}}</small>
+          <v-btn block color="primary" size="large" :loading="submittingOrder" :disabled="!!quickOrderIssue || submittingOrder" @click="submitQuickOrder">
             {{ l({lo:'ຢືນຢັນອໍເດີ',th:'ยืนยันออเดอร์',en:'Confirm order'}) }}
           </v-btn>
         </div>
@@ -3592,7 +3665,7 @@ const formatTime = (ts: string) => {
 .sale-pair:empty{display:none}
 .sale-footer{flex-shrink:0;background:white}
 .sale-footer strong{font-size:18px;font-variant-numeric:tabular-nums}
-.linked-order{min-height:44px}
+.linked-order{min-height:44px}.bill-link-label{margin-left:auto;font-weight:650;white-space:nowrap}
 @media(max-height:480px){.sale-footer small{display:none}.sale-footer{padding-block:4px}}
 
 .sale-footer{padding:12px 16px calc(12px + env(safe-area-inset-bottom));gap:8px}
@@ -3609,4 +3682,5 @@ const formatTime = (ts: string) => {
 }
 @media(prefers-reduced-motion:no-preference){.conv-item,.chat-layout button{transition:background-color .14s,filter .14s,box-shadow .14s}}
 @media(prefers-reduced-motion:reduce){.chat-layout *,.sale-fields *,.sale-footer *{transition:none!important;animation:none!important}}
+ .channel-filters{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:6px 12px 8px;min-width:0}.channel-filters select{min-width:0;width:100%;min-height:38px;border:1px solid var(--color-border,#d9e1ea);border-radius:8px;background:var(--color-surface,#fff);padding:6px;font-size:12px;color:var(--color-text,#253c54)}.cart-line{border:1px solid #dce4ec;border-radius:10px;padding:12px;display:grid;gap:10px;margin:10px 0}.cart-line-head{display:flex;justify-content:space-between;align-items:center}.cart-line-head button{width:44px;height:44px;color:#7b3540}.add-cart-line{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:48px;border:1px solid #bdd3ee;color:#2360aa;background:#f3f8ff;border-radius:10px;font-weight:650;margin:10px 0}.conv-meta .page-tag{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
