@@ -664,22 +664,7 @@ watch(() => quickOrderForm.productId, (pId) => {
   }
 })
 
-watch(() => activeSender.value, (id) => {
-  if (id) {
-    const l = leads.value[id]
-    leadForm.name = l?.name || activeSenderSummary.value?.senderName || ''
-    leadForm.phone = l?.phone || ''
-    leadForm.address = l?.address || ''
-    leadForm.notes = l?.notes || ''
-    leadForm.assignedUserId = l?.assignedUserId || ''
-  } else {
-    leadForm.name = ''
-    leadForm.phone = ''
-    leadForm.address = ''
-    leadForm.notes = ''
-    leadForm.assignedUserId = ''
-  }
-}, { immediate: true })
+
 
 watch(() => leads.value[activeSender.value || ''], (l) => {
   if (l) {
@@ -829,6 +814,24 @@ const activeSenderSummary = computed(() => {
   if (!activeSender.value) return null
   return allConversationsList.value.find(c => c.key === activeSender.value) || null
 })
+
+// The route watcher sets activeSender during SSR; initialize the summary first.
+watch(() => activeSender.value, (id) => {
+  if (id) {
+    const l = leads.value[id]
+    leadForm.name = l?.name || activeSenderSummary.value?.senderName || ''
+    leadForm.phone = l?.phone || ''
+    leadForm.address = l?.address || ''
+    leadForm.notes = l?.notes || ''
+    leadForm.assignedUserId = l?.assignedUserId || ''
+  } else {
+    leadForm.name = ''
+    leadForm.phone = ''
+    leadForm.address = ''
+    leadForm.notes = ''
+    leadForm.assignedUserId = ''
+  }
+}, { immediate: true })
 
 const activeLeadStatus = computed(() => {
   if (!activeSender.value) return 'new'

@@ -34,6 +34,7 @@ const mock=createServer(async(req,res)=>{
   id:'order'+index,orderNumber:'Q-'+index,customerName:'Synthetic '+index,items:[],currency:'LAK',totalAmount:12000,
   fulfillmentStatus:'confirmed',paymentStatus:'unpaid',deliveryCourier:'Anousith Express',shipmentDraft:draft?{recipient:'Synthetic 1'}:undefined
  }))})
+ if(req.method==='GET'&&['/api/v1/replies','/api/v1/team'].includes(req.url))return send(200,[])
  if(req.method==='GET'&&req.url.startsWith('/api/v1/'))return send(200,{items:[]})
  send(404)
 })
@@ -80,6 +81,15 @@ try{
  assert.ok(rows.includes('href="/settings/shipping"'))
  assert.equal(writes,0)
  console.log('Orders SSR and shipment actions passed')
+ // A selected conversation in a cold SSR request must not access an uninitialized
+ // computed (the canonical route alone could never reproduce this failure).
+ for(const query of ['', '?' + new URLSearchParams({c:JSON.stringify(['fixture-page','fixture-sender'])})]){
+   const chat=await fetch(base+'/live-chat'+query,{headers,redirect:'manual'})
+   assert.equal(chat.status,200,'Chat SSR '+query)
+   assert.doesNotMatch(await chat.text(),/Cannot access .* before initialization/)
+ }
+ console.log('PASS chat deep-link SSR')
+
  for(const [scenario,expected] of [[200,200],[422,422],[429,429],[503,503],[404,503],...['login_session','login_transport','login_http','login_graphql','login_response','login_do-not-reflect'].map(k=>[k,503]),['html',503],['reset',503],['slow',504]]){
   mode=scenario
   writes=0
