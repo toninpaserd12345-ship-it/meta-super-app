@@ -31,6 +31,14 @@ assert.equal(vm.draft.originBranchId,'from')
 assert.equal(vm.from.value,'Fixture origin')
 assert.equal(vm.draft.codAmount,102000)
 assert.equal(vm.draft.autoSendBill,true)
+assert.equal(vm.destinationDue.value,null)
+vm.origin.value={selected:{name:'Fixture origin',provinceId:'1'}}
+vm.destination.value={selected:{name:'Fixture destination',provinceId:'1'}}
+Object.assign(vm.draft,{lengthCm:20,widthCm:10,heightCm:10})
+assert.equal(vm.destinationDue.value,110000)
+vm.draft.feePaid=true
+assert.equal(vm.destinationDue.value,102000)
+vm.draft.feePaid=false
 assert.equal(vm.currencyAmount(vm.draft.codAmount),'102,000 LAK')
 assert.equal(vm.currencyAmount(order.shippingFee),'2,000 LAK')
 vm.draft.heightCm=null

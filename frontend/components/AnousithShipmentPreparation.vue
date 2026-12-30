@@ -61,6 +61,8 @@ const reference=computed(()=>{
  if(group(a)&&group(b)&&group(a)!==group(b))cost=cost*140/100
  return Math.floor(cost/1000)*1000-1000+([43,50,60,75,80,90,99,120,130,150,350].map((max,i)=>({max,fee:[1000,2000,4000,5000,7000,8000,10000,11000,12000,14000,15000][i]!})).find(x=>size<=x.max)?.fee||0)+(weight>=41?10000:weight>=16?2000:weight>=6?1000:0)
 })
+// The real Anousith bill adds unpaid freight on top of COD, not deducted from it.
+const destinationDue=computed(()=>draft.feePaid?(draft.cod?draft.codAmount:0):reference.value==null?null:(draft.cod?draft.codAmount:0)+Number(reference.value))
 const currencyAmount=(value:number)=>Number(value).toLocaleString('en-US',{maximumFractionDigits:2})+' '+order.currency
 const feeLabel=computed(()=>draft.feePaid?l({lo:'ຈ່າຍຄ່າຝາກແລ້ວ',th:'ชำระค่าส่งแล้ว',en:'Fee paid'}):l({lo:'ຍັງບໍ່ຈ່າຍຄ່າຝາກ',th:'ยังไม่ได้ชำระค่าส่ง',en:'Fee unpaid'}))
 const draftLabel=computed(()=>l({lo:'ຮ່າງໃບຝາກ',th:'ร่างใบส่ง',en:'Shipment draft'}))
@@ -142,6 +144,11 @@ async function save(sync=false){
        <small>{{l({lo:'ຄ່າຝາກຈິງຂອງຂົນສົ່ງແຍກຈາກຍອດ COD; ກວດວ່າໃຜຈ່າຍ ເພື່ອບໍ່ເກັບຄ່າສົ່ງຊ້ຳ.',th:'ค่าฝากจริงแยกจากยอด COD ตรวจสอบผู้จ่ายเพื่อไม่เก็บค่าส่งซ้ำ',en:'Carrier freight is separate from COD. Confirm who pays to avoid charging shipping twice.'})}}</small>
      </div>
      <label v-if="eligibleBillChat" class="remember-origin"><input v-model="draft.autoSendBill" type="checkbox"> {{l({lo:"ສົ່ງ Link ໃບຝາກໃນ Chat ຫຼັງ Sync ສຳເລັດ",th:"ส่งลิงก์ใบฝากในแชตหลัง Sync สำเร็จ",en:"Send carrier bill link to chat after successful sync"})}}</label>
+     <div class="cod-summary" v-if="destinationDue!==null" data-testid="destination-total">
+       <div><span>{{l({lo:"ຄ່າຝາກຈ່າຍປາຍທາງ (ປະມານ)",th:"ค่าส่งจ่ายปลายทาง (ประมาณ)",en:"Estimated freight due at destination"})}}</span><strong>{{currencyAmount(draft.feePaid?0:Number(reference||0))}}</strong></div>
+       <div class="cod-total"><span>{{l({lo:"ລວມລູກຄ້າຈ່າຍປາຍທາງ (ປະມານ)",th:"รวมลูกค้าจ่ายปลายทาง (ประมาณ)",en:"Estimated total customer pays at destination"})}}</span><strong>{{currencyAmount(destinationDue)}}</strong></div>
+       <small v-if="!draft.feePaid && order.shippingFee>0 && draft.cod">{{l({lo:"ຄ່າສົ່ງໃນ Order ລວມໃນ COD ແລ້ວ. ຖ້າບໍ່ຈ່າຍຄ່າຝາກຕົ້ນທາງ, Anousith ຈະເກັບຄ່າຝາກເພີ່ມ.",th:"ค่าส่งในออเดอร์รวมใน COD แล้ว หากยังไม่จ่ายค่าฝากต้นทาง Anousith จะเก็บเพิ่ม",en:"Order shipping is already included in COD. If carrier freight is unpaid, Anousith collects it separately."})}}</small>
+     </div>
      <small v-if="draft.cod">{{l({lo:'COD ອ້າງອີງຈາກ Order. ກວດບັນຊີຮັບເງິນກັບ Anousith ກ່ອນຝາກ.',th:'COD จากออเดอร์ ตรวจสอบบัญชี Anousith ก่อนส่ง',en:'COD comes from the order. Verify carrier bank account before dispatch.'})}}</small>
     </div>
     <dl v-if="reviewing" data-testid="draft-review">
@@ -151,6 +158,7 @@ async function save(sync=false){
      <dt>{{feeLabel}}</dt><dd>{{l({lo:'ລາຄາອ້າງອີງ',th:'ราคาอ้างอิง',en:'Reference fee'})}} · {{reference?.toLocaleString() ?? '—'}}</dd>
      <dt>{{l({lo:'ຄ່າສົ່ງໃນ Order',th:'ค่าส่งในออเดอร์',en:'Shipping charged on order'})}}</dt><dd>{{currencyAmount(order.shippingFee)}}</dd>
      <dt>{{l({lo:'ຍອດ COD ທີ່ເກັບ',th:'ยอด COD ที่เก็บ',en:'COD to collect'})}}</dt><dd>{{draft.cod?currencyAmount(draft.codAmount):'—'}}</dd>
+     <template v-if="destinationDue!==null"><dt>{{l({lo:"ລວມລູກຄ້າຈ່າຍປາຍທາງ (ປະມານ)",th:"รวมลูกค้าจ่ายปลายทาง (ประมาณ)",en:"Estimated total customer pays at destination"})}}</dt><dd><strong>{{currencyAmount(destinationDue)}}</strong></dd></template>
     </dl>
    </v-card-text>
    <footer>
