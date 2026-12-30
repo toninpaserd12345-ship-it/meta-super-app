@@ -793,6 +793,7 @@ async function saveStatusUpdate() {
           <small v-if="supportsAutomaticShipping(order.deliveryCourier)&&order.deliveryTracking&&order.carrierSyncState!=='synced'">{{l({lo:'Tracking ຍັງບໍ່ໄດ້ກວດ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'})}}</small><small>{{order.deliveryTracking || (order.shipmentDraft && canPrepare(order) ? statusNames.drafts : order.deliveryCourier) || '—'}}</small>
           <small v-if="order.branchName">{{order.branchName}}</small>
           <small v-if="order.carrierTrackingStatus">{{order.carrierTrackingStatus}}<template v-if="order.carrierTrackingCheckedAt"> · {{formatDate(order.carrierTrackingCheckedAt)}}</template></small>
+          <small v-if="order.orderNoticeState">{{l({lo:"ຢືນຢັນ Order",th:"ยืนยันออเดอร์",en:"Order confirmation"})}}: {{order.orderNoticeState}}</small>
           <small v-if="order.carrierBillNoticeState">{{l({lo:"ສົ່ງໃບຝາກ",th:"ส่งใบฝาก",en:"Bill message"})}}: {{order.carrierBillNoticeState}}</small>
           <small v-if="order.carrierSyncState">{{carrierStateLabel(order)}}<template v-if="order.carrierParcelId"> · {{order.carrierParcelId}}</template></small>
           <a v-if="order.carrierBillUrl && order.carrierSyncState==='synced'" :href="order.carrierBillUrl" target="_blank" rel="noopener noreferrer">Anousith bill</a>

@@ -17,6 +17,7 @@ const product={id:productId,salePrice:100,currency:'LAK',variants:JSON.stringify
 const second=secondID?{id:secondID,salePrice:200,currency:'LAK',variants:'[]'}:undefined
 let body,attempts=0,stockReads=0
 const scope={
+  sendConfirmation:ref(true),
   computed,ref,quickWarehouse:ref(warehouseId),quickIds:ref([productId,secondID].filter(Boolean)),quickStock:{check:()=>stockReads<=1,refresh:async()=>{stockReads++}},pendingQuickOrder:ref(),l:x=>x.en,validOrderPhone:phoneExports.validOrderPhone,requestKey,selectedOrderProduct:ref(product),products:ref(second?[product,second]:[product]),extraItems:ref(second?[{key:'second',productId:second.id,color:'',size:'',quantity:2}]:[]),activeSenderSummary:ref({key:'test',senderId:'test',pageId:'page',platform:'facebook'}),warehouses:ref([{id:warehouseId}]),
   quickOrderForm:{productId,quantity:1,color:'red',size:'M'},activeSender:ref('test'),
   recipient:{name:'Synthetic',address:'Fixture',phone:'02012345678',method:'cod'},

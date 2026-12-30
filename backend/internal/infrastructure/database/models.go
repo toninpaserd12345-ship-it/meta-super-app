@@ -359,6 +359,9 @@ type OrderModel struct {
 	CarrierTrackingCheckedAt *time.Time `json:"carrierTrackingCheckedAt,omitempty"`
 	CarrierNextCheckAt       *time.Time `gorm:"index" json:"-"`
 	CarrierBillNoticeState   string     `gorm:"size:24;index" json:"carrierBillNoticeState,omitempty"`
+	OrderNoticeState         string     `gorm:"size:24;index" json:"orderNoticeState,omitempty"`
+	OrderNoticeAt            *time.Time `json:"orderNoticeAt,omitempty"`
+	OrderNoticeText          string     `gorm:"type:text" json:"-"`
 	CarrierBillNoticeAt      *time.Time `json:"carrierBillNoticeAt,omitempty"`
 	CarrierSyncState         string     `gorm:"size:24;default:''" json:"carrierSyncState,omitempty"`
 	CarrierParcelID          string     `gorm:"size:120" json:"carrierParcelId,omitempty"`

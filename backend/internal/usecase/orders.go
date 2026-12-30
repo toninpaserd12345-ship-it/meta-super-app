@@ -56,6 +56,7 @@ type CreateOrderInput struct {
 	invite                 *database.CheckoutInvite
 	Key                    string `json:"requestKey"`
 	Confirmed              bool   `json:"confirmed"`
+	AutoSendConfirmation   bool   `json:"autoSendConfirmation,omitempty"`
 	POS                    bool   `json:"pos"`
 
 	WarehouseID       string                 `json:"warehouseId"`
@@ -602,6 +603,10 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			UpdatedAt:          time.Now(),
 		}
 
+		if in.AutoSendConfirmation && quick && in.invite == nil && (orderRow.CustomerPlatform == "facebook" || orderRow.CustomerPlatform == "whatsapp") && orderRow.SenderID != "" && orderRow.PageID != "" {
+			orderRow.OrderNoticeState = "pending"
+			orderRow.OrderNoticeText = orderConfirmationMessage(orderRow, orderItems)
+		}
 		if err := tx.Create(&orderRow).Error; err != nil {
 			return err
 		}

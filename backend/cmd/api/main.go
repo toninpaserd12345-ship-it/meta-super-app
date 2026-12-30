@@ -175,6 +175,9 @@ func main() {
 			defer ticker.Stop()
 			for range ticker.C {
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				if e := ordersUseCase.ProcessOrderNotices(ctx, chatStream, meta); e != nil {
+					slog.Warn("order confirmation loop failed")
+				}
 				if e := anousithService.ProcessBillNotices(ctx, chatStream, meta); e != nil {
 					slog.Warn("carrier bill notification loop failed")
 				}

@@ -107,6 +107,8 @@ export interface ShipmentDraft {
 }
 
 export interface Order {
+  orderNoticeState?:string
+  orderNoticeAt?:string
   carrierBillUrl?:string
   carrierTrackingStatus?:string
   carrierTrackingCheckedAt?:string

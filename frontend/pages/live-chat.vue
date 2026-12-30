@@ -546,6 +546,7 @@ const boundId = ref('')
 let requestKey = ''
 const pendingQuickOrder=ref<Record<string,unknown>>()
 const quickStep=ref<1|2>(1)
+const sendConfirmation=ref(true)
 const quickStepTitle=ref<HTMLElement>()
 function changeQuickStep(step:1|2){if(submittingOrder.value||pendingQuickOrder.value||step===2&&quickCartIssue.value)return;quickStep.value=step;orderError.value="";nextTick(()=>quickStepTitle.value?.focus())}
 const invitation = ref('')
@@ -572,6 +573,7 @@ watch(quickOrderDialog, async (open, _, cleanup) => {
   const lead = leads.value[activeSender.value]
   orderError.value=''
   quickStep.value=1
+  sendConfirmation.value=true
   invitation.value=''
   requestKey = crypto.randomUUID()
   boundId.value = ''
@@ -886,6 +888,7 @@ const submitQuickOrder = async () => {
       const whId=quickOrderForm.warehouseId||defaultWh?.id||''
       pendingQuickOrder.value={
        senderId,leadId:lead?.id||undefined,pageId,warehouseId:whId,requestKey,confirmed:true,
+       autoSendConfirmation:sendConfirmation.value && (channel.platform==='facebook'||channel.platform==='whatsapp'),
        customerName:recipient.name.trim(),customerPhone:recipient.phone.trim(),customerAddress:quickDeliveryAddress.value,
        shippingFee:Number(quickOrderForm.shippingFee||0),currency:prod.currency||'LAK',
        paymentStatus:recipient.method==='transfer'?'paid':'unpaid',paymentMethod:recipient.method,fulfillmentStatus:'confirmed',
@@ -1877,6 +1880,7 @@ const formatTime = (ts: string) => {
             <label>{{l({lo:'ການຊຳລະ',th:'การชำระเงิน',en:'Payment'})}}<select v-model="recipient.method"><option v-if="quickOrderForm.deliveryCourier!=='Store Pickup'" value="cod">COD</option><option v-else value="cash">{{l({lo:'ຈ່າຍຕອນມາຮັບ',th:'จ่ายเมื่อมารับ',en:'Pay at pickup'})}}</option><option value="transfer">{{l({lo:'ໄດ້ຮັບເງິນໂອນແລ້ວ',th:'ได้รับเงินโอนแล้ว',en:'Transfer received'})}}</option></select></label>
             <label v-if="quickOrderForm.deliveryCourier!=='Store Pickup'">{{l({lo:'ຄ່າສົ່ງທີ່ເກັບຈາກລູກຄ້າ',th:'ค่าส่งที่เก็บจากลูกค้า',en:'Shipping charged to customer'})}}<input type="number" min="0" inputmode="decimal" v-model.number="quickOrderForm.shippingFee"></label>
           </div>
+          <label v-if="['facebook','whatsapp'].includes(activeSenderSummary?.platform||'')" class="remember-destination"><input v-model="sendConfirmation" type="checkbox"> {{l({lo:"ສົ່ງຂໍ້ຄວາມຢືນຢັນ Order ໃຫ້ລູກຄ້າໃນ Chat",th:"ส่งข้อความยืนยันออเดอร์ให้ลูกค้าในแชต",en:"Send order confirmation to customer in chat"})}}</label>
           <details><summary>{{ quickOrderForm.deliveryCourier }} · {{l({lo:'ສາງ ແລະ ໝາຍເຫດ',th:'คลังและบันทึก',en:'Warehouse & notes'})}}</summary>
 
 
