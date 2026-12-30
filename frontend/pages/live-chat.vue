@@ -537,6 +537,7 @@ const selectedOrderProduct = computed(() => products.value.find(p => p.id === qu
 const recipient = reactive({ name:'', phone:'', address:'', method:'cod' })
 const boundId = ref('')
 let requestKey = ''
+const pendingQuickOrder=ref<Record<string,unknown>>()
 const invitation = ref('')
 const preparing = ref(false)
 async function inviteCustomer(send:boolean){
@@ -553,9 +554,9 @@ async function inviteCustomer(send:boolean){
 }
 watch(()=>[quickOrderForm.warehouseId,quickOrderForm.productId,extraItems.value.length],()=>{invitation.value=''})
 watch(activeSender, () => { shippingOrder.value=undefined; quickOrderDialog.value = false; pancakeDrawerOpen.value=false })
-watch(()=>activeAccount.value?.id,()=>{linkedOrder.value=undefined;shippingOrder.value=undefined;quickOrderDialog.value=false;leads.value={};conversations.value={};activeSender.value=null;evtSource.value?.close();if(import.meta.client)connectLiveChat()})
+watch(()=>activeAccount.value?.id,()=>{pendingQuickOrder.value=undefined;linkedOrder.value=undefined;shippingOrder.value=undefined;quickOrderDialog.value=false;leads.value={};conversations.value={};activeSender.value=null;evtSource.value?.close();if(import.meta.client)connectLiveChat()})
 watch(quickOrderDialog, async (open, _, cleanup) => {
-  if (!open || !activeSender.value) return
+  if (!open || !activeSender.value || pendingQuickOrder.value) return
   let stale = false
   cleanup(() => { stale = true })
   const lead = leads.value[activeSender.value]
@@ -607,7 +608,7 @@ const quickOrderIssue=computed(()=>{
 })
 const selectedOrderTotal=computed(()=> (cartSubtotal.value+Number(quickOrderForm.shippingFee||0)).toLocaleString())
 const quickStock=useCartStock()
-const {balances:quickBalances,loading:quickStockLoading,failed:quickStockFailed}=quickStock
+const {loading:quickStockLoading,failed:quickStockFailed}=quickStock
 const quickWarehouse=computed(()=>quickOrderForm.warehouseId||warehouses.value.find((w:Warehouse)=>w.isDefault)?.id||warehouses.value[0]?.id||'')
 const quickIds=computed(()=>[...new Set(cartItems.value.map(i=>i.line.productId).filter(Boolean))].sort())
 watch([quickIds,quickWarehouse,quickOrderDialog],()=>{if(quickOrderDialog.value)void quickStock.refresh(quickIds.value,quickWarehouse.value)})
@@ -834,68 +835,50 @@ const formatPancakeTime = (ts: string | number | undefined) => {
 const submittingOrder = ref(false)
 const submitQuickOrder = async () => {
   if (!activeSender.value || submittingOrder.value) return
-  if(quickOrderIssue.value){orderError.value=quickOrderIssue.value;return}
-  submittingOrder.value = true
+  if(!pendingQuickOrder.value&&quickOrderIssue.value){orderError.value=quickOrderIssue.value;return}
+  submittingOrder.value=true
+  const workspace=activeAccount.value?.id
+  const key=activeSender.value
   try {
-    await quickStock.refresh(quickIds.value,quickWarehouse.value)
-    if(quickOrderIssue.value){orderError.value=quickOrderIssue.value;return}
-    const prod = products.value.find(p => p.id === quickOrderForm.productId)
-    if (!prod) return
-        const shippingFee = Number(quickOrderForm.shippingFee || 0)
-    const currency = prod.currency || 'LAK'
-    const key=activeSender.value
-    const channel=activeSenderSummary.value
-    const workspace=activeAccount.value?.id
-    const senderId=channel?.senderId
-    const lead=leads.value[key]
-    const pageId=channel?.pageId
-    if(!senderId||!pageId||channel?.platform==='unknown'||channel?.platform==='system'||lead&&lead.pageId!==pageId){
-      orderError.value='Select a conversation with one verified channel.'
-      return
-    }
-
-    const defaultWh = warehouses.value.find((w: Warehouse) => w.isDefault) || warehouses.value[0]
-    const whId = quickOrderForm.warehouseId || defaultWh?.id || ''
-
-    const createdOrder = await $fetch<Order>('/api/proxy/api/v1/orders', {
-      method: 'POST',retry:0,
-      body: {
-        senderId,
-        leadId: lead?.id || undefined,
-        pageId: pageId || undefined,
-        warehouseId: whId,
-        requestKey, confirmed:true,
-        customerName: recipient.name.trim(),
-        customerPhone: recipient.phone.trim(),
-        customerAddress: quickDeliveryAddress.value,
-        shippingFee, currency,
-        paymentStatus: recipient.method === 'cod' ? 'unpaid' : 'paid',
-        paymentMethod: recipient.method,
-        fulfillmentStatus: 'confirmed',
-        branchId:quickOrderForm.deliveryCourier==='Anousith Express'?quickOrderForm.branchId:'',
-        carrierCategoryId:quickOrderForm.deliveryCourier==='Anousith Express'?quickOrderForm.carrierCategoryId:'',
-        deliveryCourier: quickOrderForm.deliveryCourier || 'Anousith Express',
-        deliveryTracking: quickOrderForm.deliveryTracking || '',
-        notes: quickOrderForm.notes,
-        items:cartItems.value.map(({line,product,price})=>({
-          productId:line.productId,productCode:product?.code,productName:product?.name,productImage:product?.imageUrl,
-          color:line.color||'',size:line.size||'',quantity:line.quantity,unitPrice:price
-        }))
+    if(!pendingQuickOrder.value){
+      await quickStock.refresh(quickIds.value,quickWarehouse.value)
+      if(workspace!==activeAccount.value?.id||key!==activeSender.value)return
+      if(quickOrderIssue.value){orderError.value=quickOrderIssue.value;return}
+      const prod=products.value.find(p=>p.id===quickOrderForm.productId)
+      if(!prod)return
+      const channel=activeSenderSummary.value
+      const senderId=channel?.senderId
+      const lead=leads.value[key]
+      const pageId=channel?.pageId
+      if(!workspace||!senderId||!pageId||channel?.platform==='unknown'||channel?.platform==='system'||lead&&lead.pageId!==pageId){orderError.value='Select a conversation with one verified channel.';return}
+      const defaultWh=warehouses.value.find((w:Warehouse)=>w.isDefault)||warehouses.value[0]
+      const whId=quickOrderForm.warehouseId||defaultWh?.id||''
+      pendingQuickOrder.value={
+       senderId,leadId:lead?.id||undefined,pageId,warehouseId:whId,requestKey,confirmed:true,
+       customerName:recipient.name.trim(),customerPhone:recipient.phone.trim(),customerAddress:quickDeliveryAddress.value,
+       shippingFee:Number(quickOrderForm.shippingFee||0),currency:prod.currency||'LAK',
+       paymentStatus:recipient.method==='cod'?'unpaid':'paid',paymentMethod:recipient.method,fulfillmentStatus:'confirmed',
+       branchId:quickOrderForm.deliveryCourier==='Anousith Express'?quickOrderForm.branchId:'',
+       carrierCategoryId:quickOrderForm.deliveryCourier==='Anousith Express'?quickOrderForm.carrierCategoryId:'',
+       deliveryCourier:quickOrderForm.deliveryCourier||'Anousith Express',deliveryTracking:quickOrderForm.deliveryTracking||'',notes:quickOrderForm.notes,
+       items:cartItems.value.map(({line,product,price})=>({productId:line.productId,productCode:product?.code,productName:product?.name,productImage:product?.imageUrl,color:line.color||'',size:line.size||'',quantity:line.quantity,unitPrice:price}))
       }
-    })
-
-    if(workspace!==activeAccount.value?.id||key!==activeSender.value)return
-    linkedOrder.value=createdOrder
-    quickOrderDialog.value = false
-    if(supportsAutomaticShipping(createdOrder.deliveryCourier)&&!createdOrder.deliveryTracking&&!createdOrder.carrierSyncState){
-      await nextTick()
-      shippingOrder.value=createdOrder
     }
-  } catch (err:any) {
-    orderError.value=err.statusCode===400?'Check the current price, variant, customer and stock.':'Order unconfirmed. Retry with the same details.'
-  } finally {
-    submittingOrder.value = false
-  }
+    // A lost response may have committed and reduced stock. Replay the
+    // identical request before checking stock again; backend idempotency wins.
+    const createdOrder=await $fetch<Order>('/api/proxy/api/v1/orders',{method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace||''},body:pendingQuickOrder.value})
+    if(workspace!==activeAccount.value?.id||key!==activeSender.value)return
+    pendingQuickOrder.value=undefined;orderError.value=''
+    linkedOrder.value=createdOrder;quickOrderDialog.value=false
+    if(supportsAutomaticShipping(createdOrder.deliveryCourier)&&!createdOrder.deliveryTracking&&!createdOrder.carrierSyncState){
+      await nextTick();shippingOrder.value=createdOrder
+    }
+  }catch(err:any){
+    if(workspace!==activeAccount.value?.id||key!==activeSender.value)return
+    const status=err?.statusCode||err?.response?.status
+    if(status===400||status===403||status===422){pendingQuickOrder.value=undefined;orderError.value=l({lo:'ກວດ Stock, ລາຄາ, SKU ແລະຂໍ້ມູນລູກຄ້າ',th:'ตรวจสต็อก ราคา SKU และข้อมูลลูกค้า',en:'Check stock, price, SKU and customer details.'})}
+    else orderError.value=l({lo:'ຍັງບໍ່ຢືນຢັນຜົນ. ລອງອໍເດີເດີມຄືນ (ບໍ່ຊ້ຳບິນ).',th:'ยังไม่ยืนยันผล ลองออเดอร์เดิมอีกครั้ง (ไม่สร้างซ้ำ)',en:'Order result unconfirmed. Retry the same order without duplication.'})
+  }finally{submittingOrder.value=false}
 }
 
 const sendReply = async (explicitCode?: string, explicitReplySetId?: string) => {
@@ -1885,13 +1868,13 @@ const formatTime = (ts: string) => {
       </v-card>
     </v-dialog>
 
-    <AppEditorDialog v-model="quickOrderDialog" max-width="540" :persistent="submittingOrder">
+    <AppEditorDialog v-model="quickOrderDialog" max-width="540" :persistent="submittingOrder||!!pendingQuickOrder">
       <v-card rounded="lg">
         <v-card-title class="d-flex align-center justify-space-between">
           {{ l({lo:'ສ້າງອໍເດີ',th:'สร้างออเดอร์',en:'Create order'}) }}
-          <v-btn icon="mdi-close" variant="text" aria-label="Cancel" :disabled="submittingOrder" @click="quickOrderDialog=false"/>
+          <v-btn icon="mdi-close" variant="text" aria-label="Cancel" :disabled="submittingOrder||!!pendingQuickOrder" @click="quickOrderDialog=false"/>
         </v-card-title>
-        <v-card-text class="sale-fields">
+        <v-card-text class="sale-fields"><fieldset :disabled="submittingOrder||!!pendingQuickOrder" class="quick-fields">
           <h3>{{l({lo:'ລາຍການຂາຍ',th:'รายการขาย',en:'Order items'})}}</h3>
           <label>{{l({lo:'ສາງຕັດ Stock',th:'คลังตัดสต็อก',en:'Stock location'})}}<select v-model="quickOrderForm.warehouseId"><option value="">{{l({lo:'ສາງຫຼັກ',th:'คลังหลัก',en:'Default warehouse'})}}</option><option v-for="w in warehouses" :key="w.id" :value="w.id">{{w.name}}</option></select></label>
           <small v-if="quickStockLoading">{{l({lo:'ກຳລັງກວດ Stock',th:'กำลังตรวจสต็อก',en:'Checking stock'})}}…</small>
@@ -1909,17 +1892,17 @@ const formatTime = (ts: string) => {
             </div>
           <div class="qty"><label for="quick-qty">{{l({lo:'ຈຳນວນ',th:'จำนวน',en:'Quantity'})}}</label>
            <button type="button" aria-label="−1" :disabled="quickOrderForm.quantity<=1" @click="quickOrderForm.quantity--">−</button>
-           <input id="quick-qty" type="number" inputmode="numeric" min="1" v-model.number="quickOrderForm.quantity">
-           <button type="button" aria-label="+1" @click="quickOrderForm.quantity++">+</button>
+           <input id="quick-qty" type="number" inputmode="numeric" min="1" :max="quickStock.available(quickOrderForm)" v-model.number="quickOrderForm.quantity">
+           <button type="button" aria-label="+1" :disabled="quickOrderForm.quantity>=(quickStock.available(quickOrderForm)??0)" @click="quickOrderForm.quantity++">+</button>
           </div>
-          <small v-if="quickOrderForm.productId">Stock: {{quickStockLoading?'…':quickBalances[quickOrderForm.productId]??'—'}} · {{(quotedPrice*quickOrderForm.quantity).toLocaleString()}} {{selectedOrderProduct?.currency||'LAK'}}</small>
+          <small v-if="quickOrderForm.productId">Stock: {{quickStockLoading?'…':quickStock.available(quickOrderForm)??'—'}} · {{(quotedPrice*quickOrderForm.quantity).toLocaleString()}} {{selectedOrderProduct?.currency||'LAK'}}</small>
           <small v-if="selectedOrderProduct && !quotedPrice">{{l({lo:'ກວດລາຄາ ແລະ ສິນຄ້າໃນສາງ',th:'ตรวจสอบราคาและสต็อก',en:'Check price and stock for this option.'})}}</small>
           <div v-for="(line,index) in extraItems" :key="line.key" class="cart-line">
             <div class="cart-line-head"><strong>{{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Item'})}} {{index+2}}</strong><button type="button" :aria-label="l({lo:'ລຶບລາຍການ',th:'ลบรายการ',en:'Remove item'})" @click="extraItems.splice(index,1)"><v-icon icon="mdi-close" size="20"/></button></div>
             <label>{{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Product'})}}<select v-model="line.productId" @change="setCartProduct(line)"><option value="">{{l({lo:'ເລືອກສິນຄ້າ',th:'เลือกสินค้า',en:'Choose product'})}}</option><option v-for="p in products" :key="p.id" :value="p.id">{{p.name}} · {{p.code}}</option></select></label>
             <div class="sale-pair"><label v-if="cartColors(line.productId).length">{{l({lo:'ສີ',th:'สี',en:'Color'})}}<select v-model="line.color"><option v-for="c in cartColors(line.productId)" :key="c">{{c}}</option></select></label><label v-if="cartSizes(line.productId).length">{{l({lo:'ຂະໜາດ',th:'ขนาด',en:'Size'})}}<select v-model="line.size"><option v-for="size in cartSizes(line.productId)" :key="size">{{size}}</option></select></label></div>
-            <div class="qty"><label :for="'qty-'+line.key">{{l({lo:'ຈຳນວນ',th:'จำนวน',en:'Quantity'})}}</label><button type="button" :disabled="line.quantity<=1" @click="line.quantity--">−</button><input :id="'qty-'+line.key" type="number" inputmode="numeric" min="1" v-model.number="line.quantity"><button type="button" @click="line.quantity++">+</button></div>
-            <small v-if="line.productId">Stock: {{quickStockLoading?'…':quickBalances[line.productId]??'—'}} · {{extraQuote(line)?(extraQuote(line)*line.quantity).toLocaleString():l({lo:'ກວດລາຄາ ແລະ Stock',th:'ตรวจราคาและสต็อก',en:'Check price and stock'})}} {{products.find(p=>p.id===line.productId)?.currency||'LAK'}}</small>
+            <div class="qty"><label :for="'qty-'+line.key">{{l({lo:'ຈຳນວນ',th:'จำนวน',en:'Quantity'})}}</label><button type="button" :disabled="line.quantity<=1" @click="line.quantity--">−</button><input :id="'qty-'+line.key" type="number" inputmode="numeric" min="1" :max="quickStock.available(line)" v-model.number="line.quantity"><button type="button"  :disabled="line.quantity>=(quickStock.available(line)??0)" @click="line.quantity++">+</button></div>
+            <small v-if="line.productId">Stock: {{quickStockLoading?'…':quickStock.available(line)??'—'}} · {{extraQuote(line)?(extraQuote(line)*line.quantity).toLocaleString():l({lo:'ກວດລາຄາ ແລະ Stock',th:'ตรวจราคาและสต็อก',en:'Check price and stock'})}} {{products.find(p=>p.id===line.productId)?.currency||'LAK'}}</small>
           </div>
           <button type="button" class="add-cart-line" :disabled="extraItems.length>=29" @click="addCartLine"><v-icon icon="mdi-plus" size="20"/> {{l({lo:'ເພີ່ມສິນຄ້າ',th:'เพิ่มสินค้า',en:'Add product'})}}</button>
           <h3>{{l({lo:'ການຈັດສົ່ງ',th:'การจัดส่ง',en:'Delivery'})}}</h3>
@@ -1951,7 +1934,7 @@ const formatTime = (ts: string) => {
             <v-btn :disabled="preparing || invitation==='Sent'" @click="inviteCustomer(true)">Send in chat</v-btn>
             <p v-if="invitation" style="overflow-wrap:anywhere;user-select:all">{{ invitation }}</p>
           </details>
-        </v-card-text>
+        </fieldset></v-card-text>
         <div class="sale-footer">
           <p v-if="orderError" role="alert">{{ orderError }}</p>
           <template v-if="selectedOrderProduct">
@@ -1959,8 +1942,8 @@ const formatTime = (ts: string) => {
             <strong>{{recipient.method==='cod'?'COD':'Paid'}} · {{ cartSubtotal ? selectedOrderTotal : '—' }} {{selectedOrderProduct.currency || 'LAK'}}</strong>
           </template>
           <small v-if="quickOrderIssue&&!orderError" aria-live="polite">{{quickOrderIssue}}</small>
-          <v-btn block color="primary" size="large" :loading="submittingOrder" :disabled="!!quickOrderIssue || submittingOrder" @click="submitQuickOrder">
-            {{ l({lo:'ຢືນຢັນອໍເດີ',th:'ยืนยันออเดอร์',en:'Confirm order'}) }}
+          <v-btn block color="primary" size="large" :loading="submittingOrder" :disabled="(!pendingQuickOrder&&!!quickOrderIssue)||submittingOrder" @click="submitQuickOrder">
+            {{pendingQuickOrder?l({lo:'ລອງອໍເດີເດີມ',th:'ลองออเดอร์เดิม',en:'Retry same order'}):l({lo:'ຢືນຢັນອໍເດີ',th:'ยืนยันออเดอร์',en:'Confirm order'})}}
           </v-btn>
         </div>
       </v-card>
@@ -3684,3 +3667,5 @@ const formatTime = (ts: string) => {
 @media(prefers-reduced-motion:reduce){.chat-layout *,.sale-fields *,.sale-footer *{transition:none!important;animation:none!important}}
  .channel-filters{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:6px 12px 8px;min-width:0}.channel-filters select{min-width:0;width:100%;min-height:38px;border:1px solid var(--color-border,#d9e1ea);border-radius:8px;background:var(--color-surface,#fff);padding:6px;font-size:12px;color:var(--color-text,#253c54)}.cart-line{border:1px solid #dce4ec;border-radius:10px;padding:12px;display:grid;gap:10px;margin:10px 0}.cart-line-head{display:flex;justify-content:space-between;align-items:center}.cart-line-head button{width:44px;height:44px;color:#7b3540}.add-cart-line{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:48px;border:1px solid #bdd3ee;color:#2360aa;background:#f3f8ff;border-radius:10px;font-weight:650;margin:10px 0}.conv-meta .page-tag{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
+
+<style scoped>.quick-fields{border:0;padding:0;margin:0;min-width:0;display:contents}</style>

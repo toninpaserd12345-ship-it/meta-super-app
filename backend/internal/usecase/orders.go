@@ -152,7 +152,7 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 
 	payStatus := strings.TrimSpace(in.PaymentStatus)
 	if payStatus == "" {
-		payStatus = "paid"
+		payStatus = "unpaid"
 	}
 
 	fulStatus := strings.TrimSpace(in.FulfillmentStatus)
@@ -187,6 +187,9 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 		}
 	}
 	if manualStrict {
+		if (payStatus != "paid" && payStatus != "unpaid") || (strings.EqualFold(in.PaymentMethod, "COD") && payStatus != "unpaid") {
+			return nil, errors.New("invalid manual payment status")
+		}
 		if _, e := uuid.Parse(in.Key); e != nil || !in.Confirmed || len(in.Items) > 30 || in.WarehouseID == "" || in.LeadID != "" || in.AdID != "" || in.CampaignID != "" || in.PageID != "" || in.ShippingFee < 0 || in.Discount < 0 || in.PackagingCost != nil || in.StoreShippingCost != nil || strings.TrimSpace(in.CustomerName) == "" || !usableContactPhone(in.CustomerPhone) {
 			return nil, errors.New("invalid manual checkout")
 		}
@@ -476,7 +479,7 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 		codAmount := 0.0
 		if isCOD {
 			codAmount = totalAmount
-		} else {
+		} else if payStatus == "paid" {
 			prepaidAmount = totalAmount
 		}
 

@@ -39,7 +39,7 @@ func requestContext(c fiber.Ctx) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(c.Context(), 10*time.Second)
 }
 
-func requireAccount(auth *usecase.Auth, claim domain.Permission) fiber.Handler {
+func requireAccount(auth *usecase.Auth, claim domain.Permission, alternatives ...domain.Permission) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		accountID := strings.TrimSpace(c.Get("X-Account-ID"))
 		if accountID == "" {
@@ -58,10 +58,15 @@ func requireAccount(auth *usecase.Auth, claim domain.Permission) fiber.Handler {
 				return fail(c, 403, "account_suspended", "This workspace has been suspended. Please renew subscription to reactivate.")
 			}
 		}
-		if !membership.Can(claim) {
+		allowed := membership.Can(claim)
+		for _, alternative := range alternatives {
+			allowed = allowed || membership.Can(alternative)
+		}
+		if !allowed {
 			return fail(c, 403, "permission_denied", "Required permission: "+string(claim))
 		}
 		c.Locals("accountID", accountID)
+		c.Locals("accountMembership", membership)
 		return c.Next()
 	}
 }
@@ -83,4 +88,10 @@ func requireSuperAdmin(admin *usecase.Admin) fiber.Handler {
 		}
 		return c.Next()
 	}
+}
+
+// Use the verified account membership, never a caller-supplied role.
+func accountCan(c fiber.Ctx, claim domain.Permission) bool {
+	m, _ := c.Locals("accountMembership").(*domain.Membership)
+	return m != nil && m.Can(claim)
 }

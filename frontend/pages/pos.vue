@@ -3,7 +3,7 @@ import type { ItemsResponse, Product, ProductVariant, Warehouse, Order } from '~
 definePageMeta({middleware:'auth'})
 const {can,activeAccount}=useAuth()
 const {l}=useLocale()
-if(!can('pages:connect'))throw createError({statusCode:403,statusMessage:'POS permission required'})
+if(!can('orders:create'))throw createError({statusCode:403,statusMessage:'POS permission required'})
 const [{data:productData,pending:productsLoading,error:productsError,refresh:refreshProducts},{data:warehouseData,error:warehouseError,refresh:refreshWarehouses}]=await Promise.all([
   useApi<ItemsResponse<Product>>('/proxy/api/v1/products'),
   useApi<ItemsResponse<Warehouse>>('/proxy/api/v1/warehouses')

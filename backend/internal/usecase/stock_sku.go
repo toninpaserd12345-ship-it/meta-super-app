@@ -2,8 +2,10 @@ package usecase
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/google/uuid"
 	db "github.com/meta-super-app/backend/internal/infrastructure/database"
 	"gorm.io/gorm"
@@ -26,6 +28,17 @@ type StockAdjustment struct {
 	Size        string     `json:"size"`
 	Counts      []SKUCount `json:"counts"`
 	RequestKey  string     `json:"requestKey"`
+}
+
+type stockAuditLine struct {
+	SKU    string `json:"sku"`
+	Before *int64 `json:"before,omitempty"`
+	After  int64  `json:"after"`
+	Delta  *int64 `json:"delta,omitempty"`
+}
+type stockAudit struct {
+	Fingerprint string           `json:"fingerprint"`
+	Lines       []stockAuditLine `json:"lines"`
 }
 
 func skuKey(color, size string) string {
@@ -160,9 +173,11 @@ func (u *Inventory) AdjustStock(ctx context.Context, a, p, actor string, in Stoc
 	if in.Reason != "received" && strings.TrimSpace(in.Note) == "" {
 		return errors.New("reason note required")
 	}
-	if in.Reason != "count" && in.Quantity <= 0 {
+	if in.Reason != "count" && len(in.Counts) == 0 && in.Quantity <= 0 {
 		return errors.New("quantity must be positive")
 	}
+	raw, _ := json.Marshal(in)
+	fingerprint := fmt.Sprintf("%x", sha256.Sum256(raw))
 	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var prod db.ProductModel
 		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND id=?", a, p).First(&prod).Error; e != nil {
@@ -170,6 +185,10 @@ func (u *Inventory) AdjustStock(ctx context.Context, a, p, actor string, in Stoc
 		}
 		var prior db.StockMovement
 		if e := tx.Where("id=? AND account_id=? AND product_id=?", key.String(), a, p).Take(&prior).Error; e == nil {
+			var audit stockAudit
+			if json.Unmarshal([]byte(prior.SKU), &audit) != nil || audit.Fingerprint != fingerprint || prior.ActorID != actor {
+				return errors.New("stock adjustment request already used; refresh inventory")
+			}
 			return nil
 		} else if !errors.Is(e, gorm.ErrRecordNotFound) {
 			return e
@@ -196,7 +215,7 @@ func (u *Inventory) AdjustStock(ctx context.Context, a, p, actor string, in Stoc
 		if in.Reason == "damaged" {
 			delta = -delta
 		}
-		sku := ""
+		audit := stockAudit{Fingerprint: fingerprint, Lines: []stockAuditLine{}}
 		if len(catalog) > 0 {
 			// Persist any unambiguous old single-warehouse allocation before
 			// adding stock to a second location.
@@ -215,6 +234,7 @@ func (u *Inventory) AdjustStock(ctx context.Context, a, p, actor string, in Stoc
 				}
 			}
 			var values map[string]int64
+			priorValues, priorErr := locationSKU(tx, prod, row, catalog)
 			if in.Reason == "count" && len(in.Counts) > 0 {
 				values = map[string]int64{}
 				for _, c := range in.Counts {
@@ -226,26 +246,62 @@ func (u *Inventory) AdjustStock(ctx context.Context, a, p, actor string, in Stoc
 						return errors.New("duplicate count")
 					}
 					values[k] = c.Quantity
+					line := stockAuditLine{SKU: k, After: c.Quantity}
+					if priorErr == nil {
+						before := priorValues[k]
+						delta := c.Quantity - before
+						line.Before = &before
+						line.Delta = &delta
+					}
+					audit.Lines = append(audit.Lines, line)
 				}
 				if len(values) != len(catalog) {
 					return errors.New("count every SKU")
 				}
 			} else {
-				values, e = locationSKU(tx, prod, row, catalog)
-				if e != nil {
-					return e
+				if priorErr != nil {
+					return priorErr
 				}
-				sku = skuKey(in.Color, in.Size)
-				if _, ok := values[sku]; !ok {
-					return errors.New("select valid SKU")
+				values = priorValues
+				changes := in.Counts
+				if len(changes) == 0 {
+					changes = []SKUCount{{Color: in.Color, Size: in.Size, Quantity: in.Quantity}}
 				}
-				if in.Reason == "count" {
-					values[sku] = in.Quantity
-				} else {
-					values[sku] += delta
+				if len(changes) > len(catalog) {
+					return errors.New("too many SKU adjustments")
 				}
-				if values[sku] < 0 {
-					return errors.New("not enough stock")
+				seen := map[string]bool{}
+				var moved int64
+				for _, c := range changes {
+					k := skuKey(c.Color, c.Size)
+					before, ok := values[k]
+					if !ok || seen[k] || c.Quantity < 0 || c.Quantity > 1000000 {
+						return errors.New("invalid or duplicate SKU adjustment")
+					}
+					seen[k] = true
+					next := before
+					switch in.Reason {
+					case "count":
+						next = c.Quantity
+					case "received":
+						next += c.Quantity
+						moved += c.Quantity
+					case "damaged":
+						next -= c.Quantity
+						moved += c.Quantity
+					}
+					if next < 0 {
+						return errors.New("not enough stock for selected SKU")
+					}
+					values[k] = next
+					d := next - before
+					oldValue := before
+					if d != 0 || in.Reason == "count" {
+						audit.Lines = append(audit.Lines, stockAuditLine{SKU: k, Before: &oldValue, After: next, Delta: &d})
+					}
+				}
+				if in.Reason != "count" && moved <= 0 {
+					return errors.New("enter at least one positive SKU quantity")
 				}
 			}
 			b, e := json.Marshal(values)
@@ -253,9 +309,7 @@ func (u *Inventory) AdjustStock(ctx context.Context, a, p, actor string, in Stoc
 				return e
 			}
 			row.SKUStock = string(b)
-			if in.Reason == "count" && len(in.Counts) > 0 {
-				sku = string(b)
-			}
+
 			row.Quantity = countSum(values)
 		} else {
 			if len(in.Counts) > 0 || in.Color != "" || in.Size != "" {
@@ -269,6 +323,9 @@ func (u *Inventory) AdjustStock(ctx context.Context, a, p, actor string, in Stoc
 			if row.Quantity < 0 {
 				return errors.New("not enough stock")
 			}
+			before := old
+			d := row.Quantity - old
+			audit.Lines = append(audit.Lines, stockAuditLine{Before: &before, After: row.Quantity, Delta: &d})
 		}
 		if e := tx.Model(&row).Updates(map[string]any{"quantity": row.Quantity, "sku_stock": row.SKUStock, "updated_at": time.Now()}).Error; e != nil {
 			return e
@@ -309,6 +366,10 @@ func (u *Inventory) AdjustStock(ctx context.Context, a, p, actor string, in Stoc
 		if e := tx.Model(&prod).Updates(updates).Error; e != nil {
 			return e
 		}
-		return movement(tx, a, p, wh.ID, actor, key.String(), in.Reason, in.Note, sku, row.Quantity-old, row.Quantity)
+		auditJSON, e := json.Marshal(audit)
+		if e != nil {
+			return e
+		}
+		return movement(tx, a, p, wh.ID, actor, key.String(), in.Reason, in.Note, string(auditJSON), row.Quantity-old, row.Quantity)
 	})
 }

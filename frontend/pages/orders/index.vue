@@ -10,7 +10,7 @@ definePageMeta({ middleware: 'auth' })
 const { can, activeAccount } = useAuth()
 const { l, locale } = useLocale()
 
-if (!can('orders:read') && !can('pages:read')) {
+if (!can('orders:read')) {
   throw createError({ statusCode: 403, statusMessage: 'You do not have permission to view Orders.' })
 }
 
@@ -23,7 +23,7 @@ const [
   useApi<ItemsResponse<Order>>('/proxy/api/v1/orders'),
   useApi<ItemsResponse<Warehouse>>('/proxy/api/v1/warehouses'),
   useApi<ItemsResponse<Product>>('/proxy/api/v1/products'),
-  useApi<ItemsResponse<MetaPage>>('/proxy/api/v1/meta/pages?source=saved'),
+  useApi<ItemsResponse<MetaPage>>('/proxy/api/v1/meta/pages?source=saved',{immediate:can('pages:read')}),
 ])
 
 const orders = computed(() => ordersData.value?.items || [])
@@ -89,8 +89,8 @@ const orderForm = reactive<{
   shippingFee: 0,
   discount: 0,
   currency: 'LAK',
-  paymentStatus: 'paid',
-  paymentMethod: 'Bank Transfer',
+  paymentStatus: 'unpaid',
+  paymentMethod: 'COD',
   prepaidAmount: 0,
   codAmount: 0,
   deliveryCourier: 'Anousith Express',
@@ -269,12 +269,8 @@ const formTotal = computed(() => {
 })
 
 watch(() => orderForm.paymentMethod, (method) => {
-  if (method === 'COD') {
-    orderForm.paymentStatus = 'unpaid'
-  } else if (method === 'Bank Transfer' || method === 'Cash' || method === 'PromptPay') {
-    orderForm.paymentStatus = 'paid'
-    orderForm.prepaidAmount = formTotal.value
-  }
+  orderForm.paymentStatus = 'unpaid'
+  orderForm.prepaidAmount = 0
 })
 
 // Metrics
@@ -408,8 +404,8 @@ function openCreateOrder() {
   orderForm.shippingFee = 0
   orderForm.discount = 0
   orderForm.currency = 'LAK'
-  orderForm.paymentStatus = 'paid'
-  orderForm.paymentMethod = 'Bank Transfer'
+  orderForm.paymentStatus = 'unpaid'
+  orderForm.paymentMethod = 'COD'
   orderForm.prepaidAmount = 0
   orderForm.codAmount = 0
   draftBranch.value='';draftCategory.value=''
@@ -510,9 +506,9 @@ async function submitCreateOrder() {
       paymentStatus: orderForm.paymentStatus,
       paymentMethod: orderForm.paymentMethod,
       isCod: orderForm.paymentMethod === 'COD',
-      prepaidAmount: orderForm.paymentMethod === 'COD' ? Number(orderForm.prepaidAmount || 0) : formTotal.value,
-      codAmount: orderForm.paymentMethod === 'COD' ? Math.max(0, formTotal.value - Number(orderForm.prepaidAmount || 0)) : 0,
-      fulfillmentStatus: orderForm.paymentStatus === 'paid' ? 'confirmed' : 'pending',
+      prepaidAmount: orderForm.paymentStatus === 'paid' ? formTotal.value : 0,
+      codAmount: orderForm.paymentMethod === 'COD' ? formTotal.value : 0,
+      fulfillmentStatus: orderForm.paymentStatus === 'paid' || orderForm.paymentMethod === 'COD' ? 'confirmed' : 'pending',
       branchId:orderForm.deliveryCourier==='Anousith Express'?draftBranch.value:'',
       carrierCategoryId:orderForm.deliveryCourier==='Anousith Express'?draftCategory.value:'',
       deliveryCourier: orderForm.deliveryCourier,
@@ -704,8 +700,8 @@ async function saveStatusUpdate() {
 <template>
   <div class="orders-page">
     <AppPageHeader :title="l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})">
-        <v-btn v-if="can('pages:connect')" variant="outlined" prepend-icon="mdi-cash-register" to="/pos">POS</v-btn>
-        <v-btn v-if="can('pages:connect')" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openCreateOrder">
+        <v-btn v-if="can('orders:create')" variant="outlined" prepend-icon="mdi-cash-register" to="/pos">POS</v-btn>
+        <v-btn v-if="can('orders:create')" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openCreateOrder">
           {{ l({ lo: 'ສ້າງອໍເດີໃໝ່', th: 'สร้างออเดอร์ใหม่', en: 'New Order' }) }}
         </v-btn>
       </AppPageHeader>
@@ -714,9 +710,9 @@ async function saveStatusUpdate() {
           <v-icon :icon="connection==='connected'?'mdi-check-circle-outline':'mdi-truck-outline'" size="18"/> {{connectionLabel}}
         </NuxtLink>
         <span v-else>{{connection==='connected'?'Anousith connected':'Anousith Express'}}</span>
-        <NuxtLink to="/warehouses"><v-icon icon="mdi-warehouse" size="18"/> {{ l({lo:'ສາງ',th:'คลัง',en:'Warehouses'}) }}</NuxtLink>
+        <NuxtLink v-if="can('pages:read')" to="/warehouses"><v-icon icon="mdi-warehouse" size="18"/> {{ l({lo:'ສາງ',th:'คลัง',en:'Warehouses'}) }}</NuxtLink>
       </div>
-      <ProfitSummary :key="JSON.stringify([activeAccount?.id, orders.map(o => o.updatedAt)])" />
+      <ProfitSummary v-if="can('analytics:read')" :key="JSON.stringify([activeAccount?.id, orders.map(o => o.updatedAt)])" />
 
     <!-- Alert Notices -->
     <v-alert v-if="notice" :type="noticeType" variant="tonal" closable class="mb-4" @click:close="notice=''">
@@ -917,12 +913,12 @@ async function saveStatusUpdate() {
               </div>
               <div class="item-qty-input">
                 <button type="button" class="qty-btn" :aria-label="l({ lo: 'ຫຼຸດຈຳນວນ', th: 'ลดจำนวน', en: 'Decrease' })" @click="it.quantity > 1 ? it.quantity-- : removeFormItem(idx)">-</button>
-                <input v-model.number="it.quantity" type="number" min="1" :aria-label="l({ lo: 'ຈຳນວນ', th: 'จำนวน', en: 'Quantity' })" class="qty-num"/>
-                <button type="button" class="qty-btn" :aria-label="l({ lo: 'ເພີ່ມຈຳນວນ', th: 'เพิ่มจำนวน', en: 'Increase' })" @click="it.quantity++">+</button>
+                <input v-model.number="it.quantity" type="number" min="1" :max="manualStock.available(it)" :aria-label="l({ lo: 'ຈຳນວນ', th: 'จำนวน', en: 'Quantity' })" class="qty-num"/>
+                <button type="button" class="qty-btn" :aria-label="l({ lo: 'ເພີ່ມຈຳນວນ', th: 'เพิ่มจำนวน', en: 'Increase' })" :disabled="it.quantity>=(manualStock.available(it)??0)" @click="it.quantity++">+</button>
               </div>
               <div class="item-unit-price">
                 <input v-model.number="it.unitPrice" readonly type="number" :aria-label="l({ lo: 'ລາຄາຕໍ່ໜ່ວຍ', th: 'ราคาต่อหน่วย', en: 'Unit Price' })" class="price-input" min="0"/>
-                <small>{{ orderForm.currency }} · Stock {{manualStock.balances.value[it.productId]??"—"}}</small>
+                <small>{{ orderForm.currency }} · Stock {{manualStock.available(it)??"—"}}</small>
               </div>
               <div class="item-total">
                 <strong>{{ formatMoney(it.quantity * it.unitPrice, orderForm.currency) }}</strong>
@@ -988,6 +984,7 @@ async function saveStatusUpdate() {
           <div class="fields-row-2 mb-2">
             <v-select
               v-model="orderForm.paymentStatus"
+              :disabled="orderForm.paymentMethod==='COD'"
               :items="[
                 { value: 'paid', label: l({ lo: 'ຊຳລະເງິນແລ້ວ', th: 'ชำระเงินแล้ว', en: 'Paid' }) },
                 { value: 'unpaid', label: l({ lo: 'ຍັງບໍ່ຊຳລະ (ລໍຖ້າ)', th: 'ยังไม่ชำระ (รอชำระ)', en: 'Unpaid' }) },
@@ -1049,7 +1046,7 @@ async function saveStatusUpdate() {
           <v-btn
             color="primary"
             :loading="creating"
-            :disabled="!orderForm.customerName.trim() || !validOrderPhone(orderForm.customerPhone,orderForm.deliveryCourier) || orderForm.items.length === 0"
+            :disabled="!orderForm.customerName.trim() || !validOrderPhone(orderForm.customerPhone,orderForm.deliveryCourier) || orderForm.items.length === 0 || !manualStock.check(orderForm.items)"
             @click="submitCreateOrder"
           >
             <v-icon icon="mdi-check" class="mr-1"/>

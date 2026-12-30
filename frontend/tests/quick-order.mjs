@@ -15,9 +15,9 @@ assert.equal(phoneExports.validOrderPhone('02012345678','Anousith Express'),true
 const [productId,warehouseId,id,requestKey,secondID]=process.argv.slice(2)
 const product={id:productId,salePrice:100,currency:'LAK',variants:JSON.stringify([{color:'red',size:'M',quantity:2,price:105}])}
 const second=secondID?{id:secondID,salePrice:200,currency:'LAK',variants:'[]'}:undefined
-let body
+let body,attempts=0,stockReads=0
 const scope={
-  computed,ref,quickWarehouse:ref(warehouseId),quickIds:ref([productId,secondID].filter(Boolean)),quickStock:{check:()=>true,refresh:async()=>{}},l:x=>x.en,validOrderPhone:phoneExports.validOrderPhone,requestKey,selectedOrderProduct:ref(product),products:ref(second?[product,second]:[product]),extraItems:ref(second?[{key:'second',productId:second.id,color:'',size:'',quantity:2}]:[]),activeSenderSummary:ref({key:'test',senderId:'test',pageId:'page',platform:'facebook'}),warehouses:ref([{id:warehouseId}]),
+  computed,ref,quickWarehouse:ref(warehouseId),quickIds:ref([productId,secondID].filter(Boolean)),quickStock:{check:()=>stockReads<=1,refresh:async()=>{stockReads++}},pendingQuickOrder:ref(),l:x=>x.en,validOrderPhone:phoneExports.validOrderPhone,requestKey,selectedOrderProduct:ref(product),products:ref(second?[product,second]:[product]),extraItems:ref(second?[{key:'second',productId:second.id,color:'',size:'',quantity:2}]:[]),activeSenderSummary:ref({key:'test',senderId:'test',pageId:'page',platform:'facebook'}),warehouses:ref([{id:warehouseId}]),
   quickOrderForm:{productId,quantity:1,color:'red',size:'M'},activeSender:ref('test'),
   recipient:{name:'Synthetic',address:'Fixture',phone:'02012345678',method:'cod'},
   conversations:ref({}),leads:ref({test:{id,pageId:'page'}}),submittingOrder:ref(false),
@@ -25,11 +25,20 @@ const scope={
   $fetch:async(path,options)=>{
     assert.equal(path,'/api/proxy/api/v1/orders')
     assert.equal(options.method,'POST')
+    assert.equal(options.headers['X-Packdee-Workspace'],'local')
+    attempts++;if(attempts===1){body=JSON.parse(JSON.stringify(options.body));throw {statusCode:503}}
+    assert.deepEqual(JSON.parse(JSON.stringify(options.body)),body)
     body={...options.body,creatorId:"spoofed",origin:"spoofed",customerPlatform:"spoofed"}
     return {id:'fixture',accountId:'local',deliveryCourier:'Anousith Express',senderId:'test',fulfillmentStatus:'confirmed',orderNumber:'TEST',totalAmount:105,currency:'LAK'}
   }
 }
-await Function(...Object.keys(scope),js+';return submitQuickOrder()')(...Object.values(scope))
+const run=Function(...Object.keys(scope),js+';return submitQuickOrder()')
+await run(...Object.values(scope))
+assert.ok(scope.pendingQuickOrder.value)
+await run(...Object.values(scope))
+assert.equal(attempts,2)
+assert.equal(stockReads,1)
+assert.equal(scope.pendingQuickOrder.value,undefined)
 assert.equal(scope.quickOrderDialog.value,false)
 assert.equal(body.items[0].unitPrice,105)
 assert.equal(body.items.length,second?2:1)

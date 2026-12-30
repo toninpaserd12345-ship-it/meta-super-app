@@ -2,10 +2,15 @@ package httpx
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"github.com/meta-super-app/backend/internal/domain"
+	"io"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -223,4 +228,118 @@ func TestMultiChannelCartDB(t *testing.T) {
 		t.Fatal("cross tenant movement leak")
 	}
 
+	batch := usecase.StockAdjustment{RequestKey: uuid.NewString(), WarehouseID: w2, Reason: "received", Counts: []usecase.SKUCount{{Color: "black", Size: "42", Quantity: 2}, {Color: "white", Size: "42", Quantity: 3}}}
+	check(inv.AdjustStock(ctx, a, shoes, staff, batch))
+	check(inv.AdjustStock(ctx, a, shoes, staff, batch))
+	batch.Counts[0].Quantity = 3
+	if inv.AdjustStock(ctx, a, shoes, staff, batch) == nil {
+		t.Fatal("changed stock adjustment replay accepted")
+	}
+	batch.RequestKey = uuid.NewString()
+	batch.Reason = "damaged"
+	batch.Note = "Test damage"
+	batch.Counts[0].Quantity = 1
+	batch.Counts[1].Quantity = 100
+	if inv.AdjustStock(ctx, a, shoes, staff, batch) == nil {
+		t.Fatal("atomic batch damage overdraw accepted")
+	}
+	rows, e = inv.LocationStocks(ctx, a, w2)
+	check(e)
+	if len(rows) != 1 || rows[0].Quantity != 14 {
+		t.Fatal("batch stock receipt or rollback mismatch")
+	}
+	var mapQty map[string]int64
+	check(json.Unmarshal([]byte(rows[0].SKUStock), &mapQty))
+	if mapQty[`["black","42"]`] != 3 || mapQty[`["white","42"]`] != 11 {
+		t.Fatalf("wrong batch SKU quantities: %v", mapQty)
+	}
+	hist, e = inv.StockHistory(ctx, a, shoes)
+	check(e)
+	if len(hist) != 5 {
+		t.Fatal("batch replay duplicated movement")
+	}
+
+	unpaid := usecase.CreateOrderInput{Key: uuid.NewString(), Confirmed: true, WarehouseID: w, Currency: "LAK", CustomerName: "QA unpaid", CustomerPhone: "02012345678", PaymentMethod: "Bank Transfer", PaymentStatus: "unpaid", FulfillmentStatus: "pending", DeliveryCourier: "Other", Items: []usecase.CreateOrderItemInput{{ProductID: q, Quantity: 1, UnitPrice: 200}}}
+	unpaidOrder := post(unpaid, 201)
+	if unpaidOrder.PrepaidAmount != 0 || unpaidOrder.PaymentStatus != "unpaid" || unpaidOrder.CODAmount != 0 {
+		t.Fatal("unpaid transfer incorrectly counted as received money")
+	}
+	unpaid.Key = uuid.NewString()
+	unpaid.PaymentMethod = "COD"
+	unpaid.PaymentStatus = "paid"
+	post(unpaid, 400)
+
+	identity := salesRoleIdentity{account: a}
+	roleHandler := Handler{auth: usecase.NewAuth(identity, identity, nil, identity), tokens: identity, Orders: u, Product: usecase.NewProduct(repository.NewGorm(g)), Inventory: inv}
+	roleApp := roleHandler.App()
+	roleCall := func(role, account, method, path string, body any, want int) string {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+role)
+		req.Header.Set("X-Account-ID", account)
+		response, err := roleApp.Test(req)
+		check(err)
+		defer response.Body.Close()
+		data, err := io.ReadAll(response.Body)
+		check(err)
+		if response.StatusCode != want {
+			t.Fatalf("%s %s %s got %d want %d: %s", role, method, path, response.StatusCode, want, data)
+		}
+		return string(data)
+	}
+	roleCall("viewer", a, "GET", "/api/v1/orders", nil, 200)
+	roleCall("viewer", a, "POST", "/api/v1/orders", pos, 403)
+	roleCall("member", a, "GET", "/api/v1/warehouses", nil, 200)
+	roleCall("member", a, "GET", "/api/v1/warehouses/"+w+"/stock", nil, 200)
+	safeProducts := roleCall("member", a, "GET", "/api/v1/products", nil, 200)
+	if strings.Contains(safeProducts, `"cost"`) || strings.Contains(safeProducts, `"targetProfit"`) {
+		t.Fatal("member received catalog costs")
+	}
+	safeOrders := roleCall("member", a, "GET", "/api/v1/orders", nil, 200)
+	if strings.Contains(safeOrders, `"productCost"`) || strings.Contains(safeOrders, `"costPrice"`) {
+		t.Fatal("member received order costs")
+	}
+	roleCall("member", a, "GET", "/api/v1/orders/profit", nil, 403)
+	roleCall("member", a, "POST", "/api/v1/products/"+p+"/stock/adjust", nil, 403)
+	roleCall("member", a, "POST", "/api/v1/meta/pages/connect", nil, 403)
+	roleCall("member", a, "PUT", "/api/v1/orders/"+sale.ID+"/status", nil, 403)
+	roleCall("member", uuid.NewString(), "GET", "/api/v1/orders", nil, 403)
+	pos.Key = uuid.NewString()
+	pos.Items = []usecase.CreateOrderItemInput{{ProductID: q, Quantity: 1, UnitPrice: 200}}
+	staffReceipt := roleCall("member", a, "POST", "/api/v1/orders", pos, 201)
+	if strings.Contains(staffReceipt, `"costPrice"`) || !strings.Contains(staffReceipt, `"origin":"pos"`) {
+		t.Fatal("staff receipt payload incorrect")
+	}
+	ownerProducts := roleCall("owner", a, "GET", "/api/v1/products", nil, 200)
+	if !strings.Contains(ownerProducts, `"cost"`) {
+		t.Fatal("owner lost catalog cost access")
+	}
+
+}
+
+type salesRoleIdentity struct {
+	domain.UserRepository
+	domain.AccountRepository
+	domain.TokenService
+	account string
+}
+
+func (s salesRoleIdentity) Parse(token string) (*domain.TokenClaims, error) {
+	if _, ok := domain.DefaultRoleClaims[domain.Role(token)]; !ok {
+		return nil, errors.New("invalid role")
+	}
+	return &domain.TokenClaims{UserID: token}, nil
+}
+func (s salesRoleIdentity) FindMembership(_ context.Context, user, id string) (*domain.Membership, error) {
+	if id != s.account {
+		return nil, errors.New("foreign workspace")
+	}
+	role := domain.Role(user)
+	claims, ok := domain.DefaultRoleClaims[role]
+	if !ok {
+		return nil, errors.New("unknown role")
+	}
+	return &domain.Membership{Account: domain.Account{ID: id}, Role: role, Claims: claims}, nil
 }

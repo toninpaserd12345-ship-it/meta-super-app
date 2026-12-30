@@ -13,7 +13,7 @@ const labels = computed(()=>[
 const primaryRoutes = ['/', '/live-chat', '/orders', '/pos', '/products', '/auto-replies']
 const allItems = computed(() => appNavigation.filter(item => !item.claim || can(item.claim)))
 const items = computed(() => {
-  const routes=can('pages:connect')?primaryRoutes.filter(p=>p!=='/auto-replies'):primaryRoutes.filter(p=>p!=='/pos')
+  const routes=can('orders:create')?primaryRoutes.filter(p=>p!=='/auto-replies'):primaryRoutes.filter(p=>p!=='/pos')
   return routes
     .map(path => allItems.value.find(item => item.to === path))
     .filter((item): item is NonNullable<typeof item> => Boolean(item))

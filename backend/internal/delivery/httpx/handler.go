@@ -169,17 +169,17 @@ func (h *Handler) App() *fiber.App {
 	auth.Post("/api/v1/meta/ad-accounts/:adAccountID/strategy-settings", requireAccount(h.auth, domain.ClaimPagesConnect), h.saveAdStrategySettings)
 	auth.Get("/api/v1/meta/ad-accounts/:adAccountID/strategy-settings/history", requireAccount(h.auth, domain.ClaimPagesRead), h.getAdStrategySettingsHistory)
 	auth.Get("/api/v1/meta/ad-accounts/:adAccountID/performance-analysis", requireAccount(h.auth, domain.ClaimPagesRead), h.getAdPerformanceAnalysis)
-	auth.Get("/api/v1/products", requireAccount(h.auth, domain.ClaimPagesRead), h.products)
+	auth.Get("/api/v1/products", requireAccount(h.auth, domain.ClaimPagesRead, "orders:create"), h.products)
 	auth.Post("/api/v1/products", requireAccount(h.auth, domain.ClaimPagesConnect), h.saveProduct)
 	auth.Delete("/api/v1/products/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.deleteProduct)
-	auth.Get("/api/v1/products/:id/stock", requireAccount(h.auth, domain.ClaimPagesRead), h.getProductStocks)
+	auth.Get("/api/v1/products/:id/stock", requireAccount(h.auth, domain.ClaimPagesRead, "orders:create"), h.getProductStocks)
 	auth.Get("/api/v1/products/:id/stock/history", requireAccount(h.auth, domain.ClaimPagesRead), h.stockHistory)
 	auth.Post("/api/v1/products/:id/stock/adjust", requireAccount(h.auth, domain.ClaimPagesConnect), h.adjustStock)
 	auth.Post("/api/v1/products/:id/stock", requireAccount(h.auth, domain.ClaimPagesConnect), h.setProductStock)
 
 	// Warehouses & Shops
-	auth.Get("/api/v1/warehouses/:id/stock", requireAccount(h.auth, domain.ClaimPagesRead), h.locationStocks)
-	auth.Get("/api/v1/warehouses", requireAccount(h.auth, domain.ClaimPagesRead), h.listWarehouses)
+	auth.Get("/api/v1/warehouses/:id/stock", requireAccount(h.auth, domain.ClaimPagesRead, "orders:create"), h.locationStocks)
+	auth.Get("/api/v1/warehouses", requireAccount(h.auth, domain.ClaimPagesRead, "orders:create"), h.listWarehouses)
 	auth.Post("/api/v1/warehouses", requireAccount(h.auth, domain.ClaimPagesConnect), h.createWarehouse)
 	auth.Put("/api/v1/warehouses/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.updateWarehouse)
 	auth.Delete("/api/v1/warehouses/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.deleteWarehouse)
@@ -193,8 +193,8 @@ func (h *Handler) App() *fiber.App {
 	auth.Post("/api/v1/orders/:id/shipment/book", requireAccount(h.auth, "orders:update"), h.carrierHandler(h.merchantCreate, func() bool { return h.Orders != nil }))
 	auth.Post("/api/v1/orders/:id/anousith", requireAccount(h.auth, "orders:update"), h.merchantHandler(h.merchantTracking))
 	// Orders Management & Stock Deduction
-	auth.Get("/api/v1/orders", requireAccount(h.auth, domain.ClaimPagesRead), h.listOrders)
-	auth.Post("/api/v1/orders", requireAccount(h.auth, domain.ClaimPagesConnect), h.createOrder)
+	auth.Get("/api/v1/orders", requireAccount(h.auth, "orders:read"), h.listOrders)
+	auth.Post("/api/v1/orders", requireAccount(h.auth, "orders:create"), h.createOrder)
 	auth.Post("/api/v1/orders/invite", requireAccount(h.auth, domain.ClaimPagesConnect), h.invite)
 	auth.Get("/api/v1/orders/bound/:lead", requireAccount(h.auth, domain.ClaimPagesRead), func(c fiber.Ctx) error {
 		id, e := h.Orders.Bound(c.Context(), c.Locals("accountID").(string), c.Params("lead"))
@@ -213,7 +213,7 @@ func (h *Handler) App() *fiber.App {
 		}
 		return c.SendStatus(204)
 	})
-	auth.Get("/api/v1/orders/profit", requireAccount(h.auth, domain.ClaimPagesRead), func(c fiber.Ctx) error {
+	auth.Get("/api/v1/orders/profit", requireAccount(h.auth, "analytics:read"), func(c fiber.Ctx) error {
 		if c.Query("since") != "" || c.Query("until") != "" {
 			rows, e := h.Orders.PeriodProfit(c.Context(), c.Locals("accountID").(string), c.Query("since"), c.Query("until"))
 			if e != nil {
@@ -228,7 +228,7 @@ func (h *Handler) App() *fiber.App {
 		return c.JSON(rows)
 	})
 	auth.Put("/api/v1/orders/spend", requireAccount(h.auth, domain.ClaimPagesConnect), h.saveSpend)
-	auth.Get("/api/v1/orders/:id", requireAccount(h.auth, domain.ClaimPagesRead), h.getOrder)
+	auth.Get("/api/v1/orders/:id", requireAccount(h.auth, "orders:read"), h.getOrder)
 	auth.Put("/api/v1/orders/:id/status", requireAccount(h.auth, domain.ClaimPagesConnect), h.updateOrderStatus)
 	auth.Delete("/api/v1/orders/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.deleteOrder)
 	// Team Management
@@ -273,6 +273,12 @@ func (h *Handler) products(c fiber.Ctx) error {
 		return usecaseError(c, err)
 	}
 	for i := range items {
+		if !accountCan(c, "analytics:read") {
+			items[i].Cost = nil
+			items[i].PackagingCost = 0
+			items[i].ShippingCostStore = 0
+			items[i].TargetProfit = 0
+		}
 		if items[i].ImageUrl != "" {
 			items[i].ImageUrl = h.Storage.GetPublicURL(items[i].ImageUrl)
 		}
