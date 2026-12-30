@@ -740,6 +740,7 @@ async function saveStatusUpdate() {
         </v-btn>
       </AppPageHeader>
       <div class="order-links">
+        <NuxtLink v-if="can('settings:update')" to="/orders/carrier-inbox"><v-icon icon="mdi-package-variant-closed" size="18"/> {{l({lo:'ບິນຂົນສົ່ງ',th:'บิลขนส่ง',en:'Carrier bills'})}}</NuxtLink>
         <NuxtLink v-if="can('settings:update')" data-testid="carrier-connection" to="/settings/shipping" :class="{connected:connection==='connected'}">
           <v-icon :icon="connection==='connected'?'mdi-check-circle-outline':'mdi-truck-outline'" size="18"/> {{connectionLabel}}
         </NuxtLink>

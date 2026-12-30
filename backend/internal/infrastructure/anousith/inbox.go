@@ -1,0 +1,112 @@
+package anousith
+
+import (
+	"context"
+	"encoding/json"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Fields come from the existing merchant ItemsFinalCustomers contract. A
+// summary flag is not bank-transfer evidence and a quoted fee is not payment.
+type MerchantParcel struct {
+	ID                json.Number `json:"_id"`
+	TrackingID        string      `json:"trackingId"`
+	ItemName          string      `json:"itemName"`
+	ReceiverName      string      `json:"receiverName"`
+	ReceiverPhone     string      `json:"receiverPhone"`
+	ItemStatus        string      `json:"itemStatus"`
+	IsCOD             json.Number `json:"isCod"`
+	ItemValueKIP      *int64      `json:"itemValueKIP"`
+	ItemValueTHB      *int64      `json:"itemValueTHB"`
+	ItemValueUSD      *int64      `json:"itemValueUSD"`
+	RealItemValueKIP  *int64      `json:"realItemValueKIP"`
+	PackagePrice      *int64      `json:"packagePrice"`
+	ChargeOnShop      *int        `json:"charge_on_shop"`
+	IsSummary         *int        `json:"isSummary"`
+	IsBackward        *int        `json:"isBackward"`
+	BillNumber        json.Number `json:"billNumber"`
+	BankStatus        *string     `json:"status_pay_by_bank"`
+	OriginReceiveDate *string     `json:"originReceiveDate"`
+	SendCompleteDate  *string     `json:"sendCompleteDate"`
+	OriginBranch      struct {
+		Name string `json:"branch_name"`
+	} `json:"originBranchId"`
+	DestinationBranch struct {
+		Name string `json:"branch_name"`
+	} `json:"destBranchId"`
+	Customer struct {
+		ID json.Number `json:"id_list"`
+	} `json:"customerId"`
+}
+
+const inboxQuery = `query itemsFinalCustomers($where:ItemFinalCustomerWhereInput,$limit:Int,$skip:Int,$orderBy:OrderByItemFinal){
+ itemsFinalCustomers(where:$where,limit:$limit,skip:$skip,orderBy:$orderBy){
+ total data {_id trackingId itemName receiverName receiverPhone itemStatus isCod itemValueKIP itemValueTHB itemValueUSD realItemValueKIP packagePrice charge_on_shop isSummary isBackward billNumber status_pay_by_bank originReceiveDate sendCompleteDate originBranchId{branch_name} destBranchId{branch_name} customerId{id_list}}
+ }
+}`
+
+func (c Client) MerchantParcels(ctx context.Context, merchant, token string, from, through time.Time) ([]MerchantParcel, error) {
+	id, e := strconv.ParseInt(merchant, 10, 64)
+	if e != nil || id <= 0 || token == "" {
+		return nil, Unauthorized
+	}
+	if through.Before(from) || through.After(from.AddDate(0, 0, 30)) {
+		return nil, Unavailable
+	}
+	end := through.AddDate(0, 0, 1)
+	rows := []MerchantParcel{}
+	seen := map[string]bool{}
+	// Separate created and origin-received dates so bills waiting for acceptance
+	// are not lost. Never infer deletion from absence or incomplete pagination.
+	for _, requested := range []bool{true, false} {
+		filter := map[string]any{"customerId": id, "isDeleted": 0}
+		vars := map[string]any{"where": filter, "limit": 100}
+		if requested {
+			filter["itemStatus"] = "REQUESTED"
+			filter["createdDate_gte"] = from.Format(time.DateOnly)
+			filter["createdDate_lt"] = end.Format(time.DateOnly)
+		} else {
+			filter["originReceiveDate_gte"] = from.Format(time.DateOnly)
+			filter["originReceiveDate_lt"] = end.Format(time.DateOnly)
+			filter["searchMultipleCOD"] = []string{"0", "1"}
+			filter["multipleItemStatus"] = []string{"TRANSIT_TO_DEST_BRANCH", "TRANSIT_TO_ORIGIN_BRANCH", "DEST_BRANCH_RECEIVED_FORWARD", "ORIGIN_BRANCH_RECEIVED_BACKWARD", "DEST_BRANCH_RECEIVED_BACKWARD", "ORIGIN_BRANCH_RECEIVED_FORWARD", "COMPLETED"}
+			vars["orderBy"] = "originReceiveDate_DESC"
+		}
+		for skip := 0; ; {
+			if skip >= 5000 {
+				return nil, Unavailable
+			}
+			vars["skip"] = skip
+			var out struct {
+				Page *struct {
+					Total *int
+					Data  []MerchantParcel
+				} `json:"itemsFinalCustomers"`
+			}
+			if e := c.call(ctx, "itemsFinalCustomers", inboxQuery, token, vars, &out); e != nil {
+				return nil, e
+			}
+			p := out.Page
+			if p == nil || p.Total == nil || *p.Total < 0 || p.Data == nil || len(p.Data) > 100 || skip+len(p.Data) > *p.Total || len(p.Data) == 0 && skip < *p.Total {
+				return nil, Unavailable
+			}
+			for _, r := range p.Data {
+				if r.Customer.ID.String() != merchant || r.ID.String() == "" || strings.TrimSpace(r.TrackingID) == "" || r.ItemStatus == "" {
+					return nil, Unavailable
+				}
+				if seen[r.TrackingID] {
+					return nil, Unavailable
+				}
+				seen[r.TrackingID] = true
+				rows = append(rows, r)
+			}
+			skip += len(p.Data)
+			if skip == *p.Total {
+				break
+			}
+		}
+	}
+	return rows, nil
+}

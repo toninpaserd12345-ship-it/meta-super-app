@@ -35,3 +35,14 @@ type AnousithDirectory struct {
 	Data      []byte
 	Expires   time.Time
 }
+
+// AnousithInbox stores the last complete explicitly refreshed carrier window.
+// Never an order or stock movement. Revision prevents reuse after reconnect.
+type AnousithInbox struct {
+	AccountID string `gorm:"type:uuid;primaryKey"`
+	Revision  string
+	From      string
+	Through   string
+	Data      []byte
+	FetchedAt time.Time
+}

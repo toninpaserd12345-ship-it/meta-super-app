@@ -9,17 +9,19 @@ export default defineEventHandler(async event => {
   const method=event.method
   const session=action==='session'
   const tracking=/^tracking\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(action)
-  const lookup=['branches','requested','verification'].includes(action)
+  const lookup=['branches','requested','verification','inbox'].includes(action)
   if(!session && !tracking && !lookup) throw createError({statusCode:404})
   if(!(session?['GET','POST','DELETE'].includes(method):tracking?method==='POST':method==='GET'))
     throw createError({statusCode:405})
   const auth=await getAuthContext(event)
   const workspace=auth.activeAccount.id
   if(getHeader(event,'x-packdee-workspace')!==workspace) throw createError({statusCode:403})
-  requireClaim(auth,tracking?'orders:update':method!=='GET'||action==='verification'?'settings:update':'orders:read')
+  requireClaim(auth,tracking?'orders:update':method!=='GET'||['verification','inbox'].includes(action)?'settings:update':'orders:read')
+  if(action==='inbox')requireClaim(auth,'orders:read')
   const path=tracking?'api/v1/orders/'+action.slice(9)+'/anousith':'api/v1/anousith'+(session?'':'/'+action)
   const url=new URL(getUpstreamUrl(event,path))
   const query=getQuery(event)
+  if(action==='inbox')for(const k of ['from','through','refresh'])url.searchParams.set(k,String(query[k]??''))
   if(action==='requested')url.searchParams.set('date',String(query.date??''))
   if(action==='branches' && query.refresh!==undefined)url.searchParams.set('refresh',String(query.refresh))
   let body:string|undefined
