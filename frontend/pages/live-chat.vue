@@ -109,6 +109,7 @@ const orderError=ref('')
 const canOrder=computed(()=>can('pages:connect'))
 const quickOrderForm = reactive({
   branchId:'',carrierCategoryId:'',
+  shippingOriginBranchId:'',rememberOrigin:true,
   warehouseId: '',
   productId: '',
   color: '',
@@ -627,6 +628,8 @@ const selectedOrderTotal=computed(()=> (cartSubtotal.value+Number(quickOrderForm
 const quickStock=useCartStock()
 const {loading:quickStockLoading,failed:quickStockFailed}=quickStock
 const quickWarehouse=computed(()=>quickOrderForm.warehouseId||warehouses.value.find((w:Warehouse)=>w.isDefault)?.id||warehouses.value[0]?.id||'')
+const quickOriginName=computed(()=>warehouses.value.find((w:Warehouse)=>w.id===quickWarehouse.value)?.defaultAnousithOriginName||'')
+watch([quickWarehouse,quickOrderDialog],()=>{if(quickOrderDialog.value){quickOrderForm.shippingOriginBranchId=warehouses.value.find((w:Warehouse)=>w.id===quickWarehouse.value)?.defaultAnousithOriginId||'';quickOrderForm.rememberOrigin=true}})
 const quickIds=computed(()=>[...new Set(cartItems.value.map(i=>i.line.productId).filter(Boolean))].sort())
 watch([quickIds,quickWarehouse,quickOrderDialog],()=>{if(quickOrderDialog.value)void quickStock.refresh(quickIds.value,quickWarehouse.value)})
 
@@ -876,6 +879,8 @@ const submitQuickOrder = async () => {
        shippingFee:Number(quickOrderForm.shippingFee||0),currency:prod.currency||'LAK',
        paymentStatus:recipient.method==='transfer'?'paid':'unpaid',paymentMethod:recipient.method,fulfillmentStatus:'confirmed',
        branchId:quickOrderForm.deliveryCourier==='Anousith Express'?quickOrderForm.branchId:'',
+       shippingOriginBranchId:quickOrderForm.deliveryCourier==='Anousith Express'?quickOrderForm.shippingOriginBranchId||'':'',
+       rememberOrigin:quickOrderForm.deliveryCourier==='Anousith Express'&&!!quickOrderForm.shippingOriginBranchId&&quickOrderForm.rememberOrigin,
        rememberDestination:quickOrderForm.deliveryCourier==='Anousith Express'&&!!quickOrderForm.branchId&&rememberDestination.value,
        carrierCategoryId:quickOrderForm.deliveryCourier==='Anousith Express'?quickOrderForm.carrierCategoryId:'',
        deliveryCourier:quickOrderForm.deliveryCourier||'Anousith Express',deliveryTracking:quickOrderForm.deliveryTracking||'',notes:quickOrderForm.notes,
@@ -886,6 +891,7 @@ const submitQuickOrder = async () => {
     // identical request before checking stock again; backend idempotency wins.
     const createdOrder=await $fetch<Order>('/api/proxy/api/v1/orders',{method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace||''},body:pendingQuickOrder.value})
     if(workspace!==activeAccount.value?.id||key!==activeSender.value)return
+    if(createdOrder.warehouse){const wh=warehouses.value.find((w:Warehouse)=>w.id===createdOrder.warehouseId);if(wh)Object.assign(wh,createdOrder.warehouse)}
     const remembered=pendingQuickOrder.value?.rememberDestination
     if(remembered&&createdOrder.leadId&&createdOrder.branchId){
       const c=activeSenderSummary.value
@@ -1936,6 +1942,8 @@ const formatTime = (ts: string) => {
                 <option v-for="carrier in shippingChoices" :key="carrier.value" :value="carrier.value">{{carrier.label}}</option>
               </select></label>
           <template v-if="quickOrderForm.deliveryCourier==='Anousith Express'">
+            <AnousithPicker compact origin v-model:branch="quickOrderForm.shippingOriginBranchId" :saved="quickOriginName"/>
+            <label v-if="quickOrderForm.shippingOriginBranchId" class="remember-destination"><input type="checkbox" v-model="quickOrderForm.rememberOrigin"> {{l({lo:'ຈື່ສາຂາຕົ້ນທາງຂອງສາງນີ້',th:'จำสาขาต้นทางของคลังนี้',en:'Remember origin for this warehouse'})}}</label>
             <AnousithPicker compact ref="quickOrderPicker" v-model:branch="quickOrderForm.branchId" v-model:category="quickOrderForm.carrierCategoryId" :saved="preferredDestinationName"/>
             <label v-if="quickOrderForm.branchId" class="remember-destination"><input type="checkbox" v-model="rememberDestination"> {{l({lo:'ຈື່ສາຂານີ້ໄວ້ສຳລັບລູກຄ້າ',th:'จำสาขานี้สำหรับลูกค้า',en:'Remember this customer’s branch'})}}</label>
           </template>
@@ -1943,7 +1951,7 @@ const formatTime = (ts: string) => {
           <h3>{{l({lo:'ຍອດເກັບເງິນ',th:'ยอดเรียกเก็บ',en:'Amount due'})}}</h3>
           <div class="sale-pair">
             <label>{{l({lo:'ການຊຳລະ',th:'การชำระเงิน',en:'Payment'})}}<select v-model="recipient.method"><option v-if="quickOrderForm.deliveryCourier!=='Store Pickup'" value="cod">COD</option><option v-else value="cash">{{l({lo:'ຈ່າຍຕອນມາຮັບ',th:'จ่ายเมื่อมารับ',en:'Pay at pickup'})}}</option><option value="transfer">{{l({lo:'ໄດ້ຮັບເງິນໂອນແລ້ວ',th:'ได้รับเงินโอนแล้ว',en:'Transfer received'})}}</option></select></label>
-            <label v-if="quickOrderForm.deliveryCourier!=='Store Pickup'">{{l({lo:'ຄ່າສົ່ງ',th:'ค่าส่ง',en:'Delivery fee'})}}<input type="number" min="0" v-model.number="quickOrderForm.shippingFee"></label>
+            <label v-if="quickOrderForm.deliveryCourier!=='Store Pickup'">{{l({lo:'ຄ່າສົ່ງທີ່ເກັບຈາກລູກຄ້າ',th:'ค่าส่งที่เก็บจากลูกค้า',en:'Shipping charged to customer'})}}<input type="number" min="0" inputmode="decimal" v-model.number="quickOrderForm.shippingFee"></label>
           </div>
           <details><summary>{{ quickOrderForm.deliveryCourier }} · {{l({lo:'ສາງ ແລະ ໝາຍເຫດ',th:'คลังและบันทึก',en:'Warehouse & notes'})}}</summary>
 
@@ -1962,6 +1970,7 @@ const formatTime = (ts: string) => {
           <p v-if="orderError" role="alert">{{ orderError }}</p>
           <template v-if="selectedOrderProduct">
             <small>{{cartItems.length}} {{l({lo:'ລາຍການ',th:'รายการ',en:'items'})}} · {{cartQuantity}} {{l({lo:'ອັນ',th:'ชิ้น',en:'units'})}}</small>
+            <small v-if="quickOrderForm.deliveryCourier!=='Store Pickup'">{{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Items'})}} {{cartSubtotal.toLocaleString()}} + {{l({lo:'ຄ່າສົ່ງ',th:'ค่าส่ง',en:'Shipping'})}} {{Number(quickOrderForm.shippingFee||0).toLocaleString()}} {{selectedOrderProduct.currency||'LAK'}}</small>
             <strong>{{recipient.method==='cod'?'COD':recipient.method==='cash'?l({lo:'ຈ່າຍຕອນຮັບ',th:'จ่ายเมื่อรับ',en:'Pay at pickup'}):'Paid'}} · {{ cartSubtotal ? selectedOrderTotal : '—' }} {{selectedOrderProduct.currency || 'LAK'}}</strong>
           </template>
           <small v-if="quickOrderIssue&&!orderError" aria-live="polite">{{quickOrderIssue}}</small>

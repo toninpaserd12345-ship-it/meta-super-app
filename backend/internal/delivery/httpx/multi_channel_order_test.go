@@ -336,13 +336,16 @@ func TestMultiChannelCartDB(t *testing.T) {
 	check(g.AutoMigrate(&db.AnousithDirectory{}, &db.AnousithConnection{}))
 	revision := uuid.NewString()
 	check(g.Create(&db.AnousithConnection{AccountID: a, Merchant: "1", Ciphertext: []byte("synthetic"), Revision: revision, ExpiresAt: time.Now().Add(time.Hour)}).Error)
-	dir := carrier.Directory{Branches: []carrier.Location{{ID: "12", Name: "Fixture branch", ProvinceID: "1", Province: "Fixture province", District: "Fixture district"}}, Categories: []carrier.Category{{ID: "46", Title: "Custom"}}}
+	dir := carrier.Directory{Branches: []carrier.Location{{ID: "12", Name: "Fixture branch", ProvinceID: "1", Province: "Fixture province", District: "Fixture district"}, {ID: "11", Name: "Fixture origin", ProvinceID: "1", Province: "Fixture province"}}, Categories: []carrier.Category{{ID: "46", Title: "Custom"}}}
 	rawDir, err := json.Marshal(dir)
 	check(err)
 	check(g.Create(&db.AnousithDirectory{AccountID: a, Revision: revision, Expires: time.Now().Add(time.Hour), Data: rawDir}).Error)
 	check(g.Model(&db.ProductModel{}).Where("account_id=? AND id=?", a, q).Update("weight", 0.25).Error)
-	savedDefault := usecase.CreateOrderInput{Key: uuid.NewString(), Confirmed: true, WarehouseID: w, PageID: "page", SenderID: "test", LeadID: fb, CustomerName: "Fixture", CustomerPhone: "02012345678", CustomerAddress: "", RememberDestination: true, BranchID: "12", CarrierCategoryID: "46", DeliveryCourier: "Anousith Express", Currency: "LAK", PaymentStatus: "unpaid", PaymentMethod: "cod", FulfillmentStatus: "confirmed", Items: []usecase.CreateOrderItemInput{{ProductID: q, Quantity: 1, UnitPrice: 200}}}
+	savedDefault := usecase.CreateOrderInput{Key: uuid.NewString(), Confirmed: true, WarehouseID: w, PageID: "page", SenderID: "test", LeadID: fb, CustomerName: "Fixture", CustomerPhone: "02012345678", CustomerAddress: "", RememberDestination: true, BranchID: "12", ShippingOriginBranchID: "11", RememberOrigin: true, ShippingFee: 10, CarrierCategoryID: "46", DeliveryCourier: "Anousith Express", Currency: "LAK", PaymentStatus: "unpaid", PaymentMethod: "cod", FulfillmentStatus: "confirmed", Items: []usecase.CreateOrderItemInput{{ProductID: q, Quantity: 1, UnitPrice: 200}}}
 	newOrder := post(savedDefault, 201)
+	if newOrder.ShippingOriginBranchID != "11" || newOrder.ShippingOriginBranchName != "Fixture origin" || newOrder.CODAmount != 210 || newOrder.TotalAmount != 210 || newOrder.Warehouse == nil || newOrder.Warehouse.DefaultAnousithOriginID != "11" {
+		t.Fatal("origin and COD freight not persisted")
+	}
 	if !strings.Contains(newOrder.CustomerAddress, "Fixture branch") || len(newOrder.Items) != 1 || newOrder.Items[0].WeightKg == nil || *newOrder.Items[0].WeightKg != 0.25 {
 		t.Fatal("branch address derivation or weight snapshot failed")
 	}
@@ -355,6 +358,10 @@ func TestMultiChannelCartDB(t *testing.T) {
 	if fbSaved.DefaultAnousithBranchID != "12" || fbSaved.DefaultAnousithBranchName != "Fixture branch" || waSaved.DefaultAnousithBranchID != "" {
 		t.Fatal("destination preference crossed customer channel")
 	}
+	invalidOrigin := savedDefault
+	invalidOrigin.Key = uuid.NewString()
+	invalidOrigin.ShippingOriginBranchID = "invalid"
+	post(invalidOrigin, 400)
 	savedDefault.Key = uuid.NewString()
 	savedDefault.BranchID = "invalid"
 	post(savedDefault, 400)
@@ -362,6 +369,9 @@ func TestMultiChannelCartDB(t *testing.T) {
 	pickup := savedDefault
 	pickup.Key = uuid.NewString()
 	pickup.RememberDestination = false
+	pickup.RememberOrigin = false
+	pickup.ShippingOriginBranchID = ""
+	pickup.ShippingFee = 0
 	pickup.BranchID = ""
 	pickup.CarrierCategoryID = ""
 	pickup.CustomerAddress = "Store pickup"

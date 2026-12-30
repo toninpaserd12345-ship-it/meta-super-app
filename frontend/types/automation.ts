@@ -104,6 +104,8 @@ export interface Order {
   carrierParcelId?:string
   carrierSubmittedAt?:string
   shipmentDraft?: ShipmentDraft
+  shippingOriginBranchId?:string
+  shippingOriginBranchName?:string
   branchId?:string
   branchName?:string
   branchProvinceId?:string

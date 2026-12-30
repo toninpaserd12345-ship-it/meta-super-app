@@ -44,14 +44,16 @@ type CreateOrderItemInput struct {
 }
 
 type CreateOrderInput struct {
-	RememberDestination bool   `json:"rememberDestination,omitempty"`
-	CarrierCategoryID   string `json:"carrierCategoryId"`
-	BranchID            string `json:"branchId"`
-	CreatorID           string `json:"-"`
-	invite              *database.CheckoutInvite
-	Key                 string `json:"requestKey"`
-	Confirmed           bool   `json:"confirmed"`
-	POS                 bool   `json:"pos"`
+	RememberDestination    bool   `json:"rememberDestination,omitempty"`
+	ShippingOriginBranchID string `json:"shippingOriginBranchId,omitempty"`
+	RememberOrigin         bool   `json:"rememberOrigin,omitempty"`
+	CarrierCategoryID      string `json:"carrierCategoryId"`
+	BranchID               string `json:"branchId"`
+	CreatorID              string `json:"-"`
+	invite                 *database.CheckoutInvite
+	Key                    string `json:"requestKey"`
+	Confirmed              bool   `json:"confirmed"`
+	POS                    bool   `json:"pos"`
 
 	WarehouseID       string                 `json:"warehouseId"`
 	CustomerName      string                 `json:"customerName"`
@@ -183,6 +185,9 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 	if in.RememberDestination && (!quick || in.invite != nil || in.BranchID == "" || in.DeliveryCourier != "Anousith Express") {
 		return nil, errors.New("destination default requires a verified customer and carrier branch")
 	}
+	if (in.ShippingOriginBranchID != "" || in.RememberOrigin) && (in.POS || in.invite != nil || in.DeliveryCourier != "Anousith Express" || in.ShippingOriginBranchID == "") {
+		return nil, errors.New("origin requires a valid carrier branch")
+	}
 	if in.POS {
 		if _, err := uuid.Parse(in.Key); err != nil || !in.Confirmed || len(in.Items) > 30 || in.WarehouseID == "" || in.SenderID != "" || in.PageID != "" || in.LeadID != "" || in.AdID != "" || in.CampaignID != "" || in.Discount < 0 || in.ShippingFee != 0 || in.PackagingCost != nil || in.StoreShippingCost != nil || in.DeliveryCourier != "Store Pickup" || in.DeliveryTracking != "" || in.BranchID != "" || in.CarrierCategoryID != "" || fulStatus != "delivered" || payStatus != "paid" || !(in.PaymentMethod == "cash" || in.PaymentMethod == "transfer") {
 			return nil, errors.New("invalid POS checkout")
@@ -264,6 +269,19 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 		var warehouse database.WarehouseModel
 		if err := tx.Where("id = ? AND account_id = ?", warehouseID, accountID).First(&warehouse).Error; err != nil {
 			return fmt.Errorf("resolve order warehouse: %w", err)
+		}
+		originName := ""
+		if in.ShippingOriginBranchID != "" {
+			fields, e := branchFields(tx, accountID, in.DeliveryCourier, in.ShippingOriginBranchID, "")
+			if e != nil {
+				return e
+			}
+			originName = fields["branch_name"].(string)
+			if in.RememberOrigin {
+				if e := tx.Model(&database.WarehouseModel{}).Where("id=? AND account_id=?", warehouseID, accountID).Updates(map[string]any{"default_anousith_origin_id": in.ShippingOriginBranchID, "default_anousith_origin_name": originName}).Error; e != nil {
+					return e
+				}
+			}
 		}
 		if in.POS && !warehouse.IsActive {
 			return errors.New("warehouse inactive")
@@ -532,6 +550,7 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 
 		reference, _ := branch["carrier_reference_price"].(*float64)
 		orderRow := database.OrderModel{
+			ShippingOriginBranchID: in.ShippingOriginBranchID, ShippingOriginBranchName: originName,
 			CarrierCategoryID: in.CarrierCategoryID, CarrierCategoryTitle: branch["carrier_category_title"].(string), CarrierReferencePrice: reference,
 			BranchID: in.BranchID, BranchName: branch["branch_name"].(string), BranchAddress: branch["branch_address"].(string), BranchProvinceID: branch["branch_province_id"].(string),
 			CreatorID: in.CreatorID, Origin: origin, CustomerPlatform: platform,
@@ -784,6 +803,8 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 			}
 			d.OriginBranchName = origin["branch_name"].(string)
 			d.OriginProvinceID = origin["branch_province_id"].(string)
+			updates["shipping_origin_branch_id"] = d.OriginBranchID
+			updates["shipping_origin_branch_name"] = d.OriginBranchName
 			if in.RememberOrigin {
 				r := tx.Model(&database.WarehouseModel{}).Where("id=? AND account_id=?", order.WarehouseID, accountID).Updates(map[string]any{"default_anousith_origin_id": d.OriginBranchID, "default_anousith_origin_name": d.OriginBranchName})
 				if r.Error != nil {
@@ -801,6 +822,10 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 			updates["shipment_draft"] = string(raw)
 		} else if courier != "Anousith Express" || branchID != order.BranchID || category != order.CarrierCategoryID {
 			updates["shipment_draft"] = nil
+			if courier != "Anousith Express" {
+				updates["shipping_origin_branch_id"] = ""
+				updates["shipping_origin_branch_name"] = ""
+			}
 		}
 		if err := applyShipment(manualCarrier{}, order, in, updates); err != nil {
 			return err

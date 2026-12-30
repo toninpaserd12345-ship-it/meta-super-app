@@ -67,6 +67,8 @@ interface OrderFormItem {
 const orderForm = reactive<{
   pageId: string
   warehouseId: string
+  shippingOriginBranchId: string
+  rememberOrigin: boolean
   customerName: string
   customerPhone: string
   customerAddress: string
@@ -84,6 +86,7 @@ const orderForm = reactive<{
 }>({
   pageId: '',
   warehouseId: '',
+  shippingOriginBranchId:'',rememberOrigin:true,
   customerName: '',
   customerPhone: '',
   customerAddress: '',
@@ -364,7 +367,7 @@ const filteredOrders = computed(() => {
       order.orderNumber.toLowerCase().includes(q) ||
       order.customerName.toLowerCase().includes(q) ||
       order.customerPhone.includes(q) ||
-      [order.branchName,order.shipmentDraft?.originBranchName,order.shipmentDraft?.recipient,order.shipmentDraft?.phone].join(' ').toLowerCase().includes(q) ||
+      [order.branchName,order.shippingOriginBranchName,order.shipmentDraft?.originBranchName,order.shipmentDraft?.recipient,order.shipmentDraft?.phone].join(' ').toLowerCase().includes(q) ||
       order.items?.some(item=>[item.productCode,item.productName].join(' ').toLowerCase().includes(q)) ||
       (order.deliveryTracking && order.deliveryTracking.toLowerCase().includes(q))
     )
@@ -512,6 +515,8 @@ async function submitCreateOrder() {
       codAmount: orderForm.paymentMethod === 'COD' ? formTotal.value : 0,
       fulfillmentStatus: orderForm.paymentStatus === 'paid' || orderForm.paymentMethod === 'COD' ? 'confirmed' : 'pending',
       branchId:orderForm.deliveryCourier==='Anousith Express'?draftBranch.value:'',
+      shippingOriginBranchId:orderForm.deliveryCourier==='Anousith Express'?orderForm.shippingOriginBranchId||'':'',
+      rememberOrigin:orderForm.deliveryCourier==='Anousith Express'&&!!orderForm.shippingOriginBranchId&&orderForm.rememberOrigin,
       carrierCategoryId:orderForm.deliveryCourier==='Anousith Express'?draftCategory.value:'',
       deliveryCourier: orderForm.deliveryCourier,
       deliveryTracking: orderForm.deliveryTracking.trim(),
@@ -535,6 +540,7 @@ async function submitCreateOrder() {
       body:pendingManualOrder.value!.payload,
     })
     if(workspace!==activeAccount.value?.id)return
+    if(created.warehouse){const wh=warehouses.value.find(w=>w.id===created.warehouseId);if(wh)Object.assign(wh,created.warehouse)}
     pendingManualOrder.value=undefined
     createDialog.value = false
     noticeType.value = 'success'
@@ -618,6 +624,8 @@ ${o.notes ? `ໝາຍເຫດ: ${o.notes}\n` : ''}============================
   }, 2500)
 }
 
+const manualOriginName=computed(()=>warehouses.value.find(w=>w.id===orderForm.warehouseId)?.defaultAnousithOriginName||'')
+watch([()=>orderForm.warehouseId,createDialog],()=>{if(createDialog.value){orderForm.shippingOriginBranchId=warehouses.value.find(w=>w.id===orderForm.warehouseId)?.defaultAnousithOriginId||'';orderForm.rememberOrigin=true}})
 const draftBranch=ref('')
 const draftCategory=ref('')
 const shipment = reactive({ branch:'',category:'',saved:'', labelUrl:'', actualShipping:'', fees:'', returnFee:'', codTransferStatus:'', link:'' })
@@ -849,7 +857,11 @@ async function saveStatusUpdate() {
             class="mb-3"
           />
 
-          <AnousithPicker compact v-if="orderForm.deliveryCourier==='Anousith Express'" v-model:branch="draftBranch" v-model:category="draftCategory"/>
+          <template v-if="orderForm.deliveryCourier==='Anousith Express'">
+          <AnousithPicker compact origin v-model:branch="orderForm.shippingOriginBranchId" :saved="manualOriginName"/>
+          <label v-if="orderForm.shippingOriginBranchId" class="d-flex align-center ga-2 py-2"><input type="checkbox" v-model="orderForm.rememberOrigin"> {{l({lo:'ຈື່ສາຂາຕົ້ນທາງຂອງສາງນີ້',th:'จำสาขาต้นทางของคลังนี้',en:'Remember origin for this warehouse'})}}</label>
+          <AnousithPicker compact v-model:branch="draftBranch" v-model:category="draftCategory"/>
+          </template>
           <!-- Step 2: Line Items -->
           <div class="form-section-title">
             <v-icon icon="mdi-package-variant" size="16" class="mr-1"/>
@@ -958,7 +970,7 @@ async function saveStatusUpdate() {
               v-model.number="orderForm.shippingFee"
               type="number"
               min="0"
-              :label="l({ lo: 'ຄ່າຈັດສົ່ງ', th: 'ค่าจัดส่ง', en: 'Shipping Fee' })"
+              :label="l({ lo: 'ຄ່າສົ່ງທີ່ເກັບຈາກລູກຄ້າ', th: 'ค่าส่งที่เก็บจากลูกค้า', en: 'Shipping charged to customer' })"
               density="compact"
               variant="outlined"
             />
@@ -1084,7 +1096,7 @@ async function saveStatusUpdate() {
           <div class="detail-route">
             <strong>{{statusNames[selectedOrder.fulfillmentStatus]}} · {{payment(selectedOrder)}}</strong>
             <span>{{selectedOrder.deliveryCourier}} {{selectedOrder.deliveryTracking}}</span>
-            <span v-if="selectedOrder.shipmentDraft">{{selectedOrder.shipmentDraft.originBranchName}} → {{selectedOrder.branchName}}</span>
+            <span v-if="selectedOrder.shippingOriginBranchName || selectedOrder.shipmentDraft?.originBranchName">{{selectedOrder.shipmentDraft?.originBranchName || selectedOrder.shippingOriginBranchName}} → {{selectedOrder.branchName}}</span>
             <span v-if="selectedOrder.branchAddress">{{selectedOrder.branchAddress}}</span>
             <span v-if="selectedOrder.shipmentDraft && canPrepare(selectedOrder)">{{statusNames.drafts}} · {{selectedOrder.shipmentDraft.recipient}} · {{selectedOrder.shipmentDraft.phone}}</span>
             <button v-if="can('pages:connect') && canPrepare(selectedOrder)" type="button" @click="prepare(selectedOrder)">{{selectedOrder.shipmentDraft?statusNames.drafts:prepareLabel}} · Anousith <v-icon icon="mdi-arrow-right" size="18"/></button>
@@ -1289,6 +1301,12 @@ async function saveStatusUpdate() {
           <v-text-field v-model="shipment.actualShipping" type="number" min="0" :label="l({lo:'ຄ່າຂົນສົ່ງຈິງ ບໍ່ລວມຄ່າທຳນຽມ',th:'ค่าส่งจริงไม่รวมค่าธรรมเนียม',en:'Actual freight excluding fees'})" />
           <v-text-field v-model="shipment.fees" type="number" min="0" :label="l({lo:'ຄ່າທຳນຽມລວມ COD ບໍ່ລວມຕີກັບ',th:'ค่าธรรมเนียมรวม COD ไม่รวมตีกลับ',en:'All fees including COD, excluding returns'})" />
           <v-text-field v-model="shipment.returnFee" type="number" min="0" :label="l({lo:'ຄ່າຕີກັບ',th:'ค่าตีกลับ',en:'Return fee'})" />
+          <div v-if="shipmentOrder?.isCod && shipment.actualShipping!=='' && shipment.fees!=='' && Number.isFinite(Number(shipment.actualShipping)) && Number.isFinite(Number(shipment.fees)) && Number(shipment.actualShipping)>=0 && Number(shipment.fees)>=0" class="order-summary-box mb-3" aria-live="polite">
+            <div class="summary-line"><span>{{l({lo:'ຍອດ COD ທີ່ຕ້ອງເກັບ',th:'ยอด COD ที่ต้องเก็บ',en:'COD to collect'})}}</span><strong>{{formatMoney(shipmentOrder.codAmount||0,shipmentOrder.currency)}}</strong></div>
+            <div class="summary-line"><span>{{l({lo:'ຫັກຄ່າສົ່ງ ແລະ ທຳນຽມ',th:'หักค่าส่งและค่าธรรมเนียม',en:'Less freight and fees'})}}</span><strong>− {{formatMoney(Number(shipment.actualShipping)+Number(shipment.fees),shipmentOrder.currency)}}</strong></div>
+            <div class="summary-line total-highlight"><span>{{l({lo:'ເຫຼືອຫຼັງຫັກຄ່າຂົນສົ່ງ',th:'เหลือหลังหักค่าขนส่ง',en:'Net after shipping costs'})}}</span><strong>{{formatMoney((shipmentOrder.codAmount||0)-Number(shipment.actualShipping)-Number(shipment.fees),shipmentOrder.currency)}}</strong></div>
+            <small>{{l({lo:'ບໍ່ແມ່ນຍອດໂອນຈິງຈາກຂົນສົ່ງ; ກວດກັບລາຍການໂອນເງິນ.',th:'ไม่ใช่ยอดโอนจริงจากขนส่ง โปรดเทียบรายการโอน',en:'Not a verified carrier payout; reconcile against the remittance.'})}}</small>
+          </div>
           <v-select v-if="shipment.codTransferStatus" v-model="shipment.codTransferStatus" :items="['pending','settled']" :label="l({lo:'ການໂອນ COD',th:'การโอน COD',en:'COD transfer'})" />
           </section>
           <v-textarea

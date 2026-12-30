@@ -28,7 +28,7 @@ const editingRecipient=ref(!order.customerName||!order.customerPhone)
 const estimatedWeight=order.items?.length&&order.items.every(x=>typeof x.weightKg==='number'&&x.weightKg>0)?Math.round(order.items.reduce((sum,x)=>sum+Number(x.weightKg)*x.quantity,0)*100)/100:null
 const parcelLabel=order.items?.map(i=>[i.productName,i.color,i.size,'× '+i.quantity].filter(Boolean).join(' · ')).join(', ')||''
 const draft=reactive<ShipmentDraft>(order.shipmentDraft ? {...order.shipmentDraft} : {
-  originBranchId:order.warehouse?.defaultAnousithOriginId||'',parcelName:parcelLabel,
+  originBranchId:order.shippingOriginBranchId||order.warehouse?.defaultAnousithOriginId||'',parcelName:parcelLabel,
   recipient:order.customerName,phone:order.customerPhone || '',feePaid:false,
   weightKg:estimatedWeight,lengthCm:null,widthCm:null,heightCm:null,cod:!!order.isCod,codAmount:order.codAmount ?? 0
 })
@@ -37,7 +37,7 @@ draft.codAmount=order.isCod?order.codAmount??0:0
 const phone=ref(anousithNationalPhone(draft.phone))
 const measurements=['weightKg','lengthCm','widthCm','heightCm'] as const
 const labels=computed(()=>[l({lo:'ນ້ຳໜັກ',th:'น้ำหนัก',en:'Weight'})+' · kg',l({lo:'ຍາວ',th:'ยาว',en:'Length'})+' · cm',l({lo:'ກວ້າງ',th:'กว้าง',en:'Width'})+' · cm',l({lo:'ສູງ',th:'สูง',en:'Height'})+' · cm'])
-const from=computed(()=>origin.value?.selected?.name || (order.shipmentDraft?.originBranchId===draft.originBranchId?order.shipmentDraft?.originBranchName:'') || draft.originBranchId)
+const from=computed(()=>origin.value?.selected?.name || (order.shipmentDraft?.originBranchId===draft.originBranchId?order.shipmentDraft?.originBranchName:'') || (order.shippingOriginBranchId===draft.originBranchId?order.shippingOriginBranchName:'') || (order.warehouse?.defaultAnousithOriginId===draft.originBranchId?order.warehouse?.defaultAnousithOriginName:'') || draft.originBranchId)
 const to=computed(()=>destination.value?.selected?.name || (branch.value===order.branchId?order.branchName:'') || branch.value)
 const item=computed(()=>destination.value?.parcel?.title || (category.value===order.carrierCategoryId?order.carrierCategoryTitle:'') || category.value)
 const reference=computed(()=>{
@@ -51,6 +51,7 @@ const reference=computed(()=>{
  if(group(a)&&group(b)&&group(a)!==group(b))cost=cost*140/100
  return Math.floor(cost/1000)*1000-1000+([43,50,60,75,80,90,99,120,130,150,350].map((max,i)=>({max,fee:[1000,2000,4000,5000,7000,8000,10000,11000,12000,14000,15000][i]!})).find(x=>size<=x.max)?.fee||0)+(weight>=41?10000:weight>=16?2000:weight>=6?1000:0)
 })
+const currencyAmount=(value:number)=>Number(value).toLocaleString('en-US',{maximumFractionDigits:2})+' '+order.currency
 const feeLabel=computed(()=>draft.feePaid?l({lo:'ຈ່າຍຄ່າຝາກແລ້ວ',th:'ชำระค่าส่งแล้ว',en:'Fee paid'}):l({lo:'ຍັງບໍ່ຈ່າຍຄ່າຝາກ',th:'ยังไม่ได้ชำระค่าส่ง',en:'Fee unpaid'}))
 const draftLabel=computed(()=>l({lo:'ຮ່າງໃບຝາກ',th:'ร่างใบส่ง',en:'Shipment draft'}))
 const customSize=computed(()=>category.value==='46')
@@ -102,7 +103,7 @@ async function save(sync=false){
    <v-card-text class="draft-body">
     <p class="mode">{{l({lo:'ພາຍໃນປະເທດ · ຮັບຢູ່ສາຂາ',th:'ในประเทศ · รับที่สาขา',en:'Domestic · Branch pickup'})}}</p>
     <div v-show="!reviewing" class="edit">
-     <AnousithPicker compact ref="origin" origin v-model:branch="draft.originBranchId" :saved="draft.originBranchId===order.shipmentDraft?.originBranchId?draft.originBranchName:order.warehouse?.defaultAnousithOriginId===draft.originBranchId?order.warehouse?.defaultAnousithOriginName:''"/>
+     <AnousithPicker compact ref="origin" origin v-model:branch="draft.originBranchId" :saved="draft.originBranchId===order.shipmentDraft?.originBranchId?draft.originBranchName:order.shippingOriginBranchId===draft.originBranchId?order.shippingOriginBranchName:order.warehouse?.defaultAnousithOriginId===draft.originBranchId?order.warehouse?.defaultAnousithOriginName:''"/>
      <label v-if="draft.originBranchId" class="remember-origin"><input v-model="rememberOrigin" type="checkbox"> {{l({lo:'ຈື່ສາຂາຕົ້ນທາງຂອງສາງນີ້',th:'จำสาขาต้นทางของคลังนี้',en:'Remember origin for this warehouse'})}}</label>
      <h3>{{l({lo:'ຜູ້ຮັບ',th:'ผู้รับ',en:'Recipient'})}}</h3>
      <div v-if="!editingRecipient" class="recipient-line"><div><strong>{{draft.recipient}}</strong><small>+856{{phone}}</small></div><button type="button" @click="editingRecipient=true">{{l({lo:'ແກ້ໄຂ',th:'แก้ไข',en:'Edit'})}}</button></div>
@@ -122,7 +123,13 @@ async function save(sync=false){
      <h3>{{l({lo:'ຄ່າຝາກ ແລະ COD',th:'ค่าจัดส่งและ COD',en:'Shipping fee and COD'})}}</h3>
      <v-switch v-model="draft.feePaid" color="primary" :label="feeLabel" hide-details/>
      <v-switch v-model="draft.cod" color="primary" disabled :label="l({lo:'ເກັບເງິນປາຍທາງ',th:'เก็บเงินปลายทาง',en:'Collect on delivery'})" hide-details/>
-     <label v-if="draft.cod">COD · LAK<input v-model.number="draft.codAmount" readonly type="number" min="1" inputmode="numeric"></label>
+     <div v-if="draft.cod" class="cod-summary" data-testid="cod-breakdown">
+       <div><span>{{l({lo:'ຄ່າສິນຄ້າ',th:'ค่าสินค้า',en:'Items'})}}</span><strong>{{currencyAmount(order.subtotal)}}</strong></div>
+       <div v-if="order.discount>0"><span>{{l({lo:'ສ່ວນຫຼຸດ',th:'ส่วนลด',en:'Discount'})}}</span><strong>− {{currencyAmount(order.discount)}}</strong></div>
+       <div><span>{{l({lo:'ຄ່າສົ່ງທີ່ເກັບຈາກລູກຄ້າ',th:'ค่าส่งที่เก็บจากลูกค้า',en:'Shipping charged to customer'})}}</span><strong>{{currencyAmount(order.shippingFee)}}</strong></div>
+       <div class="cod-total"><span>{{l({lo:'ຍອດ COD ທີ່ເກັບ',th:'ยอด COD ที่เก็บ',en:'COD to collect'})}}</span><strong>{{currencyAmount(draft.codAmount)}}</strong></div>
+       <small>{{l({lo:'ຄ່າຝາກຈິງຂອງຂົນສົ່ງແຍກຈາກຍອດ COD; ກວດວ່າໃຜຈ່າຍ ເພື່ອບໍ່ເກັບຄ່າສົ່ງຊ້ຳ.',th:'ค่าฝากจริงแยกจากยอด COD ตรวจสอบผู้จ่ายเพื่อไม่เก็บค่าส่งซ้ำ',en:'Carrier freight is separate from COD. Confirm who pays to avoid charging shipping twice.'})}}</small>
+     </div>
      <small v-if="draft.cod">{{l({lo:'COD ອ້າງອີງຈາກ Order. ກວດບັນຊີຮັບເງິນກັບ Anousith ກ່ອນຝາກ.',th:'COD จากออเดอร์ ตรวจสอบบัญชี Anousith ก่อนส่ง',en:'COD comes from the order. Verify carrier bank account before dispatch.'})}}</small>
     </div>
     <dl v-if="reviewing" data-testid="draft-review">
@@ -130,7 +137,8 @@ async function save(sync=false){
      <dt>{{l({lo:'ຜູ້ຮັບ',th:'ผู้รับ',en:'Recipient'})}}</dt><dd>{{draft.recipient}} · +856{{phone}}</dd>
      <dt>{{item}}</dt><dd>{{effectiveParcelName}}<br><span v-if="customSize">{{Math.ceil(Number(draft.weightKg))}} kg · {{totalSize}} cm</span></dd>
      <dt>{{feeLabel}}</dt><dd>{{l({lo:'ລາຄາອ້າງອີງ',th:'ราคาอ้างอิง',en:'Reference fee'})}} · {{reference?.toLocaleString() ?? '—'}}</dd>
-     <dt>COD</dt><dd>{{draft.cod?draft.codAmount.toLocaleString()+' LAK':'—'}}</dd>
+     <dt>{{l({lo:'ຄ່າສົ່ງໃນ Order',th:'ค่าส่งในออเดอร์',en:'Shipping charged on order'})}}</dt><dd>{{currencyAmount(order.shippingFee)}}</dd>
+     <dt>{{l({lo:'ຍອດ COD ທີ່ເກັບ',th:'ยอด COD ที่เก็บ',en:'COD to collect'})}}</dt><dd>{{draft.cod?currencyAmount(draft.codAmount):'—'}}</dd>
     </dl>
    </v-card-text>
    <footer>
@@ -155,6 +163,7 @@ label{font-size:14px;font-weight:600}
 input{display:block;width:100%;min-height:46px;padding:8px 10px;font-size:16px;font-weight:400;border:1px solid #aebed1;border-radius:8px;margin-top:4px}
 :focus-visible{outline:2px solid #1462bd;outline-offset:2px}
 small,dt{color:#536880;font-size:14px}dt{margin-top:16px}dd{padding-block:4px 12px;border-bottom:1px solid #e1e8f0;font-weight:600}
+.cod-summary{border:1px solid #dce5ef;border-radius:10px;padding:12px;display:grid;gap:8px}.cod-summary>div{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.cod-summary strong{font-variant-numeric:tabular-nums}.cod-total{border-top:1px solid #dce5ef;padding-top:10px;color:#165bb3}
 footer{border-top:1px solid #dce5ef;padding-bottom:calc(12px + env(safe-area-inset-bottom))}
 [role=alert]{color:#aa273b}
 @media(max-width:390px){.pair:first-of-type{grid-template-columns:1fr}}

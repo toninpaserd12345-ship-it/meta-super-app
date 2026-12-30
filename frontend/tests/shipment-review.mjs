@@ -17,14 +17,18 @@ const inject={exports,require:name=>name==='vue'?vue:name.includes('order-phone'
   $fetch:async(path,opts)=>{calls.push({path,...opts});return {state:'accepted',parcelId:'fixture-id'}},...Object.fromEntries(['ref','reactive','computed','nextTick','onMounted'].map(k=>[k,vue[k]]))}
 new Function(...Object.keys(inject),js)(...Object.values(inject))
 const component=exports.default
-const order={id:'synthetic',customerName:'Fixture',customerPhone:'02012345678',items:[{productName:'Scarf',color:'black',size:'M',quantity:2,weightKg:0.25}],currency:'LAK',isCod:true,codAmount:10000,branchId:'to',carrierCategoryId:'46'}
+const order={id:'synthetic',customerName:'Fixture',customerPhone:'02012345678',items:[{productName:'Scarf',color:'black',size:'M',quantity:2,weightKg:0.25}],currency:'LAK',subtotal:100000,discount:0,shippingFee:2000,totalAmount:102000,isCod:true,codAmount:102000,branchId:'to',shippingOriginBranchId:'from',shippingOriginBranchName:'Fixture origin',carrierCategoryId:'46'}
 let vm,saved=0
 const app=vue.createSSRApp({...component,setup(props,ctx){vm=component.setup(props,ctx);return ()=>vue.h('div',vm.draft.recipient)}},
  {order,onSaved:()=>saved++})
 assert.match(await renderToString(app),/Fixture/)
 assert.equal(vm.draft.parcelName,'Scarf · black · M · × 2')
 assert.equal(vm.draft.weightKg,0.5)
-assert.equal(vm.draft.codAmount,10000)
+assert.equal(vm.draft.originBranchId,'from')
+assert.equal(vm.from.value,'Fixture origin')
+assert.equal(vm.draft.codAmount,102000)
+assert.equal(vm.currencyAmount(vm.draft.codAmount),'102,000 LAK')
+assert.equal(vm.currencyAmount(order.shippingFee),'2,000 LAK')
 await vm.save()
 assert.ok(vm.error.value)
 assert.equal(vm.reviewing.value,false)
@@ -52,6 +56,7 @@ assert.deepEqual(Object.keys(call.body).sort(),['branchId','carrierCategoryId','
 assert.equal(call.body.branchId,'to')
 assert.equal(call.body.rememberOrigin,true)
 assert.equal(call.body.shipmentDraft.originBranchId,'from')
+assert.equal(call.body.shipmentDraft.codAmount,102000)
 assert.equal(call.body.shipmentDraft.phone,'+8562012345678')
 calls.length=0
 await vm.save(true)

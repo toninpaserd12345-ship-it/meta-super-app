@@ -360,10 +360,12 @@ type OrderModel struct {
 	CarrierCategoryTitle  string         `json:"carrierCategoryTitle,omitempty"`
 	CarrierReferencePrice *float64       `json:"carrierReferencePrice,omitempty"`
 
-	BranchID         string `json:"branchId,omitempty"`
-	BranchName       string `json:"branchName,omitempty"`
-	BranchProvinceID string `json:"branchProvinceId,omitempty"`
-	BranchAddress    string `json:"branchAddress,omitempty"`
+	ShippingOriginBranchID   string `json:"shippingOriginBranchId,omitempty"`
+	ShippingOriginBranchName string `json:"shippingOriginBranchName,omitempty"`
+	BranchID                 string `json:"branchId,omitempty"`
+	BranchName               string `json:"branchName,omitempty"`
+	BranchProvinceID         string `json:"branchProvinceId,omitempty"`
+	BranchAddress            string `json:"branchAddress,omitempty"`
 
 	CreatorID        string `gorm:"size:100;index" json:"creatorId,omitempty"`
 	Origin           string `gorm:"size:32" json:"origin,omitempty"`
