@@ -13,13 +13,14 @@ import (
 // Fields come from the existing merchant ItemsFinalCustomers contract. A
 // summary flag is not bank-transfer evidence and a quoted fee is not payment.
 type MerchantParcel struct {
+	RequestedOnly         bool        `json:"requestedOnly,omitempty"`
 	ID                    json.Number `json:"_id"`
 	TrackingID            string      `json:"trackingId"`
 	ItemName              string      `json:"itemName"`
 	ReceiverName          string      `json:"receiverName"`
 	ReceiverPhone         string      `json:"receiverPhone"`
 	ItemStatus            string      `json:"itemStatus"`
-	IsCOD                 json.Number `json:"isCod"`
+	IsCOD                 json.Number `json:"isCod,omitempty"`
 	ItemValueKIP          *int64      `json:"itemValueKIP"`
 	ItemValueTHB          *float64    `json:"itemValueTHB"`
 	ItemValueUSD          *float64    `json:"itemValueUSD"`
@@ -40,7 +41,7 @@ type MerchantParcel struct {
 		Name string `json:"branch_name"`
 	} `json:"destBranchId"`
 	Customer struct {
-		ID json.Number `json:"id_list"`
+		ID json.Number `json:"id_list,omitempty"`
 	} `json:"customerId"`
 }
 
@@ -83,65 +84,82 @@ func (c Client) MerchantParcels(ctx context.Context, merchant, token string, fro
 		return nil, Unavailable
 	}
 	end := through.AddDate(0, 0, 1)
-	rows := []MerchantParcel{}
-	seen := map[string]bool{}
-	// Separate created and origin-received dates so bills waiting for acceptance
-	// are not lost. Never infer deletion from absence or incomplete pagination.
-	for _, requested := range []bool{true, false} {
-		stage := "accepted"
-		if requested {
-			stage = "requested"
+	// Requested items have a different verified wire contract. The provider rejects
+	// the expanded accepted-parcel selection on the requested query. Only show
+	// IDs and tracking from the merchant-scoped request; never infer money or buyer.
+	requested, e := c.requestedRange(ctx, token, merchant, from, through)
+	if e != nil {
+		return nil, &InboxFailure{Stage: "requested", Cause: e}
+	}
+	rows := make([]MerchantParcel, 0, len(requested))
+	byID, byTracking := map[string]int{}, map[string]string{}
+	failRequested := func(e error) error { return &InboxFailure{Stage: "requested", Cause: e} }
+	for _, r := range requested {
+		n, e := strconv.ParseInt(r.ID, 10, 64)
+		if e != nil || n <= 0 {
+			return nil, failRequested(Unavailable)
 		}
-		fail := func(err error) error { return &InboxFailure{Stage: stage, Cause: err} }
-		filter := map[string]any{"customerId": id}
-		operation, query := "itemsFinalCustomers", inboxQuery
-		vars := map[string]any{"where": filter, "limit": 100}
-		if requested {
-			operation = "ItemsFinalCustomers"
-			query = strings.Replace(inboxQuery, "query itemsFinalCustomers", "query ItemsFinalCustomers", 1)
-			filter["itemStatus"] = "REQUESTED"
-			filter["createdDate_gte"] = from.Format(time.DateOnly)
-			filter["createdDate_lt"] = end.Format(time.DateOnly)
-		} else {
-			filter["isDeleted"] = 0
-			filter["originReceiveDate_gte"] = from.Format(time.DateOnly)
-			filter["originReceiveDate_lt"] = end.Format(time.DateOnly)
-			filter["searchMultipleCOD"] = []string{"0", "1"}
-			filter["multipleItemStatus"] = []string{"TRANSIT_TO_DEST_BRANCH", "TRANSIT_TO_ORIGIN_BRANCH", "DEST_BRANCH_RECEIVED_FORWARD", "ORIGIN_BRANCH_RECEIVED_BACKWARD", "DEST_BRANCH_RECEIVED_BACKWARD", "ORIGIN_BRANCH_RECEIVED_FORWARD", "COMPLETED"}
-			vars["orderBy"] = "originReceiveDate_DESC"
+		if _, ok := byID[r.ID]; ok {
+			return nil, failRequested(Unavailable)
 		}
-		for skip := 0; ; {
-			if skip >= 5000 {
+		tracking := strings.TrimSpace(r.Tracking)
+		if tracking != "" {
+			if other := byTracking[tracking]; other != "" && other != r.ID {
+				return nil, failRequested(Unavailable)
+			}
+			byTracking[tracking] = r.ID
+		}
+		byID[r.ID] = len(rows)
+		rows = append(rows, MerchantParcel{RequestedOnly: true, ID: json.Number(r.ID), TrackingID: tracking, ItemStatus: "REQUESTED"})
+	}
+	// Accepted items use the known, paginated merchant report from the reference project.
+	filter := map[string]any{"customerId": id, "isDeleted": 0, "originReceiveDate_gte": from.Format(time.DateOnly), "originReceiveDate_lt": end.Format(time.DateOnly), "searchMultipleCOD": []string{"0", "1"}, "multipleItemStatus": []string{"TRANSIT_TO_DEST_BRANCH", "TRANSIT_TO_ORIGIN_BRANCH", "DEST_BRANCH_RECEIVED_FORWARD", "ORIGIN_BRANCH_RECEIVED_BACKWARD", "DEST_BRANCH_RECEIVED_BACKWARD", "ORIGIN_BRANCH_RECEIVED_FORWARD", "COMPLETED"}}
+	vars := map[string]any{"where": filter, "limit": 100, "orderBy": "originReceiveDate_DESC"}
+	fail := func(e error) error { return &InboxFailure{Stage: "accepted", Cause: e} }
+	acceptedSeen := map[string]bool{}
+	for skip := 0; ; {
+		if skip >= 5000 {
+			return nil, fail(Unavailable)
+		}
+		vars["skip"] = skip
+		var out struct {
+			Page *struct {
+				Total *int
+				Data  []MerchantParcel
+			} `json:"itemsFinalCustomers"`
+		}
+		if e := c.call(ctx, "itemsFinalCustomers", inboxQuery, token, vars, &out); e != nil {
+			return nil, fail(e)
+		}
+		p := out.Page
+		if p == nil || p.Total == nil || *p.Total < 0 || p.Data == nil || len(p.Data) > 100 || skip+len(p.Data) > *p.Total || len(p.Data) == 0 && skip < *p.Total {
+			return nil, fail(Unavailable)
+		}
+		for _, r := range p.Data {
+			rid := r.ID.String()
+			if r.Customer.ID.String() != merchant || rid == "" || strings.TrimSpace(r.TrackingID) == "" || r.ItemStatus == "" || r.RequestedOnly || acceptedSeen[rid] {
 				return nil, fail(Unavailable)
 			}
-			vars["skip"] = skip
-			var out struct {
-				Page *struct {
-					Total *int
-					Data  []MerchantParcel
-				} `json:"itemsFinalCustomers"`
-			}
-			if e := c.call(ctx, operation, query, token, vars, &out); e != nil {
-				return nil, fail(e)
-			}
-			p := out.Page
-			if p == nil || p.Total == nil || *p.Total < 0 || p.Data == nil || len(p.Data) > 100 || skip+len(p.Data) > *p.Total || len(p.Data) == 0 && skip < *p.Total {
+			acceptedSeen[rid] = true
+			if other := byTracking[r.TrackingID]; other != "" && other != rid {
 				return nil, fail(Unavailable)
 			}
-			for _, r := range p.Data {
-				if r.Customer.ID.String() != merchant || r.ID.String() == "" || strings.TrimSpace(r.TrackingID) == "" || r.ItemStatus == "" {
+			byTracking[r.TrackingID] = rid
+			if at, ok := byID[rid]; ok {
+				// Parcel may have transitioned between the two reads. Replace the minimal
+				// record only if the same provider ID and non-conflicting tracking match.
+				if !rows[at].RequestedOnly || rows[at].TrackingID != "" && rows[at].TrackingID != r.TrackingID {
 					return nil, fail(Unavailable)
 				}
-				if seen[r.TrackingID] {
-					return nil, fail(Unavailable)
-				}
-				seen[r.TrackingID] = true
+				rows[at] = r
+			} else {
+				byID[rid] = len(rows)
 				rows = append(rows, r)
 			}
-			skip += len(p.Data)
-			if skip == *p.Total {
-				break
-			}
+		}
+		skip += len(p.Data)
+		if skip == *p.Total {
+			break
 		}
 	}
 	return rows, nil

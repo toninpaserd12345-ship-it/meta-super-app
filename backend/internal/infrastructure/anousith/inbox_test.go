@@ -18,6 +18,7 @@ func TestMerchantParcels(t *testing.T) {
 			calls++
 			var req struct {
 				OperationName string
+				Query         string
 				Variables     struct {
 					Where map[string]any
 					Skip  int
@@ -33,7 +34,7 @@ func TestMerchantParcels(t *testing.T) {
 			status := "COMPLETED"
 			track := "DONE"
 			if w["itemStatus"] == "REQUESTED" {
-				if req.OperationName != "ItemsFinalCustomers" || w["isDeleted"] != nil {
+				if req.OperationName != "ItemsFinalCustomers" || req.Query != requestedQuery || w["isDeleted"] != nil {
 					t.Fatal("requested wire contract differs")
 				}
 				status = "REQUESTED"
@@ -59,7 +60,7 @@ func TestMerchantParcels(t *testing.T) {
 			}
 			continue
 		}
-		if e != nil || len(rows) != 2 || calls != 2 || rows[0].TrackingID != "PENDING" || rows[1].TrackingID != "DONE" {
+		if e != nil || len(rows) != 2 || calls != 2 || rows[0].TrackingID != "PENDING" || !rows[0].RequestedOnly || rows[0].Customer.ID != "" || rows[1].TrackingID != "DONE" || rows[1].RequestedOnly {
 			t.Fatalf("inbox result: %d %d %v", len(rows), calls, e)
 		}
 	}

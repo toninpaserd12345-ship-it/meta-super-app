@@ -41,7 +41,7 @@ func (f *inboxFixture) RoundTrip(r *http.Request) (*http.Response, error) {
 			return nil, errors.New("offline fixture")
 		}
 		if req.Variables.Where["itemStatus"] == "REQUESTED" {
-			body = `{"data":{"itemsFinalCustomers":{"total":1,"data":[{"_id":"111","trackingId":"INBOX-LINK","itemStatus":"REQUESTED","isCod":"0","customerId":{"id_list":"123"}}]}}}`
+			body = `{"data":{"itemsFinalCustomers":{"total":1,"data":[{"_id":"111","trackingId":"INBOX-LINK"}]}}}`
 		} else {
 			body = `{"data":{"itemsFinalCustomers":{"total":1,"data":[{"_id":"222","trackingId":"INBOX-EXT","itemStatus":"COMPLETED","isCod":"1","isSummary":1,"itemValueKIP":110000,"customerId":{"id_list":"123"}}]}}}`
 		}
@@ -85,7 +85,7 @@ func TestCarrierInboxIsolationDB(t *testing.T) {
 		t.Fatal("unexpected initial fetch", e)
 	}
 	result, e := svc.Inbox(ctx, a, day, day, true)
-	if e != nil || len(result.Rows) != 2 || f.reads != 2 || result.Rows[0].LinkedOrderID != o.ID || result.Rows[1].LinkedOrderID != "" || result.Rows[1].Customer.ID != "" {
+	if e != nil || len(result.Rows) != 2 || f.reads != 2 || !result.Rows[0].RequestedOnly || result.Rows[0].LinkedOrderID != o.ID || result.Rows[1].LinkedOrderID != "" || result.Rows[1].Customer.ID != "" {
 		t.Fatalf("bad inbox %v", e)
 	}
 	result, e = svc.Inbox(ctx, a, day, day, true)
@@ -95,6 +95,11 @@ func TestCarrierInboxIsolationDB(t *testing.T) {
 	none, e := svc.Inbox(ctx, b, day, day, false)
 	if e != nil || len(none.Rows) != 0 {
 		t.Fatal("cross workspace leak", e)
+	}
+	// Minimal requested identifiers are not durable evidence for adoption.
+	var snapshots int64
+	if e = g.Model(&db.CarrierParcelSnapshot{}).Where("account_id=?", a).Count(&snapshots).Error; e != nil || snapshots != 1 {
+		t.Fatalf("unexpected durable requested snapshot: %d %v", snapshots, e)
 	}
 	// External carrier snapshots never create fake sales.
 	var count int64

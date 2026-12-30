@@ -6,7 +6,7 @@ const {can,activeAccount}=useAuth()
 const {l}=useLocale()
 if(!can('orders:read')||!can('settings:update')) throw createError({statusCode:403})
 type Parcel={
- trackingId:string;itemName:string;receiverName:string;receiverPhone:string;itemStatus:string;isCod:number|string
+ _id?:string|number;requestedOnly?:boolean;trackingId:string;itemName:string;receiverName:string;receiverPhone:string;itemStatus:string;isCod:number|string
  itemValueKIP:number|null;itemValueTHB:number|null;itemValueUSD:number|null;packagePrice:number|null
  isSummary:number|null;isBackward:number|null;charge_on_shop:number|null;linkedOrderId?:string
  status_pay_by_bank?:string|null;billNumber?:string|number|null;realItemValueKIP?:number|null;invalidMonetaryFields?:boolean
@@ -15,7 +15,7 @@ type Parcel={
 type Inbox={rows:Parcel[];fetchedAt?:string;from:string;through:string}
 const linking=ref<Parcel>(),choices=shallowRef<Order[]>([]),linkOrder=ref(''),linkConfirm=ref(false),linkBusy=ref(false),linkError=ref('')
 async function openLink(parcel:Parcel){
- const workspace=activeAccount.value?.id;if(!workspace||!can('orders:update')||adoptBusy.value)return
+ const workspace=activeAccount.value?.id;if(!workspace||!can('orders:update')||adoptBusy.value||parcel.requestedOnly||!parcel.trackingId)return
  closeAdopt()
  linking.value=parcel;linkOrder.value='';linkConfirm.value=false;linkError.value='';choices.value=[];linkBusy.value=true
  try{
@@ -58,12 +58,13 @@ const phone=(s:string)=>s.replace(/[^0-9]/g,'').replace(/^(00856|856)/,'').repla
 const filtered=computed(()=>rows.value.filter(p=>{
  if(scope.value==='unlinked'&&p.linkedOrderId||scope.value==='linked'&&!p.linkedOrderId||scope.value==='returned'&&!isReturn(p))return false
  const q=search.value.trim().toLowerCase()
- return !q||[p.trackingId,p.itemName,p.receiverName,p.receiverPhone].some(x=>String(x||'').toLowerCase().includes(q))||(/^\+?[\d\s()-]+$/.test(q)&&phone(p.receiverPhone||'').includes(phone(q)))
+ return !q||[p.trackingId,p._id,p.itemName,p.receiverName,p.receiverPhone].some(x=>String(x||'').toLowerCase().includes(q))||(/^\+?[\d\s()-]+$/.test(q)&&phone(p.receiverPhone||'').includes(phone(q)))
 }))
 const visible=computed(()=>filtered.value.slice((page.value-1)*pageSize,page.value*pageSize))
 const valid=computed(()=>!!from.value&&!!through.value&&through.value<=today&&Date.parse(through.value)>=Date.parse(from.value)&&(Date.parse(through.value)-Date.parse(from.value))/86400000<=30)
 const money=(value:number|null|undefined,cur='LAK')=>value==null?'—':Number(value).toLocaleString('en-US')+' '+cur
 function cod(p:Parcel){
+ if(p.requestedOnly)return '—'
  if(String(p.isCod)==='0')return l({lo:'ບໍ່ເກັບ COD',th:'ไม่เก็บ COD',en:'Non-COD'})
  if(String(p.isCod)!=='1')return '—'
  return [p.itemValueKIP==null?null:money(p.itemValueKIP),p.itemValueTHB?money(p.itemValueTHB,'THB'):null,p.itemValueUSD?money(p.itemValueUSD,'USD'):null].filter(Boolean).join(' · ')||'—'
@@ -103,7 +104,7 @@ let adoptRequest = ''
 let adoptionVersion = 0
 
 function canAdopt(parcel: Parcel) {
- return can('orders:create') && !parcel.invalidMonetaryFields && !parcel.linkedOrderId && !isReturn(parcel)
+ return can('orders:create') && !parcel.requestedOnly && !parcel.invalidMonetaryFields && !parcel.linkedOrderId && !isReturn(parcel)
   && ['REQUESTED', 'ORIGIN_BRANCH_RECEIVED_FORWARD', 'TRANSIT_TO_DEST_BRANCH', 'DEST_BRANCH_RECEIVED_FORWARD', 'COMPLETED'].includes(parcel.itemStatus)
   && String(parcel.isCod) === '1' && Number.isSafeInteger(parcel.itemValueKIP) && Number(parcel.itemValueKIP) > 0
   && !parcel.itemValueTHB && !parcel.itemValueUSD && !!parcel.receiverName?.trim() && !!phone(parcel.receiverPhone || '')
@@ -346,10 +347,10 @@ onMounted(()=>void load())
     </label>
    </div>
    <p class="muted">{{filtered.length}} {{l({lo:'ລາຍການ',th:'รายการ',en:'results'})}}</p>
-   <div v-for="parcel in visible" :key="parcel.trackingId" class="bill">
-    <div class="bill-main"><strong>{{parcel.itemName||'—'}}</strong><small>{{parcel.trackingId}}</small><span>{{parcel.receiverName}} · {{parcel.receiverPhone}}</span><small>{{parcel.originBranchId?.branch_name||'—'}} → {{parcel.destBranchId?.branch_name||'—'}}</small></div>
-    <div class="bill-state"><strong>{{status(parcel)}}</strong><span>{{parcel.linkedOrderId?l({lo:'ເຊື່ອມ Order ແລ້ວ',th:'เชื่อมออเดอร์แล้ว',en:'Linked to order'}):l({lo:'ຍັງບໍ່ເຊື່ອມ Order',th:'ยังไม่เชื่อมออเดอร์',en:'Unlinked'})}}</span><small v-if="String(parcel.isCod)==='1'">{{parcel.isSummary===1?l({lo:'ສະຫຼຸບ COD ແລ້ວ (ການໂອນຍັງບໍ່ກວດ)',th:'สรุป COD แล้ว (ยังไม่ตรวจสอบการโอน)',en:'COD summarized; transfer unverified'}):l({lo:'COD ຍັງບໍ່ຢືນຢັນຮັບເງິນ',th:'COD ยังไม่ยืนยันเงินเข้า',en:'COD remittance unverified'})}}</small></div>
-    <div class="bill-cost"><v-btn v-if="!parcel.linkedOrderId&&can('orders:update')" variant="text" size="small" @click="openLink(parcel)">{{l({lo:'ເຊື່ອມ Order',th:'เชื่อมออเดอร์',en:'Link order'})}}</v-btn><v-btn v-if="canAdopt(parcel)" variant="text" size="small" :disabled="adoptBusy || linkBusy" @click="openAdopt(parcel)">{{tr('ບັນທຶກເປັນອໍເດີ', 'บันทึกเป็นออเดอร์', 'Record as order')}}</v-btn><span>COD <strong>{{cod(parcel)}}</strong></span><small>{{l({lo:'ຄ່າຝາກຕາມບິນ',th:'ค่าขนส่งตามบิล',en:'Carrier fee'})}} {{money(parcel.packagePrice)}}</small><small v-if="String(parcel.isCod)==='1'&&parcel.status_pay_by_bank">{{l({lo:'ສະຖານະຈາກຂົນສົ່ງ',th:'สถานะจากขนส่ง',en:'Carrier-reported status'})}}: {{parcel.status_pay_by_bank}}</small><small v-if="String(parcel.isCod)==='1'&&parcel.billNumber">{{l({lo:'ເລກອ້າງອີງຂົນສົ່ງ',th:'เลขอ้างอิงขนส่ง',en:'Carrier reference'})}} {{parcel.billNumber}}</small></div>
+   <div v-for="parcel in visible" :key="parcel._id||parcel.trackingId" class="bill">
+    <div class="bill-main"><strong>{{parcel.requestedOnly?l({lo:'ບິນລໍຖ້າສາຂາຮັບ',th:'บิลรอสาขารับ',en:'Awaiting branch acceptance'}):parcel.itemName||'—'}}</strong><small>{{parcel.trackingId||l({lo:'ລໍຖ້າ Tracking',th:'รอ Tracking',en:'Awaiting tracking'})}} <template v-if="parcel.requestedOnly">· ID {{parcel._id}}</template></small><span v-if="!parcel.requestedOnly">{{parcel.receiverName}} · {{parcel.receiverPhone}}</span><small v-if="!parcel.requestedOnly">{{parcel.originBranchId?.branch_name||'—'}} → {{parcel.destBranchId?.branch_name||'—'}}</small></div>
+    <div class="bill-state"><strong>{{status(parcel)}}</strong><span>{{parcel.linkedOrderId?l({lo:'ເຊື່ອມ Order ແລ້ວ',th:'เชื่อมออเดอร์แล้ว',en:'Linked to order'}):l({lo:'ຍັງບໍ່ເຊື່ອມ Order',th:'ยังไม่เชื่อมออเดอร์',en:'Unlinked'})}}</span><small v-if="parcel.requestedOnly">{{l({lo:"ບິນລໍຖ້າ: ຂົນສົ່ງໃຫ້ສະເພາະ ID ແລະ Tracking",th:"บิลรอรับ: ขนส่งส่งเฉพาะ ID และ Tracking",en:"Requested bill: carrier supplies only ID and tracking"})}}</small><small v-else-if="String(parcel.isCod)==='1'">{{parcel.isSummary===1?l({lo:'ສະຫຼຸບ COD ແລ້ວ (ການໂອນຍັງບໍ່ກວດ)',th:'สรุป COD แล้ว (ยังไม่ตรวจสอบการโอน)',en:'COD summarized; transfer unverified'}):l({lo:'COD ຍັງບໍ່ຢືນຢັນຮັບເງິນ',th:'COD ยังไม่ยืนยันเงินเข้า',en:'COD remittance unverified'})}}</small></div>
+    <div class="bill-cost"><v-btn v-if="!parcel.requestedOnly&&!parcel.linkedOrderId&&can('orders:update')" variant="text" size="small" @click="openLink(parcel)">{{l({lo:'ເຊື່ອມ Order',th:'เชื่อมออเดอร์',en:'Link order'})}}</v-btn><v-btn v-if="canAdopt(parcel)" variant="text" size="small" :disabled="adoptBusy || linkBusy" @click="openAdopt(parcel)">{{tr('ບັນທຶກເປັນອໍເດີ', 'บันทึกเป็นออเดอร์', 'Record as order')}}</v-btn><span>COD <strong>{{cod(parcel)}}</strong></span><small>{{l({lo:'ຄ່າຝາກຕາມບິນ',th:'ค่าขนส่งตามบิล',en:'Carrier fee'})}} {{money(parcel.packagePrice)}}</small><small v-if="String(parcel.isCod)==='1'&&parcel.status_pay_by_bank">{{l({lo:'ສະຖານະຈາກຂົນສົ່ງ',th:'สถานะจากขนส่ง',en:'Carrier-reported status'})}}: {{parcel.status_pay_by_bank}}</small><small v-if="String(parcel.isCod)==='1'&&parcel.billNumber">{{l({lo:'ເລກອ້າງອີງຂົນສົ່ງ',th:'เลขอ้างอิงขนส่ง',en:'Carrier reference'})}} {{parcel.billNumber}}</small></div>
    </div>
    <p v-if="!filtered.length" class="muted">{{l({lo:'ບໍ່ພົບບິນຕາມການຄົ້ນຫາ.',th:'ไม่พบบิลตามการค้นหา',en:'No matching bills.'})}}</p>
    <div v-if="filtered.length>pageSize" class="pagination"><v-btn variant="text" :disabled="page===1" @click="page--">{{l({lo:'ກ່ອນໜ້າ',th:'ก่อนหน้า',en:'Previous'})}}</v-btn>{{page}} / {{Math.ceil(filtered.length/pageSize)}}<v-btn variant="text" :disabled="page*pageSize>=filtered.length" @click="page++">{{l({lo:'ຕໍ່ໄປ',th:'ถัดไป',en:'Next'})}}</v-btn></div>

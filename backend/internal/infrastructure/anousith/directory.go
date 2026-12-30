@@ -355,6 +355,12 @@ const requestedQuery = `query ItemsFinalCustomers($where: ItemFinalCustomerWhere
 }`
 
 func (c Client) Requested(ctx context.Context, token, merchant string, date time.Time) ([]Parcel, error) {
+	return c.requestedRange(ctx, token, merchant, date, date)
+}
+
+// Use the exact merchant web request. It returns only parcel ID and tracking,
+// not a verified receiver, COD amount, or merchant identity field.
+func (c Client) requestedRange(ctx context.Context, token, merchant string, from, through time.Time) ([]Parcel, error) {
 	var r struct {
 		ItemsFinalCustomers struct {
 			Total *int
@@ -367,7 +373,7 @@ func (c Client) Requested(ctx context.Context, token, merchant string, date time
 	if merchant == "" || token == "" {
 		return nil, Unauthorized
 	}
-	where := requestedWhere{CustomerID: json.Number(merchant), ItemStatus: "REQUESTED", From: date.Format(time.DateOnly), To: date.AddDate(0, 0, 1).Format(time.DateOnly)}
+	where := requestedWhere{CustomerID: json.Number(merchant), ItemStatus: "REQUESTED", From: from.Format(time.DateOnly), To: through.AddDate(0, 0, 1).Format(time.DateOnly)}
 	if e := c.call(ctx, "ItemsFinalCustomers", requestedQuery, token, lookupVariables{Where: where}, &r); e != nil {
 		return nil, e
 	}

@@ -87,6 +87,11 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 					return err
 				}
 				for _, row := range rows {
+					// Requested lookup exposes IDs only. Do not persist a durable,
+					// independently merchant-verified parcel or allow adoption.
+					if row.RequestedOnly {
+						continue
+					}
 					raw, err := json.Marshal(row)
 					if err != nil {
 						return err
@@ -140,12 +145,16 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 	}
 	result.FetchedAt = &saved.FetchedAt
 	for _, row := range rows {
-		if row.Customer.ID.String() != session.Merchant {
+		if !row.RequestedOnly && row.Customer.ID.String() != session.Merchant {
 			return CarrierInboxResult{}, carrier.Unauthorized
 		}
 		// Do not expose provider merchant identity in UI.
 		row.Customer.ID = ""
-		result.Rows = append(result.Rows, InboxParcel{MerchantParcel: row, LinkedOrderID: byTracking[row.TrackingID]})
+		link := ""
+		if row.TrackingID != "" {
+			link = byTracking[row.TrackingID]
+		}
+		result.Rows = append(result.Rows, InboxParcel{MerchantParcel: row, LinkedOrderID: link})
 	}
 	return result, nil
 }
