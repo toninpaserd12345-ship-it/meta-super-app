@@ -28,7 +28,7 @@ func Open(dsn string) (*gorm.DB, error) {
 }
 
 func Migrate(db *gorm.DB) error {
-	if err := db.AutoMigrate(&UserModel{}, &AccountModel{}, &MembershipModel{}, &MembershipClaimModel{}, &PlanModel{}, &SubscriptionModel{}, &TransactionModel{}, &ReplySetModel{}, &ReplyItemModel{}, &AutomationRuleModel{}, &MetaWebhookEventModel{}, &ProductModel{}, &ChatMessageModel{}, &MetaConnectionModel{}, &MetaPageTokenModel{}, &MetaWhatsAppConnectionModel{}, &LeadModel{}, &LeadSettingsModel{}, &NotificationPreferenceModel{}, &LeadFollowUpStepModel{}, &CAPIEventModel{}, &WarehouseModel{}, &WarehouseStockModel{}, &StockMovement{}, &AnousithDirectory{}, &AnousithCooldown{}, &AnousithConnection{}, &AnousithShipment{}, &CheckoutInvite{}, &InsightSnapshot{}, &AdEvidence{}, &SpendSnapshot{}, &OrderModel{}, &OrderItemModel{}, &AdStrategySettingsModel{}); err != nil {
+	if err := db.AutoMigrate(&UserModel{}, &AccountModel{}, &MembershipModel{}, &MembershipClaimModel{}, &PlanModel{}, &SubscriptionModel{}, &TransactionModel{}, &ReplySetModel{}, &ReplyItemModel{}, &AutomationRuleModel{}, &MetaWebhookEventModel{}, &ProductModel{}, &ChatMessageModel{}, &MetaConnectionModel{}, &MetaPageTokenModel{}, &MetaWhatsAppConnectionModel{}, &LeadModel{}, &LeadSettingsModel{}, &NotificationPreferenceModel{}, &OrderPushSubscription{}, &OrderPushJob{}, &LeadFollowUpStepModel{}, &CAPIEventModel{}, &WarehouseModel{}, &WarehouseStockModel{}, &StockMovement{}, &AnousithDirectory{}, &AnousithCooldown{}, &AnousithConnection{}, &AnousithShipment{}, &CheckoutInvite{}, &InsightSnapshot{}, &AdEvidence{}, &SpendSnapshot{}, &OrderModel{}, &OrderItemModel{}, &AdStrategySettingsModel{}); err != nil {
 		return err
 	}
 	return migrateReplySetCodes(db)

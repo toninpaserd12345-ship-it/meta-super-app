@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { alertIncomingMessage } from '~/utils/chat-sound'
 import { conversationKey, platformLabel } from "~/utils/chat-channel"
 import { validOrderPhone } from "~/utils/order-phone"
 import { supportsAutomaticShipping, shippingChoices } from "~/utils/shipping-providers"
@@ -1157,6 +1158,7 @@ const connectLiveChat = () => {
       } catch {
         return
       }
+      if(streamWorkspace)alertIncomingMessage(streamWorkspace,data)
       if (data.type !== 'lead_alert') {
         mergeMessages([data])
       }

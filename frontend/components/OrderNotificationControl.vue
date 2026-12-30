@@ -1,0 +1,45 @@
+<script setup lang="ts">
+import {chatSoundEnabled,setChatSound,unlockChatSound} from '~/utils/chat-sound'
+const {activeAccount,user,can}=useAuth();const {l}=useLocale()
+const open=ref(false),supported=ref(false),configured=ref(false),publicKey=ref(''),subscribed=ref(false),busy=ref(false),sound=ref(true),notice=ref(''),loaded=ref(false)
+const api='/api/proxy/api/v1/order-notifications',binding='packdee:push-binding'
+const workspace=()=>activeAccount.value?.id||''
+const currentBinding=()=>`${user.value?.id||''}:${workspace()}`
+function keyBytes(value:string){const base=value.replace(/-/g,'+').replace(/_/g,'/');return Uint8Array.from(atob(base.padEnd(Math.ceil(base.length/4)*4,'=')),x=>x.charCodeAt(0))}
+async function refresh(){const id=workspace();loaded.value=false;configured.value=false;subscribed.value=false;notice.value='';if(!id||!can('orders:read'))return
+ supported.value='serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window
+ sound.value=chatSoundEnabled()
+ if(!supported.value){loaded.value=true;return}
+ try{const data=await $fetch<{configured:boolean;publicKey:string}>(api,{headers:{'X-Packdee-Workspace':id},retry:0});if(id!==workspace())return;configured.value=data.configured;publicKey.value=data.publicKey
+ const reg=await navigator.serviceWorker.getRegistration('/');const sub=await reg?.pushManager.getSubscription();if(id!==workspace())return;subscribed.value=!!sub&&localStorage.getItem(binding)===currentBinding()&&Notification.permission==='granted'}catch{notice.value=l({lo:'ກວດສະຖານະ Notification ບໍ່ສຳເລັດ',th:'ตรวจสถานะแจ้งเตือนไม่สำเร็จ',en:'Could not check notification status.'})}finally{if(id===workspace())loaded.value=true}
+}
+onMounted(refresh);watch(()=>activeAccount.value?.id,refresh)
+async function togglePush(){const id=workspace(),owner=currentBinding();if(busy.value||!supported.value||!configured.value||!id)return;busy.value=true;notice.value='';try{
+ if(subscribed.value){const reg=await navigator.serviceWorker.getRegistration('/');const sub=await reg?.pushManager.getSubscription();if(sub){await $fetch(api,{method:'DELETE',headers:{'X-Packdee-Workspace':id},body:{endpoint:sub.endpoint},retry:0});await sub.unsubscribe()}localStorage.removeItem(binding);subscribed.value=false;return}
+ // Must be a direct user gesture, not an automatic permission prompt.
+ if(await Notification.requestPermission()!=='granted'){notice.value=l({lo:'ເປີດສິດ Notification ໃນ Browser ກ່ອນ',th:'อนุญาตแจ้งเตือนในเบราว์เซอร์ก่อน',en:'Allow notifications in your browser settings.'});return}
+ const reg=await navigator.serviceWorker.register('/order-push-sw.js',{scope:'/'});await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Worker not ready')),10000))]);let sub=await reg.pushManager.getSubscription()
+ if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:keyBytes(publicKey.value)})
+ if(id!==workspace()||owner!==currentBinding())return
+ await $fetch(api,{method:'PUT',headers:{'X-Packdee-Workspace':id},body:sub.toJSON(),retry:0});if(id===workspace()&&owner===currentBinding()){localStorage.setItem(binding,owner);subscribed.value=true}
+ }catch{notice.value=l({lo:'ບໍ່ສາມາດປ່ຽນ Notification. ກວດ Browser ແລະລອງໃໝ່.',th:'เปลี่ยนการแจ้งเตือนไม่สำเร็จ ลองใหม่',en:'Could not change notifications. Check browser and retry.'})}finally{busy.value=false}}
+async function toggleSound(){sound.value=!sound.value;setChatSound(sound.value);if(sound.value)await unlockChatSound()}
+</script>
+<template>
+ <v-menu v-if="can('orders:read')||can('pages:read')" v-model="open" :close-on-content-click="false" location="bottom end" max-width="320">
+  <template #activator="{props}"><button v-bind="props" type="button" class="notification-button" :aria-label="l({lo:'ການແຈ້ງເຕືອນ',th:'การแจ้งเตือน',en:'Notifications'})"><v-icon :icon="subscribed?'mdi-bell-ring-outline':'mdi-bell-outline'" size="22"/></button></template>
+  <v-card class="notification-menu" flat>
+   <h3>{{l({lo:'ການແຈ້ງເຕືອນ',th:'การแจ้งเตือน',en:'Notifications'})}}</h3>
+   <button v-if="can('pages:read')" type="button" class="notification-row" @click="toggleSound"><v-icon :icon="sound?'mdi-volume-high':'mdi-volume-off'" size="20"/><span>{{l({lo:'ສຽງ Chat ໃໝ່',th:'เสียงข้อความใหม่',en:'New chat sound'})}}</span><strong>{{sound?l({lo:'ເປີດ',th:'เปิด',en:'On'}):l({lo:'ປິດ',th:'ปิด',en:'Off'})}}</strong></button>
+   <template v-if="can('orders:read')">
+    <button class="notification-row" type="button" :disabled="!loaded||!configured||!supported||busy" @click="togglePush"><v-icon icon="mdi-bell-outline" size="20"/><span>{{l({lo:'Order ໃໝ່ · ເຄື່ອງນີ້',th:'ออเดอร์ใหม่ · เครื่องนี้',en:'New orders · this device'})}}</span><strong>{{subscribed?l({lo:'ເປີດ',th:'เปิด',en:'On'}):l({lo:'ເປີດໃຊ້',th:'เปิดใช้',en:'Enable'})}}</strong></button>
+    <p v-if="loaded&&!supported">{{l({lo:'iPhone/iPad: ເພີ່ມ Packdee ໄວ້ Home Screen ແລ້ວເປີດໃໝ່.',th:'iPhone/iPad: เพิ่ม Packdee ไปหน้าจอโฮม แล้วเปิดแอป',en:'On iPhone/iPad, add Packdee to the Home Screen and reopen.'})}}</p>
+    <p v-else-if="loaded&&!configured">{{l({lo:'Web Push ຍັງບໍ່ພ້ອມໃນ Server',th:'Web Push ยังไม่ได้ตั้งค่าที่เซิร์ฟเวอร์',en:'Web Push is not configured on the server.'})}}</p>
+   </template>
+   <p v-if="notice" role="status">{{notice}}</p>
+  </v-card>
+ </v-menu>
+</template>
+<style scoped>
+.notification-button{width:44px;height:44px;display:grid;place-items:center;color:var(--color-text);border-radius:8px;flex:none}.notification-button:focus-visible,.notification-row:focus-visible{outline:2px solid #1958ac;outline-offset:2px}.notification-menu{padding:12px 14px;width:min(320px,calc(100vw - 24px));background:white}.notification-menu h3{font-size:16px;padding-bottom:8px}.notification-row{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;text-align:left;border-top:1px solid #e2e8f0;font-size:14px}.notification-row span{flex:1;min-width:0}.notification-row strong{color:#1958ac}.notification-row:disabled{opacity:.55}.notification-menu p{font-size:13px;color:#53657b;margin:8px 0 0}
+</style>

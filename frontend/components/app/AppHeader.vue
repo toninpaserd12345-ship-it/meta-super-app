@@ -30,6 +30,7 @@ async function changeAccount(event: Event) {
       <v-icon icon="mdi-chevron-down" size="18" aria-hidden="true"/>
     </div>
     <span v-else class="workspace-name">{{ activeAccount?.name || 'Packdee' }}</span>
+    <OrderNotificationControl/>
     <NuxtLink to="/settings" class="settings-link" :aria-label="t('nav.settings')">
       <v-icon icon="mdi-cog-outline" size="22"/>
     </NuxtLink>

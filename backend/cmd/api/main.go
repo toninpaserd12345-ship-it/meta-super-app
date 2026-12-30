@@ -129,11 +129,35 @@ func main() {
 	}()
 
 	inventoryUseCase := usecase.NewInventory(db)
-	ordersUseCase := usecase.NewOrders(db, leads, chatStream, inventoryUseCase)
+	pushPub, pushPriv, pushSubject := os.Getenv("WEB_PUSH_PUBLIC_KEY"), os.Getenv("WEB_PUSH_PRIVATE_KEY"), os.Getenv("WEB_PUSH_SUBJECT")
+	if pushPub == "" && pushPriv == "" {
+		pushPub, pushPriv = usecase.DefaultVAPIDKeys(cfg.JWTSecret)
+	}
+	if pushSubject == "" {
+		pushSubject = "https://packdee.beautylaos.win"
+	}
+	if os.Getenv("WEB_PUSH_DISABLED") == "true" {
+		pushPub, pushPriv = "", ""
+	}
+	orderPush := usecase.NewOrderPush(db, auth, pushPub, pushPriv, pushSubject)
+	ordersUseCase := usecase.NewOrders(db, leads, chatStream, inventoryUseCase).WithOrderPush(orderPush)
+	if orderPush.Enabled() {
+		go func() {
+			ticker := time.NewTicker(10 * time.Second)
+			defer ticker.Stop()
+			for range ticker.C {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				if e := orderPush.Process(ctx); e != nil {
+					slog.Warn("order push worker failed")
+				}
+				cancel()
+			}
+		}()
+	}
 	adAnalyzerUseCase := usecase.NewAdAnalyzer(db, meta)
 	notificationPreferencesUseCase := usecase.NewNotificationPreferences(db)
 
-	app := httpx.NewHandler(auth, meta, team, billing, storageUseCase, replyUseCase, automationUseCase, productUseCase, chatStream, leads, inventoryUseCase, ordersUseCase, adAnalyzerUseCase, notificationPreferencesUseCase, tokens, metaMode, cfg.MetaFrontendRedirect, admin).WithAnousith(usecase.NewAnousith(db, cfg.JWTSecret, anousith.Client{})).App()
+	app := httpx.NewHandler(auth, meta, team, billing, storageUseCase, replyUseCase, automationUseCase, productUseCase, chatStream, leads, inventoryUseCase, ordersUseCase, adAnalyzerUseCase, notificationPreferencesUseCase, tokens, metaMode, cfg.MetaFrontendRedirect, admin).WithAnousith(usecase.NewAnousith(db, cfg.JWTSecret, anousith.Client{})).WithOrderPush(orderPush).App()
 	go func() {
 		slog.Info("Fiber API listening", "address", cfg.HTTPAddr, "environment", cfg.Environment, "storage", cfg.StorageDriver, "meta", metaMode)
 		if err := app.Listen(cfg.HTTPAddr); err != nil {

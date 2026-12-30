@@ -24,6 +24,7 @@ type Orders struct {
 	leads     *Leads
 	stream    *ChatStream
 	inventory *Inventory
+	push      *OrderPush
 }
 
 func NewOrders(db *gorm.DB, leads *Leads, stream *ChatStream, inventory *Inventory) *Orders {
@@ -34,6 +35,8 @@ func NewOrders(db *gorm.DB, leads *Leads, stream *ChatStream, inventory *Invento
 		inventory: inventory,
 	}
 }
+
+func (u *Orders) WithOrderPush(push *OrderPush) *Orders { u.push = push; return u }
 
 type CreateOrderItemInput struct {
 	ProductID string  `json:"productId"`
@@ -595,6 +598,11 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 
 		if err := tx.Create(&orderRow).Error; err != nil {
 			return err
+		}
+		if u.push != nil {
+			if e := u.push.Enqueue(tx, accountID, orderID); e != nil {
+				return e
+			}
 		}
 
 		if quick && leadIDPtr != nil {

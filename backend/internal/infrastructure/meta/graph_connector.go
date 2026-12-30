@@ -936,7 +936,7 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 							broadcastContent = "Started chat from Ad / Post"
 						}
 						g.chatStream.Broadcast(accountID, usecase.ChatEvent{
-							Inbound: !isSystem && !message.Message.IsEcho && message.Timestamp > 0 && message.Message.Text != "", MID: message.Message.MID,
+							Inbound: !isSystem && !message.Message.IsEcho && message.Timestamp > 0 && msgContent != "", MID: message.Message.MID,
 							AccountID:  accountID,
 							PageID:     entry.ID,
 							SenderID:   customerID,

@@ -469,3 +469,30 @@ type MetaWebhookEventModel struct {
 	Key       string    `gorm:"size:64;primaryKey"`
 	CreatedAt time.Time `gorm:"index;not null"`
 }
+
+// Browser push endpoints are never returned by a listing or used as arbitrary URLs.
+type OrderPushSubscription struct {
+	ID           string `gorm:"type:uuid;primaryKey"`
+	AccountID    string `gorm:"type:uuid;not null;index"`
+	UserID       string `gorm:"type:uuid;not null;index"`
+	EndpointHash string `gorm:"size:64;not null;uniqueIndex"`
+	Endpoint     string `gorm:"type:text;not null"`
+	P256dh       string `gorm:"size:128;not null"`
+	AuthKey      string `gorm:"size:128;not null"`
+	Enabled      bool   `gorm:"not null;default:true"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+type OrderPushJob struct {
+	ID             string    `gorm:"type:uuid;primaryKey"`
+	AccountID      string    `gorm:"type:uuid;not null;index"`
+	UserID         string    `gorm:"type:uuid;not null"`
+	OrderID        string    `gorm:"type:uuid;not null;uniqueIndex:idx_order_push_job"`
+	SubscriptionID string    `gorm:"type:uuid;not null;uniqueIndex:idx_order_push_job"`
+	State          string    `gorm:"size:20;not null;index:idx_order_push_pending"`
+	NextAt         time.Time `gorm:"index:idx_order_push_pending"`
+	ExpiresAt      time.Time
+	Attempts       int
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}

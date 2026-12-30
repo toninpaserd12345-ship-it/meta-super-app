@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { alertIncomingMessage } from '~/utils/chat-sound'
 import { ref, computed, reactive, watchEffect, onMounted, onUnmounted } from 'vue'
 import type { ItemsResponse, Product } from '~/types/automation'
 
 definePageMeta({ middleware: 'auth' })
-const { can } = useAuth()
+const { can, activeAccount } = useAuth()
 const { l, locale } = useLocale()
 const router = useRouter()
 
@@ -261,10 +262,12 @@ function openLiveChat(senderId: string) {
 
 let evtSource: EventSource | null = null
 onMounted(() => {
+  const streamWorkspace=activeAccount.value?.id
   evtSource = new EventSource('/api/proxy/api/v1/chat/stream')
   evtSource.onmessage = (e) => {
     try {
       const parsed = JSON.parse(e.data)
+      if(streamWorkspace===activeAccount.value?.id&&streamWorkspace)alertIncomingMessage(streamWorkspace,parsed)
       if (parsed.type === 'lead_alert') {
         notice.value = l({ lo: ' ມີ Lead ໃໝ່ເຂົ້າມາທັນທີ!', th: ' มี Lead ใหม่เข้ามาทันที!', en: ' New lead incoming!' })
         void refresh()

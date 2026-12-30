@@ -40,6 +40,7 @@ type Handler struct {
 	Orders        *usecase.Orders
 	AdAnalyzer    *usecase.AdAnalyzer
 	Notifications *usecase.NotificationPreferences
+	OrderPush     *usecase.OrderPush
 	admin         *usecase.Admin
 
 	tokens                         domain.TokenService
@@ -193,6 +194,9 @@ func (h *Handler) App() *fiber.App {
 	auth.Post("/api/v1/orders/:id/shipment/book", requireAccount(h.auth, "orders:update"), h.carrierHandler(h.merchantCreate, func() bool { return h.Orders != nil }))
 	auth.Post("/api/v1/orders/:id/anousith", requireAccount(h.auth, "orders:update"), h.merchantHandler(h.merchantTracking))
 	// Orders Management & Stock Deduction
+	auth.Get("/api/v1/order-notifications", requireAccount(h.auth, "orders:read"), h.orderPushKey)
+	auth.Put("/api/v1/order-notifications", requireAccount(h.auth, "orders:read"), h.orderPushSubscribe)
+	auth.Delete("/api/v1/order-notifications", requireAccount(h.auth, "orders:read"), h.orderPushRevoke)
 	auth.Get("/api/v1/orders", requireAccount(h.auth, "orders:read"), h.listOrders)
 	auth.Post("/api/v1/orders", requireAccount(h.auth, "orders:create"), h.createOrder)
 	auth.Post("/api/v1/orders/invite", requireAccount(h.auth, domain.ClaimPagesConnect), h.invite)

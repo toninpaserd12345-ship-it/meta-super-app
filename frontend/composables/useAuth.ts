@@ -52,6 +52,9 @@ export function useAuth() {
   }
 
   async function logout() {
+    if(import.meta.client&&'serviceWorker' in navigator){
+      try{const registration=await navigator.serviceWorker.getRegistration('/');const subscription=await registration?.pushManager?.getSubscription();if(subscription){try{await $fetch('/api/proxy/api/v1/order-notifications',{method:'DELETE',headers:{'X-Packdee-Workspace':activeAccount.value?.id||''},body:{endpoint:subscription.endpoint},timeout:2000,retry:0})}catch{};await subscription.unsubscribe()}localStorage.removeItem('packdee:push-binding')}catch{}
+    }
     await $fetch('/api/auth/logout', { method: 'POST' })
     user.value = null
     activeAccount.value = null

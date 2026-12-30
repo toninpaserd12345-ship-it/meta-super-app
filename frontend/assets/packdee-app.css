@@ -120,3 +120,24 @@ button.packdee-record-copy { appearance:none; border:0; background:transparent; 
 .packdee-record-actions .v-btn {min-height:44px;min-width:44px}
 .packdee-editor-dialog .v-card-actions .v-btn {min-height:44px;text-transform:none;letter-spacing:normal}
 @media (prefers-reduced-motion:reduce){.packdee-record,.packdee-page-actions .v-btn {transition:none}}
+
+/* Mobile software keyboard: keep active full-screen editors in the visual viewport. */
+@media (max-width:640px) {
+  html.packdee-keyboard-open .mobile-navigation,
+  html.packdee-keyboard-open .mobile-cartbar { display:none !important; }
+  html.packdee-keyboard-open .packdee-editor-dialog.v-dialog--fullscreen > .v-overlay__content {
+    position:fixed; inset:var(--packdee-keyboard-top,0px) 0 auto;
+    height:var(--packdee-keyboard-height,100dvh) !important;
+    max-height:var(--packdee-keyboard-height,100dvh) !important;
+    margin:0 !important; overflow:hidden;
+  }
+  html.packdee-keyboard-open .packdee-editor-dialog.v-dialog--fullscreen > .v-overlay__content > .v-card {
+    display:flex; flex-direction:column; min-height:0; max-height:100%;
+  }
+  html.packdee-keyboard-open .packdee-editor-dialog .v-card-text {min-height:0;overflow-y:auto;overscroll-behavior:contain;scroll-padding-block:16px;flex:1 1 auto}
+  html.packdee-keyboard-open .packdee-editor-dialog :is(.v-card-actions,.sale-footer,footer) {flex:none;padding-block:6px}
+  html.packdee-keyboard-open .packdee-editor-dialog .sale-footer small {display:none}
+  html.packdee-keyboard-open .chat-layout.mobile-in-chat {top:var(--packdee-keyboard-top,0px);bottom:auto;height:var(--packdee-keyboard-height,100dvh);max-height:var(--packdee-keyboard-height,100dvh)}
+  html.packdee-keyboard-open .chat-input-wrapper {padding-bottom:4px}
+  .packdee-experience :is(input:not([type=checkbox]):not([type=radio]),textarea,select) {font-size:max(16px,1em)}
+}
