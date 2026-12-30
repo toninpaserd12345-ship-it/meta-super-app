@@ -157,7 +157,7 @@ func run() bool {
 		return false
 	}
 	body, _ := json.Marshal(map[string]string{"workspace": input.Workspace, "username": input.Username, "password": input.Password})
-	status := call("POST", "/api/proxy/api/v1/anousith", bytes.NewReader(body))
+	status := call("POST", "/api/anousith/session", bytes.NewReader(body))
 	fmt.Printf("proxy_http=%d\n", status)
 	ok := status == 200 && attempt.Load() && accepted.Load()
 	fmt.Printf("live_pass=%t fixture_only=%t\n", live && ok, !live)

@@ -34,7 +34,7 @@ try{
   assert.match(html,/Facebook/i)
   assert.doesNotMatch(html,/merchant-phone|merchant-password|CustomerLogin/)
   assert.equal((await call('/settings/anousith')).headers.get('location'),'/login')
-  assert.equal((await call('/api/proxy/api/v1/anousith')).status,401)
+  assert.equal((await call('/api/anousith/session')).status,401)
   const start=await (await call('/api/auth/facebook/start',{method:'POST'})).json()
   assert.equal(new URL(start.authorizationUrl).hostname,'www.facebook.com')
   const cb='/api/auth/facebook/callback?'

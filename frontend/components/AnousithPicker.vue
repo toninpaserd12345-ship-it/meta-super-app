@@ -42,7 +42,7 @@ async function load(refresh=false){
   if(!workspace||pending.value)return
   pending.value=true;error.value=''
   try{
-    const data=await $fetch<Directory>('/api/proxy/api/v1/anousith/branches',{headers:{'X-Packdee-Workspace':workspace},query:{refresh:refresh?1:0},retry:0})
+    const data=await $fetch<Directory>('/api/anousith/branches',{headers:{'X-Packdee-Workspace':workspace},query:{refresh:refresh?1:0},retry:0})
     if(workspace!==activeAccount.value?.id)return
     directory.value=data
     if(selected.value)province.value=data.provinces.some(p=>p.id===selected.value?.provinceId)?selected.value.provinceId || '':''

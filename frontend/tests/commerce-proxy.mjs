@@ -54,17 +54,17 @@ try{
   }
   assert.ok(ready)
   for(const suffix of ['requested?date=2030-12-31','verification','branches?refresh=1']){
-    const path='/api/proxy/api/v1/anousith/'+suffix
+    const path='/api/anousith/'+suffix
     assert.equal((await call(path,undefined,'foreign')).status,403)
     assert.equal((await call(path)).status,200)
   }
-  assert.equal((await (await call('/api/proxy/api/v1/anousith')).json()).state,'connected')
+  assert.equal((await (await call('/api/anousith/session')).json()).state,'connected')
   const draft=await fetch(origin+'/api/proxy/api/v1/orders/'+token+'/status',{method:'PUT',headers:{cookie:'app_session=test-session; active_account=local','content-type':'application/json','x-packdee-workspace':'local'},body:JSON.stringify({branchId:'2',shipmentDraft:{originBranchId:'1'}})})
   assert.deepEqual(await draft.json(),{origin:'1',destination:'2'})
   const login={workspace:'local',username:'02000000000',password:'synthetic-password'}
-  assert.equal((await call('/api/proxy/api/v1/anousith',login,'foreign')).status,403)
-  assert.deepEqual(await (await call('/api/proxy/api/v1/anousith',login)).json(),{state:'connected'})
-  assert.equal((await (await call('/api/proxy/api/v1/orders/'+token+'/anousith',{workspace:'local',tracking:'FX001'})).json()).fulfillment,'delivered')
+  assert.equal((await call('/api/anousith/session',login,'foreign')).status,403)
+  assert.deepEqual(await (await call('/api/anousith/session',login)).json(),{state:'connected'})
+  assert.equal((await (await call('/api/anousith/tracking/'+token,{workspace:'local',tracking:'FX001'})).json()).fulfillment,'delivered')
   assert.equal((await call('/api/auth/account',{accountId:'foreign'})).status,403)
   assert.equal((await (await call('/api/proxy/api/v1/orders/bound/test')).json()).productId,'synthetic')
   assert.equal((await (await call('/api/proxy/api/v1/orders',{confirmed:true})).json()).confirmed,true)

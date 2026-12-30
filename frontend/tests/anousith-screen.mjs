@@ -61,7 +61,7 @@ try{
   if(mode===401)assert.ok(has('data-status="signed-out"'))
   if(mode===403)assert.ok(has('data-status="forbidden"'))
   if(mode==='connected')assert.ok(has('••••71'))
-  if(mode==='staff')assert.equal((await fetch(base+'/api/proxy/api/v1/anousith',{method:'POST',headers})).status,403)
+  if(mode==='staff')assert.equal((await fetch(base+'/api/anousith/session',{method:'POST',headers})).status,403)
   assert.equal(reads,1)
   assert.equal(writes,0)
  }
@@ -78,7 +78,7 @@ try{
  for(const [scenario,expected] of [[200,200],[422,422],[429,429],[503,503],[404,503],...['login_session','login_transport','login_http','login_graphql','login_response','login_do-not-reflect'].map(k=>[k,503]),['html',503],['reset',503],['slow',504]]){
   mode=scenario
   writes=0
-  const res=await fetch(base+'/api/proxy/api/v1/anousith',{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(35000)})
+  const res=await fetch(base+'/api/anousith/session',{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(35000)})
   const body=await res.text()
   console.log(scenario,res.status,writes)
   assert.equal(writes,1)

@@ -110,7 +110,7 @@ func TestAnousithNitro(t *testing.T) {
 	client := http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	}}}
-	const path = "/api/proxy/api/v1/anousith"
+	const path = "/api/anousith/session"
 	const page = "/settings/anousith"
 	visit := func(user, id, method, url string, status int, want string) {
 		t.Helper()
@@ -158,15 +158,15 @@ func TestAnousithNitro(t *testing.T) {
 		visit("manager", id, "POST", path, 200, "connected")
 		visit("manager", id, "GET", page, 200, "disconnect-anousith")
 		visit("manager", id, "POST", path, 200, "connected")
-		visit("manager", id, "GET", path+"/branches", 200, "Branch2")
+		visit("manager", id, "GET", "/api/anousith/branches", 200, "Branch2")
 		var c db.AnousithConnection
 		check(g.Where("account_id=?", id).First(&c).Error)
 		if len(c.Ciphertext) == 0 || bytes.Contains(c.Ciphertext, []byte("synthetic-")) {
 			t.Fatal("invalid encrypted session")
 		}
 	}
-	visit("manager", a, "GET", path+"/verification", 200, "true")
-	visit("manager", a, "GET", path+"/requested?date=2030-12-31", 200, "[]")
+	visit("manager", a, "GET", "/api/anousith/verification", 200, "true")
+	visit("manager", a, "GET", "/api/anousith/requested?date=2030-12-31", 200, "[]")
 	before, logins := counts()
 	if logins != 2 {
 		t.Fatal("duplicate login")
@@ -175,7 +175,7 @@ func TestAnousithNitro(t *testing.T) {
 	visit("manager", a, "GET", page, 200, "merchant-password")
 	visit("manager", a, "GET", "/api/auth/me", 200, a)
 	visit("manager", b, "GET", page, 200, "disconnect-anousith")
-	visit("manager", b, "GET", path+"/branches", 200, "Branch2")
+	visit("manager", b, "GET", "/api/anousith/branches", 200, "Branch2")
 	if calls, _ := counts(); calls != before {
 		t.Fatal("disconnect or cached read reached provider")
 	}

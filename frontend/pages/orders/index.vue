@@ -312,7 +312,7 @@ watch(() => orderForm.paymentMethod, (method) => {
 
 // Metrics
 const route=useRoute()
-const {data:carrierStatus,refresh:checkCarrier}=await useApi<{state:string}>('/proxy/api/v1/anousith',{
+const {data:carrierStatus,refresh:checkCarrier}=await useApi<{state:string}>('/anousith/session',{
   headers:{'X-Packdee-Workspace':activeAccount.value?.id || ''},retry:0,immediate:can('orders:read')
 })
 const connection=computed(()=>carrierStatus.value?.state || 'unknown')
@@ -628,7 +628,7 @@ async function syncAnousith(){
   carrierBusy.value=true
   carrierNotice.value=''
   try{
-    const result=await $fetch<{status:string;fulfillment:Order['fulfillmentStatus']}>('/api/proxy/api/v1/orders/'+encodeURIComponent(id)+'/anousith',{
+    const result=await $fetch<{status:string;fulfillment:Order['fulfillmentStatus']}>('/api/anousith/tracking/'+encodeURIComponent(id),{
       method:'POST',retry:0,body:{workspace,tracking,branchId:shipment.branch,carrierCategoryId:shipment.category},headers:{'X-Packdee-Workspace':workspace}
     })
     if (id===statusForm.orderId && workspace===activeAccount.value?.id){

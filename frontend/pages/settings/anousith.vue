@@ -2,9 +2,9 @@
 definePageMeta({middleware:'auth'})
 const {activeAccount,can}=useAuth()
 const {l}=useLocale()
-const endpoint='/api/proxy/api/v1/anousith'
+const endpoint='/api/anousith/session'
 type Connection={maskedAccount?:string;state:'disconnected'|'connected'|'reconnect';expires?:string}
-const {data:saved,error:statusError}=await useApi<Connection>('/proxy/api/v1/anousith',{headers:{'X-Packdee-Workspace':activeAccount.value?.id || ''},retry:0})
+const {data:saved,error:statusError}=await useApi<Connection>('/anousith/session',{headers:{'X-Packdee-Workspace':activeAccount.value?.id || ''},retry:0})
 function valid(value?:Connection|null){
   return value && ['connected','disconnected','reconnect'].includes(value.state) ? value : undefined
 }
@@ -28,7 +28,7 @@ async function requested(){
   error.value=''
   parcels.value=undefined
   try{
-    const rows=await $fetch<{id:string;trackingId:string}[]>(endpoint+'/requested',{query:{date},headers:{'X-Packdee-Workspace':workspace},retry:0})
+    const rows=await $fetch<{id:string;trackingId:string}[]>('/api/anousith/requested',{query:{date},headers:{'X-Packdee-Workspace':workspace},retry:0})
     if(workspace===activeAccount.value?.id && date===day.value)parcels.value=rows
   }catch{error.value='Requested parcels unavailable. Try again later.'}
   finally{busy.value=false}
@@ -38,12 +38,15 @@ async function verify(){
   if(!workspace||busy.value)return
   busy.value=true
   try{
-    const data=await $fetch<{verified:boolean}>(endpoint+'/verification',{headers:{'X-Packdee-Workspace':workspace},retry:0})
+    const data=await $fetch<{verified:boolean}>('/api/anousith/verification',{headers:{'X-Packdee-Workspace':workspace},retry:0})
     if(workspace===activeAccount.value?.id)verification.value=data.verified?'Verified':'Unverified'
   }catch{verification.value='Verification unavailable'}
   finally{busy.value=false}
 }
 const busy=ref(false)
+const connected=computed(()=>connection.value?.state==='connected')
+const diagnostic=ref('')
+const ordersLabel=computed(()=>l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'}))
 const error=ref('')
 const disconnecting=ref(false)
 const expires=computed(()=>connection.value?.expires ? new Date(connection.value.expires).toLocaleString() : '')
@@ -55,11 +58,12 @@ async function request(method:'GET'|'POST'|'DELETE'){
     error.value=l({lo:'ກະລຸນາກວດເບີໂທ ແລະ ລະຫັດຜ່ານ',th:'กรุณาตรวจสอบเบอร์โทรและรหัสผ่าน',en:'Enter a phone number with 7–15 digits and your password.'})
     return
   }
+  diagnostic.value=''
   reveal.value=false
   busy.value=true
   error.value=''
+  const workspace=activeAccount.value.id
   try {
-    const workspace=activeAccount.value.id
     const body=method==='POST'?{workspace,username:phone,password:password.value?.value}:undefined
     if(password.value)password.value.value=''
     const result=await $fetch<Connection>(endpoint,{method,body,headers:{'X-Packdee-Workspace':workspace},retry:0})
@@ -70,6 +74,7 @@ async function request(method:'GET'|'POST'|'DELETE'){
     username.value=''
     scheduleExpiry()
   } catch(e:any){
+    if(workspace!==activeAccount.value?.id)return
     const code=Number(e.statusCode || e.response?.status || 0)
     if(method==='GET' || code===401 || code===403){
       failure.value=code
@@ -77,6 +82,7 @@ async function request(method:'GET'|'POST'|'DELETE'){
       return
     }
     if(method==='POST' && (!code || code>=500)){
+      if(/^(login|packdee)_[a-z_]{1,24}$/.test(e.data?.code||''))diagnostic.value=e.data.code
       connection.value=undefined
       failure.value=code
       error.value=code===504
@@ -93,112 +99,97 @@ function scheduleExpiry(){
 }
 onMounted(scheduleExpiry)
 onBeforeUnmount(()=>clearTimeout(timer))
+watch(()=>activeAccount.value?.id,()=>{
+  clearTimeout(timer)
+  connection.value=undefined
+  failure.value=0
+  username.value=verification.value=error.value=diagnostic.value=''
+  reveal.value=disconnecting.value=false
+  if(password.value)password.value.value=''
+  if(!busy.value)request('GET')
+})
 </script>
 <template>
- <div class="merchant" :class="{online:connection?.state==='connected'}">
-  <NuxtLink to="/orders" class="back"><v-icon icon="mdi-arrow-left" size="20"/>{{l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})}}</NuxtLink>
-  <section class="account">
-  <header><v-icon icon="mdi-truck-outline" size="24"/><div><h2>Anousith Express</h2><p>{{ activeAccount?.name }}</p></div></header>
-  <div v-if="connection" class="state" :class="{ready:connection.state==='connected'}" role="status">
-   <strong>{{ connection.state==='connected'?l({lo:'ເຊື່ອມຕໍ່ແລ້ວ',th:'เชื่อมต่อแล้ว',en:'Connected'}):connection.state==='reconnect'?l({lo:'ເຊື່ອມຕໍ່ໃໝ່',th:'เชื่อมต่อใหม่',en:'Reconnect required'}):l({lo:'ຍັງບໍ່ເຊື່ອມຕໍ່',th:'ยังไม่ได้เชื่อมต่อ',en:'Disconnected'}) }}</strong>
-   <span v-if="connection.maskedAccount">Anousith · {{connection.maskedAccount}}</span>
-   <span v-if="expires">{{l({lo:'ໝົດອາຍຸ',th:'หมดอายุ',en:'Session expires'})}} {{ expires }}</span>
-  </div>
-  <p role="alert" v-if="error">{{ error }}</p>
-  <div v-if="!connection" role="alert" :data-status="failure===401?'signed-out':failure===403?'forbidden':'unavailable'">
-   <p v-if="failure===401">{{l({lo:'ເຊດຊັນ Packdee ໝົດອາຍຸ. ກະລຸນາເຂົ້າລະບົບໃໝ່',th:'กรุณาเข้าสู่ระบบ Packdee อีกครั้ง',en:'Your Packdee session expired. Sign in again.'})}}</p>
-   <p v-else-if="failure===403">{{l({lo:'ທ່ານບໍ່ມີສິດຈັດການຂົນສົ່ງ',th:'ไม่มีสิทธิ์จัดการขนส่ง',en:'Shipping access denied for this workspace.'})}}</p>
-   <p v-else>{{l({lo:'ບໍ່ສາມາດກວດສະຖານະ Anousith ໄດ້ໃນຕອນນີ້. ການເຊື່ອມຕໍ່ເດີມອາດຍັງໃຊ້ໄດ້.',th:'ตรวจสอบสถานะ Anousith ไม่ได้ การเชื่อมต่อเดิมอาจยังใช้งานได้',en:'Connection status unavailable. Your existing Anousith session may still be active.'})}}</p>
-   <a v-if="failure===401" href="/login">Packdee Login</a>
-   <v-btn v-else-if="failure!==403" variant="text" :loading="busy" @click="request('GET')">{{l({lo:'ກວດສອບອີກຄັ້ງ',th:'ลองอีกครั้ง',en:'Retry'})}}</v-btn>
-  </div>
-  <p v-if="connection?.state==='connected'">{{l({lo:'ຮ້ານນີ້ໃຊ້ບັນຊີນີ້ເພື່ອກວດສາຂາ ແລະ ຕິດຕາມພັດສະດຸ.',th:'ร้านนี้ใช้บัญชีนี้ค้นหาสาขาและติดตามพัสดุ',en:'This shop uses this account for branch search and tracking.'})}}</p>
-  <template v-if="manager">
-  <v-btn v-if="connection?.state==='connected'" variant="tonal" :disabled="busy" @click="verify">{{l({lo:'ກວດສອບບັນຊີ',th:'ตรวจสอบบัญชี',en:'Check merchant'})}} <span aria-live="polite">{{verification?' · '+verification:''}}</span></v-btn>
-  <component :is="connection?'div':'details'" v-if="connection?.state!=='connected'">
-   <summary v-if="!connection" data-testid="open-anousith-login">{{loginLabel}}</summary>
-   <form method="post" @submit.prevent="request('POST')">
-   <label for="merchant-phone">{{ l({lo:'ເບີໂທ Anousith',th:'เบอร์โทร Anousith',en:'Anousith phone number'}) }}
-    <input id="merchant-phone" v-model.trim="username" type="tel" inputmode="tel" autocomplete="username" maxlength="24" :disabled="busy" required>
-   </label>
-   <div>
-    <label for="merchant-password">{{ l({lo:'ລະຫັດຜ່ານ',th:'รหัสผ่าน',en:'Password'}) }}</label>
-    <div class="secret">
-     <input id="merchant-password" ref="password" :type="reveal?'text':'password'" autocomplete="current-password" maxlength="512" :disabled="busy" required>
-     <button type="button" :aria-label="toggleLabel" aria-controls="merchant-password" :disabled="busy" @click="reveal=!reveal"><v-icon :icon="reveal?'mdi-eye-off-outline':'mdi-eye-outline'" aria-hidden="true"/></button>
-    </div>
-   </div>
-   <p>{{ l({lo:'ເຂົ້າລະບົບຄັ້ງດຽວສຳລັບຮ້ານນີ້. ບໍ່ເກັບລະຫັດຜ່ານ.',th:'เข้าสู่ระบบครั้งเดียวสำหรับร้านนี้ ระบบไม่เก็บรหัสผ่าน',en:'Sign in once for this workspace. Your password is never stored.'}) }}</p>
-   <v-btn color="primary" type="submit" :disabled="busy" :loading="busy">{{ connection?.state==='reconnect'?l({lo:'ເຊື່ອມຕໍ່ໃໝ່',th:'เชื่อมต่อใหม่',en:'Reconnect Anousith'}):loginLabel }}</v-btn>
-  </form>
-  </component>
-   <template v-if="connection && connection.state!=='disconnected'">
-    <v-btn v-if="!disconnecting" color="error" data-testid="disconnect-anousith" variant="text" :disabled="busy" @click="disconnecting=true">{{l({lo:'ອອກຈາກລະບົບ Anousith',th:'ออกจากระบบ Anousith',en:'Disconnect Anousith'})}}</v-btn>
-    <div v-else class="confirm" role="alert">
-     <p>{{l({lo:'ລຶບການເຊື່ອມຕໍ່ Anousith ສະເພາະຮ້ານນີ້ບໍ? ທ່ານຈະຍັງໃຊ້ Packdee ໄດ້ ແລະ ຂໍ້ມູນການຈັດສົ່ງຍັງຢູ່.',th:'ลบการเชื่อมต่อ Anousith เฉพาะร้านนี้หรือไม่? ยังคงเข้าใช้งาน Packdee และดูข้อมูลจัดส่งได้',en:'Remove only this workspace’s saved Anousith connection? Packdee stays signed in and shipments are kept.'})}}</p>
-     <v-btn color="error" :disabled="busy" @click="request('DELETE')">{{l({lo:'ຢືນຢັນການອອກ',th:'ยืนยันการออก',en:'Confirm disconnect'})}}</v-btn>
-     <v-btn variant="text" :disabled="busy" @click="disconnecting=false">{{l({lo:'ຍົກເລີກ',th:'ยกเลิก',en:'Cancel'})}}</v-btn>
+ <main class="shipping" :aria-busy="busy" :class="{wide:connected&&manager}">
+  <nav><NuxtLink to="/orders"><v-icon icon="mdi-arrow-left" size="20"/> {{ordersLabel}}</NuxtLink><span>{{activeAccount?.name}}</span></nav>
+  <header>
+   <h1>Anousith Express</h1>
+   <strong v-if="connection" :class="{online:connected}" role="status">{{connected?l({lo:'ເຊື່ອມຕໍ່ແລ້ວ',th:'เชื่อมต่อแล้ว',en:'Connected'}):connection.state==='reconnect'?l({lo:'ເຂົ້າລະບົບໃໝ່',th:'เข้าสู่ระบบใหม่',en:'Reconnect'}):l({lo:'ຍັງບໍ່ເຊື່ອມຕໍ່',th:'ยังไม่เชื่อมต่อ',en:'Disconnected'})}}</strong>
+  </header>
+  <progress v-if="busy" aria-label="Loading"/>
+  <div v-if="error" role="alert">{{error}} <code>{{diagnostic}}</code></div>
+  <section v-if="!connection" :data-status="failure===401?'signed-out':failure===403?'forbidden':'unavailable'">
+   <a v-if="failure===401" href="/login">{{l({lo:'ເຂົ້າລະບົບ Packdee ໃໝ່',th:'เข้าสู่ระบบ Packdee ใหม่',en:'Sign in to Packdee again'})}}</a>
+   <p v-else-if="failure===403">{{l({lo:'ບໍ່ມີສິດຈັດການຂົນສົ່ງ',th:'ไม่มีสิทธิ์จัดการขนส่ง',en:'Shipping access denied.'})}}</p>
+   <template v-else>
+    <p v-if="!error">{{l({lo:'ກວດສະຖານະບໍ່ໄດ້ ບັນຊີເດີມອາດຍັງເຊື່ອມຕໍ່ຢູ່',th:'ตรวจสอบไม่ได้ บัญชีเดิมอาจยังเชื่อมต่ออยู่',en:'Status unavailable. Your account may still be connected.'})}}</p>
+    <button :disabled="busy" @click="request('GET')"><v-icon icon="mdi-refresh"/> {{l({lo:'ກວດສອບອີກຄັ້ງ',th:'ลองอีกครั้ง',en:'Retry status check'})}}</button>
+   </template>
+  </section>
+  <section v-if="manager&&!connected">
+   <component :is="connection?'div':'details'">
+    <summary v-if="!connection" data-testid="open-anousith-login">{{loginLabel}}</summary>
+    <form method="post" @submit.prevent="request('POST')">
+     <label for="merchant-phone">{{l({lo:'ເບີໂທ Anousith',th:'เบอร์โทร Anousith',en:'Merchant phone'})}}</label>
+     <input id="merchant-phone" type="tel" inputmode="tel" v-model.trim="username" maxlength="24" autocomplete="username" :disabled="busy" required>
+     <label for="merchant-password">{{l({lo:'ລະຫັດຜ່ານ',th:'รหัสผ่าน',en:'Password'})}}</label>
+     <div class="secret"><input ref="password" id="merchant-password" :type="reveal?'text':'password'" maxlength="512" autocomplete="current-password" :disabled="busy" required>
+      <button type="button" :aria-label="toggleLabel" :aria-pressed="reveal" @click="reveal=!reveal"><v-icon :icon="reveal?'mdi-eye-off-outline':'mdi-eye-outline'"/></button>
+     </div>
+     <p>{{l({lo:'ເຊື່ອມຕໍ່ຄັ້ງດຽວສຳລັບຮ້ານນີ້. ບໍ່ເກັບລະຫັດຜ່ານ.',th:'เชื่อมต่อครั้งเดียวสำหรับร้านนี้ ไม่เก็บรหัสผ่าน',en:'Connect once for this shop. Packdee does not save your password.'})}}</p>
+     <button class="primary" type="submit" :disabled="busy">{{loginLabel}}</button>
+    </form>
+   </component>
+  </section>
+  <section v-if="connected||connection?.state==='reconnect'">
+   <h2><v-icon icon="mdi-store-outline"/> {{connection?.maskedAccount}}</h2>
+   <p v-if="expires">{{l({lo:'ໝົດອາຍຸ',th:'หมดอายุ',en:'Expires'})}} · {{expires}}</p>
+   <template v-if="connected">
+    <button v-if="manager" :disabled="busy" @click="verify">{{l({lo:'ກວດສອບບັນຊີ',th:'ตรวจสอบบัญชี',en:'Verify merchant'})}} <span aria-live="polite">{{verification}}</span></button>
+    <NuxtLink class="primary" to="/orders">{{l({lo:'ກຽມຝາກພັດສະດຸ',th:'เตรียมพัสดุ',en:'Prepare shipments'})}} <v-icon icon="mdi-arrow-right"/></NuxtLink>
+    <p>{{l({lo:'ບັນທຶກຮ່າງໃນ Packdee ແລ້ວຈອງກັບ Anousith ເອງ',th:'บันทึกร่างใน Packdee แล้วจองกับ Anousith แยกต่างหาก',en:'Save a draft in Orders. Book separately with Anousith.'})}}</p>
+   </template>
+   <template v-if="manager">
+    <button v-if="!disconnecting" data-testid="disconnect-anousith" class="danger" :disabled="busy" @click="disconnecting=true">{{l({lo:'ອອກຈາກລະບົບ Anousith',th:'ออกจากระบบ Anousith',en:'Disconnect Anousith'})}}</button>
+    <div v-else role="alert">
+     {{l({lo:'ຕັດການເຊື່ອມຕໍ່ສະເພາະຮ້ານນີ້ບໍ? ອໍເດີ ແລະ ບັນຊີ Packdee ຍັງຢູ່.',th:'ตัดการเชื่อมต่อร้านนี้เท่านั้น? ออเดอร์และบัญชี Packdee ยังคงอยู่',en:'Disconnect this shop only? Orders and your Packdee session stay intact.'})}}
+     <button :disabled="busy" @click="disconnecting=false">{{l({lo:'ຍົກເລີກ',th:'ยกเลิก',en:'Cancel'})}}</button>
+     <button class="danger" :disabled="busy" @click="request('DELETE')">{{l({lo:'ຢືນຢັນການອອກ',th:'ยืนยัน',en:'Confirm disconnect'})}}</button>
     </div>
    </template>
-  </template>
   </section>
-  <section v-if="connection?.state==='connected' && manager" class="requests">
-   <h3>{{l({lo:'ພັດສະດຸທີ່ຮ້ອງຂໍ',th:'รายการที่ร้องขอ',en:'Requested parcels'})}} <span v-if="parcels">· {{parcels.length}}</span></h3>
+  <section v-if="connected&&manager">
+   <h2>{{l({lo:'ພັດສະດຸທີ່ຮ້ອງຂໍ',th:'รายการที่ร้องขอ',en:'Requested parcels'})}} <span v-if="parcels">({{parcels.length}})</span></h2>
    <form class="lookup" @submit.prevent="requested">
-    <label>{{l({lo:'ວັນທີ · ວຽງຈັນ',th:'วันที่ · เวียงจันทน์',en:'Date · Vientiane'})}}<input v-model="day" type="date" :disabled="busy" required></label>
-    <v-btn type="submit" color="primary" :disabled="busy||!day">{{l({lo:'ຄົ້ນຫາ',th:'ค้นหา',en:'Find'})}}</v-btn>
+    <label for="date">{{l({lo:'ວັນທີ · ວຽງຈັນ',th:'วันที่ · เวียงจันทน์',en:'Date · Vientiane'})}}</label>
+    <input id="date" type="date" v-model="day" :disabled="busy" required>
+    <button class="primary" :disabled="busy||!day">{{l({lo:'ຄົ້ນຫາ',th:'ค้นหา',en:'Search'})}}</button>
    </form>
-   <div aria-live="polite">
-    <p v-if="parcels?.length===0">{{l({lo:'ບໍ່ມີພັດສະດຸໃນວັນນີ້',th:'ไม่มีรายการในวันนี้',en:'No requests for this date.'})}}</p>
-    <ul v-else-if="parcels"><li v-for="row in parcels" :key="row.id"><span>#{{row.id}}</span><strong>{{row.trackingId || l({lo:'ລໍຖ້າເລກພັດສະດຸ',th:'รอเลขพัสดุ',en:'Tracking pending'})}}</strong></li></ul>
-   </div>
+   <p v-if="parcels?.length===0" role="status">{{l({lo:'ບໍ່ພົບພັດສະດຸ',th:'ไม่มีพัสดุ',en:'No parcels for this date.'})}}</p>
+   <ul v-if="parcels?.length"><li v-for="row in parcels" :key="row.id">#{{row.id}} <b>{{row.trackingId||'—'}}</b></li></ul>
   </section>
-  <aside v-if="connection">
-  <p>{{ l({lo:'ຈອງຂົນສົ່ງກັບ Anousith ກ່ອນ ແລ້ວໃສ່ເລກພັດສະດຸໃນອໍເດີ.',th:'จองกับ Anousith แล้วเพิ่มเลขพัสดุในออเดอร์',en:'Book with Anousith first. Add the tracking number in Orders.'}) }}</p>
-  <NuxtLink to="/orders">{{l({lo:'ເບິ່ງອໍເດີ',th:'เปิดออเดอร์',en:'Open orders'})}} <v-icon icon="mdi-chevron-right"/></NuxtLink>
-  </aside>
- </div>
+ </main>
 </template>
 <style scoped>
-.merchant,form{display:grid;gap:16px;min-width:0}
-.merchant{max-width:480px;margin:0 auto;padding:8px;color:#18243a;font:15px/1.6 "Noto Sans Lao","Noto Sans Thai",system-ui,sans-serif}
-header,.state,a{display:flex;align-items:center;gap:12px}
-header :deep(.v-icon),a{color:#2459a5}
-h2{font-size:20px;line-height:1.4}
-.state{border-block:1px solid #e1e7ef;min-height:48px;color:#52627b;flex-wrap:wrap}
-.state::before{content:"";height:8px;width:8px;border-radius:50%;background:currentColor}
-.state.ready{color:#107250}
-summary{cursor:pointer;color:#1659a6;background:#eef5ff;border-radius:8px;min-height:48px;padding:12px 16px;font-weight:600}
-details[open] form{margin-top:16px}
-[role=alert] p{color:inherit}
+.shipping{display:grid;gap:12px;max-width:480px;margin:auto;align-items:start;font:15px/1.65 "Noto Sans Lao","Noto Sans Thai",system-ui,sans-serif;color:#233952;overflow-wrap:anywhere;grid-template-columns:minmax(0,1fr);padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+nav,header,li{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+nav,header,progress,[role=alert]{grid-column:1/-1}
+progress{width:100%;height:4px;accent-color:#1762c4}
+h1{font-size:21px}h2{font-size:17px}p,nav span,strong{color:#52647a;font-size:14px}.online{color:#137152}
+section,form{display:grid;gap:12px;min-width:0;grid-template-columns:minmax(0,1fr)}
+section{background:white;padding:18px;border-block:1px solid #dbe5ed}
 label{font-weight:600}
-.secret{position:relative}
-.secret input{padding-right:52px}
-.secret button{position:absolute;inset:0 0 0 auto;width:48px;min-height:44px;color:#2459a5}
-.secret button:focus-visible{outline:2px solid currentColor;border-radius:8px}
-input{display:block;margin-top:8px;width:100%;font-size:16px;font-weight:400;border:1px solid #cbd5e2;border-radius:8px;padding:10px 12px}
-input:focus-visible{outline:2px solid #2459a5;outline-offset:1px}
-p{font-size:14px;color:#52627b}
-[role=alert]{color:#a32536}
-a,.merchant :deep(.v-btn){min-height:44px;text-transform:none;letter-spacing:normal;font-weight:600}
-a{justify-content:space-between;text-decoration:none;border-top:1px solid #e1e7ef}
-a:active{background:#edf4ff}
-@media(prefers-reduced-motion:no-preference){a,input{transition:background-color .14s,border-color .14s}}
-@media(prefers-reduced-motion:reduce){.merchant *{transition:none!important}}
-
-.merchant{align-items:start;overflow-wrap:anywhere}
-.account,.requests,aside{display:grid;gap:16px;background:white;padding:16px;min-width:0;border-radius:12px;border:1px solid #dee6ef}
-.back{justify-content:start;border:0;width:fit-content}
-.back,aside{grid-column:1/-1}
-aside{gap:8px}
-.state{gap:8px;padding:10px 0}
-.state span:last-child{margin-inline-start:auto}
-.lookup{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px}
-.lookup label,.lookup input,form{min-width:0}
-ul{max-height:48dvh;overflow:auto}
-li{display:flex;justify-content:space-between;gap:8px;padding:12px 0;border-bottom:1px solid #e4ebf1;user-select:all}
-.confirm,[role=alert]{background:#fff5f3;padding:12px;border-radius:8px}
-.confirm p{margin-bottom:12px}
-.merchant :is(summary,button,a):focus-visible{outline:2px solid #1659a6;outline-offset:2px}
-@media(min-width:900px){.merchant.online:has(.requests){max-width:900px;grid-template-columns:1fr 1fr}.account,.requests{padding:24px}}
+input,button,a,summary{min-height:46px;border-radius:8px}
+input{width:100%;min-width:0;padding:8px 12px;border:1px solid #9baec3;font-size:16px}
+button,a,summary{color:#145baa;font-weight:600;cursor:pointer;text-decoration:none}
+button,a{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:6px}
+.primary{background:#1762c4;color:white;padding-inline:16px}
+.secret{position:relative}.secret button{position:absolute;right:0;width:48px}.secret input{padding-right:52px}
+.lookup{grid-template-columns:minmax(0,1fr) auto}.lookup label{grid-column:1/-1}
+.danger,[role=alert]{color:#ae2735}[role=alert]{padding:12px;background:#fff4f3}
+li,.danger{border-top:1px solid #e0e9ef;padding-block:12px}ul{max-height:48dvh;overflow:auto}
+:focus-visible{outline:3px solid #2874ca;outline-offset:2px}
+button:disabled{opacity:.6;cursor:wait}button:active,a:active{filter:brightness(.93)}
+@media(min-width:880px){.wide{max-width:850px;grid-template-columns:repeat(2,minmax(0,1fr))}section{padding:24px;border:1px solid #dbe5ed;border-radius:12px}}
+@media(prefers-reduced-motion:no-preference){button,a{transition:filter .12s}}
 </style>
