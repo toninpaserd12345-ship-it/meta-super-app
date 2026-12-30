@@ -3,6 +3,8 @@ package anousith
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -41,6 +43,28 @@ type MerchantParcel struct {
 	} `json:"customerId"`
 }
 
+type InboxFailure struct {
+	Stage string
+	Cause error
+}
+
+func (e *InboxFailure) Error() string { return fmt.Sprintf("inbox %s: %v", e.Stage, e.Cause) }
+func (e *InboxFailure) Unwrap() error { return e.Cause }
+func (e *InboxFailure) Code() string {
+	reason := "validation"
+	switch {
+	case errors.Is(e.Cause, QueryTransport):
+		reason = "transport"
+	case errors.Is(e.Cause, QueryHTTP):
+		reason = "http"
+	case errors.Is(e.Cause, QueryGraphQL):
+		reason = "graphql"
+	case errors.Is(e.Cause, QueryDecode):
+		reason = "decode"
+	}
+	return "inbox_" + e.Stage + "_" + reason
+}
+
 const inboxQuery = `query itemsFinalCustomers($where:ItemFinalCustomerWhereInput,$limit:Int,$skip:Int,$orderBy:OrderByItemFinal){
  itemsFinalCustomers(where:$where,limit:$limit,skip:$skip,orderBy:$orderBy){
  total data {_id trackingId itemName receiverName receiverPhone itemStatus isCod itemValueKIP itemValueTHB itemValueUSD realItemValueKIP packagePrice charge_on_shop isSummary isBackward billNumber status_pay_by_bank originReceiveDate sendCompleteDate originBranchId{branch_name} destBranchId{branch_name} customerId{id_list}}
@@ -61,6 +85,11 @@ func (c Client) MerchantParcels(ctx context.Context, merchant, token string, fro
 	// Separate created and origin-received dates so bills waiting for acceptance
 	// are not lost. Never infer deletion from absence or incomplete pagination.
 	for _, requested := range []bool{true, false} {
+		stage := "accepted"
+		if requested {
+			stage = "requested"
+		}
+		fail := func(err error) error { return &InboxFailure{Stage: stage, Cause: err} }
 		filter := map[string]any{"customerId": id, "isDeleted": 0}
 		vars := map[string]any{"where": filter, "limit": 100}
 		if requested {
@@ -76,7 +105,7 @@ func (c Client) MerchantParcels(ctx context.Context, merchant, token string, fro
 		}
 		for skip := 0; ; {
 			if skip >= 5000 {
-				return nil, Unavailable
+				return nil, fail(Unavailable)
 			}
 			vars["skip"] = skip
 			var out struct {
@@ -86,18 +115,18 @@ func (c Client) MerchantParcels(ctx context.Context, merchant, token string, fro
 				} `json:"itemsFinalCustomers"`
 			}
 			if e := c.call(ctx, "itemsFinalCustomers", inboxQuery, token, vars, &out); e != nil {
-				return nil, e
+				return nil, fail(e)
 			}
 			p := out.Page
 			if p == nil || p.Total == nil || *p.Total < 0 || p.Data == nil || len(p.Data) > 100 || skip+len(p.Data) > *p.Total || len(p.Data) == 0 && skip < *p.Total {
-				return nil, Unavailable
+				return nil, fail(Unavailable)
 			}
 			for _, r := range p.Data {
 				if r.Customer.ID.String() != merchant || r.ID.String() == "" || strings.TrimSpace(r.TrackingID) == "" || r.ItemStatus == "" {
-					return nil, Unavailable
+					return nil, fail(Unavailable)
 				}
 				if seen[r.TrackingID] {
-					return nil, Unavailable
+					return nil, fail(Unavailable)
 				}
 				seen[r.TrackingID] = true
 				rows = append(rows, r)

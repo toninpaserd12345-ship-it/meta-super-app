@@ -21,6 +21,10 @@ var (
 	LoginHTTP      = fmt.Errorf("login HTTP: %w", Unavailable)
 	LoginGraphQL   = fmt.Errorf("login GraphQL: %w", Unavailable)
 	Missing        = errors.New("tracking not verified")
+	QueryTransport = fmt.Errorf("query transport: %w", Unavailable)
+	QueryHTTP      = fmt.Errorf("query HTTP: %w", Unavailable)
+	QueryGraphQL   = fmt.Errorf("query GraphQL: %w", Unavailable)
+	QueryDecode    = fmt.Errorf("query decode: %w", Unavailable)
 )
 
 const endpoint = "https://pro.api.anousith.express/graphql"
@@ -139,7 +143,7 @@ func (c Client) send(ctx context.Context, op, token string, body []byte, target 
 		if op == "CustomerLogin" {
 			return LoginTransport
 		}
-		return Unavailable
+		return QueryTransport
 	}
 	defer res.Body.Close()
 	if res.StatusCode == 429 || res.StatusCode == 503 && res.Header.Get("Retry-After") != "" {
@@ -152,7 +156,7 @@ func (c Client) send(ctx context.Context, op, token string, body []byte, target 
 		if op == "CustomerLogin" {
 			return LoginHTTP
 		}
-		return Unavailable
+		return QueryHTTP
 	}
 	var out struct {
 		Data   json.RawMessage
@@ -166,7 +170,7 @@ func (c Client) send(ctx context.Context, op, token string, body []byte, target 
 		return context.DeadlineExceeded
 	}
 	if e != nil || json.Unmarshal(b, &out) != nil {
-		return Unavailable
+		return QueryDecode
 	}
 	if len(out.Errors) > 0 {
 		for _, issue := range out.Errors {
@@ -191,16 +195,16 @@ func (c Client) send(ctx context.Context, op, token string, body []byte, target 
 				if op == "CustomerLogin" {
 					return LoginGraphQL
 				}
-				return Unavailable
+				return QueryGraphQL
 			}
 		}
 		if op == "CustomerLogin" || out.Errors[0].Extensions.Code == "UNAUTHENTICATED" {
 			return Unauthorized
 		}
-		return Unavailable
+		return QueryGraphQL
 	}
 	if json.Unmarshal(out.Data, target) != nil {
-		return Unavailable
+		return QueryDecode
 	}
 	return nil
 }

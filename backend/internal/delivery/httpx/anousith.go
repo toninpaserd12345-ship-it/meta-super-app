@@ -53,6 +53,7 @@ func (h *Handler) carrierHandler(run merchantOperation, enabled func() bool) fib
 			return c.SendStatus(400)
 		}
 		var limited *carrier.RateLimit
+		var inbox *carrier.InboxFailure
 		switch {
 		case errors.As(e, &limited):
 			if !limited.Until.IsZero() {
@@ -65,6 +66,8 @@ func (h *Handler) carrierHandler(run merchantOperation, enabled func() bool) fib
 			return fail(c, 422, "reconnect", "Check merchant credentials and reconnect.")
 		case errors.Is(e, carrier.Missing):
 			return fail(c, 404, "unverified", "No matching merchant bill in the recent tracking window.")
+		case errors.As(e, &inbox):
+			return fail(c, 502, inbox.Code(), "Carrier bill retrieval failed. Last complete snapshot is preserved.")
 		case errors.Is(e, gorm.ErrRecordNotFound):
 			return c.SendStatus(404)
 		case errors.Is(e, usecase.ErrCarrierUnsupported):

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {describeAnousithError} from "~/utils/anousith-error"
 definePageMeta({middleware:'auth'})
 const {can,activeAccount}=useAuth()
 const {l}=useLocale()
@@ -50,7 +51,7 @@ async function load(refresh=false){
  try{
   const result=await $fetch<Inbox>('/api/anousith/inbox',{query:{from:from.value,through:through.value,refresh:refresh?'1':'0'},headers:{'X-Packdee-Workspace':workspace},retry:0})
   if(token===revision&&workspace===activeAccount.value?.id)inbox.value=result
- }catch{if(token===revision)problem.value=l({lo:'ດຶງບິນບໍ່ສຳເລັດ. ກວດການເຊື່ອມຕໍ່ ຫຼືລອງພາຍຫຼັງ.',th:'ดึงบิลไม่สำเร็จ ตรวจสอบการเชื่อมต่อหรือลองใหม่ภายหลัง',en:'Could not retrieve bills. Check the connection or try later.'})}
+ }catch(error){if(token===revision){const detail=describeAnousithError(error);problem.value=l(detail.text)+" ("+detail.diagnostic+")"}}
  finally{if(token===revision)busy.value=false}
 }
 watch([from,through,()=>activeAccount.value?.id],()=>{revision++;inbox.value=undefined;busy.value=false;problem.value='';page.value=1;search.value='';if(valid.value)void load()})

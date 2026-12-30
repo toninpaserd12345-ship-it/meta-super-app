@@ -5,7 +5,7 @@ type APIError = { status?: number; statusCode?: number; response?: { status?: nu
 export function describeAnousithError(value: unknown): { status: number; diagnostic: string; text: Localized } {
   const e = value as APIError | null
   const status = Number(e?.statusCode || e?.response?.status || e?.status || 0)
-  const safeCode = typeof e?.data?.code === 'string' && /^(?:packdee_[a-z_]{1,30}|login_[a-z_]{1,30}|carrier_limit|reconnect|conflict|unverified)$/.test(e.data.code) ? e.data.code : ''
+  const safeCode = typeof e?.data?.code === 'string' && /^(?:packdee_[a-z_]{1,30}|login_[a-z_]{1,30}|carrier_limit|reconnect|conflict|unverified|inbox_(?:requested|accepted)_(?:validation|transport|http|graphql|decode))$/.test(e.data.code) ? e.data.code : ''
   const text: Localized =
     status === 401 ? { lo:'ກະລຸນາ Login Packdee ໃໝ່.', th:'กรุณาเข้าสู่ระบบ Packdee ใหม่', en:'Sign in to Packdee again.' } :
     status === 403 ? { lo:'ບໍ່ມີສິດໃນ Workspace ນີ້.', th:'ไม่มีสิทธิ์ใน Workspace นี้', en:'Workspace access denied.' } :
