@@ -34,6 +34,7 @@ const count=computed(()=>lines.value.reduce((a,i)=>a+(Number(i.quantity)||0),0))
 const discount=ref(0)
 const payment=ref<'cash'|'transfer'>('cash')
 const received=ref<number|null>(null)
+const transferReference=ref('')
 const total=computed(()=>round(subtotal.value-Number(discount.value||0)))
 const customer=ref('');const phone=ref('');const error=ref('');const busy=ref(false);const complete=ref<Order>()
 const pendingRequest=ref<Record<string,unknown>>()
@@ -44,7 +45,7 @@ const locked=computed(()=>busy.value||!!pendingRequest.value)
 function loadStock(){return stock.refreshLocation(warehouse.value)}
 function retryCatalog(){return Promise.all([refreshProducts(),refreshWarehouses(),loadStock()])}
 watch(warehouse,()=>{if(import.meta.client)void loadStock()})
-watch(()=>activeAccount.value?.id,()=>{lines.value=[];selection.value=undefined;complete.value=undefined;warehouse.value='';pendingRequest.value=undefined;error.value='';screen.value='catalog'})
+watch(()=>activeAccount.value?.id,()=>{lines.value=[];selection.value=undefined;complete.value=undefined;warehouse.value='';pendingRequest.value=undefined;transferReference.value='';error.value='';screen.value='catalog'})
 watch(warehouses,w=>{if(!w.some(x=>x.id===warehouse.value))warehouse.value=w.find(x=>x.isDefault)?.id||w[0]?.id||''})
 onMounted(()=>{void loadStock()})
 function variantAvailable(p:Product,v:ProductVariant){
@@ -79,7 +80,7 @@ function scan(){
  search.value=''
 }
 const cartValid=computed(()=>!!warehouse.value&&lines.value.length>0&&stock.check(lines.value)&&lines.value.every(i=>Number.isInteger(i.quantity)&&i.quantity>0&&i.quantity<=limit(i)&&i.unitPrice>0)&&Number.isFinite(discount.value)&&discount.value>=0&&total.value>=0)
-const valid=computed(()=>cartValid.value&&(payment.value==='transfer'||(Number.isFinite(received.value)&&(received.value??-1)>=total.value)))
+const valid=computed(()=>cartValid.value&&((payment.value==='transfer'&&!!transferReference.value.trim())||(payment.value==='cash'&&Number.isFinite(received.value)&&(received.value??-1)>=total.value)))
 const change=computed(()=>round(Math.max(0,(received.value??0)-total.value)))
 function increase(i:Line){if(stock.check(lines.value.map(x=>x.key===i.key?{...x,quantity:x.quantity+1}:x))&&i.quantity<limit(i))i.quantity++}
 function status(p:Product){
@@ -96,11 +97,11 @@ async function checkout(){
   if(!pendingRequest.value){
     await loadStock()
     if(workspace!==activeAccount.value?.id||!valid.value)throw new Error(l({lo:'Stock ປ່ຽນແປງ. ກວດບິນຄືນ.',th:'สต็อกเปลี่ยน กรุณาตรวจบิล',en:'Stock changed. Review the cart.'}))
-    pendingRequest.value={pos:true,requestKey:crypto.randomUUID(),confirmed:true,warehouseId:warehouse.value,customerName:customer.value.trim()||'Walk-in',customerPhone:phone.value.trim(),currency:currency.value,discount:Number(discount.value),shippingFee:0,paymentMethod:payment.value,paymentStatus:'paid',fulfillmentStatus:'delivered',deliveryCourier:'Store Pickup',...(payment.value==='cash'?{cashReceived:received.value}:{}),items:lines.value.map(({key,...i})=>i)}
+    pendingRequest.value={pos:true,requestKey:crypto.randomUUID(),confirmed:true,warehouseId:warehouse.value,customerName:customer.value.trim()||'Walk-in',customerPhone:phone.value.trim(),currency:currency.value,discount:Number(discount.value),shippingFee:0,paymentMethod:payment.value,paymentStatus:'paid',fulfillmentStatus:'delivered',deliveryCourier:'Store Pickup',...(payment.value==='cash'?{cashReceived:received.value}:{paymentReference:transferReference.value.trim()}),items:lines.value.map(({key,...i})=>i)}
   }
   const order=await $fetch<Order>('/api/proxy/api/v1/orders',{method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace||''},body:pendingRequest.value})
   if(workspace!==activeAccount.value?.id)return
-  complete.value=order;lines.value=[];pendingRequest.value=undefined;discount.value=0;received.value=null;customer.value='';phone.value='';screen.value='catalog'
+  complete.value=order;lines.value=[];pendingRequest.value=undefined;discount.value=0;received.value=null;transferReference.value='';customer.value='';phone.value='';screen.value='catalog'
   clearApiCache('/proxy/api/v1/products');await Promise.all([refreshProducts(),loadStock()])
  }catch(e:any){
    const http=e?.statusCode||e?.response?.status
@@ -137,7 +138,7 @@ async function checkout(){
      </button>
     </div>
     <div v-if="!productsLoading&&!results.length" class="empty"><v-icon icon="mdi-package-variant" size="32"/><p>{{l({lo:'ບໍ່ພົບສິນຄ້າ',th:'ไม่พบสินค้า',en:'No products found'})}}</p><button v-if="search||category" @click="search='';category=''">{{l({lo:'ລ້າງການຄົ້ນຫາ',th:'ล้างการค้นหา',en:'Clear search'})}}</button><NuxtLink v-else to="/products">{{l({lo:'ເພີ່ມສິນຄ້າ',th:'เพิ่มสินค้า',en:'Add product'})}}</NuxtLink></div>
-    <NuxtLink class="stock-link" to="/products"><v-icon icon="mdi-package-variant-closed" size="18"/>{{l({lo:'ຈັດການສິນຄ້າ / Stock',th:'จัดการสินค้า / สต็อก',en:'Manage products / stock'})}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
+    <NuxtLink v-if="can('pages:connect')" class="stock-link" to="/products"><v-icon icon="mdi-package-variant-closed" size="18"/>{{l({lo:'ຈັດການສິນຄ້າ / Stock',th:'จัดการสินค้า / สต็อก',en:'Manage products / stock'})}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
    </section>
    <section class="cart">
     <header class="cart-head"><div><h2>{{l({lo:'ລາຍການຂາຍ',th:'รายการขาย',en:'Current sale'})}}</h2><small>{{count}} {{l({lo:'ອັນ',th:'ชิ้น',en:'items'})}}</small></div><button class="add-more" type="button" @click="screen='catalog'"><v-icon icon="mdi-plus" size="20"/>{{l({lo:'ເພີ່ມ',th:'เพิ่ม',en:'Add'})}}</button></header>
@@ -158,7 +159,7 @@ async function checkout(){
      <details><summary>{{l({lo:'ຂໍ້ມູນລູກຄ້າ (ບໍ່ບັງຄັບ)',th:'ข้อมูลลูกค้า (ไม่บังคับ)',en:'Customer (optional)'})}}</summary><label for="pos-name">{{l({lo:'ຊື່',th:'ชื่อ',en:'Name'})}}</label><input id="pos-name" v-model="customer" :disabled="locked"/><label for="pos-phone">{{l({lo:'ເບີໂທ',th:'เบอร์โทร',en:'Phone'})}}</label><input id="pos-phone" v-model="phone" type="tel" :disabled="locked"/></details>
     </div>
     <p v-if="error" class="notice" role="alert">{{error}}</p>
-    <button v-if="lines.length||pendingRequest" class="checkout" :disabled="busy||(!valid&&!pendingRequest)" @click="checkout"><v-icon icon="mdi-check-circle-outline" size="20"/>{{busy?l({lo:'ກຳລັງອອກບິນ...',th:'กำลังออกบิล...',en:'Issuing receipt…'}):pendingRequest?l({lo:'ກວດບິນເດີມອີກຄັ້ງ',th:'ลองบิลเดิมอีกครั้ง',en:'Retry same receipt'}):l({lo:'ຢືນຢັນຮັບເງິນ ແລະ ອອກບິນ',th:'ยืนยันรับเงินและออกบิล',en:'Confirm payment & issue receipt'})}}</button>
+    <label v-if="lines.length && payment==='transfer'" class="transfer-reference">{{l({lo:'ເລກອ້າງອີງເງິນໂອນທີ່ຮັບແລ້ວ',th:'เลขอ้างอิงเงินโอนที่ได้รับแล้ว',en:'Received bank transfer reference'})}}<input v-model="transferReference" type="text" maxlength="120" :disabled="locked" required></label><button v-if="lines.length||pendingRequest" class="checkout" :disabled="busy||(!valid&&!pendingRequest)" @click="checkout"><v-icon icon="mdi-check-circle-outline" size="20"/>{{busy?l({lo:'ກຳລັງອອກບິນ...',th:'กำลังออกบิล...',en:'Issuing receipt…'}):pendingRequest?l({lo:'ກວດບິນເດີມອີກຄັ້ງ',th:'ลองบิลเดิมอีกครั้ง',en:'Retry same receipt'}):l({lo:'ຢືນຢັນຮັບເງິນ ແລະ ອອກບິນ',th:'ยืนยันรับเงินและออกบิล',en:'Confirm payment & issue receipt'})}}</button>
    </section>
   </div>
   <div v-if="screen==='catalog'&&count" class="mobile-cartbar"><div><small>{{count}} {{l({lo:'ອັນ',th:'ชิ้น',en:'items'})}}</small><strong>{{money(total)}}</strong></div><button @click="screen='cart'"><v-icon icon="mdi-cart-outline" size="20"/>{{l({lo:'ເບິ່ງບິນ',th:'ดูตะกร้า',en:'View cart'})}} <v-icon icon="mdi-chevron-right" size="20"/></button></div>

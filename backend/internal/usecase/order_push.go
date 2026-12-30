@@ -116,6 +116,13 @@ func (u *OrderPush) Register(ctx context.Context, a, user string, in PushSubscri
 	// The browser endpoint represents one installation. Rebinding on an explicit
 	// opt-in prevents an old signed-out account from continuing to receive alerts.
 	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		scope, err := requestWarehouseScope(ctx, tx, a, true)
+		if err != nil {
+			return err
+		}
+		if scope.Restricted {
+			return ErrWarehouseScopeDenied
+		}
 		if e := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "push:"+a+":"+user).Error; e != nil {
 			return e
 		}
@@ -206,6 +213,26 @@ func (u *OrderPush) deliver(ctx context.Context, j database.OrderPushJob) (strin
 	membership, e := u.auth.Membership(ctx, j.UserID, j.AccountID)
 	if e != nil || membership == nil || membership.Account.Status == "suspended" || !membership.Can("orders:read") {
 		return "skipped", 0
+	}
+	scope, scopeErr := ResolveWarehouseScope(ctx, u.db, j.AccountID, j.UserID)
+	if errors.Is(scopeErr, ErrWarehouseScopeDenied) {
+		return "skipped", 0
+	}
+	if scopeErr != nil {
+		return retry()
+	}
+	if scope.Restricted {
+		var order database.OrderModel
+		err := u.db.WithContext(ctx).Select("id", "warehouse_id").Where("account_id=? AND id=?", j.AccountID, j.OrderID).Take(&order).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "skipped", 0
+		}
+		if err != nil {
+			return retry()
+		}
+		if scope.Require(order.WarehouseID) != nil {
+			return "skipped", 0
+		}
 	}
 	var pref database.NotificationPreferenceModel
 	e = u.db.WithContext(ctx).Where("account_id=? AND user_id=? AND type=?", j.AccountID, j.UserID, "order_updates").Take(&pref).Error

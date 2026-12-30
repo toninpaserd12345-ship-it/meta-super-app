@@ -30,6 +30,9 @@ func (u *Orders) ImportReport(ctx context.Context, source ReportSource, user, a 
 	if e != nil {
 		return e
 	}
+	if e = u.RecordObservedAdAccounts(ctx, a, accounts); e != nil {
+		return e
+	}
 	allowed := false
 	for _, account := range accounts {
 		if "act_"+strings.TrimPrefix(account.ID, "act_") == id {
@@ -50,7 +53,7 @@ func (u *Orders) ImportReport(ctx context.Context, source ReportSource, user, a 
 	if _, e = time.LoadLocation(report.Timezone); e != nil {
 		return invalidReport
 	}
-	var rows []db.SpendSnapshot
+	rows := []db.SpendSnapshot{}
 	seen := map[string]bool{}
 	total := 0.
 	for _, item := range report.Items {
@@ -64,14 +67,14 @@ func (u *Orders) ImportReport(ctx context.Context, source ReportSource, user, a 
 		total += *item.Spend
 		rows = append(rows, db.SpendSnapshot{AdAccount: id, AdID: item.AdID, Campaign: item.CampaignID, AdSet: item.AdSetID, Currency: report.Currency, Spend: *item.Spend, FX: in.FX, UpdatedAt: time.Now()})
 	}
-	if len(rows) == 0 || report.Summary == nil || report.Summary.Spend == nil || total-*report.Summary.Spend > 0.01 || *report.Summary.Spend-total > 0.01 {
+	if report.Summary == nil || report.Summary.Spend == nil || len(rows) == 0 && *report.Summary.Spend != 0 || total-*report.Summary.Spend > 0.01 || *report.Summary.Spend-total > 0.01 {
 		return invalidReport
 	}
 	b, e := json.Marshal(rows)
 	if e != nil {
 		return e
 	}
-	s := db.InsightSnapshot{AccountID: a, AdAccount: id, Period: in.Since + "/" + in.Until, Zone: report.Timezone, Data: string(b), UpdatedAt: time.Now()}
+	s := db.InsightSnapshot{AccountID: a, AdAccount: id, Period: in.Since + "/" + in.Until, Zone: report.Timezone, Currency: report.Currency, FX: in.FX, VerifiedZero: len(rows) == 0 && total == 0, Data: string(b), UpdatedAt: time.Now()}
 	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if e := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", a+s.Period).Error; e != nil {
 			return e
@@ -82,7 +85,7 @@ func (u *Orders) ImportReport(ctx context.Context, source ReportSource, user, a 
 		}
 		for _, o := range other {
 			var old []db.SpendSnapshot
-			if o.Zone != s.Zone || json.Unmarshal([]byte(o.Data), &old) != nil {
+			if json.Unmarshal([]byte(o.Data), &old) != nil {
 				return invalidReport
 			}
 			for _, r := range old {
@@ -132,6 +135,9 @@ func (u *Orders) PeriodProfit(ctx context.Context, a, since, until string) ([]*P
 	}
 	var spend []db.SpendSnapshot
 	for _, s := range snapshots {
+		if s.Zone != snapshots[0].Zone {
+			return nil, invalidReport
+		}
 		var rows []db.SpendSnapshot
 		if e = json.Unmarshal([]byte(s.Data), &rows); e != nil {
 			return nil, e

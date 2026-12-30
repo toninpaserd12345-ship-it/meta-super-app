@@ -1,0 +1,201 @@
+package usecase
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	db "github.com/meta-super-app/backend/internal/infrastructure/database"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+var ErrMoneyEvidence = errors.New("invalid cash evidence")
+var ErrMoneyConflict = errors.New("cash evidence already exists or exceeds recorded amount")
+
+type MoneyInput struct {
+	Kind        string `json:"kind"`
+	Reference   string `json:"reference"`
+	OrderID     string `json:"orderId"`
+	Category    string `json:"category"`
+	Method      string `json:"method"`
+	Currency    string `json:"currency"`
+	AmountMinor int64  `json:"amountMinor"`
+	Date        string `json:"date"`
+	Note        string `json:"note"`
+	Confirmed   bool   `json:"confirmed"`
+}
+
+func monetaryScale(currency string) int64 {
+	switch currency {
+	case "LAK":
+		return 1
+	case "THB", "USD":
+		return 100
+	default:
+		return 0
+	}
+}
+func (u *Orders) RecordMoney(ctx context.Context, a, actor string, in MoneyInput) (db.MoneyEvent, error) {
+	out := db.MoneyEvent{}
+	in.Reference = strings.TrimSpace(in.Reference)
+	in.Note = strings.TrimSpace(in.Note)
+	scale := monetaryScale(in.Currency)
+	if a == "" || actor == "" || !in.Confirmed || in.Reference == "" || len(in.Reference) > 120 || len(in.Note) > 500 || scale == 0 || in.AmountMinor <= 0 || in.AmountMinor > 1e13 || (in.Method != "cash" && in.Method != "transfer") {
+		return out, ErrMoneyEvidence
+	}
+	zone := time.FixedZone("ICT", 7*3600)
+	at, e := time.ParseInLocation(time.DateOnly, in.Date, zone)
+	if e != nil || at.After(time.Now().In(zone)) {
+		return out, ErrMoneyEvidence
+	}
+	switch in.Kind {
+	case "expense":
+		if in.OrderID != "" || in.Note == "" {
+			return out, ErrMoneyEvidence
+		}
+		switch in.Category {
+		case "rent", "salary", "utilities", "equipment", "purchase_payment", "tax", "other", "ads_payment", "shipping_payment", "return_shipping_payment", "insurance_payment", "packaging_purchase":
+		default:
+			return out, ErrMoneyEvidence
+		}
+	case "receipt", "refund":
+		if _, e := uuid.Parse(in.OrderID); e != nil || in.Category != "" {
+			return out, ErrMoneyEvidence
+		}
+	default:
+		return out, ErrMoneyEvidence
+	}
+	raw, _ := json.Marshal(in)
+	sum := sha256.Sum256(raw)
+	fingerprint := hex.EncodeToString(sum[:])
+	e = u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if e := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "money-event:"+a).Error; e != nil {
+			return e
+		}
+		var previous db.MoneyEvent
+		err := tx.Where("account_id=? AND kind=? AND reference=?", a, in.Kind, in.Reference).Take(&previous).Error
+		if err == nil {
+			if previous.Fingerprint != fingerprint {
+				return ErrMoneyConflict
+			}
+			out = previous
+			return nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if e := openCashDate(tx, a, in.Date); e != nil {
+			return e
+		}
+		out = db.MoneyEvent{ID: uuid.NewString(), AccountID: a, CreatorID: actor, Kind: in.Kind, Reference: in.Reference, Category: in.Category, Method: in.Method, Currency: in.Currency, AmountMinor: in.AmountMinor, OccurredAt: at, Note: in.Note, Fingerprint: fingerprint}
+		if in.Kind != "expense" {
+			var order db.OrderModel
+			if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND id=?", a, in.OrderID).Take(&order).Error; e != nil {
+				return ErrMoneyConflict
+			}
+			if order.IsCOD || order.Currency != in.Currency || order.TotalAmount <= 0 || order.TotalAmount > 1e11 {
+				return ErrMoneyConflict
+			}
+			if order.FulfillmentStatus == "cancelled" && in.Kind == "receipt" {
+				return ErrMoneyConflict
+			}
+			gross := int64(math.Round(order.TotalAmount * float64(scale)))
+			var received, refunded int64
+			q := tx.Model(&db.MoneyEvent{}).Where("account_id=? AND order_id=?", a, order.ID)
+			if e := q.Session(&gorm.Session{}).Where("kind=?", "receipt").Select("COALESCE(SUM(amount_minor),0)").Scan(&received).Error; e != nil {
+				return e
+			}
+			if e := q.Session(&gorm.Session{}).Where("kind=?", "refund").Select("COALESCE(SUM(amount_minor),0)").Scan(&refunded).Error; e != nil {
+				return e
+			}
+			if in.Kind == "receipt" && received+in.AmountMinor > gross || in.Kind == "refund" && refunded+in.AmountMinor > received {
+				return ErrMoneyConflict
+			}
+			out.OrderID = &order.ID
+			// Legacy order status remains visible separately; we never infer evidence
+			// from it or alter stock/order state simply by recording an actual receipt.
+		}
+		return tx.Create(&out).Error
+	})
+	return out, e
+}
+
+type CashTotals struct {
+	Currency      string `json:"currency"`
+	ReceiptsMinor int64  `json:"receiptsMinor"`
+	RefundsMinor  int64  `json:"refundsMinor"`
+	ExpenseMinor  int64  `json:"expenseMinor"`
+	CODNetMinor   int64  `json:"codNetMinor"`
+	NetFlowMinor  int64  `json:"netFlowMinor"`
+}
+type CashOverview struct {
+	Totals  []CashTotals    `json:"totals"`
+	Events  []db.MoneyEvent `json:"events"`
+	From    string          `json:"from"`
+	Through string          `json:"through"`
+}
+
+func (u *Orders) CashOverview(ctx context.Context, a, from, through string) (CashOverview, error) {
+	out := CashOverview{Totals: []CashTotals{}, Events: []db.MoneyEvent{}, From: from, Through: through}
+	zone := time.FixedZone("ICT", 7*3600)
+	start, e := time.ParseInLocation(time.DateOnly, from, zone)
+	if e != nil {
+		return out, ErrMoneyEvidence
+	}
+	end, e := time.ParseInLocation(time.DateOnly, through, zone)
+	if e != nil || end.Before(start) || end.After(start.AddDate(0, 0, 365)) {
+		return out, ErrMoneyEvidence
+	}
+	end = end.AddDate(0, 0, 1)
+	g := u.db.WithContext(ctx)
+	q := g.Model(&db.MoneyEvent{}).Where("account_id=? AND occurred_at>=? AND occurred_at<?", a, start, end)
+	if e = q.Session(&gorm.Session{}).Order("occurred_at DESC, created_at DESC").Limit(100).Find(&out.Events).Error; e != nil {
+		return out, e
+	}
+	var grouped []struct {
+		Currency, Kind string
+		Amount         int64
+	}
+	if e = q.Select("currency,kind,SUM(amount_minor) AS amount").Group("currency,kind").Scan(&grouped).Error; e != nil {
+		return out, e
+	}
+	total := map[string]*CashTotals{}
+	row := func(c string) *CashTotals {
+		if total[c] == nil {
+			total[c] = &CashTotals{Currency: c}
+		}
+		return total[c]
+	}
+	for _, g := range grouped {
+		r := row(g.Currency)
+		switch g.Kind {
+		case "receipt":
+			r.ReceiptsMinor += g.Amount
+		case "refund":
+			r.RefundsMinor += g.Amount
+		case "expense":
+			r.ExpenseMinor += g.Amount
+		}
+	}
+	var cod int64
+	if e = g.Model(&db.CODRemittanceBatch{}).Where("account_id=? AND transferred_at>=? AND transferred_at<?", a, start, end).Select("COALESCE(SUM(net_lak),0)").Scan(&cod).Error; e != nil {
+		return out, e
+	}
+	if cod > 0 {
+		row("LAK").CODNetMinor = cod
+	}
+	for _, currency := range []string{"LAK", "THB", "USD"} {
+		if r := total[currency]; r != nil {
+			r.NetFlowMinor = r.ReceiptsMinor + r.CODNetMinor - r.RefundsMinor - r.ExpenseMinor
+			out.Totals = append(out.Totals, *r)
+		}
+	}
+	return out, nil
+}

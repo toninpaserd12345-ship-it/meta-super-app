@@ -37,7 +37,7 @@ func TestMultiChannelCartDB(t *testing.T) {
 	}
 	g, e := gorm.Open(postgres.Open("host="+sock+" dbname=postgres sslmode=disable"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
 	check(e)
-	check(g.AutoMigrate(&db.OrderModel{}, &db.OrderItemModel{}, &db.ProductModel{}, &db.WarehouseModel{}, &db.WarehouseStockModel{}, &db.StockMovement{}, &db.LeadModel{}, &db.ChatMessageModel{}, &db.AutomationRuleModel{}, &db.AdEvidence{}, &db.SpendSnapshot{}, &db.MetaWhatsAppConnectionModel{}, &db.MetaPageTokenModel{}))
+	check(g.AutoMigrate(&db.OrderModel{}, &db.OrderItemModel{}, &db.ProductModel{}, &db.WarehouseModel{}, &db.WarehouseStockModel{}, &db.StockMovement{}, &db.WorkspaceAuditEvent{}, &db.MembershipModel{}, &db.WarehouseScopePolicy{}, &db.PurchaseSKUCost{}, &db.StaffCommissionRate{}, &db.MoneyEvent{}, &db.CashDayClose{}, &db.LeadModel{}, &db.ChatMessageModel{}, &db.AutomationRuleModel{}, &db.AdEvidence{}, &db.SpendSnapshot{}, &db.MetaWhatsAppConnectionModel{}, &db.MetaPageTokenModel{}))
 	a, p, q, w := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	quantity := int64(10)
 	price1, price2, cost := 100., 200., 30.
@@ -140,6 +140,12 @@ func TestMultiChannelCartDB(t *testing.T) {
 	if post(pos, 201).ID != sale.ID {
 		t.Fatal("duplicate POS receipt")
 	}
+	var receipts []db.MoneyEvent
+	check(g.Where("account_id=? AND order_id=? AND kind='receipt'", a, sale.ID).Find(&receipts).Error)
+	if len(receipts) != 1 || receipts[0].AmountMinor != 300 || receipts[0].Method != "cash" {
+		t.Fatalf("POS cash ledger mismatch: %+v", receipts)
+	}
+
 	pos.Key = uuid.NewString()
 	pos.Items[1].Quantity = 100
 	post(pos, 400)
@@ -221,7 +227,7 @@ func TestMultiChannelCartDB(t *testing.T) {
 	}
 	hist, e := inv.StockHistory(ctx, a, shoes)
 	check(e)
-	if len(hist) != 4 {
+	if len(hist) != 5 {
 		t.Fatalf("duplicate or missing stock movements: %d", len(hist))
 	}
 	otherHist, e := inv.StockHistory(ctx, uuid.NewString(), shoes)
@@ -257,7 +263,7 @@ func TestMultiChannelCartDB(t *testing.T) {
 	}
 	hist, e = inv.StockHistory(ctx, a, shoes)
 	check(e)
-	if len(hist) != 5 {
+	if len(hist) != 6 {
 		t.Fatal("batch replay duplicated movement")
 	}
 
@@ -290,7 +296,25 @@ func TestMultiChannelCartDB(t *testing.T) {
 	unpaid.PaymentStatus = "paid"
 	post(unpaid, 400)
 
-	identity := salesRoleIdentity{account: a}
+	defaultCourier := "HAL Logistics"
+	edited, err := inv.UpdateWarehouse(ctx, a, w2, usecase.UpdateWarehouseInput{DefaultCourier: &defaultCourier})
+	check(err)
+	if edited.ID != w2 || edited.DefaultCourier != defaultCourier {
+		t.Fatalf("warehouse default not saved: %+v", edited)
+	}
+	invalidCourier := "invalid fixture courier"
+	if _, err = inv.UpdateWarehouse(ctx, a, w2, usecase.UpdateWarehouseInput{DefaultCourier: &invalidCourier}); err == nil {
+		t.Fatal("invalid default courier accepted")
+	}
+	identity := salesRoleIdentity{account: a, users: map[string]string{}}
+	for _, role := range []string{"owner", "member", "viewer"} {
+		id, mid := uuid.NewString(), uuid.NewString()
+		identity.users[role] = id
+		check(g.Create(&db.MembershipModel{ID: mid, AccountID: a, UserID: id, Role: role}).Error)
+		if role == "member" {
+			check(g.Create(&db.WarehouseScopePolicy{MembershipID: mid, WarehouseIDs: []string{w}}).Error)
+		}
+	}
 	roleHandler := Handler{auth: usecase.NewAuth(identity, identity, nil, identity), tokens: identity, Orders: u, Product: usecase.NewProduct(repository.NewGorm(g)), Inventory: inv}
 	roleApp := roleHandler.App()
 	roleCall := func(role, account, method, path string, body any, want int) string {
@@ -314,6 +338,7 @@ func TestMultiChannelCartDB(t *testing.T) {
 	roleCall("viewer", a, "POST", "/api/v1/orders", pos, 403)
 	roleCall("member", a, "GET", "/api/v1/warehouses", nil, 200)
 	roleCall("member", a, "GET", "/api/v1/warehouses/"+w+"/stock", nil, 200)
+	roleCall("member", a, "GET", "/api/v1/warehouses/"+w2+"/stock", nil, 403)
 	safeProducts := roleCall("member", a, "GET", "/api/v1/products", nil, 200)
 	if strings.Contains(safeProducts, `"cost"`) || strings.Contains(safeProducts, `"targetProfit"`) {
 		t.Fatal("member received catalog costs")
@@ -408,19 +433,25 @@ type salesRoleIdentity struct {
 	domain.AccountRepository
 	domain.TokenService
 	account string
+	users   map[string]string
 }
 
 func (s salesRoleIdentity) Parse(token string) (*domain.TokenClaims, error) {
 	if _, ok := domain.DefaultRoleClaims[domain.Role(token)]; !ok {
 		return nil, errors.New("invalid role")
 	}
-	return &domain.TokenClaims{UserID: token}, nil
+	return &domain.TokenClaims{UserID: s.users[token]}, nil
 }
 func (s salesRoleIdentity) FindMembership(_ context.Context, user, id string) (*domain.Membership, error) {
 	if id != s.account {
 		return nil, errors.New("foreign workspace")
 	}
-	role := domain.Role(user)
+	role := domain.Role("")
+	for name, id := range s.users {
+		if id == user {
+			role = domain.Role(name)
+		}
+	}
 	claims, ok := domain.DefaultRoleClaims[role]
 	if !ok {
 		return nil, errors.New("unknown role")

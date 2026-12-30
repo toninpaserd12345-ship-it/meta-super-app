@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"errors"
 	"github.com/gofiber/fiber/v3"
 	"github.com/meta-super-app/backend/internal/usecase"
 )
@@ -9,6 +10,9 @@ func (h *Handler) listWarehouses(c fiber.Ctx) error {
 	accountID := c.Locals("accountID").(string)
 	list, err := h.Inventory.ListWarehouses(c.Context(), accountID)
 	if err != nil {
+		if errors.Is(err, usecase.ErrWarehouseScopeDenied) {
+			return warehouseScopeError(c, err)
+		}
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
 	return c.JSON(fiber.Map{"items": list})
@@ -22,6 +26,9 @@ func (h *Handler) createWarehouse(c fiber.Ctx) error {
 	}
 	wh, err := h.Inventory.CreateWarehouse(c.Context(), accountID, in)
 	if err != nil {
+		if errors.Is(err, usecase.ErrWarehouseScopeDenied) {
+			return warehouseScopeError(c, err)
+		}
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
 	return c.Status(fiber.StatusCreated).JSON(wh)
@@ -36,6 +43,9 @@ func (h *Handler) updateWarehouse(c fiber.Ctx) error {
 	}
 	wh, err := h.Inventory.UpdateWarehouse(c.Context(), accountID, id, in)
 	if err != nil {
+		if errors.Is(err, usecase.ErrWarehouseScopeDenied) {
+			return warehouseScopeError(c, err)
+		}
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
 	return c.JSON(wh)
@@ -55,6 +65,9 @@ func (h *Handler) getProductStocks(c fiber.Ctx) error {
 	productID := c.Params("id")
 	stocks, err := h.Inventory.GetProductStocks(c.Context(), accountID, productID)
 	if err != nil {
+		if errors.Is(err, usecase.ErrWarehouseScopeDenied) {
+			return warehouseScopeError(c, err)
+		}
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
 	return c.JSON(fiber.Map{"items": stocks})
@@ -72,6 +85,9 @@ func (h *Handler) setProductStock(c fiber.Ctx) error {
 	}
 	err := h.Inventory.SetProductStock(c.Context(), accountID, productID, in.WarehouseID, in.Quantity, in.AlertThreshold)
 	if err != nil {
+		if errors.Is(err, usecase.ErrWarehouseScopeDenied) {
+			return warehouseScopeError(c, err)
+		}
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
 	return c.JSON(fiber.Map{"status": "updated"})
@@ -80,6 +96,9 @@ func (h *Handler) setProductStock(c fiber.Ctx) error {
 func (h *Handler) stockHistory(c fiber.Ctx) error {
 	rows, e := h.Inventory.StockHistory(c.Context(), c.Locals("accountID").(string), c.Params("id"))
 	if e != nil {
+		if errors.Is(e, usecase.ErrWarehouseScopeDenied) {
+			return warehouseScopeError(c, e)
+		}
 		return c.SendStatus(500)
 	}
 	return c.JSON(fiber.Map{"items": rows})
@@ -90,6 +109,9 @@ func (h *Handler) adjustStock(c fiber.Ctx) error {
 		return c.SendStatus(400)
 	}
 	if e := h.Inventory.AdjustStock(c.Context(), c.Locals("accountID").(string), c.Params("id"), userID(c), in); e != nil {
+		if errors.Is(e, usecase.ErrWarehouseScopeDenied) {
+			return warehouseScopeError(c, e)
+		}
 		return c.Status(400).JSON(fiber.Map{"error": fiber.Map{"message": e.Error()}})
 	}
 	return c.JSON(fiber.Map{"status": "updated"})
@@ -98,6 +120,9 @@ func (h *Handler) adjustStock(c fiber.Ctx) error {
 func (h *Handler) locationStocks(c fiber.Ctx) error {
 	rows, e := h.Inventory.LocationStocks(c.Context(), c.Locals("accountID").(string), c.Params("id"))
 	if e != nil {
+		if errors.Is(e, usecase.ErrWarehouseScopeDenied) {
+			return warehouseScopeError(c, e)
+		}
 		return c.Status(400).JSON(fiber.Map{"error": fiber.Map{"message": "Stock location unavailable"}})
 	}
 	return c.JSON(fiber.Map{"items": rows})

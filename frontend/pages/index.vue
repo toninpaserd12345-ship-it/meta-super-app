@@ -4,6 +4,11 @@ import type { AutomationFlow, ItemsResponse, MetaPage, Product, ReplySet } from 
 
 definePageMeta({ middleware: 'auth' })
 const route = useRoute()
+const {user,activeAccount,can}=useAuth()
+const isOwner=computed(()=>user.value?.accounts?.some(m=>m.account.id===activeAccount.value?.id&&m.role==='owner'))
+if(isOwner.value && can('analytics:read') && can('settings:update') && !route.query.meta && route.query.view!=='setup') await navigateTo('/orders/owner-overview',{replace:true})
+else if(!can('pages:read') && can('orders:create')) await navigateTo('/pos',{replace:true})
+else if(!can('pages:read') && can('orders:read')) await navigateTo('/orders',{replace:true})
 const { t, l } = useLocale()
 
 const [

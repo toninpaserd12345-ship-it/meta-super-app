@@ -48,6 +48,7 @@ export interface Warehouse {
   type: 'warehouse' | 'shop'
   address?: string
   phone?: string
+  defaultCourier?:string
   defaultAnousithOriginId?:string
   defaultAnousithOriginName?:string
   isDefault: boolean
@@ -167,6 +168,8 @@ export interface Order {
   prepaidAmount?: number
   codAmount?: number
   codTransferStatus?: string
+  codRecordedGrossLak?: number
+  codRecordedNetLak?: number
   paymentStatus: 'unpaid' | 'paid' | 'refunded'
   paymentMethod: string
   fulfillmentStatus: 'pending' | 'confirmed' | 'shipping' | 'delivered' | 'returned' | 'cancelled'
@@ -600,3 +603,25 @@ export interface PerformanceAnalysisReport {
   actionPlan: PerformanceActionPlan
 }
 
+
+export type ExternalOrderStockMode = 'deduct_now' | 'already_accounted'
+
+export interface ExternalOrderLine {
+  productId: string
+  color: string
+  size: string
+  quantity: number
+  unitPrice: number
+}
+
+export interface ExternalOrderAdoption {
+  requestKey: string
+  tracking: string
+  warehouseId: string
+  stockMode: ExternalOrderStockMode
+  saleDate: string
+  shippingFee: number
+  discount: number
+  confirmed: boolean
+  items: ExternalOrderLine[]
+}

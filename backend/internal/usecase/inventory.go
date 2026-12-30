@@ -22,22 +22,24 @@ func NewInventory(db *gorm.DB) *Inventory {
 }
 
 type CreateWarehouseInput struct {
-	Code      string `json:"code"`
-	Name      string `json:"name"`
-	Type      string `json:"type"` // "warehouse" or "shop"
-	Address   string `json:"address"`
-	Phone     string `json:"phone"`
-	IsDefault bool   `json:"isDefault"`
+	Code           string `json:"code"`
+	Name           string `json:"name"`
+	Type           string `json:"type"` // "warehouse" or "shop"
+	Address        string `json:"address"`
+	Phone          string `json:"phone"`
+	IsDefault      bool   `json:"isDefault"`
+	DefaultCourier string `json:"defaultCourier"`
 }
 
 type UpdateWarehouseInput struct {
-	Code      *string `json:"code"`
-	Name      *string `json:"name"`
-	Type      *string `json:"type"`
-	Address   *string `json:"address"`
-	Phone     *string `json:"phone"`
-	IsDefault *bool   `json:"isDefault"`
-	IsActive  *bool   `json:"isActive"`
+	Code           *string `json:"code"`
+	Name           *string `json:"name"`
+	Type           *string `json:"type"`
+	Address        *string `json:"address"`
+	Phone          *string `json:"phone"`
+	IsDefault      *bool   `json:"isDefault"`
+	IsActive       *bool   `json:"isActive"`
+	DefaultCourier *string `json:"defaultCourier"`
 }
 
 type SetStockInput struct {
@@ -83,13 +85,29 @@ func (u *Inventory) EnsureDefaultWarehouse(ctx context.Context, accountID string
 }
 
 func (u *Inventory) ListWarehouses(ctx context.Context, accountID string) ([]database.WarehouseModel, error) {
-	_, _ = u.EnsureDefaultWarehouse(ctx, accountID)
+	scope, err := requestWarehouseScope(ctx, u.db, accountID, false)
+	if err != nil {
+		return nil, err
+	}
+	if !scope.Restricted {
+		_, _ = u.EnsureDefaultWarehouse(ctx, accountID)
+	}
 	var list []database.WarehouseModel
-	err := u.db.WithContext(ctx).Where("account_id = ?", accountID).Order("is_default desc, type asc, created_at asc").Find(&list).Error
+	err = scope.Apply(u.db.WithContext(ctx), "", "id").Order("is_default desc, type asc, created_at asc").Find(&list).Error
 	return list, err
 }
 
+func validDefaultCourier(value string) bool {
+	switch value {
+	case "", "Anousith Express", "HAL Logistics", "Houngaloun", "Flash Express", "Kerry Express", "J&T Express", "Lao Post", "Store Pickup", "Other":
+		return true
+	}
+	return false
+}
 func (u *Inventory) CreateWarehouse(ctx context.Context, accountID string, in CreateWarehouseInput) (*database.WarehouseModel, error) {
+	if !validDefaultCourier(in.DefaultCourier) {
+		return nil, errors.New("invalid default courier")
+	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
 		return nil, errors.New("warehouse name is required")
@@ -104,17 +122,18 @@ func (u *Inventory) CreateWarehouse(ctx context.Context, accountID string, in Cr
 	}
 
 	wh := database.WarehouseModel{
-		ID:        uuid.NewString(),
-		AccountID: accountID,
-		Code:      code,
-		Name:      name,
-		Type:      whType,
-		Address:   strings.TrimSpace(in.Address),
-		Phone:     strings.TrimSpace(in.Phone),
-		IsDefault: in.IsDefault,
-		IsActive:  true,
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
+		ID:             uuid.NewString(),
+		AccountID:      accountID,
+		Code:           code,
+		Name:           name,
+		Type:           whType,
+		Address:        strings.TrimSpace(in.Address),
+		Phone:          strings.TrimSpace(in.Phone),
+		IsDefault:      in.IsDefault,
+		DefaultCourier: in.DefaultCourier,
+		IsActive:       true,
+		CreatedAt:      time.Now(),
+		UpdatedAt:      time.Now(),
 	}
 
 	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -138,6 +157,12 @@ func (u *Inventory) UpdateWarehouse(ctx context.Context, accountID, id string, i
 	}
 
 	updates := map[string]any{"updated_at": time.Now()}
+	if in.DefaultCourier != nil {
+		if !validDefaultCourier(*in.DefaultCourier) {
+			return nil, errors.New("invalid default courier")
+		}
+		updates["default_courier"] = *in.DefaultCourier
+	}
 	if in.Name != nil && strings.TrimSpace(*in.Name) != "" {
 		updates["name"] = strings.TrimSpace(*in.Name)
 	}
@@ -185,17 +210,25 @@ func (u *Inventory) DeleteWarehouse(ctx context.Context, accountID, id string) e
 }
 
 func (u *Inventory) GetProductStocks(ctx context.Context, accountID, productID string) ([]database.WarehouseStockModel, error) {
+	scope, err := requestWarehouseScope(ctx, u.db, accountID, false)
+	if err != nil {
+		return nil, err
+	}
 	var stocks []database.WarehouseStockModel
-	err := u.db.WithContext(ctx).
-		Preload("Warehouse").
-		Where("account_id = ? AND product_id = ?", accountID, productID).
-		Find(&stocks).Error
+	err = scope.Apply(u.db.WithContext(ctx), "", "warehouse_id").Preload("Warehouse").Where("product_id = ?", productID).Find(&stocks).Error
 	return stocks, err
 }
 
 // LocationStocks is one tenant-scoped inventory snapshot for POS, rather
 // than one HTTP request per product. An unknown location is not an empty stock.
 func (u *Inventory) LocationStocks(ctx context.Context, accountID, warehouseID string) ([]database.WarehouseStockModel, error) {
+	scope, scopeErr := requestWarehouseScope(ctx, u.db, accountID, false)
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
+	if scopeErr = scope.Require(warehouseID); scopeErr != nil {
+		return nil, scopeErr
+	}
 	var wh database.WarehouseModel
 	if err := u.db.WithContext(ctx).Where("account_id=? AND id=? AND is_active=true", accountID, warehouseID).First(&wh).Error; err != nil {
 		return nil, err
@@ -215,6 +248,9 @@ func (u *Inventory) SetProductStock(ctx context.Context, accountID, productID, w
 	}
 
 	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := requireRequestWarehouses(ctx, tx, accountID, warehouseID); err != nil {
+			return err
+		}
 		var product database.ProductModel
 		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND account_id=?", productID, accountID).First(&product).Error; e != nil {
 			return errors.New("product unavailable")
@@ -255,6 +291,9 @@ func (u *Inventory) SetProductStock(ctx context.Context, accountID, productID, w
 			}
 		}
 
+		if e := InvalidatePurchaseSKUCosts(tx, accountID, warehouseID, productID); e != nil {
+			return e
+		}
 		// Recalculate total product quantity across all warehouses
 		var totalQty int64
 		if sumErr := tx.Model(&database.WarehouseStockModel{}).

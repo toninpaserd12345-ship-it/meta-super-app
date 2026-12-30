@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/meta-super-app/backend/internal/infrastructure/database"
@@ -85,4 +86,19 @@ func (r *GormChat) LatestInboundText(ctx context.Context, a, page, sender, platf
 	var m database.ChatMessageModel
 	e := r.db.WithContext(ctx).Where("account_id=? AND page_id=? AND sender_id=? AND platform=? AND inbound=true AND type=?", a, page, sender, platform, "text").Where(clause.Neq{Column: clause.Column{Name: r.db.NamingStrategy.ColumnName("chat_message_models", "MID")}, Value: ""}).Order("created_at DESC").Limit(1).Find(&m).Error
 	return usecase.ChatEvent{AccountID: m.AccountID, PageID: m.PageID, SenderID: m.SenderID, Platform: m.Platform, Inbound: m.Inbound, MID: m.MID, Timestamp: m.Timestamp, Type: m.Type, Message: m.Message}, e
+}
+
+func (r *GormChat) InboundContacts(ctx context.Context, a string, start, end time.Time) ([]usecase.FunnelContact, error) {
+	var rows []usecase.FunnelContact
+	e := r.db.WithContext(ctx).Model(&database.ChatMessageModel{}).Where("account_id=? AND created_at>=? AND created_at<? AND inbound=true AND page_id<>'' AND sender_id<>'' AND platform IN ?", a, start, end, []string{"facebook", "instagram", "whatsapp"}).Select("DISTINCT page_id,sender_id,platform").Limit(10001).Scan(&rows).Error
+	return rows, e
+}
+func (r *GormChat) UnansweredCount(ctx context.Context, a string, start time.Time) (int64, error) {
+	var n int64
+	e := r.db.WithContext(ctx).Raw(`SELECT COUNT(*) FROM (
+ SELECT DISTINCT ON(page_id,sender_id) inbound FROM chat_message_models
+ WHERE account_id=? AND created_at>=? AND page_id<>'' AND sender_id<>'' AND type IN ('text','image','video','audio','file') AND platform IN ('facebook','instagram','whatsapp','system')
+ ORDER BY page_id,sender_id,created_at DESC,seq_id DESC
+ ) recent WHERE inbound=true`, a, start).Scan(&n).Error
+	return n, e
 }

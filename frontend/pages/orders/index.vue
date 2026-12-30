@@ -100,7 +100,7 @@ const orderForm = reactive<{
   paymentMethod: 'COD',
   prepaidAmount: 0,
   codAmount: 0,
-  deliveryCourier: 'Anousith Express',
+  deliveryCourier: '',
   deliveryTracking: '',
   notes: '',
   items: [],
@@ -421,7 +421,7 @@ function openCreateOrder() {
   orderForm.prepaidAmount = 0
   orderForm.codAmount = 0
   draftBranch.value='';draftCategory.value=''
-  orderForm.deliveryCourier = 'Anousith Express'
+  orderForm.deliveryCourier = defaultWh?.defaultCourier && (defaultWh.defaultCourier!=='Anousith Express'||connection.value==='connected')?defaultWh.defaultCourier:connection.value==='connected'?'Anousith Express':''
   orderForm.deliveryTracking = ''
   orderForm.notes = ''
   orderForm.items = []
@@ -473,6 +473,7 @@ async function submitCreateOrder() {
   const workspace=activeAccount.value?.id
   if(!workspace || pendingManualOrder.value?.workspace && pendingManualOrder.value.workspace!==workspace)return
   if(!pendingManualOrder.value){
+  if (!orderForm.deliveryCourier) { noticeType.value='error';notice.value=l({lo:'ເລືອກຂົນສົ່ງ ຫຼື ຮັບເອງ',th:'เลือกขนส่งหรือรับเอง',en:'Choose a courier or store pickup.'});return }
   if (!orderForm.customerName.trim() || !validOrderPhone(orderForm.customerPhone,orderForm.deliveryCourier)) {
     noticeType.value = 'error'
     notice.value = l({
@@ -740,15 +741,16 @@ async function saveStatusUpdate() {
         </v-btn>
       </AppPageHeader>
       <div class="order-links">
-        <NuxtLink to="/orders/customer-history"><v-icon icon="mdi-account-search-outline" size="18"/> {{l({lo:'ປະຫວັດລູກຄ້າ',th:'ประวัติลูกค้า',en:'Customer history'})}}</NuxtLink>
+        <NuxtLink to="/orders/operations"><v-icon icon="mdi-view-grid-outline" size="18"/> {{l({lo:'ວຽກທັງໝົດ',th:'งานทั้งหมด',en:'Operations'})}}</NuxtLink>
         <NuxtLink v-if="can('settings:update')" to="/orders/carrier-inbox"><v-icon icon="mdi-package-variant-closed" size="18"/> {{l({lo:'ບິນຂົນສົ່ງ',th:'บิลขนส่ง',en:'Carrier bills'})}}</NuxtLink>
+        <NuxtLink to="/orders/returns"><v-icon icon="mdi-package-variant" size="18"/> {{l({lo:'ຮັບສິນຄ້າຄືນ',th:'รับสินค้าคืน',en:'Returns'})}}</NuxtLink>
         <NuxtLink v-if="can('settings:update')" data-testid="carrier-connection" to="/settings/shipping" :class="{connected:connection==='connected'}">
           <v-icon :icon="connection==='connected'?'mdi-check-circle-outline':'mdi-truck-outline'" size="18"/> {{connectionLabel}}
         </NuxtLink>
         <span v-else>{{connection==='connected'?'Anousith connected':'Anousith Express'}}</span>
-        <NuxtLink v-if="can('pages:read')" to="/warehouses"><v-icon icon="mdi-warehouse" size="18"/> {{ l({lo:'ສາງ',th:'คลัง',en:'Warehouses'}) }}</NuxtLink>
+
       </div>
-      <ProfitSummary v-if="can('analytics:read')" :key="JSON.stringify([activeAccount?.id, orders.map(o => o.updatedAt)])" />
+
 
     <!-- Alert Notices -->
     <v-alert v-if="notice" :type="noticeType" variant="tonal" closable class="mb-4" @click:close="notice=''">
@@ -968,7 +970,7 @@ async function saveStatusUpdate() {
               density="compact"
               variant="outlined"
             />
-          <v-textarea v-if="orderForm.deliveryCourier!=='Anousith Express' && orderForm.deliveryCourier!=='Store Pickup'"
+          <v-textarea v-if="orderForm.deliveryCourier && orderForm.deliveryCourier!=='Anousith Express' && orderForm.deliveryCourier!=='Store Pickup'"
             v-model="orderForm.customerAddress"
             :label="l({ lo: 'ທີ່ຢູ່ຈັດສົ່ງສິນຄ້າ', th: 'ที่อยู่จัดส่งสินค้า', en: 'Delivery Address' })"
             placeholder="ບ້ານ, ເມືອງ, ແຂວງ (ຫຼື ຈຸດສົ່ງ Anousith/HAL)"
@@ -1093,7 +1095,7 @@ async function saveStatusUpdate() {
           <v-btn v-if="manualStep===2"
             color="primary"
             :loading="creating"
-            :disabled="creating||(!pendingManualOrder&&(!orderForm.customerName.trim() || !validOrderPhone(orderForm.customerPhone,orderForm.deliveryCourier) || orderForm.items.length === 0 || !manualStock.check(orderForm.items) || (orderForm.deliveryCourier==='Anousith Express' && !draftBranch)))"
+            :disabled="creating||(!pendingManualOrder&&(!orderForm.deliveryCourier||!orderForm.customerName.trim() || !validOrderPhone(orderForm.customerPhone,orderForm.deliveryCourier) || orderForm.items.length === 0 || !manualStock.check(orderForm.items) || (orderForm.deliveryCourier==='Anousith Express' && !draftBranch)))"
             @click="submitCreateOrder"
           >
             <v-icon icon="mdi-check" class="mr-1"/>
@@ -1334,7 +1336,7 @@ async function saveStatusUpdate() {
             <div class="summary-line total-highlight"><span>{{l({lo:'ເຫຼືອຫຼັງຫັກຄ່າຂົນສົ່ງ',th:'เหลือหลังหักค่าขนส่ง',en:'Net after shipping costs'})}}</span><strong>{{formatMoney((shipmentOrder.codAmount||0)-Number(shipment.actualShipping)-Number(shipment.fees),shipmentOrder.currency)}}</strong></div>
             <small>{{l({lo:'ບໍ່ແມ່ນຍອດໂອນຈິງຈາກຂົນສົ່ງ; ກວດກັບລາຍການໂອນເງິນ.',th:'ไม่ใช่ยอดโอนจริงจากขนส่ง โปรดเทียบรายการโอน',en:'Not a verified carrier payout; reconcile against the remittance.'})}}</small>
           </div>
-          <v-select v-if="shipment.codTransferStatus" v-model="shipment.codTransferStatus" :items="['pending','settled']" :label="l({lo:'ການໂອນ COD',th:'การโอน COD',en:'COD transfer'})" />
+          <v-select v-if="shipment.codTransferStatus" v-model="shipment.codTransferStatus" :readonly="Number(shipmentOrder?.codRecordedGrossLak||0)>0" :items="['pending','partial','settled','transferred']" :label="l({lo:'ການໂອນ COD',th:'การโอน COD',en:'COD transfer'})" />
           </section>
           <v-textarea
             v-model="statusForm.notes"

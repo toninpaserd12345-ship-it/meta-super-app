@@ -74,7 +74,10 @@ func (h *Handler) CreateAutomationRule(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
 
-	rule, err := h.Automation.CreateRule(c.Context(), accountID, req.PageID, req.TriggerType, req.TriggerValue, req.TriggerName, req.ProductID, req.ReplySetID)
+	if err := h.validateAutomationPage(c, accountID, req.PageID); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
+	rule, err := h.Automation.CreateRule(domain.WithWorkspaceAudit(c.Context(), accountID, userID(c)), accountID, req.PageID, req.TriggerType, req.TriggerValue, req.TriggerName, req.ProductID, req.ReplySetID)
 	if err != nil {
 		return automationError(c, err)
 	}
@@ -94,7 +97,7 @@ func (h *Handler) UpdateAutomationRule(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
 
-	err := h.Automation.UpdateRule(c.Context(), id, accountID, req.TriggerType, req.TriggerValue, req.TriggerName, req.ProductID, req.ReplySetID, req.IsActive)
+	err := h.Automation.UpdateRule(domain.WithWorkspaceAudit(c.Context(), accountID, userID(c)), id, accountID, req.TriggerType, req.TriggerValue, req.TriggerName, req.ProductID, req.ReplySetID, req.IsActive)
 	if err != nil {
 		return automationError(c, err)
 	}
@@ -106,7 +109,7 @@ func (h *Handler) DeleteAutomationRule(c fiber.Ctx) error {
 	accountID := c.Locals("accountID").(string)
 	id := c.Params("id")
 
-	err := h.Automation.DeleteRule(c.Context(), id, accountID)
+	err := h.Automation.DeleteRule(domain.WithWorkspaceAudit(c.Context(), accountID, userID(c)), id, accountID)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -139,15 +142,8 @@ func (h *Handler) CreateAutomationFlow(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
 	flow := &domain.AutomationFlow{AccountID: accountID, Name: req.Name, PageID: req.PageID, ProductID: req.ProductID, ReplySetID: req.ReplySetID, CommentReplyText: req.CommentReplyText, FirstMessageOnly: req.FirstMessageOnly, CooldownSeconds: req.CooldownSeconds, Targets: req.Targets}
-	if err := h.Automation.CreateFlow(c.Context(), flow); err != nil {
+	if err := h.Automation.CreateFlow(domain.WithWorkspaceAudit(c.Context(), accountID, userID(c)), flow); err != nil {
 		return automationError(c, err)
-	}
-	if req.PageID != "" && h.meta != nil {
-		go func(pID, accID string) {
-			subCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			_, _ = h.meta.ConnectPage(subCtx, "", accID, pID)
-		}(req.PageID, accountID)
 	}
 	return c.Status(fiber.StatusCreated).JSON(flow)
 }
@@ -176,15 +172,8 @@ func (h *Handler) UpdateAutomationFlow(c fiber.Ctx) error {
 	if req.Activate {
 		update = h.Automation.UpdateAndActivateFlow
 	}
-	if err := update(c.Context(), flow); err != nil {
+	if err := update(domain.WithWorkspaceAudit(c.Context(), accountID, userID(c)), flow); err != nil {
 		return automationError(c, err)
-	}
-	if req.PageID != "" && h.meta != nil {
-		go func(pID, accID string) {
-			subCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			_, _ = h.meta.ConnectPage(subCtx, "", accID, pID)
-		}(req.PageID, accountID)
 	}
 	return c.JSON(flow)
 }
@@ -208,24 +197,15 @@ func (h *Handler) UpdateAutomationFlowStatus(c fiber.Ctx) error {
 		}
 
 	}
-	if err := h.Automation.SetFlowStatus(c.Context(), c.Params("id"), accountID, req.IsActive); err != nil {
+	if err := h.Automation.SetFlowStatus(domain.WithWorkspaceAudit(c.Context(), accountID, userID(c)), c.Params("id"), accountID, req.IsActive); err != nil {
 		return automationError(c, err)
-	}
-	if req.IsActive && h.meta != nil {
-		if flow, err := h.Automation.GetFlow(c.Context(), c.Params("id"), accountID); err == nil && flow != nil && flow.PageID != "" {
-			go func(pID, accID string) {
-				subCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-				defer cancel()
-				_, _ = h.meta.ConnectPage(subCtx, "", accID, pID)
-			}(flow.PageID, accountID)
-		}
 	}
 	return c.SendStatus(fiber.StatusOK)
 }
 
 func (h *Handler) DeleteAutomationFlow(c fiber.Ctx) error {
 	accountID := c.Locals("accountID").(string)
-	if err := h.Automation.DeleteFlow(c.Context(), c.Params("id"), accountID); err != nil {
+	if err := h.Automation.DeleteFlow(domain.WithWorkspaceAudit(c.Context(), accountID, userID(c)), c.Params("id"), accountID); err != nil {
 		return automationError(c, err)
 	}
 	return c.SendStatus(fiber.StatusNoContent)
@@ -423,7 +403,7 @@ func (h *Handler) validateAutomationPage(c fiber.Ctx, accountID, pageID string) 
 	}
 	ctx, cancel := requestContext(c)
 	defer cancel()
-	pages, err := h.meta.ListPages(ctx, userID(c), accountID)
+	pages, err := h.meta.ListSavedPages(ctx, userID(c), accountID)
 	if err != nil {
 		return fmt.Errorf("could not verify Page connection: %w", err)
 	}

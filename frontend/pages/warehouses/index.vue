@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ItemsResponse, Warehouse } from '~/types/automation'
+import {shippingChoices} from '~/utils/shipping-providers'
 
 definePageMeta({ middleware: 'auth' })
 
@@ -28,6 +29,7 @@ const form = reactive<{
   phone: string
   isDefault: boolean
   isActive: boolean
+  defaultCourier:string
 }>({
   id: undefined,
   code: '',
@@ -37,6 +39,7 @@ const form = reactive<{
   phone: '',
   isDefault: false,
   isActive: true,
+  defaultCourier:"",
 })
 
 const deleteDialog = ref(false)
@@ -75,6 +78,7 @@ function openCreate() {
     phone: '',
     isDefault: warehouses.value.length === 0,
     isActive: true,
+    defaultCourier:"",
   })
   dialog.value = true
 }
@@ -89,6 +93,7 @@ function openEdit(warehouse: Warehouse) {
     phone: warehouse.phone || '',
     isDefault: warehouse.isDefault,
     isActive: warehouse.isActive,
+    defaultCourier:warehouse.defaultCourier||"",
   })
   dialog.value = true
 }
@@ -103,8 +108,8 @@ async function saveWarehouse() {
   saving.value = true
   notice.value = ''
   try {
-    await $fetch('/api/proxy/api/v1/warehouses', {
-      method: 'POST',
+    await $fetch('/api/proxy/api/v1/warehouses'+(form.id?'/'+form.id:''), {
+      method: form.id?'PUT':'POST',
       body: {
         id: form.id || undefined,
         code: form.code.trim().toUpperCase(),
@@ -114,6 +119,7 @@ async function saveWarehouse() {
         phone: form.phone.trim(),
         isDefault: form.isDefault,
         isActive: form.isActive,
+        defaultCourier:form.defaultCourier,
       },
     })
     dialog.value = false
@@ -361,6 +367,7 @@ async function deleteWarehouse() {
             class="mb-2"
           />
 
+          <v-select v-model="form.defaultCourier" :items="[{value:'',label:l({lo:'ເລືອກທຸກຄັ້ງ',th:'เลือกทุกครั้ง',en:'Choose each time'})},...shippingChoices]" item-title="label" item-value="value" :label="l({lo:'ຂົນສົ່ງເລີ່ມຕົ້ນ',th:'ขนส่งเริ่มต้น',en:'Default delivery method'})" class="mb-2"/>
           <div class="checkbox-options">
             <v-checkbox
               v-model="form.isDefault"

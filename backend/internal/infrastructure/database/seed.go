@@ -26,14 +26,16 @@ func SeedAdmin(db *gorm.DB, hasher Hasher, email, password, accountName string) 
 			if tx.Where("user_id = ?", user.ID).First(&mem).Error == nil {
 				var sub SubscriptionModel
 				if tx.Where("account_id = ?", mem.AccountID).First(&sub).Error != nil {
-					_ = tx.Create(&SubscriptionModel{
+					if err := tx.Create(&SubscriptionModel{
 						ID:               uuid.NewString(),
 						AccountID:        mem.AccountID,
 						PlanID:           "pro",
 						Status:           "active",
 						LockedPrice:      500000,
 						CurrentPeriodEnd: time.Now().AddDate(100, 0, 0),
-					}).Error
+					}).Error; err != nil {
+						return err
+					}
 				}
 			}
 			return nil
@@ -59,14 +61,16 @@ func SeedAdmin(db *gorm.DB, hasher Hasher, email, password, accountName string) 
 				return err
 			}
 		}
-		_ = tx.Create(&SubscriptionModel{
+		if err := tx.Create(&SubscriptionModel{
 			ID:               uuid.NewString(),
 			AccountID:        account.ID,
 			PlanID:           "pro",
 			Status:           "active",
 			LockedPrice:      500000,
 			CurrentPeriodEnd: time.Now().AddDate(100, 0, 0),
-		}).Error
+		}).Error; err != nil {
+			return err
+		}
 		return nil
 	})
 }

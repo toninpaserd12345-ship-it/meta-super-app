@@ -1,0 +1,155 @@
+<script setup lang="ts">
+definePageMeta({ middleware: 'auth' })
+const { can, activeAccount } = useAuth()
+if (!can('analytics:read') || !can('settings:update')) throw createError({ statusCode: 403 })
+
+interface OrderDetail { id: string; number: string; page: string; channel: string; products: string[] }
+interface Row {
+  ad: string; adAccount: string; campaign: string; adSet: string
+  orders: number; returned: number; salesMinor: number; knownCogsMinor: number
+  receiptsMinor: number; refundsMinor: number; codGrossLak: number; codNetLak: number
+  spendMinor: number | null; contributionMinor: number | null
+  spendCurrency?: string; spendSource?: number; fxToLak?: number; importedAt?: string
+  missing: string[]; suggestion?: string; details: OrderDetail[]
+}
+interface Report {
+  filter: { from: string; through: string; currency: string }
+  zone: string; rows: Row[]; unattributed: Row
+  unperiodizedSpendRows: number; otherCurrencyOrders: number; uncoveredAccounts: string[]; observedAccounts?: {adAccount:string;lastObservedAt:string}[]
+}
+const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10)
+const through = ref(today), from = ref(today.slice(0, 8) + '01'), currency = ref('LAK')
+const report = shallowRef<Report>()
+const busy = ref(false), error = ref('')
+const adAccount = ref(''), campaign = ref(''), adSet = ref('')
+const accounts = computed(() => [...new Set(report.value?.rows.map(row => row.adAccount))].sort())
+const campaigns = computed(() => [...new Set(report.value?.rows.filter(row => !adAccount.value || row.adAccount === adAccount.value).map(row => row.campaign))].filter(Boolean).sort())
+const adSets = computed(() => [...new Set(report.value?.rows.filter(row => (!adAccount.value || row.adAccount === adAccount.value) && (!campaign.value || row.campaign === campaign.value)).map(row => row.adSet))].filter(Boolean).sort())
+const visibleRows = computed(() => report.value?.rows.filter(row => (!adAccount.value || row.adAccount === adAccount.value) && (!campaign.value || row.campaign === campaign.value) && (!adSet.value || row.adSet === adSet.value)) ?? [])
+watch(adAccount, () => { campaign.value = ''; adSet.value = '' })
+watch(campaign, () => { adSet.value = '' })
+const labels: Record<string, string> = {
+  unattributed: 'ຂາດຫຼັກຖານເຊື່ອມໂຄສະນາ',
+  cogs_missing: 'ຂາດຕົ້ນທຶນສິນຄ້າ',
+  spend_fx_missing: 'ຂາດຄ່າໂຄສະນາ ຫຼື FX ທີ່ໃຊ້ໄດ້',
+  exact_spend_missing: 'ຂາດຄ່າໂຄສະນາຕົງຊ່ວງວັນແລະເຂດເວລາ',
+  no_verified_orders: 'ຍັງບໍ່ມີອໍເດີທີ່ຢືນຢັນການເຊື່ອມ',
+  cohort_coverage_incomplete: 'ອໍເດີຄົນລະສະກຸນເງິນ ຫຼື ຍັງຂາດການເຊື່ອມ',
+  return_inspection_missing: 'ຍັງກວດສິນຄ້າຕີກັບບໍ່ຄົບ',
+  open_or_reversed_order: 'ອໍເດີຍັງຄ້າງ, ຍົກເລີກ, ຕີກັບ ຫຼື ຄືນເງິນ',
+  actual_costs_missing: 'ຂາດຄ່າສົ່ງ ຫຼື ຄ່າທຳນຽມຈິງ',
+  cod_unreconciled: 'ຍອດ COD ຍັງກວດທຽບບໍ່ຄົບ',
+  cod_deduction_overlap: 'ອາດຫັກຄ່າສົ່ງ ຫຼື ຄ່າທຳນຽມ COD ຊ້ຳ',
+  receipt_unreconciled: 'ເງິນຮັບທີ່ບັນທຶກຍັງບໍ່ກົງກັບອໍເດີ',
+}
+function segments(row: Row) {
+  const groups = new Map<string, { channel: string; product: string; count: number }>()
+  for (const order of row.details ?? []) {
+    const channel = order.channel || 'ບໍ່ຮູ້ຊ່ອງທາງ'
+    const product = order.products?.length === 1 ? order.products[0]! : order.products?.length ? 'ຫຼາຍສິນຄ້າ' : 'ບໍ່ຮູ້ສິນຄ້າ'
+    const key = JSON.stringify([channel, product])
+    const group = groups.get(key)
+    if (group) group.count++
+    else groups.set(key, { channel, product, count: 1 })
+  }
+  return [...groups.values()]
+}
+
+const fmt = (value: number | null, c = report.value?.filter.currency ?? 'LAK') =>
+  value === null ? '—' : (value / (c === 'LAK' ? 1 : 100)).toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' ' + c
+
+let sequence = 0
+async function load() {
+  const workspace = activeAccount.value?.id
+  if (!workspace || !from.value || !through.value || from.value > through.value) return
+  const request = ++sequence
+  busy.value = true
+  error.value = ''
+  report.value = undefined
+  adAccount.value = ''; campaign.value = ''; adSet.value = ''
+  try {
+    const result = await $fetch<Report>('/api/proxy/api/v1/orders/ad-profit', {
+      query: { from: from.value, through: through.value, currency: currency.value },
+      headers: { 'X-Packdee-Workspace': workspace }, retry: 0,
+    })
+    if (request === sequence && workspace === activeAccount.value?.id) report.value = result
+  } catch (e) {
+    if (request === sequence) error.value = (e as { statusCode?: number }).statusCode === 422
+      ? 'ກະລຸນາເລືອກຊ່ວງວັນທີສັ້ນລົງ' : 'ໂຫຼດລາຍງານບໍ່ສຳເລັດ'
+  } finally {
+    if (request === sequence) busy.value = false
+  }
+}
+watch(() => activeAccount.value?.id, () => { sequence++; report.value = undefined; busy.value = false; error.value = ''; void load() }, { flush: 'sync' })
+onMounted(load)
+</script>
+
+<template>
+  <section class="attribution">
+    <AppPageHeader title="ຜົນອໍເດີຈາກໂຄສະນາ">
+      <v-btn variant="text" prepend-icon="mdi-arrow-left" to="/orders">ອໍເດີ</v-btn>
+    </AppPageHeader>
+    <form class="filters panel" @submit.prevent="load">
+      <label>ຈາກວັນທີ<input v-model="from" type="date" :max="through || today" required></label>
+      <label>ເຖິງວັນທີ<input v-model="through" type="date" :min="from" :max="today" required></label>
+      <label>ສະກຸນເງິນ<select v-model="currency"><option>LAK</option><option>THB</option><option>USD</option></select></label>
+      <v-btn type="submit" color="primary" :loading="busy">ເບິ່ງລາຍງານ</v-btn>
+    </form>
+    <p v-if="error" role="alert">{{ error }}</p>
+    <template v-if="report">
+      <div class="panel">
+        <strong>{{ report.filter.from }} – {{ report.filter.through }} · {{ report.zone }}</strong>
+        <p>ເລືອກອໍເດີຕາມວັນສ້າງ. ລວມຫຼັກຖານຮັບເງິນທີ່ບັນທຶກຮອດປັດຈຸບັນ. ສ່ວນຕ່າງຫຼັງຕົ້ນທຶນແລະໂຄສະນາຍັງບໍ່ລວມລາຍຈ່າຍປະຈຳ. ຄ່າຫຸ້ມຫໍ່ໃຊ້ຍອດທີ່ບັນທຶກໃນອໍເດີ.</p>
+        <p v-if="report.observedAccounts?.length">ບັນຊີໂຄສະນາທີ່ກວດເຫັນຈາກ Meta: {{report.observedAccounts.length}} · ບໍ່ລວມບັນຊີທີ່ບໍ່ເຄີຍໂຫຼດ</p><p v-for="account in report.observedAccounts||[]" :key="account.adAccount">{{account.adAccount}} · {{new Date(account.lastObservedAt).toLocaleDateString()}} · {{report.uncoveredAccounts.includes(account.adAccount)?'ຂາດລາຍງານຕົງຊ່ວງ':'ມີຫຼັກຖານລາຍງານ'}}</p><p v-if="report.uncoveredAccounts.length">ຂາດຄ່າໂຄສະນາຕົງຊ່ວງ · {{ report.uncoveredAccounts.join(' · ') }}</p>
+        <p v-if="report.unperiodizedSpendRows">ລາຍການຄ່າໂຄສະນາບໍ່ລະບຸຊ່ວງວັນທີ {{ report.unperiodizedSpendRows }} ລາຍການຖືກແຍກອອກ.</p>
+        <p v-if="report.otherCurrencyOrders">ອໍເດີສະກຸນອື່ນ {{ report.otherCurrencyOrders }}</p>
+      </div>
+      <div class="filters panel">
+        <label>ບັນຊີໂຄສະນາ<select v-model="adAccount"><option value="">ທັງໝົດ</option><option v-for="id in accounts" :key="id">{{ id }}</option></select></label>
+        <label>ແຄມເປນ<select v-model="campaign"><option value="">ທັງໝົດ</option><option v-for="id in campaigns" :key="id">{{ id }}</option></select></label>
+        <label>ຊຸດໂຄສະນາ<select v-model="adSet"><option value="">ທັງໝົດ</option><option v-for="id in adSets" :key="id">{{ id }}</option></select></label>
+      </div>
+      <p v-if="!visibleRows.length">ບໍ່ພົບໂຄສະນາຕາມເງື່ອນໄຂ.</p>
+      <details v-for="row in [...visibleRows, report.unattributed]" :key="row.ad || 'unattributed'" class="panel">
+        <summary><strong>{{ row.ad ? 'ໂຄສະນາ ' + row.ad : 'ອໍເດີທີ່ຍັງເຊື່ອມໂຄສະນາບໍ່ໄດ້' }}</strong><span>{{ row.orders }} ອໍເດີ · {{ row.contributionMinor === null ? 'ຫຼັກຖານຍັງບໍ່ຄົບ' : fmt(row.contributionMinor) }}</span></summary>
+        <p v-if="row.ad">{{ row.adAccount }} / {{ row.campaign || '—' }} / {{ row.adSet || '—' }}</p>
+        <dl>
+          <dt>ຍອດອໍເດີ</dt><dd>{{ fmt(row.salesMinor) }}</dd>
+          <dt>ຕົ້ນທຶນທີ່ຮູ້</dt><dd>{{ fmt(row.knownCogsMinor) }}</dd>
+          <dt>ຮັບເງິນໂດຍກົງ</dt><dd>{{ fmt(row.receiptsMinor) }}</dd>
+          <dt>ຄືນເງິນທີ່ບັນທຶກ</dt><dd>{{ fmt(row.refundsMinor) }}</dd>
+          <dt>COD ຍອດເຕັມ / ສຸດທິ</dt><dd>{{ fmt(row.codGrossLak, 'LAK') }} / {{ fmt(row.codNetLak, 'LAK') }}</dd>
+          <dt>ອໍເດີຕີກັບ</dt><dd>{{ row.returned }}</dd>
+          <dt>ຄ່າໂຄສະນາ</dt><dd>{{ fmt(row.spendMinor) }}</dd>
+          <dt>ສ່ວນຕ່າງຫຼັງຄ່າໂຄສະນາ</dt><dd>{{ fmt(row.contributionMinor) }}</dd>
+        </dl>
+        <p v-if="row.importedAt">{{ row.spendSource }} {{ row.spendCurrency }} · FX → LAK {{ row.fxToLak }} · {{ new Date(row.importedAt).toLocaleString() }}</p>
+        <ul v-if="row.missing?.length"><li v-for="reason in row.missing" :key="reason">{{ labels[reason] || reason }}</li></ul>
+        <p v-if="row.suggestion">{{ row.suggestion === 'review_stop' ? 'ພິຈາລະນາຢຸດ ແລະກວດສາເຫດຂາດທຶນ' : 'ພິຈາລະນາເພີ່ມງົບທີລະນ້ອຍ ແລະຕິດຕາມສ່ວນຕ່າງ' }}</p>
+        <dl v-if="row.details?.length">
+          <template v-for="group in segments(row)" :key="JSON.stringify([group.channel, group.product])">
+            <dt>{{ group.channel }} · {{ group.product }}</dt><dd>{{ group.count }} ອໍເດີ</dd>
+          </template>
+        </dl>
+        <ul v-if="row.details?.length" class="orders">
+          <li v-for="order in row.details" :key="order.id"><strong>{{ order.number }}</strong><span>{{ order.channel || 'ບໍ່ຮູ້ຊ່ອງທາງ' }} · {{ order.page || '—' }}</span><small v-for="product in order.products" :key="product">{{ product }}</small></li>
+        </ul>
+      </details>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.attribution { max-width: 1100px; margin: auto; display: grid; gap: 12px; padding-bottom: 24px; }
+.panel { min-width: 0; padding: 12px 16px; background: var(--color-surface, white); border: 1px solid var(--color-border, #dce2ea); border-radius: 12px; overflow-wrap: anywhere; }
+.filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; align-items: end; }
+label { display: grid; gap: 4px; min-width: 0; }
+input, select { min-height: 44px; width: 100%; min-width: 0; padding: 6px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; }
+.filters :deep(.v-btn), summary { min-height: 44px; }
+summary { cursor: pointer; padding-block: 6px; }
+summary span { display: block; font-size: 13px; }
+dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: 6px 12px; }
+dd { margin: 0; text-align: end; }
+.orders { padding: 0; list-style: none; }
+.orders li { display: grid; padding-block: 8px; border-top: 1px solid var(--color-border, #dce2ea); }
+</style>

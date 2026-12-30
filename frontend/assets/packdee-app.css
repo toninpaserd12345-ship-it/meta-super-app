@@ -111,7 +111,6 @@ button.packdee-record-copy { appearance:none; border:0; background:transparent; 
 .automation-draft { display:flex; justify-content:space-between; gap:4px; align-items:center; }
 .automation-draft > .v-btn:first-child { min-width:0; height:auto; }
 .automation-draft > .v-btn:first-child .v-btn__content { white-space:normal; overflow-wrap:anywhere; }
-.automation-detail-title { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:6px; align-items:center; }
 .automation-detail-actions > .v-btn { flex:1 1 0; min-width:0; }
 .packdee-experience .automation-create { border-radius:50% !important; }
 
@@ -140,4 +139,23 @@ button.packdee-record-copy { appearance:none; border:0; background:transparent; 
   html.packdee-keyboard-open .chat-layout.mobile-in-chat {top:var(--packdee-keyboard-top,0px);bottom:auto;height:var(--packdee-keyboard-height,100dvh);max-height:var(--packdee-keyboard-height,100dvh)}
   html.packdee-keyboard-open .chat-input-wrapper {padding-bottom:4px}
   .packdee-experience :is(input:not([type=checkbox]):not([type=radio]),textarea,select) {font-size:max(16px,1em)}
+}
+
+/* Status is the primary control on the reply-rule list. */
+.packdee-list-controls-filter-first { flex-wrap:nowrap; }
+.packdee-list-controls-filter-first > .v-input { flex-basis:0; }
+.packdee-list-controls-filter-first .packdee-list-filter { max-width:47%; }
+.packdee-list-controls-filter-first .packdee-list-filter select {
+  border:1px solid var(--color-border);
+  border-radius:8px;
+  background:var(--color-surface);
+  text-overflow:ellipsis;
+}
+.packdee-list-controls-filter-first .packdee-filter-selected select {
+  background:var(--color-primary-soft);
+  color:var(--color-primary);
+}
+
+.app-main:has(.automation-app) {
+  background: linear-gradient(155deg, #edf3fd 0, #f2f5fa 280px, var(--color-background) 620px);
 }

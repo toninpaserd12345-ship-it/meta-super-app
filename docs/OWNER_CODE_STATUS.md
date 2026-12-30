@@ -1,0 +1,36 @@
+# Code-first status / 48 acceptance checks
+2026-12-31 04:19 ICT. Local branch packdee-owner-complete, not deployed.
+WEB = prior real Web verified; CODE = implementation candidate present, needs full-system QA; PARTIAL = material feature/contract gap. No local compilation counts as acceptance.
+WEB 9; CODE 36; PARTIAL 3; total 48. All 12 modules have source surfaces.
+
+| Module | WEB | CODE | PARTIAL |
+|---|---|---|---|
+| 1 Owner Dashboard | — | 1.1, 1.2, 1.3, 1.4 | — |
+| 2 Ads / Marketing | — | 2.1, 2.2, 2.3, 2.4 | — |
+| 3 Inbox / Automation | 3.1, 3.4 | 3.2, 3.3 | — |
+| 4 Orders / POS | 4.1, 4.2 | 4.3, 4.4 | — |
+| 5 Products / Stock | 5.1, 5.2 | 5.4 | 5.3 |
+| 6 Purchasing | — | 6.1, 6.2, 6.3, 6.4 | — |
+| 7 Shipping | 7.1, 7.2 | 7.3 | 7.4 |
+| 8 Finance / COD | — | 8.1, 8.3, 8.4 | 8.2 |
+| 9 CRM | — | 9.1, 9.2, 9.3, 9.4 | — |
+| 10 Staff / Roles | — | 10.1, 10.2, 10.3, 10.4 | — |
+| 11 Reports / Intelligence | — | 11.1, 11.2, 11.3, 11.4 | — |
+| 12 Settings / Security | 12.1 | 12.2, 12.3, 12.4 | — |
+
+## Code added and compiled (not actual workflow acceptance)
+- Owner cash/stock capital, supplier debt/due dates, COD, operational queue and evidence-based profit.
+- External verified carrier bill adoption and linking, explicit stock mode, exact COD, actor/warehouse isolation; no duplicate carrier call.
+- COD remittance evidence ledger, physical return receipt, non-COD cash and expenses, immutable close/export; POS actual receipt in same transaction.
+- Suppliers, partial receipts, PO dates/credit/returns, purchase stock cost pool, cash settlement, stock transfer and forecast/reorder cash/estimated break-even.
+- Tenant + warehouse scope, role guard, actor audit and commission, operational views, CRM insights and carrier performance, encrypted backup/isolated restore scripts.
+
+## Important remaining limitations
+- 5.3: confirmed-order atomic stock allocation and warehouse transfer tested; separate draft reservation lifecycle remains incomplete.
+- 7.4: real booking of other carriers and cross-border/home delivery APIs need verified carrier-specific contracts. Manual carrier and store pickup supported.
+- 8.2: actual external provider remittance-batch API contract remains missing. Owner-confirmed manual batches and partial remittance tested, but they are not automatic provider settlement.
+- Code candidates include observed ad-account spend coverage, private PO documents, fee/expense categories, lifetime CRM, consent, insight alerts/exports and saved warehouse courier defaults. All still require release acceptance; real Ads and other external integrations cannot be proven by synthetic fixtures.
+- Real production carrier inbox previously returned HTTP 503; the diagnostic build was deployed earlier, but successful external sync has not been verified. No production deployment of this new batch.
+- See OWNER_LOCAL_QA.md for actual synthetic local browser workflow evidence, separate from the 9 earlier production Web checks. No live provider messages, ads, shipments or payments were executed in these local tests.
+
+Full isolated automated release gate passed twice, including after real local file-picker fix. Local Web exercises documented separately. No new production verification or deployment.

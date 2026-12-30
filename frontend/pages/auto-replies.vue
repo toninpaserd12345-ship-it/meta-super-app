@@ -56,6 +56,10 @@ const view = ref<'list' | 'edit'>('list')
 const search = ref('')
 const filter = ref<'all' | 'active' | 'paused'>('all')
 const expandedId = ref('')
+const detailFlow = computed(() => flows.value.find(flow => flow.id === expandedId.value))
+const pausedLabel = computed(() => tr('ຢຸດຊົ່ວຄາວ', 'หยุดชั่วคราว', 'Paused'))
+const flowStatus = (flow: AutomationFlow) => flow.isActive ? t('common.active') : pausedLabel.value
+const flowImage = (flow: AutomationFlow) => pages.value.find(page => page.id === flow.pageId)?.pictureUrl
 const notice = ref('')
 const inaccessibleFlow = ref<AutomationFlow>()
 const noticeType = ref<'success' | 'error' | 'warning'>('success')
@@ -284,8 +288,8 @@ function confirmAction() {
 </script>
 
 <template>
-  <div class="automation-app" :class="{ 'packdee-focus-editor': view === 'edit' }">
-    <AppPageHeader :title="view === 'list' ? t('auto.title') : draft.editingId ? t('auto.editTitle') : t('auto.newTitle')">
+  <div class="automation-app" :class="{ 'packdee-focus-editor': view === 'edit' || !!detailFlow }">
+    <AppPageHeader v-if="!detailFlow" :title="view === 'list' ? t('auto.title') : draft.editingId ? t('auto.editTitle') : t('auto.newTitle')">
       <v-btn v-if="view === 'list' && can('pages:connect')" class="automation-create" color="primary" variant="flat" icon="mdi-plus"
         :aria-label="tr('ສ້າງກົດໃໝ່', 'สร้างกฎใหม่', 'New rule')" :disabled="pending || !!failed" @click="openEditor()"/>
       <v-btn v-else-if="view === 'edit'" variant="text" icon="mdi-close" :aria-label="t('common.close')" :disabled="saving" @click="saveDraft"/>
@@ -298,8 +302,34 @@ function confirmAction() {
     </v-alert>
     <v-alert v-if="failed" type="error" variant="tonal" class="mb-3">{{ tr('ໂຫຼດຂໍ້ມູນບໍ່ສຳເລັດ', 'โหลดข้อมูลไม่สำเร็จ', 'Unable to load workspace data.') }} <v-btn variant="text" @click="reload">{{ t('common.retry') }}</v-btn></v-alert>
 
-    <template v-if="view === 'list'">
-      <AppListControls v-model:search="search" v-model:filter="filter" :search-label="t('auto.search')" :options="[
+    <template v-if="view === 'list' && detailFlow">
+      <header class="automation-detail-head">
+        <v-btn icon="mdi-arrow-left" variant="text" :aria-label="t('common.back')" @click="expandedId = ''"/>
+        <div>
+          <h1>{{ detailFlow.name }}</h1>
+          <p><span class="packdee-status" :data-active="detailFlow.isActive">{{ flowStatus(detailFlow) }}</span> · {{ pageName(detailFlow.pageId) }}</p>
+        </div>
+        <v-switch :model-value="detailFlow.isActive" :aria-label="t('common.active')" color="primary" hide-details density="compact"
+          :disabled="!can('pages:connect') || !!busyId"
+          @update:model-value="active => detailFlow && (active ? confirmation = { kind: 'status', flow: detailFlow } : changeStatus(detailFlow, false))"/>
+      </header>
+      <div class="automation-detail-actions">
+        <v-btn variant="outlined" prepend-icon="mdi-pencil-outline" :disabled="!can('pages:connect') || !!busyId" @click="openEditor(detailFlow)">{{ t('common.edit') }}</v-btn>
+        <v-btn variant="outlined" prepend-icon="mdi-content-copy" :disabled="!can('pages:connect') || !!busyId" @click="openEditor(detailFlow, true)">{{ tr('ສຳເນົາ', 'ทำสำเนา', 'Duplicate') }}</v-btn>
+      </div>
+      <section class="automation-detail-group">
+        <div class="detail-pair"><span>{{ t('auto.product') }}</span><strong>{{ productName(detailFlow.productId) }}</strong></div>
+        <div class="detail-pair"><span>{{ t('auto.replySet') }}</span><NuxtLink :to="'/replies/' + detailFlow.replySetId">{{ setName(detailFlow.replySetId) }}</NuxtLink></div>
+        <div class="detail-pair"><span>{{ t('auto.cooldown') }}</span><strong>{{ detailFlow.cooldownSeconds }}s · {{ detailFlow.firstMessageOnly ? t('auto.firstOnly') : t('auto.everyMatch') }}</strong></div>
+      </section>
+      <h2 class="automation-list-title">{{ t('common.targets') }}</h2>
+      <section class="automation-detail-group">
+        <div v-for="target in detailFlow.targets" :key="keyOf(target)" class="detail-target"><span>{{ targetLabel(target.type) }}</span><strong>{{ target.name || target.value }}</strong></div>
+      </section>
+    </template>
+
+    <template v-else-if="view === 'list'">
+      <AppListControls v-model:search="search" v-model:filter="filter" filter-first :search-label="t('auto.search')" :options="[
         { value: 'all', label: tr('ທັງໝົດ', 'ทั้งหมด', 'All') },
         { value: 'active', label: t('common.active') },
         { value: 'paused', label: tr('ຢຸດຊົ່ວຄາວ', 'หยุดชั่วคราว', 'Paused') },
@@ -320,46 +350,28 @@ function confirmAction() {
       <div v-else-if="filteredFlows.length" class="packdee-record-list">
         <div v-for="flow in filteredFlows" :key="flow.id">
           <AppRecordRow :title="flow.name" icon="mdi-lightning-bolt-outline"
-            :subtitle="flow.targets.find(target => target.type === 'campaign')?.name || pageName(flow.pageId)"
-            @open="expandedId = flow.id">
-            <span class="packdee-status" :data-active="flow.isActive">{{ flow.isActive ? t('common.active') : tr('ຢຸດ', 'หยุด', 'Paused') }}</span>
+            :image="flowImage(flow)" @open="expandedId = flow.id">
+            <template #summary>
+              <small><span class="packdee-status" :data-active="flow.isActive">{{ flowStatus(flow) }}</span> · {{ pageName(flow.pageId) }}</small>
+            </template>
               <v-menu>
                 <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-vertical" variant="text" :aria-label="t('common.more')"/></template>
                 <v-list>
                   <v-list-item :disabled="!can('pages:connect') || !!busyId" prepend-icon="mdi-pencil-outline" :title="t('common.edit')" @click="openEditor(flow)"/>
                   <v-list-item :disabled="!can('pages:connect') || !!busyId" prepend-icon="mdi-content-copy" :title="tr('ສຳເນົາ', 'ทำสำเนา', 'Duplicate')" @click="openEditor(flow, true)"/>
                   <v-list-item prepend-icon="mdi-eye-outline" :title="tr('ເບິ່ງຕົວຢ່າງ', 'ดูตัวอย่าง', 'Preview')" @click="previewFlow = flow; preview = true"/>
-                  <v-list-item prepend-icon="mdi-chevron-down" :title="t('common.details')" @click="expandedId = expandedId === flow.id ? '' : flow.id"/>
+                  <v-list-item prepend-icon="mdi-chevron-down" :title="t('common.details')" @click="expandedId = flow.id"/>
                   <v-list-item :disabled="!can('pages:connect') || !!busyId" prepend-icon="mdi-delete-outline" :title="t('common.delete')" @click="confirmation = { kind: 'delete', flow }"/>
                 </v-list>
               </v-menu>
             <template #facts>
               <AppRecordFacts :items="[
                 { label: t('common.targets'), value: flow.targets.length },
-                { label: t('auto.page'), value: pageName(flow.pageId) },
+                { label: targetLabel('campaign'), value: flow.targets.find(target => target.type === 'campaign' && target.name)?.name || '—' },
                 { label: t('auto.replySet'), value: setName(flow.replySetId) },
               ]"/>
             </template>
           </AppRecordRow>
-          <AppEditorDialog :model-value="expandedId === flow.id" max-width="560" @update:model-value="value => { if (!value) expandedId = '' }">
-            <v-card>
-              <v-card-title class="automation-detail-title">
-                <v-btn icon="mdi-arrow-left" variant="text" :aria-label="t('common.back')" @click="expandedId = ''"/>
-                <span>{{ flow.name }}</span>
-                <v-switch :model-value="flow.isActive" :aria-label="t('common.active')" color="primary" hide-details density="compact" :disabled="!can('pages:connect') || !!busyId" @update:model-value="active => active ? confirmation = { kind: 'status', flow } : changeStatus(flow, false)"/>
-              </v-card-title>
-              <v-card-actions class="automation-detail-actions">
-                <v-btn color="primary" variant="tonal" prepend-icon="mdi-pencil-outline" :disabled="!can('pages:connect') || !!busyId" @click="openEditor(flow)">{{ t('common.edit') }}</v-btn>
-                <v-btn variant="outlined" prepend-icon="mdi-content-copy" :disabled="!can('pages:connect') || !!busyId" @click="openEditor(flow, true)">{{ tr('ສຳເນົາ', 'ทำสำเนา', 'Duplicate') }}</v-btn>
-              </v-card-actions>
-              <v-card-text class="packdee-detail">
-            <div class="detail-pair"><span>{{ t('auto.product') }}</span><strong>{{ productName(flow.productId) }}</strong></div>
-            <div class="detail-pair"><span>{{ t('auto.replySet') }}</span><NuxtLink :to="'/replies/' + flow.replySetId">{{ setName(flow.replySetId) }}</NuxtLink></div>
-            <div class="detail-pair"><span>{{ t('auto.cooldown') }}</span><strong>{{ flow.cooldownSeconds }}s · {{ flow.firstMessageOnly ? t('auto.firstOnly') : t('auto.everyMatch') }}</strong></div>
-            <div v-for="target in flow.targets" :key="keyOf(target)" class="detail-target"><span>{{ targetLabel(target.type) }}</span><strong>{{ shortTarget(target) }}</strong></div>
-              </v-card-text>
-            </v-card>
-          </AppEditorDialog>
         </div>
       </div>
       <div v-else-if="!failed" class="empty-content"><v-icon icon="mdi-robot-outline" size="32"/><h2>{{ flows.length ? tr('ບໍ່ພົບກົດ', 'ไม่พบกฎ', 'No matching rules') : t('auto.empty') }}</h2><v-btn v-if="flows.length" variant="text" @click="search = ''; filter = 'all'">{{ tr('ລ້າງຕົວກອງ', 'ล้างตัวกรอง', 'Clear filters') }}</v-btn></div>
@@ -457,6 +469,15 @@ function confirmAction() {
 .editor-actions{position:sticky;bottom:12px;z-index:5;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:10px;margin-top:14px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:14px}.automation-app :deep(.v-btn){min-height:44px}.automation-app :deep(.v-btn--icon){min-width:44px}.automation-app :deep(.v-input){min-width:0}.dialog-head{white-space:normal}
 @media(max-width:800px){.editor-section{grid-template-columns:minmax(0,1fr)}.list-tools{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:640px){.automation-app:has(input:focus,textarea:focus) .editor-actions{position:static}.titlebar{align-items:flex-start;flex-wrap:wrap}.titlebar h1{font-size:22px}.titlebar .v-btn{width:100%}.titlebar .v-btn--icon{width:44px}.rule-top{padding:10px;align-items:start}.rule-controls{display:grid;grid-template-columns:auto auto;justify-items:center;gap:0}.status{grid-column:1/-1;font-size:11px}.rule-controls :deep(.v-switch){min-width:48px}.rule-controls :deep(.v-btn){min-width:44px}.rule-name strong{font-size:14px}.surface{padding:12px}.editor-actions{bottom:calc(74px + env(safe-area-inset-bottom));gap:5px;padding:8px;justify-content:stretch}.editor-actions :deep(.v-btn){flex:1;min-width:0;padding-inline:6px;font-size:12px}.editor-actions :deep(.v-btn__content){white-space:normal;text-align:center}.editor-actions :deep(.v-btn__append){display:none}.detail-pair,.detail-target{grid-template-columns:80px minmax(0,1fr)}.draft-banner{flex-wrap:wrap}.target-row{gap:8px}.thumb{width:42px;height:42px}}
+.automation-app .packdee-record-list { gap:12px; }
+.automation-detail-head { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:8px; margin-bottom:16px; }
+.automation-detail-head h1 { margin:0; font-size:clamp(20px, 4vw, 24px); overflow-wrap:anywhere; }
+.automation-detail-head p { margin:4px 0 0; color:var(--color-text-secondary); font-size:13px; overflow-wrap:anywhere; }
+.automation-detail-actions { display:flex; gap:8px; margin-bottom:16px; }
+.automation-detail-actions .v-btn { background:var(--color-surface); border-color:var(--color-border); text-transform:none; letter-spacing:normal; padding-inline:8px; }
+.automation-detail-group { min-width:0; border:1px solid var(--color-border-subtle); border-radius:12px; background:var(--color-surface); padding-inline:16px; }
+.automation-detail-group > div { min-height:52px; padding-block:12px; }
+.automation-detail-group > div + div { border-top:1px solid var(--color-border-subtle); }
 </style>
 <style>
 @media(max-width:640px){.auto-picker.v-dialog>.v-overlay__content{align-self:flex-end;margin:0!important;width:100%!important;max-width:100%!important;max-height:calc(85dvh - env(safe-area-inset-top))}.auto-picker.v-dialog .v-card{border-radius:20px 20px 0 0!important;padding-bottom:env(safe-area-inset-bottom)}}

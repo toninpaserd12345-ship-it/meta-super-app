@@ -30,7 +30,7 @@ func TestCustomerHistoryDB(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = g.AutoMigrate(&db.OrderModel{}); e != nil {
+	if e = g.AutoMigrate(&db.OrderModel{}, &db.MoneyEvent{}); e != nil {
 		t.Fatal(e)
 	}
 	a, b := uuid.NewString(), uuid.NewString()
@@ -38,6 +38,9 @@ func TestCustomerHistoryDB(t *testing.T) {
 		o := testCarrierOrder(f.tenant)
 		o.CustomerPhone = f.phone
 		o.OrderNumber = uuid.NewString()
+		o.Currency = "LAK"
+		o.CODRecordedNetLAK = 100
+		o.IsCOD = true
 		if e = g.Create(&o).Error; e != nil {
 			t.Fatal(e)
 		}
@@ -46,6 +49,13 @@ func TestCustomerHistoryDB(t *testing.T) {
 	result, e := u.CustomerHistory(context.Background(), a, "12345678", 0)
 	if e != nil || result.Total != 2 || len(result.Orders) != 2 {
 		t.Fatalf("phone history %v count %d", e, result.Total)
+	}
+	if len(result.Summary) != 1 || result.Summary[0].Orders != 2 || result.Summary[0].RecordedNetMinor != nil {
+		t.Fatalf("unexpected history summary: %+v", result.Summary)
+	}
+	withMoney, e := u.CustomerHistory(context.Background(), a, "12345678", 0, true)
+	if e != nil || len(withMoney.Summary) != 1 || withMoney.Summary[0].RecordedNetMinor == nil || *withMoney.Summary[0].RecordedNetMinor != 200 {
+		t.Fatalf("money scope: %+v %v", withMoney, e)
 	}
 	if result.Orders[0].CustomerPhone == "12345679" {
 		t.Fatal("similar phone included")

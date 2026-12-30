@@ -71,6 +71,7 @@ type CreateOrderInput struct {
 	Currency          string                 `json:"currency"`
 	Discount          float64                `json:"discount"`
 	CashReceived      *float64               `json:"cashReceived,omitempty"`
+	PaymentReference  string                 `json:"paymentReference,omitempty"`
 	ShippingFee       float64                `json:"shippingFee"`
 	PackagingCost     *float64               `json:"packagingCost,omitempty"`
 	StoreShippingCost *float64               `json:"storeShippingCost,omitempty"`
@@ -86,6 +87,7 @@ type CreateOrderInput struct {
 var draftPhone = regexp.MustCompile(`^\+856[0-9]{7,12}$`)
 
 type UpdateOrderStatusInput struct {
+	ActorID           string                  `json:"-"`
 	RememberOrigin    bool                    `json:"rememberOrigin,omitempty"`
 	ShipmentDraft     *database.ShipmentDraft `json:"shipmentDraft"`
 	CarrierCategoryID *string                 `json:"carrierCategoryId"`
@@ -105,26 +107,29 @@ type UpdateOrderStatusInput struct {
 }
 
 func (u *Orders) ListOrders(ctx context.Context, accountID string, status string) ([]database.OrderModel, error) {
-	q := u.db.WithContext(ctx).
-		Preload("Warehouse").
-		Preload("Items").
-		Where("account_id = ?", accountID)
+	scope, err := requestWarehouseScope(ctx, u.db, accountID, false)
+	if err != nil {
+		return nil, err
+	}
+	q := scope.Apply(u.db.WithContext(ctx), "", "warehouse_id").Preload("Warehouse").Preload("Items")
 
 	if status != "" && status != "all" {
 		q = q.Where("fulfillment_status = ? OR payment_status = ?", status, status)
 	}
 
 	var list []database.OrderModel
-	err := q.Order("created_at desc").Find(&list).Error
+	err = q.Order("created_at desc").Find(&list).Error
 	return list, err
 }
 
 func (u *Orders) GetOrder(ctx context.Context, accountID, id string) (*database.OrderModel, error) {
 	var order database.OrderModel
-	err := u.db.WithContext(ctx).
-		Preload("Warehouse").
-		Preload("Items").
-		Where("(id = ? OR order_number = ?) AND account_id = ?", id, id, accountID).
+	scope, err := requestWarehouseScope(ctx, u.db, accountID, false)
+	if err != nil {
+		return nil, err
+	}
+	err = scope.Apply(u.db.WithContext(ctx), "", "warehouse_id").Preload("Warehouse").Preload("Items").
+		Where("(id = ? OR order_number = ?)", id, id).
 		First(&order).Error
 	if err != nil {
 		return nil, err
@@ -146,6 +151,13 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 	// 1. Resolve source warehouse
 	warehouseID := in.WarehouseID
 	if warehouseID == "" {
+		scope, err := requestWarehouseScope(ctx, u.db, accountID, false)
+		if err != nil {
+			return nil, err
+		}
+		if scope.Restricted {
+			return nil, ErrWarehouseScopeDenied
+		}
 		defWH, err := u.inventory.EnsureDefaultWarehouse(ctx, accountID)
 		if err != nil {
 			return nil, fmt.Errorf("resolve default warehouse: %w", err)
@@ -196,6 +208,10 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 		return nil, errors.New("origin requires a valid carrier branch")
 	}
 	if in.POS {
+		in.PaymentReference = strings.TrimSpace(in.PaymentReference)
+		if in.PaymentMethod == "transfer" && (in.PaymentReference == "" || len(in.PaymentReference) > 120) || in.PaymentMethod == "cash" && in.CashReceived == nil || monetaryScale(currency) == 0 {
+			return nil, errors.New("POS payment evidence required")
+		}
 		if _, err := uuid.Parse(in.Key); err != nil || !in.Confirmed || len(in.Items) > 30 || in.WarehouseID == "" || in.SenderID != "" || in.PageID != "" || in.LeadID != "" || in.AdID != "" || in.CampaignID != "" || in.Discount < 0 || in.ShippingFee != 0 || in.PackagingCost != nil || in.StoreShippingCost != nil || in.DeliveryCourier != "Store Pickup" || in.DeliveryTracking != "" || in.BranchID != "" || in.CarrierCategoryID != "" || fulStatus != "delivered" || payStatus != "paid" || !(in.PaymentMethod == "cash" || in.PaymentMethod == "transfer") {
 			return nil, errors.New("invalid POS checkout")
 		}
@@ -242,12 +258,22 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 
 	// Transaction: create order, create items, deduct stock
 	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		scope, scopeErr := requestWarehouseScope(ctx, tx, accountID, true)
+		if scopeErr != nil {
+			return scopeErr
+		}
+		if scopeErr = scope.Require(warehouseID); scopeErr != nil {
+			return scopeErr
+		}
 		if strict {
 			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", *key).Error; err != nil {
 				return err
 			}
 			var prior database.OrderModel
 			if err := tx.Where("account_id=? AND request_key=?", accountID, *key).Take(&prior).Error; err == nil {
+				if err := scope.Require(prior.WarehouseID); err != nil {
+					return err
+				}
 				if prior.Fingerprint != fingerprint {
 					return errors.New("request already used")
 				}
@@ -257,6 +283,24 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 				return err
 			}
 		}
+		if in.POS {
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "money-event:"+accountID).Error; err != nil {
+				return err
+			}
+			if err := openCashDate(tx, accountID, time.Now().In(time.FixedZone("ICT", 7*3600)).Format(time.DateOnly)); err != nil {
+				return err
+			}
+			if in.PaymentMethod == "transfer" {
+				var exists int64
+				if err := tx.Model(&database.MoneyEvent{}).Where("account_id=? AND kind='receipt' AND reference=?", accountID, in.PaymentReference).Count(&exists).Error; err != nil {
+					return err
+				}
+				if exists > 0 {
+					return ErrMoneyConflict
+				}
+			}
+		}
+
 		if quick && platform == "ambiguous" {
 			return errors.New("ambiguous customer channel")
 		}
@@ -320,9 +364,6 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 				return fmt.Errorf("product %s not found: %w", itemIn.ProductID, err)
 			}
 
-			if prod.Cost == nil {
-				costKnown = false
-			}
 			if prod.Quantity != nil && *prod.Quantity < int64(itemIn.Quantity) {
 				return errors.New("insufficient stock")
 			}
@@ -348,8 +389,10 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			subtotal += itemTotal
 
 			unitCost := 0.0
-			if prod.Cost != nil {
+			costSource := "unknown"
+			if prod.Cost != nil && (prod.Currency == "" && currency == "LAK" || prod.Currency == currency) {
 				unitCost = *prod.Cost
+				costSource = "catalog"
 			}
 			itemTotalCost := unitCost * float64(itemIn.Quantity)
 			totalProductCost += itemTotalCost
@@ -372,6 +415,7 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 				PackageLengthCM: prod.PackageLengthCM,
 				PackageWidthCM:  prod.PackageWidthCM,
 				PackageHeightCM: prod.PackageHeightCM,
+				CostSource:      costSource,
 				CostPrice:       unitCost,
 				TotalCost:       itemTotalCost,
 			})
@@ -384,6 +428,35 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			} else if whStockErr == nil {
 				if whStock.Quantity < int64(itemIn.Quantity) {
 					return errors.New("insufficient warehouse stock")
+				}
+				// Before the stock deduction, consume the same SKU/warehouse cost pool.
+				// An incomplete pool must not fall back to an invented zero cost.
+				var tracked int64
+				if err := tx.Model(&database.PurchaseSKUCost{}).Where("account_id=? AND warehouse_id=? AND product_id=? AND sku=?", accountID, warehouseID, prod.ID, skuKey(itemIn.Color, itemIn.Size)).Count(&tracked).Error; err != nil {
+					return err
+				}
+				if tracked > 0 {
+					amount, err := ConsumePurchaseSKUCost(tx, prod, whStock, itemIn.Color, itemIn.Size, currency, int64(itemIn.Quantity))
+					if err != nil {
+						return err
+					}
+					totalProductCost -= itemTotalCost
+					itemTotalCost = 0
+					unitCost = 0
+					costSource = "unknown"
+					if amount != nil && monetaryScale(currency) > 0 {
+						itemTotalCost = float64(*amount) / float64(monetaryScale(currency))
+						unitCost = itemTotalCost / float64(itemIn.Quantity)
+						costSource = "weighted_purchase"
+					}
+					totalProductCost += itemTotalCost
+					current := &orderItems[len(orderItems)-1]
+					current.TotalCost = itemTotalCost
+					current.CostPrice = unitCost
+					current.CostSource = costSource
+				}
+				if costSource == "unknown" {
+					costKnown = false
 				}
 				skuStock, e := moveLocationSKU(tx, prod, whStock, itemIn.Color, itemIn.Size, -int64(itemIn.Quantity))
 				if e != nil {
@@ -400,6 +473,9 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 					"updated_at": time.Now(),
 				}).Error; updateStockErr != nil {
 					return updateStockErr
+				}
+				if err := movement(tx, accountID, prod.ID, warehouseID, in.CreatorID, uuid.NewString(), "order_created", orderID, skuKey(itemIn.Color, itemIn.Size), -int64(itemIn.Quantity), whStock.Quantity-int64(itemIn.Quantity)); err != nil {
+					return err
 				}
 			} else {
 				return whStockErr
@@ -603,12 +679,40 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			UpdatedAt:          time.Now(),
 		}
 
+		if _, err := uuid.Parse(in.CreatorID); err == nil {
+			var rate database.StaffCommissionRate
+			found := tx.Where("account_id=? AND staff_id=? AND effective_at<=?", accountID, in.CreatorID, orderRow.CreatedAt).Order("effective_at DESC, created_at DESC").Take(&rate).Error
+			if found == nil {
+				bps := rate.BPS
+				orderRow.CommissionBPS = &bps
+			} else if !errors.Is(found, gorm.ErrRecordNotFound) {
+				return found
+			}
+		}
 		if in.AutoSendConfirmation && quick && in.invite == nil && (orderRow.CustomerPlatform == "facebook" || orderRow.CustomerPlatform == "whatsapp") && orderRow.SenderID != "" && orderRow.PageID != "" {
 			orderRow.OrderNoticeState = "pending"
 			orderRow.OrderNoticeText = orderConfirmationMessage(orderRow, orderItems)
 		}
 		if err := tx.Create(&orderRow).Error; err != nil {
 			return err
+		}
+		if err := tx.Create(&database.WorkspaceAuditEvent{ID: uuid.NewString(), AccountID: accountID, ActorID: in.CreatorID, Action: "order_created", TargetID: orderID, Detail: origin}).Error; err != nil {
+			return err
+		}
+		if in.POS && orderRow.TotalAmount > 0 {
+			scale := monetaryScale(currency)
+			minor := int64(math.Round(orderRow.TotalAmount * float64(scale)))
+			if minor <= 0 || minor > 1e13 || math.Abs(float64(minor)-orderRow.TotalAmount*float64(scale)) > 0.00001 {
+				return ErrMoneyEvidence
+			}
+			reference := "pos:" + orderRow.ID
+			if in.PaymentMethod == "transfer" {
+				reference = in.PaymentReference
+			}
+			receipt := database.MoneyEvent{ID: uuid.NewString(), AccountID: accountID, CreatorID: in.CreatorID, Kind: "receipt", Reference: reference, OrderID: &orderRow.ID, Method: in.PaymentMethod, Currency: currency, AmountMinor: minor, OccurredAt: orderRow.CreatedAt, Fingerprint: fingerprint, Note: "Confirmed POS checkout"}
+			if err := tx.Create(&receipt).Error; err != nil {
+				return err
+			}
 		}
 		if u.push != nil {
 			if e := u.push.Enqueue(tx, accountID, orderID); e != nil {
@@ -721,9 +825,17 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 
 func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in UpdateOrderStatusInput) (*database.OrderModel, error) {
 	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		scope, scopeErr := requestWarehouseScope(ctx, tx, accountID, true)
+		if scopeErr != nil {
+			return scopeErr
+		}
 		var order database.OrderModel
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Items").
 			Where("id = ? AND account_id = ?", id, accountID).First(&order).Error; err != nil {
+			return err
+		}
+
+		if err := scope.Require(order.WarehouseID); err != nil {
 			return err
 		}
 
@@ -743,6 +855,14 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 		}
 		if order.CarrierSyncState != "" && in.FulfillmentStatus != nil && *in.FulfillmentStatus == "cancelled" && order.FulfillmentStatus != "cancelled" {
 			return errors.New("cancel carrier parcel before cancelling order")
+		}
+		if order.CODRecordedGrossLAK > 0 {
+			if in.CODTransferStatus != nil && strings.TrimSpace(*in.CODTransferStatus) != order.CODTransferStatus ||
+				in.PaymentStatus != nil && *in.PaymentStatus != order.PaymentStatus ||
+				in.PaymentMethod != nil && *in.PaymentMethod != order.PaymentMethod ||
+				in.FulfillmentStatus != nil && *in.FulfillmentStatus != order.FulfillmentStatus {
+				return ErrRemittanceConflict
+			}
 		}
 		oldFulStatus := order.FulfillmentStatus
 		updates := map[string]any{"updated_at": time.Now()}
@@ -924,11 +1044,20 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 			updates["net_profit_before_ads"] = order.TotalAmount - totVar
 		}
 		if in.CODTransferStatus != nil {
-			updates["cod_transfer_status"] = strings.TrimSpace(*in.CODTransferStatus)
+			status := strings.TrimSpace(*in.CODTransferStatus)
+			switch status {
+			case "pending", "settled", "transferred", "partial":
+			default:
+				return ErrRemittance
+			}
+			updates["cod_transfer_status"] = status
 		}
 
 		// Keep cancellation and stock restoration in the same transaction.
-		if updates["fulfillment_status"] == "cancelled" && oldFulStatus != "cancelled" {
+		if updates["fulfillment_status"] == "cancelled" && oldFulStatus != "cancelled" && order.ExternalStockMode != "already_accounted" {
+			if oldFulStatus != "pending" && oldFulStatus != "confirmed" {
+				return errors.New("physical fulfillment already started; record return and refund separately")
+			}
 			for _, item := range order.Items {
 				if order.RequestKey != nil {
 					var p database.ProductModel
@@ -937,6 +1066,9 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 					}
 					var row database.WarehouseStockModel
 					if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND product_id=? AND warehouse_id=?", accountID, item.ProductID, order.WarehouseID).First(&row).Error; e != nil {
+						return e
+					}
+					if e := RestorePurchaseSKUCost(tx, p, row, item, order.Currency, 0, int64(item.Quantity)); e != nil {
 						return e
 					}
 					sku, e := moveLocationSKU(tx, p, row, item.Color, item.Size, int64(item.Quantity))
@@ -950,6 +1082,9 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 					}
 					if _, err := adjustVariant(tx, p, item.Color, item.Size, item.Quantity); err != nil {
 						return err
+					}
+					if e := movement(tx, accountID, item.ProductID, order.WarehouseID, in.ActorID, uuid.NewString(), "order_cancelled", order.ID, skuKey(item.Color, item.Size), int64(item.Quantity), row.Quantity+int64(item.Quantity)); e != nil {
+						return e
 					}
 				}
 				if err := tx.Model(&database.ProductModel{}).
@@ -965,7 +1100,22 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 			}
 		}
 
-		return tx.Model(&order).Updates(updates).Error
+		if e := tx.Model(&order).Updates(updates).Error; e != nil {
+			return e
+		}
+		if in.ActorID != "" {
+			detail := "order fields updated"
+			if in.FulfillmentStatus != nil {
+				detail = "fulfillment: " + *in.FulfillmentStatus
+			}
+			if in.PaymentStatus != nil {
+				detail += "; payment: " + *in.PaymentStatus
+			}
+			if e := tx.Create(&database.WorkspaceAuditEvent{ID: uuid.NewString(), AccountID: accountID, ActorID: in.ActorID, Action: "order_status_updated", TargetID: order.ID, Detail: detail}).Error; e != nil {
+				return e
+			}
+		}
+		return nil
 	})
 
 	if err != nil {
@@ -976,12 +1126,18 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 }
 
 func (u *Orders) DeleteOrder(ctx context.Context, accountID, id string) error {
-	result := u.db.WithContext(ctx).Where("id = ? AND account_id = ? AND request_key IS NULL AND COALESCE(carrier_sync_state, '') = ''", id, accountID).Delete(&database.OrderModel{})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return errors.New("order unavailable or requires cancellation")
-	}
-	return nil
+	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		scope, err := requestWarehouseScope(ctx, tx, accountID, true)
+		if err != nil {
+			return err
+		}
+		result := scope.Apply(tx, "", "warehouse_id").Where("id = ? AND account_id = ? AND request_key IS NULL AND COALESCE(carrier_sync_state, '') = ''", id, accountID).Delete(&database.OrderModel{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return errors.New("order unavailable or requires cancellation")
+		}
+		return nil
+	})
 }

@@ -10,6 +10,23 @@ import (
 	"gorm.io/gorm"
 )
 
+func automationAudit(tx *gorm.DB, ctx context.Context, account, target, action, detail string) error {
+	actor := domain.AuditActor(ctx)
+	if actor == "" {
+		return nil
+	}
+	if scoped := domain.AuditWorkspace(ctx); scoped != "" && scoped != account {
+		return gorm.ErrRecordNotFound
+	}
+	return tx.Create(&database.WorkspaceAuditEvent{ID: uuid.NewString(), AccountID: account, ActorID: actor, TargetID: target, Action: action, Detail: detail}).Error
+}
+func automationScope(tx *gorm.DB, ctx context.Context) *gorm.DB {
+	if a := domain.AuditWorkspace(ctx); a != "" {
+		return tx.Where("account_id=?", a)
+	}
+	return tx
+}
+
 // Ensure Gorm implements AutomationRepository
 // var _ domain.AutomationRepository = (*GormRepository)(nil)
 
@@ -38,7 +55,12 @@ func (r *GormRepository) CreateRule(ctx context.Context, rule *domain.Automation
 		IsActive:         rule.IsActive,
 	}
 
-	if err := r.db.WithContext(ctx).Create(&model).Error; err != nil {
+	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if e := tx.Create(&model).Error; e != nil {
+			return e
+		}
+		return automationAudit(tx, ctx, rule.AccountID, id, "automation_rule_created", "")
+	}); err != nil {
 		return err
 	}
 
@@ -96,24 +118,33 @@ func (r *GormRepository) GetRulesByPageAndType(ctx context.Context, pageID, trig
 }
 
 func (r *GormRepository) UpdateRule(ctx context.Context, rule *domain.AutomationRule) error {
-	return r.db.WithContext(ctx).Model(&database.AutomationRuleModel{}).Where("id = ?", rule.ID).Updates(map[string]interface{}{
-		"trigger_type":  rule.TriggerType,
-		"trigger_name":  rule.TriggerName,
-		"trigger_value": rule.TriggerValue,
-		"product_id": func() *string {
-			if rule.ProductID == "" {
-				return nil
-			} else {
-				return &rule.ProductID
-			}
-		}(),
-		"reply_set_id":       rule.ReplySetID,
-		"flow_name":          rule.FlowName,
-		"comment_reply_text": rule.CommentReplyText,
-		"first_message_only": rule.FirstMessageOnly,
-		"cooldown_seconds":   rule.CooldownSeconds,
-		"is_active":          rule.IsActive,
-	}).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&database.AutomationRuleModel{}).Where("account_id=? AND id = ?", rule.AccountID, rule.ID).Updates(map[string]interface{}{
+			"trigger_type":  rule.TriggerType,
+			"trigger_name":  rule.TriggerName,
+			"trigger_value": rule.TriggerValue,
+			"product_id": func() *string {
+				if rule.ProductID == "" {
+					return nil
+				} else {
+					return &rule.ProductID
+				}
+			}(),
+			"reply_set_id":       rule.ReplySetID,
+			"flow_name":          rule.FlowName,
+			"comment_reply_text": rule.CommentReplyText,
+			"first_message_only": rule.FirstMessageOnly,
+			"cooldown_seconds":   rule.CooldownSeconds,
+			"is_active":          rule.IsActive,
+		})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return automationAudit(tx, ctx, rule.AccountID, rule.ID, "automation_rule_updated", "")
+	})
 }
 
 func (r *GormRepository) CreateFlow(ctx context.Context, flow *domain.AutomationFlow) error {
@@ -152,7 +183,7 @@ func (r *GormRepository) CreateFlow(ctx context.Context, flow *domain.Automation
 				flow.CreatedAt, flow.UpdatedAt = model.CreatedAt, model.UpdatedAt
 			}
 		}
-		return nil
+		return automationAudit(tx, ctx, flow.AccountID, flow.ID, "automation_flow_created", "")
 	})
 }
 
@@ -221,12 +252,12 @@ func (r *GormRepository) GetFlowByID(ctx context.Context, id string) (*domain.Au
 
 func (r *GormRepository) UpdateFlow(ctx context.Context, flow *domain.AutomationFlow) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		result := tx.Where("flow_id = ?", flow.ID).Delete(&database.AutomationRuleModel{})
+		result := tx.Where("account_id=? AND flow_id = ?", flow.AccountID, flow.ID).Delete(&database.AutomationRuleModel{})
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
-			if err := tx.Where("id = ? AND (flow_id = '' OR flow_id IS NULL)", flow.ID).Delete(&database.AutomationRuleModel{}).Error; err != nil {
+			if err := tx.Where("account_id=? AND id = ? AND (flow_id = '' OR flow_id IS NULL)", flow.AccountID, flow.ID).Delete(&database.AutomationRuleModel{}).Error; err != nil {
 				return err
 			}
 		}
@@ -261,34 +292,62 @@ func (r *GormRepository) UpdateFlow(ctx context.Context, flow *domain.Automation
 				flow.UpdatedAt = model.UpdatedAt
 			}
 		}
-		return nil
+		return automationAudit(tx, ctx, flow.AccountID, flow.ID, "automation_flow_updated", "")
 	})
 }
 
-func (r *GormRepository) UpdateFlowStatus(ctx context.Context, id string, isActive bool) error {
-	result := r.db.WithContext(ctx).Model(&database.AutomationRuleModel{}).Where("flow_id = ?", id).Update("is_active", isActive)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return r.db.WithContext(ctx).Model(&database.AutomationRuleModel{}).Where("id = ? AND (flow_id = '' OR flow_id IS NULL)", id).Update("is_active", isActive).Error
-	}
-	return nil
+func (r *GormRepository) UpdateFlowStatus(ctx context.Context, id string, active bool) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		q := automationScope(tx.Model(&database.AutomationRuleModel{}), ctx)
+		res := q.Where("flow_id=?", id).Update("is_active", active)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			res = automationScope(tx.Model(&database.AutomationRuleModel{}), ctx).Where("id=? AND (flow_id='' OR flow_id IS NULL)", id).Update("is_active", active)
+			if res.Error != nil {
+				return res.Error
+			}
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		action := "automation_paused"
+		if active {
+			action = "automation_activated"
+		}
+		return automationAudit(tx, ctx, domain.AuditWorkspace(ctx), id, action, "")
+	})
 }
-
 func (r *GormRepository) DeleteFlow(ctx context.Context, id string) error {
-	result := r.db.WithContext(ctx).Where("flow_id = ?", id).Delete(&database.AutomationRuleModel{})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return r.db.WithContext(ctx).Where("id = ? AND (flow_id = '' OR flow_id IS NULL)", id).Delete(&database.AutomationRuleModel{}).Error
-	}
-	return nil
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := automationScope(tx, ctx).Where("flow_id=?", id).Delete(&database.AutomationRuleModel{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			res = automationScope(tx, ctx).Where("id=? AND (flow_id='' OR flow_id IS NULL)", id).Delete(&database.AutomationRuleModel{})
+			if res.Error != nil {
+				return res.Error
+			}
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return automationAudit(tx, ctx, domain.AuditWorkspace(ctx), id, "automation_flow_deleted", "")
+	})
 }
-
 func (r *GormRepository) DeleteRule(ctx context.Context, id string) error {
-	return r.db.WithContext(ctx).Where("id = ?", id).Delete(&database.AutomationRuleModel{}).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := automationScope(tx, ctx).Where("id=?", id).Delete(&database.AutomationRuleModel{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return automationAudit(tx, ctx, domain.AuditWorkspace(ctx), id, "automation_rule_deleted", "")
+	})
 }
 
 func toDomainAutomationRule(m database.AutomationRuleModel) domain.AutomationRule {

@@ -1,0 +1,384 @@
+package usecase
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"math"
+	"sort"
+	"time"
+
+	db "github.com/meta-super-app/backend/internal/infrastructure/database"
+	"gorm.io/gorm"
+)
+
+type ProfitStatementFilter = AttributionFilter
+
+type ProfitStatementCash struct {
+	Receipts         int64 `json:"receipts"`
+	Refunds          int64 `json:"refunds"`
+	CODGross         int64 `json:"codGross"`
+	CODNet           int64 `json:"codNet"`
+	Overhead         int64 `json:"overhead"`
+	Inventory        int64 `json:"inventory"`
+	AdsPayments      int64 `json:"adsPayments"`
+	ShippingPayments int64 `json:"shippingPayments"`
+	Capex            int64 `json:"capex"`
+	Unclassified     int64 `json:"unclassified"`
+	Net              int64 `json:"net"`
+}
+
+type ProfitStatementCohort struct {
+	Orders        int   `json:"orders"`
+	Finalized     int   `json:"finalized"`
+	Sales         int64 `json:"sales"`
+	Receipts      int64 `json:"receipts"`
+	Refunds       int64 `json:"refunds"`
+	CODGross      int64 `json:"codGross"`
+	CODNet        int64 `json:"codNet"`
+	COGS          int64 `json:"cogs"`
+	RecoveredCOGS int64 `json:"recoveredCogs"`
+	Shipping      int64 `json:"shipping"`
+	Fees          int64 `json:"fees"`
+	ReturnFreight int64 `json:"returnFreight"`
+	Packaging     int64 `json:"packaging"`
+}
+
+type ProfitStatement struct {
+	Filter                ProfitStatementFilter `json:"filter"`
+	Zone                  string                `json:"zone"`
+	Cash                  ProfitStatementCash   `json:"cash"`
+	Cohort                ProfitStatementCohort `json:"cohort"`
+	OverheadByCategory    map[string]int64      `json:"overheadByCategory"`
+	SavedSpend            *int64                `json:"savedSpend"`
+	OperatingContribution *int64                `json:"operatingContribution"`
+	Missing               map[string]int        `json:"missing"`
+	UncoveredAdAccounts   []string              `json:"uncoveredAdAccounts"`
+}
+
+type statementCOD struct {
+	OrderID                  string
+	Gross, Net, Freight, Fee int64
+}
+type statementInspection struct {
+	OrderItemID         string
+	Sellable, Inspected int
+}
+type statementMoney struct {
+	Kind, Category string
+	Amount         int64
+}
+
+func (u *Orders) ProfitStatement(ctx context.Context, account string, f ProfitStatementFilter) (ProfitStatement, error) {
+	out := ProfitStatement{Filter: f, Zone: ownerZone.String(), Missing: map[string]int{}, OverheadByCategory: map[string]int64{}, UncoveredAdAccounts: []string{}}
+	start, end, err := ownerWindow(OwnerOverviewFilter{From: f.From, Through: f.Through, Currency: f.Currency}, time.Now())
+	if err != nil {
+		return out, err
+	}
+	err = u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var orders []db.OrderModel
+		if err := tx.Where("account_id=? AND currency=? AND created_at>=? AND created_at<?", account, f.Currency, start, end).Preload("Items").Limit(2001).Find(&orders).Error; err != nil {
+			return err
+		}
+		if len(orders) > 2000 {
+			return ErrOwnerOverviewRange
+		}
+		var events []statementMoney
+		if err := tx.Model(&db.MoneyEvent{}).Where("account_id=? AND currency=? AND occurred_at>=? AND occurred_at<?", account, f.Currency, start, end).
+			Select("kind,category,SUM(amount_minor) AS amount").Group("kind,category").Scan(&events).Error; err != nil {
+			return err
+		}
+		if f.Currency == "LAK" {
+			var period statementCOD
+			if err := tx.Model(&db.CODRemittanceBatch{}).Where("account_id=? AND transferred_at>=? AND transferred_at<?", account, start, end).
+				Select("COALESCE(SUM(gross_lak),0) AS gross, COALESCE(SUM(net_lak),0) AS net").Scan(&period).Error; err != nil {
+				return err
+			}
+			out.Cash.CODGross, out.Cash.CODNet = period.Gross, period.Net
+		}
+		for _, event := range events {
+			out.addCash(event)
+		}
+		out.Cash.Net = out.Cash.Receipts + out.Cash.CODNet - out.Cash.Refunds - out.Cash.Overhead - out.Cash.Capex - out.Cash.Inventory - out.Cash.AdsPayments - out.Cash.ShippingPayments - out.Cash.Unclassified
+		if err := loadStatementCohort(tx, account, orders, &out); err != nil {
+			return err
+		}
+		if err := loadStatementSpend(tx, account, start, end, &out); err != nil {
+			return err
+		}
+		var otherCurrencyOrders int64
+		if err := tx.Model(&db.OrderModel{}).Where("account_id=? AND currency<>? AND created_at>=? AND created_at<?", account, f.Currency, start, end).Count(&otherCurrencyOrders).Error; err != nil {
+			return err
+		}
+		if otherCurrencyOrders > 0 && out.SavedSpend != nil && *out.SavedSpend > 0 {
+			out.Missing["shared_spend_currency"]++
+		}
+
+		if end.After(time.Now()) {
+			out.Missing["open_period"]++
+		}
+		if len(out.Missing) == 0 && out.SavedSpend != nil {
+			c := out.Cohort
+			contribution := c.Sales - c.Refunds - c.COGS + c.RecoveredCOGS - c.Shipping - c.Fees - c.ReturnFreight - c.Packaging - *out.SavedSpend - out.Cash.Overhead
+			out.OperatingContribution = &contribution
+		}
+		return nil
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	return out, err
+}
+
+func (out *ProfitStatement) addCash(event statementMoney) {
+	switch event.Kind {
+	case "receipt":
+		out.Cash.Receipts += event.Amount
+	case "refund":
+		out.Cash.Refunds += event.Amount
+	case "expense":
+		switch event.Category {
+		case "rent", "salary", "utilities":
+			out.Cash.Overhead += event.Amount
+			out.OverheadByCategory[event.Category] += event.Amount
+		case "equipment":
+			out.Cash.Capex += event.Amount
+		case "purchase_payment", "packaging_purchase":
+			out.Cash.Inventory += event.Amount
+		case "ads_payment":
+			out.Cash.AdsPayments += event.Amount
+		case "shipping_payment", "return_shipping_payment", "insurance_payment":
+			out.Cash.ShippingPayments += event.Amount
+		default:
+			out.Cash.Unclassified += event.Amount
+			out.Missing["unclassified_expense"]++
+		}
+	}
+}
+
+func loadStatementCohort(tx *gorm.DB, account string, orders []db.OrderModel, out *ProfitStatement) error {
+	if len(orders) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(orders))
+	for _, o := range orders {
+		ids = append(ids, o.ID)
+	}
+	var events []struct {
+		OrderID, Kind string
+		Amount        int64
+	}
+	if err := tx.Model(&db.MoneyEvent{}).Where("account_id=? AND order_id IN ? AND currency=? AND kind IN ?", account, ids, out.Filter.Currency, []string{"receipt", "refund"}).
+		Select("order_id,kind,SUM(amount_minor) AS amount").Group("order_id,kind").Scan(&events).Error; err != nil {
+		return err
+	}
+	cash := map[string]attributionCash{}
+	for _, event := range events {
+		value := cash[event.OrderID]
+		if event.Kind == "receipt" {
+			value.receipt = event.Amount
+		} else {
+			value.refund = event.Amount
+		}
+		cash[event.OrderID] = value
+	}
+	var lines []statementCOD
+	if err := tx.Model(&db.CODRemittanceLine{}).Where("account_id=? AND order_id IN ?", account, ids).
+		Select("order_id,SUM(gross_lak) AS gross,SUM(net_lak) AS net,SUM(freight_lak) AS freight,SUM(fee_lak) AS fee").Group("order_id").Scan(&lines).Error; err != nil {
+		return err
+	}
+	cod := map[string]statementCOD{}
+	for _, line := range lines {
+		cod[line.OrderID] = line
+	}
+	var inspections []statementInspection
+	if err := tx.Table("return_inspection_items i").Joins("JOIN return_inspections r ON r.id=i.inspection_id AND r.account_id=i.account_id").
+		Joins("JOIN order_item_models oi ON oi.id=i.order_item_id AND oi.order_id=r.order_id").
+		Where("r.account_id=? AND r.order_id IN ?", account, ids).
+		Select("i.order_item_id,SUM(i.sellable) AS sellable,SUM(i.sellable+i.damaged+i.lost) AS inspected").Group("i.order_item_id").Scan(&inspections).Error; err != nil {
+		return err
+	}
+	recovered := map[string]statementInspection{}
+	for _, item := range inspections {
+		recovered[item.OrderItemID] = item
+	}
+	for _, o := range orders {
+		out.addCohortOrder(o, cash[o.ID], cod[o.ID], recovered)
+	}
+	return nil
+}
+
+func (out *ProfitStatement) addCohortOrder(o db.OrderModel, cash attributionCash, cod statementCOD, inspected map[string]statementInspection) {
+	c := &out.Cohort
+	c.Orders++
+	c.Receipts += cash.receipt
+	c.Refunds += cash.refund
+	if o.Currency == "LAK" {
+		c.CODGross += cod.Gross
+		c.CODNet += cod.Net
+	}
+	complete := true
+	flag := func(code string) { out.Missing[code]++; complete = false }
+	scale := float64(monetaryScale(o.Currency))
+	amount := func(value float64) int64 {
+		n, ok := attributionAmount(value, scale)
+		if !ok {
+			flag("invalid_amount")
+		}
+		return n
+	}
+	sales := amount(o.TotalAmount)
+	if o.FulfillmentStatus == "cancelled" {
+		if cash.receipt == 0 && cash.refund == 0 && cod.Gross == 0 && o.DeliveryTracking == "" {
+			return
+		}
+		flag("cancelled_with_activity")
+	}
+	if o.FulfillmentStatus != "delivered" && o.FulfillmentStatus != "returned" {
+		flag("fulfillment_open")
+	}
+	c.Sales += sales
+	if !o.CostKnown {
+		flag("cogs_missing")
+	} else {
+		orderCOGS := amount(o.ProductCost)
+		c.COGS += orderCOGS
+		var recoveredCost int64
+		for _, item := range o.Items {
+			result := inspected[item.ID]
+			if o.FulfillmentStatus == "returned" && result.Inspected != item.Quantity {
+				flag("return_inspection_missing")
+			}
+			if result.Sellable > 0 && result.Sellable <= item.Quantity && result.Inspected <= item.Quantity {
+				recoveredCost += amount(float64(result.Sellable) * item.CostPrice)
+			}
+		}
+		if recoveredCost > orderCOGS {
+			flag("return_cost_conflict")
+		} else {
+			c.RecoveredCOGS += recoveredCost
+		}
+		if o.FulfillmentStatus == "returned" && len(o.Items) == 0 {
+			flag("return_inspection_missing")
+		}
+	}
+	c.Packaging += amount(o.PackagingCost)
+	c.ReturnFreight += amount(o.ReturnFee)
+	if o.ReturnFee != 0 && cod.Freight != 0 {
+		flag("return_freight_overlap")
+	}
+	if o.FulfillmentStatus == "returned" && o.ReturnFee == 0 && o.DeliveryCourier != "Store Pickup" {
+		flag("return_freight_unconfirmed")
+	}
+	mergeCost := func(recorded *float64, deducted int64) int64 {
+		if recorded == nil {
+			if deducted == 0 {
+				flag("actual_shipping_or_fee_missing")
+			}
+			return deducted
+		}
+		n := amount(*recorded)
+		if deducted != 0 && n != 0 && n != deducted {
+			flag("cod_deduction_overlap")
+		}
+		return max(n, deducted)
+	}
+	shipping, fees := o.ActualShipping, o.Fees
+	zero := 0.0
+	if o.DeliveryCourier == "Store Pickup" && shipping == nil {
+		shipping = &zero
+	}
+	if o.DeliveryCourier == "Store Pickup" && o.PaymentMethod == "cash" && fees == nil {
+		fees = &zero
+	}
+	c.Shipping += mergeCost(shipping, cod.Freight)
+	c.Fees += mergeCost(fees, cod.Fee)
+	received := cash.receipt + cod.Gross
+	if o.IsCOD && (o.Currency != "LAK" || cod.Gross != amount(o.CODAmount) || cod.Net != cod.Gross-cod.Freight-cod.Fee) {
+		flag("cod_unreconciled")
+	}
+	if !o.IsCOD && cod.Gross != 0 {
+		flag("cod_unreconciled")
+	}
+	if received != sales || cash.refund > received || ((o.PaymentStatus == "refunded" || o.FulfillmentStatus == "returned") && cash.refund != sales) {
+		flag("receipts_or_refunds_unreconciled")
+	}
+	if complete {
+		c.Finalized++
+	}
+}
+
+func loadStatementSpend(tx *gorm.DB, account string, start, end time.Time, out *ProfitStatement) error {
+	var snapshots []db.InsightSnapshot
+	if err := tx.Where("account_id=? AND period=?", account, out.Filter.From+"/"+out.Filter.Through).Find(&snapshots).Error; err != nil {
+		return err
+	}
+	var evidence []db.AdEvidence
+	if err := tx.Where("account_id=?", account).Find(&evidence).Error; err != nil {
+		return err
+	}
+	byAd := map[string]db.AdEvidence{}
+	known := map[string]bool{}
+	for _, ad := range evidence {
+		byAd[ad.AdID] = ad
+		if ad.AdAccount != "" {
+			known[ad.AdAccount] = true
+		}
+	}
+	observed, e := observedAdAccounts(tx, account)
+	if e != nil {
+		return e
+	}
+	for _, row := range observed {
+		known[row.AdAccount] = true
+	}
+	covered := map[string]bool{}
+	var spend int64
+	for _, snapshot := range snapshots {
+		known[snapshot.AdAccount] = true
+		zone, err := time.LoadLocation(snapshot.Zone)
+		var lines []db.SpendSnapshot
+		if err != nil || !start.Equal(time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, zone)) ||
+			!end.Equal(time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, zone)) ||
+			json.Unmarshal([]byte(snapshot.Data), &lines) != nil || len(lines) == 0 && (!snapshot.VerifiedZero || snapshot.Currency == "" || snapshot.FX <= 0) {
+			continue
+		}
+		if len(lines) == 0 && snapshot.VerifiedZero && snapshot.Currency != out.Filter.Currency && out.Filter.Currency != "LAK" {
+			continue
+		}
+		seen := map[string]bool{}
+		total := 0.0
+		valid := true
+		for _, line := range lines {
+			ad := byAd[line.AdID]
+			fx := line.FX
+			if line.Currency == out.Filter.Currency {
+				fx = 1
+			} else if out.Filter.Currency != "LAK" {
+				fx = 0
+			}
+			if ad.AdID == "" || ad.AdAccount != snapshot.AdAccount || line.AdAccount != ad.AdAccount || line.Campaign != ad.Campaign || line.AdSet != ad.AdSet ||
+				seen[line.AdID] || fx <= 0 || line.Currency == "" || line.Spend < 0 {
+				valid = false
+				break
+			}
+			seen[line.AdID] = true
+			total += line.Spend * fx
+		}
+		amount, ok := attributionAmount(total, float64(monetaryScale(out.Filter.Currency)))
+		if valid && ok && !covered[snapshot.AdAccount] && spend <= math.MaxInt64-amount {
+			covered[snapshot.AdAccount] = true
+			spend += amount
+		}
+	}
+	for adAccount := range known {
+		if !covered[adAccount] {
+			out.UncoveredAdAccounts = append(out.UncoveredAdAccounts, adAccount)
+		}
+	}
+	sort.Strings(out.UncoveredAdAccounts)
+	if len(covered) > 0 {
+		out.SavedSpend = &spend
+	}
+	if len(known) == 0 || len(out.UncoveredAdAccounts) > 0 {
+		out.Missing["saved_spend_coverage"]++
+	}
+	return nil
+}

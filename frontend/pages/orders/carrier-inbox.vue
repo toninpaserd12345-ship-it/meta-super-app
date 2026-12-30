@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {describeAnousithError} from "~/utils/anousith-error"
+import type {Order,ItemsResponse,Product,ProductVariant,Warehouse,ExternalOrderAdoption,ExternalOrderStockMode} from "~/types/automation"
 definePageMeta({middleware:'auth'})
 const {can,activeAccount}=useAuth()
 const {l}=useLocale()
@@ -11,6 +12,29 @@ type Parcel={
  originReceiveDate?:string;sendCompleteDate?:string;originBranchId?:{branch_name:string};destBranchId?:{branch_name:string}
 }
 type Inbox={rows:Parcel[];fetchedAt?:string;from:string;through:string}
+const linking=ref<Parcel>(),choices=shallowRef<Order[]>([]),linkOrder=ref(''),linkConfirm=ref(false),linkBusy=ref(false),linkError=ref('')
+async function openLink(parcel:Parcel){
+ const workspace=activeAccount.value?.id;if(!workspace||!can('orders:update')||adoptBusy.value)return
+ closeAdopt()
+ linking.value=parcel;linkOrder.value='';linkConfirm.value=false;linkError.value='';choices.value=[];linkBusy.value=true
+ try{
+  const o=await $fetch<ItemsResponse<Order>>('/api/proxy/api/v1/orders',{headers:{'X-Packdee-Workspace':workspace},retry:0})
+  if(workspace!==activeAccount.value?.id||linking.value?.trackingId!==parcel.trackingId)return
+  choices.value=(o.items||[]).filter(x=>x.deliveryCourier==='Anousith Express'&&(!x.deliveryTracking||x.deliveryTracking===parcel.trackingId)&&phone(x.customerPhone||'')===phone(parcel.receiverPhone||''))
+ }catch{linkError.value='Unable to load matching orders.'}finally{linkBusy.value=false}
+}
+async function saveLink(){
+ const workspace=activeAccount.value?.id;const p=linking.value
+ if(!workspace||!p||!linkOrder.value||!linkConfirm.value||linkBusy.value)return
+ linkBusy.value=true;linkError.value=''
+ try{
+  await $fetch('/api/proxy/api/v1/orders/'+linkOrder.value+'/anousith/link-external',{method:'POST',headers:{'X-Packdee-Workspace':workspace},body:{workspace,tracking:p.trackingId,confirm:true},retry:0})
+  if(workspace!==activeAccount.value?.id)return
+  linking.value=undefined;await load()
+ }catch{linkError.value=l({lo:'ເຊື່ອມບໍ່ສຳເລັດ. ກວດຍອດ COD, ເບີໂທ, Tracking ແລະ Sync ຫຼ້າສຸດ.',th:'เชื่อมไม่สำเร็จ ตรวจ COD เบอร์โทร Tracking และซิงค์ล่าสุด',en:'Link not saved. Check COD, phone, tracking and last sync.'})}finally{linkBusy.value=false}
+}
+watch(()=>activeAccount.value?.id,()=>{linking.value=undefined;choices.value=[];linkOrder.value='';linkConfirm.value=false;linkBusy.value=false})
+watch(linkOrder,()=>{linkConfirm.value=false})
 const today=new Date(Date.now()+7*3600000).toISOString().slice(0,10)
 const from=ref(today.slice(0,8)+'01'),through=ref(today)
 const inbox=shallowRef<Inbox>(),busy=ref(false),problem=ref(''),search=ref(''),scope=ref('all')
@@ -56,6 +80,143 @@ async function load(refresh=false){
 }
 watch([from,through,()=>activeAccount.value?.id],()=>{revision++;inbox.value=undefined;busy.value=false;problem.value='';page.value=1;search.value='';if(valid.value)void load()})
 watch([search,scope],()=>{page.value=1})
+
+const tr = (lo: string, th: string, en: string) => l({ lo, th, en })
+type DraftLine = { id: string; productId: string; variant: string; quantity: number | string; unitPrice: number | string }
+const newLine = (): DraftLine => ({ id: crypto.randomUUID(), productId: '', variant: '', quantity: 1, unitPrice: '' })
+const adopting = shallowRef<Parcel>()
+const catalog = shallowRef<Product[]>([])
+const warehouses = shallowRef<Warehouse[]>([])
+const adoptLines = ref<DraftLine[]>([])
+const adoptDate = ref('')
+const adoptWarehouse = ref('')
+const adoptMode = ref<ExternalOrderStockMode | ''>('')
+const shipFee = ref<number | string>(0)
+const discount = ref<number | string>(0)
+const adoptConfirmed = ref(false)
+const adoptBusy = ref(false)
+const adoptLoading = ref(false)
+const adoptProblem = ref('')
+const adopted = shallowRef<Order>()
+let adoptRequest = ''
+let adoptionVersion = 0
+
+function canAdopt(parcel: Parcel) {
+ return can('orders:create') && !parcel.linkedOrderId && !isReturn(parcel)
+  && ['REQUESTED', 'ORIGIN_BRANCH_RECEIVED_FORWARD', 'TRANSIT_TO_DEST_BRANCH', 'DEST_BRANCH_RECEIVED_FORWARD', 'COMPLETED'].includes(parcel.itemStatus)
+  && String(parcel.isCod) === '1' && Number.isSafeInteger(parcel.itemValueKIP) && Number(parcel.itemValueKIP) > 0
+  && !parcel.itemValueTHB && !parcel.itemValueUSD && !!parcel.receiverName?.trim() && !!phone(parcel.receiverPhone || '')
+}
+function closeAdopt() {
+ adoptionVersion++
+ adopting.value = undefined
+ adoptBusy.value = false
+ adoptLoading.value = false
+ catalog.value = []
+ warehouses.value = []
+ adoptLines.value = []
+ adoptProblem.value = ''
+ adoptConfirmed.value = false
+}
+async function openAdopt(parcel: Parcel) {
+ const workspace = activeAccount.value?.id
+ if (!workspace || !canAdopt(parcel) || adoptBusy.value || linkBusy.value) return
+ closeAdopt()
+ linking.value = undefined
+ adopted.value = undefined
+ const version = adoptionVersion
+ adopting.value = parcel
+ adoptRequest = crypto.randomUUID()
+ adoptLines.value = [newLine()]
+ adoptDate.value = ''
+ adoptWarehouse.value = ''
+ adoptMode.value = ''
+ shipFee.value = 0
+ discount.value = 0
+ adoptLoading.value = true
+ try {
+  const options = { headers: { 'X-Packdee-Workspace': workspace }, retry: 0 }
+  const [products, locations] = await Promise.all([
+   $fetch<ItemsResponse<Product>>('/api/proxy/api/v1/products', options),
+   $fetch<ItemsResponse<Warehouse>>('/api/proxy/api/v1/warehouses', options),
+  ])
+  if (version !== adoptionVersion || workspace !== activeAccount.value?.id) return
+  catalog.value = (products.items || []).filter(product => product.status === 'active' && (!product.currency || product.currency === 'LAK'))
+  warehouses.value = (locations.items || []).filter(warehouse => warehouse.isActive)
+ } catch {
+  if (version === adoptionVersion) adoptProblem.value = tr('ໂຫຼດສິນຄ້າ ຫຼື ສາງບໍ່ສຳເລັດ', 'โหลดสินค้าหรือคลังไม่สำเร็จ', 'Could not load products or warehouses.')
+ } finally {
+  if (version === adoptionVersion) adoptLoading.value = false
+ }
+}
+function skuChoices(product: Product) {
+ try {
+  const variants: ProductVariant[] = JSON.parse(product.variants || '[]')
+  if (!Array.isArray(variants)) return []
+  if (variants.length) return variants.filter(row => Number(row.price ?? product.salePrice) > 0).map(row => ({
+   color: row.color === '-' ? '' : row.color,
+   size: row.size === '-' ? '' : row.size,
+   sku: row.sku,
+  }))
+ } catch { return [] }
+ if (!(Number(product.salePrice) > 0)) return []
+ const colors = (product.colors || '').split(',').map(value => value.trim())
+ const sizes = (product.sizes || '').split(',').map(value => value.trim())
+ return colors.flatMap(color => sizes.map(size => ({ color, size, sku: undefined })))
+}
+const skus = computed(() => new Map(catalog.value.map(product => [product.id, skuChoices(product)])))
+function selectProduct(line: DraftLine) {
+ const options = skus.value.get(line.productId) || []
+ line.variant = options.length === 1 ? '0' : ''
+ line.unitPrice = ''
+}
+const whole = (value: number | string, min: number, max = Number.MAX_SAFE_INTEGER) =>
+ value !== '' && Number.isSafeInteger(Number(value)) && Number(value) >= min && Number(value) <= max
+const subtotal = computed(() => adoptLines.value.reduce((total, line) => total + Number(line.quantity) * Number(line.unitPrice), 0))
+const adoptTotal = computed(() => subtotal.value + Number(shipFee.value) - Number(discount.value))
+const adoptItems = computed(() => adoptLines.value.flatMap(line => {
+ const sku = line.variant === '' ? undefined : skus.value.get(line.productId)?.[Number(line.variant)]
+ if (!sku || !whole(line.quantity, 1, 1000000) || !whole(line.unitPrice, 1, 1e11)) return []
+ return [{ productId: line.productId, color: sku.color, size: sku.size, quantity: Number(line.quantity), unitPrice: Number(line.unitPrice) }]
+}))
+const adoptReady = computed(() => !!adopting.value && canAdopt(adopting.value)
+ && !!adoptDate.value && adoptDate.value <= today && !!adoptMode.value
+ && warehouses.value.some(warehouse => warehouse.id === adoptWarehouse.value)
+ && adoptLines.value.length > 0 && adoptLines.value.length <= 30 && adoptItems.value.length === adoptLines.value.length
+ && whole(shipFee.value, 0) && whole(discount.value, 0) && Number.isSafeInteger(subtotal.value + Number(shipFee.value))
+ && adoptTotal.value === adopting.value.itemValueKIP)
+watch([adoptDate, adoptWarehouse, adoptMode, shipFee, discount, adoptLines], () => { adoptConfirmed.value = false }, { deep: true })
+watch(() => activeAccount.value?.id, () => { closeAdopt(); adopted.value = undefined })
+async function saveAdopt() {
+ const workspace = activeAccount.value?.id
+ const parcel = adopting.value
+ if (!workspace || !parcel || !adoptReady.value || !adoptMode.value || !adoptConfirmed.value || adoptBusy.value) return
+ const version = adoptionVersion
+ const body: ExternalOrderAdoption = {
+  requestKey: adoptRequest, tracking: parcel.trackingId, warehouseId: adoptWarehouse.value, saleDate: adoptDate.value,
+  stockMode: adoptMode.value, shippingFee: Number(shipFee.value), discount: Number(discount.value), confirmed: true,
+  items: adoptItems.value,
+ }
+ adoptBusy.value = true
+ adoptProblem.value = ''
+ try {
+  const order = await $fetch<Order>('/api/proxy/api/v1/anousith/adopt', {
+   method: 'POST', headers: { 'X-Packdee-Workspace': workspace }, body, retry: 0,
+  })
+  if (version !== adoptionVersion || workspace !== activeAccount.value?.id) return
+  adopted.value = order
+  if (inbox.value) inbox.value = { ...inbox.value, rows: rows.value.map(row => row.trackingId === parcel.trackingId ? { ...row, linkedOrderId: order.id } : row) }
+  closeAdopt()
+ } catch {
+  if (version === adoptionVersion) adoptProblem.value = tr(
+   'ບັນທຶກບໍ່ສຳເລັດ. ກວດບິນຫຼ້າສຸດ, ຍອດ COD ແລະສະຕັອກຕາມ SKU ໃນສາງ.',
+   'บันทึกไม่สำเร็จ ตรวจบิลล่าสุด ยอด COD และสต็อกตาม SKU ในคลัง',
+   'Could not save. Check the latest bill, COD amount and SKU stock in the selected warehouse.')
+ } finally {
+  if (version === adoptionVersion) adoptBusy.value = false
+ }
+}
+
 onMounted(()=>void load())
 </script>
 <template>
@@ -82,6 +243,100 @@ onMounted(()=>void load())
    <p class="muted">{{l({lo:'ບິນຂົນສົ່ງບໍ່ແມ່ນລາຍຮັບ. ສະຫຼຸບ COD ບໍ່ແມ່ນການໂອນເງິນ. ບິນນອກລະບົບຍັງບໍ່ຕັດ Stock.',th:'บิลขนส่งไม่ใช่รายได้ สรุป COD ไม่ใช่การโอนเงิน บิลภายนอกยังไม่ตัดสต็อก',en:'A carrier bill is not revenue. COD summary is not a transfer. Unlinked bills do not deduct stock.'})}}</p>
   </div>
   <div v-if="problem" class="sheet" role="alert">{{problem}} <NuxtLink to="/settings/shipping">{{l({lo:'ຕັ້ງຄ່າຂົນສົ່ງ',th:'ตั้งค่าขนส่ง',en:'Shipping settings'})}}</NuxtLink></div>
+  <p v-if="adopted" class="sheet" role="status">
+   {{tr('ບັນທຶກອໍເດີແລ້ວ', 'บันทึกออเดอร์แล้ว', 'Order recorded')}}
+   <NuxtLink :to="{ path: '/orders', query: { order: adopted.id } }">{{adopted.orderNumber}}</NuxtLink>
+  </p>
+  <AppEditorDialog :model-value="!!adopting" :persistent="adoptBusy" max-width="640"
+   @update:model-value="open => { if (!open && !adoptBusy) closeAdopt() }">
+   <v-card v-if="adopting">
+    <v-card-title>{{tr('ບັນທຶກບິນເປັນອໍເດີ', 'บันทึกบิลเป็นออเดอร์', 'Record bill as order')}}</v-card-title>
+    <v-card-text>
+     <p class="muted">{{adopting.trackingId}} · COD {{cod(adopting)}}</p>
+     <v-progress-linear v-if="adoptLoading" indeterminate color="primary"/>
+     <p v-if="adoptProblem" role="alert" class="adopt-error">{{adoptProblem}}</p>
+     <p v-if="!adoptLoading && !adoptProblem && (!catalog.length || !warehouses.length)" class="muted">
+      {{tr('ຕ້ອງມີສິນຄ້າ LAK ແລະສາງທີ່ເປີດໃຊ້ງານ', 'ต้องมีสินค้า LAK และคลังที่เปิดใช้งาน', 'An active LAK product and warehouse are required.')}}
+     </p>
+     <fieldset v-if="!adoptLoading && catalog.length && warehouses.length" class="adopt-fields" :disabled="adoptBusy">
+      <div class="adopt-grid">
+       <label>{{tr('ວັນທີຂາຍຈິງ', 'วันที่ขายจริง', 'Actual sale date')}}
+        <input v-model="adoptDate" type="date" :max="today">
+       </label>
+       <label>{{tr('ສາງ', 'คลัง', 'Warehouse')}}
+        <select v-model="adoptWarehouse">
+         <option value="" disabled>—</option>
+         <option v-for="warehouse in warehouses" :key="warehouse.id" :value="warehouse.id">{{warehouse.name}}</option>
+        </select>
+       </label>
+      </div>
+      <div v-for="(line, index) in adoptLines" :key="line.id" class="adopt-line">
+       <div class="adopt-line-head">
+        <strong>{{tr('ສິນຄ້າ', 'สินค้า', 'Item')}} {{index + 1}}</strong>
+        <v-btn type="button" variant="text" icon="mdi-close" :disabled="adoptLines.length === 1 || adoptBusy"
+         :aria-label="tr('ລຶບລາຍການ', 'ลบรายการ', 'Remove item')" @click="adoptLines.splice(index, 1)"/>
+       </div>
+       <div class="adopt-grid">
+        <label>{{tr('ສິນຄ້າ', 'สินค้า', 'Product')}}
+         <select v-model="line.productId" @change="selectProduct(line)">
+          <option value="" disabled>—</option>
+          <option v-for="product in catalog" :key="product.id" :value="product.id">{{product.name}}{{product.code ? ' · ' + product.code : ''}}</option>
+         </select>
+        </label>
+        <label>SKU
+         <select v-model="line.variant" :disabled="!line.productId">
+          <option value="" disabled>—</option>
+          <option v-for="(sku, skuIndex) in skus.get(line.productId)" :key="skuIndex" :value="String(skuIndex)">
+           {{[sku.sku, sku.color, sku.size].filter(Boolean).join(' · ') || tr('ສິນຄ້າຫຼັກ', 'สินค้าหลัก', 'Base product')}}
+          </option>
+         </select>
+        </label>
+        <label>{{tr('ຈຳນວນ', 'จำนวน', 'Quantity')}}<input v-model.number="line.quantity" type="number" min="1" max="1000000" step="1" inputmode="numeric"></label>
+        <label>{{tr('ລາຄາຂາຍຈິງ / ໜ່ວຍ', 'ราคาขายจริง / หน่วย', 'Actual unit price')}}<input v-model.number="line.unitPrice" type="number" min="1" step="1" inputmode="numeric"></label>
+       </div>
+      </div>
+      <v-btn type="button" variant="text" prepend-icon="mdi-plus" :disabled="adoptLines.length >= 30 || adoptBusy" @click="adoptLines.push(newLine())">
+       {{tr('ເພີ່ມສິນຄ້າ', 'เพิ่มสินค้า', 'Add item')}}
+      </v-btn>
+      <div class="adopt-grid">
+       <label>{{tr('ຄ່າສົ່ງທີ່ເກັບຈາກລູກຄ້າ', 'ค่าส่งที่เก็บจากลูกค้า', 'Shipping charged to customer')}}<input v-model.number="shipFee" type="number" min="0" step="1" inputmode="numeric"></label>
+       <label>{{tr('ສ່ວນຫຼຸດ', 'ส่วนลด', 'Discount')}}<input v-model.number="discount" type="number" min="0" step="1" inputmode="numeric"></label>
+      </div>
+      <label>{{tr('ການຈັດການສະຕັອກ', 'การจัดการสต็อก', 'Stock handling')}}
+       <select v-model="adoptMode">
+        <option value="" disabled>—</option>
+        <option value="deduct_now">{{tr('ຕັດສະຕັອກຈາກສາງຕອນນີ້', 'ตัดสต็อกจากคลังตอนนี้', 'Deduct stock now')}}</option>
+        <option value="already_accounted">{{tr('ໄດ້ຕັດສະຕັອກໄປແລ້ວ', 'ตัดสต็อกไปแล้ว', 'Stock already accounted for')}}</option>
+       </select>
+      </label>
+      <p class="adopt-total">
+       <strong>{{tr('ຍອດອໍເດີ', 'ยอดออเดอร์', 'Order total')}} {{money(adoptTotal)}}</strong>
+       <span>{{adoptTotal === adopting.itemValueKIP
+        ? tr('ກົງກັບຍອດ COD', 'ตรงกับยอด COD', 'Matches COD')
+        : tr('ຍອດຕ້ອງກົງກັບ COD', 'ยอดต้องตรงกับ COD', 'Total must match COD')}}</span>
+      </p>
+      <label class="confirm-link">
+       <input v-model="adoptConfirmed" type="checkbox" :disabled="!adoptReady">
+       {{tr('ຂ້ອຍກວດການຂາຍ ແລະວິທີຈັດການສະຕັອກແລ້ວ', 'ตรวจสอบการขายและวิธีจัดการสต็อกแล้ว', 'I verified the sale and stock handling.')}}
+      </label>
+     </fieldset>
+    </v-card-text>
+    <v-card-actions>
+     <v-btn variant="text" :disabled="adoptBusy" @click="closeAdopt">{{tr('ຍົກເລີກ', 'ยกเลิก', 'Cancel')}}</v-btn>
+     <v-btn color="primary" variant="flat" :disabled="!adoptReady || !adoptConfirmed" :loading="adoptBusy" @click="saveAdopt">
+      {{tr('ບັນທຶກອໍເດີ', 'บันทึกออเดอร์', 'Record order')}}
+     </v-btn>
+    </v-card-actions>
+   </v-card>
+  </AppEditorDialog>
+  <div v-if="linking" class="sheet">
+    <h2>{{l({lo:'ເຊື່ອມບິນກັບ Order ທີ່ມີຢູ່',th:'เชื่อมบิลกับออเดอร์เดิม',en:'Link bill to existing order'})}} · {{linking.trackingId}}</h2>
+    <p class="muted">{{l({lo:'ບໍ່ສ້າງບິນຂົນສົ່ງໃໝ່ ແລະບໍ່ຕັດ Stock ຊ້ຳ.',th:'ไม่สร้างบิลขนส่งใหม่และไม่ตัดสต็อกซ้ำ',en:'No new shipment or duplicate stock deduction.'})}}</p>
+    <label>Order<select v-model="linkOrder"><option value="">—</option><option v-for="o in choices" :key="o.id" :value="o.id">{{o.orderNumber}} · {{o.customerName}} · {{o.codAmount||o.totalAmount}} {{o.currency}}</option></select></label>
+    <label class="confirm-link"><input v-model="linkConfirm" type="checkbox">{{l({lo:'ກວດແລ້ວວ່າເປັນການຂາຍດຽວກັນ.',th:'ตรวจแล้วว่าเป็นการขายเดียวกัน',en:'I verified that this is the same sale.'})}}</label>
+    <p v-if="linkError" role="alert">{{linkError}}</p>
+    <v-btn color="primary" :disabled="!linkOrder||!linkConfirm||linkBusy" :loading="linkBusy" @click="saveLink">{{l({lo:'ເຊື່ອມ Order',th:'เชื่อมออเดอร์',en:'Link order'})}}</v-btn><v-btn variant="text" :disabled="linkBusy" @click="linking=undefined">{{l({lo:'ຍົກເລີກ',th:'ยกเลิก',en:'Cancel'})}}</v-btn>
+   </div>
   <div v-if="inbox?.fetchedAt" class="sheet">
    <div class="filters">
     <label>{{l({lo:'ຄົ້ນຫາ Tracking / ເບີໂທ',th:'ค้นหา Tracking / เบอร์โทร',en:'Search tracking / phone'})}}<input v-model="search" type="search" autocomplete="off"></label>
@@ -93,7 +348,7 @@ onMounted(()=>void load())
    <div v-for="parcel in visible" :key="parcel.trackingId" class="bill">
     <div class="bill-main"><strong>{{parcel.itemName||'—'}}</strong><small>{{parcel.trackingId}}</small><span>{{parcel.receiverName}} · {{parcel.receiverPhone}}</span><small>{{parcel.originBranchId?.branch_name||'—'}} → {{parcel.destBranchId?.branch_name||'—'}}</small></div>
     <div class="bill-state"><strong>{{status(parcel)}}</strong><span>{{parcel.linkedOrderId?l({lo:'ເຊື່ອມ Order ແລ້ວ',th:'เชื่อมออเดอร์แล้ว',en:'Linked to order'}):l({lo:'ຍັງບໍ່ເຊື່ອມ Order',th:'ยังไม่เชื่อมออเดอร์',en:'Unlinked'})}}</span><small v-if="String(parcel.isCod)==='1'">{{parcel.isSummary===1?l({lo:'ສະຫຼຸບ COD ແລ້ວ (ການໂອນຍັງບໍ່ກວດ)',th:'สรุป COD แล้ว (ยังไม่ตรวจสอบการโอน)',en:'COD summarized; transfer unverified'}):l({lo:'COD ຍັງບໍ່ຢືນຢັນຮັບເງິນ',th:'COD ยังไม่ยืนยันเงินเข้า',en:'COD remittance unverified'})}}</small></div>
-    <div class="bill-cost"><span>COD <strong>{{cod(parcel)}}</strong></span><small>{{l({lo:'ຄ່າຝາກຕາມບິນ',th:'ค่าขนส่งตามบิล',en:'Carrier fee'})}} {{money(parcel.packagePrice)}}</small></div>
+    <div class="bill-cost"><v-btn v-if="!parcel.linkedOrderId&&can('orders:update')" variant="text" size="small" @click="openLink(parcel)">{{l({lo:'ເຊື່ອມ Order',th:'เชื่อมออเดอร์',en:'Link order'})}}</v-btn><v-btn v-if="canAdopt(parcel)" variant="text" size="small" :disabled="adoptBusy || linkBusy" @click="openAdopt(parcel)">{{tr('ບັນທຶກເປັນອໍເດີ', 'บันทึกเป็นออเดอร์', 'Record as order')}}</v-btn><span>COD <strong>{{cod(parcel)}}</strong></span><small>{{l({lo:'ຄ່າຝາກຕາມບິນ',th:'ค่าขนส่งตามบิล',en:'Carrier fee'})}} {{money(parcel.packagePrice)}}</small></div>
    </div>
    <p v-if="!filtered.length" class="muted">{{l({lo:'ບໍ່ພົບບິນຕາມການຄົ້ນຫາ.',th:'ไม่พบบิลตามการค้นหา',en:'No matching bills.'})}}</p>
    <div v-if="filtered.length>pageSize" class="pagination"><v-btn variant="text" :disabled="page===1" @click="page--">{{l({lo:'ກ່ອນໜ້າ',th:'ก่อนหน้า',en:'Previous'})}}</v-btn>{{page}} / {{Math.ceil(filtered.length/pageSize)}}<v-btn variant="text" :disabled="page*pageSize>=filtered.length" @click="page++">{{l({lo:'ຕໍ່ໄປ',th:'ถัดไป',en:'Next'})}}</v-btn></div>
@@ -107,6 +362,14 @@ onMounted(()=>void load())
 .intro{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.intro h2{font-size:18px;margin:0 0 4px}.intro p,.muted{color:#5c6878;font-size:13px;line-height:1.6}.range,.filters{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
 label{display:grid;gap:5px;font-size:13px;min-width:0}input,select{width:100%;min-width:0;min-height:44px;border:1px solid #cbd5e1;border-radius:8px;padding:8px;background:#fff;font:inherit;color:inherit}input:focus,select:focus{outline:2px solid #0064e0;outline-offset:1px}
 .counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid #e1e6ed;border-bottom:1px solid #e1e6ed;margin:12px 0}.counts div{display:grid;gap:6px;padding:12px 8px}.counts div+div{border-left:1px solid #e1e6ed}.counts span{font-size:12px;color:#5c6878}.counts strong{font-size:22px;font-variant-numeric:tabular-nums}
-.bill{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,0.9fr);gap:16px;padding:14px 0;border-bottom:1px solid #e4e8ed;overflow-wrap:anywhere}.bill:last-of-type{border-bottom:0}.bill>div{display:grid;align-content:start;gap:4px;font-size:13px}.bill small{font-size:12px;color:#5c6878}.bill-cost{font-variant-numeric:tabular-nums}.pagination{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:12px}
+.bill{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,0.9fr);gap:16px;padding:14px 0;border-bottom:1px solid #e4e8ed;overflow-wrap:anywhere}.bill:last-of-type{border-bottom:0}.bill>div{display:grid;align-content:start;gap:4px;font-size:13px}.bill small{font-size:12px;color:#5c6878}.bill-cost{font-variant-numeric:tabular-nums}.confirm-link{display:flex;align-items:center;gap:10px;margin:12px 0}.confirm-link input{width:20px;height:20px;min-height:20px}.pagination{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:12px}
 @media(max-width:639px){.intro{flex-wrap:wrap}.sheet{padding:12px}.filters{grid-template-columns:1fr}.bill{grid-template-columns:1fr 1fr;gap:10px}.bill-main{grid-column:1/-1}.counts div{padding:8px 5px}.counts strong{font-size:20px}}
+.adopt-fields{display:grid;gap:12px;margin:12px 0 0;padding:0;border:0;min-width:0}
+.adopt-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.adopt-line{min-width:0;border:1px solid #dce2ea;border-radius:8px;padding:0 8px 8px}
+.adopt-line-head,.adopt-total{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.adopt-line-head .v-btn{min-width:44px;min-height:44px}.adopt-total{margin:0;padding:8px 0;border-top:1px solid #dce2ea}
+.adopt-fields .confirm-link{margin:0}.adopt-fields .confirm-link input{flex:none}.adopt-error{color:#ae2222}
+.bill-cost .v-btn{height:auto;min-height:44px;white-space:normal;text-align:start}.bill-cost .v-btn :deep(.v-btn__content){white-space:normal}
+@media(max-width:380px){.adopt-grid input,.adopt-grid select{font-size:16px}}
 </style>

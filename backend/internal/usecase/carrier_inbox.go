@@ -76,7 +76,25 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 				if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("account_id=? AND revision=? AND merchant=? AND ciphertext IS NOT NULL", a, session.Revision, session.Merchant).Take(&current).Error; err != nil {
 					return carrier.Unauthorized
 				}
-				return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&next).Error
+				if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&next).Error; err != nil {
+					return err
+				}
+				for _, row := range rows {
+					raw, err := json.Marshal(row)
+					if err != nil {
+						return err
+					}
+					parcel := db.CarrierParcelSnapshot{AccountID: a, Provider: "Anousith Express", Merchant: session.Merchant, ParcelID: row.ID.String(), Tracking: row.TrackingID, ReceiverPhone: row.ReceiverPhone, Data: raw, Revision: session.Revision, LastSeenAt: next.FetchedAt}
+					update := clause.OnConflict{Columns: []clause.Column{{Name: "account_id"}, {Name: "provider"}, {Name: "merchant"}, {Name: "parcel_id"}}, DoUpdates: clause.AssignmentColumns([]string{"receiver_phone", "data", "revision", "last_seen_at"}), Where: clause.Where{Exprs: []clause.Expression{gorm.Expr("carrier_parcel_snapshots.tracking = excluded.tracking")}}}
+					saved := tx.Clauses(update).Create(&parcel)
+					if saved.Error != nil {
+						return saved.Error
+					}
+					if saved.RowsAffected != 1 {
+						return ErrShipmentConflict
+					}
+				}
+				return nil
 			})
 			if err != nil {
 				return nil, &carrier.InboxFailure{Stage: "cache_write", Cause: err}

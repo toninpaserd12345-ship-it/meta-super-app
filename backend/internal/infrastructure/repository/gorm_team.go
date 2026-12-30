@@ -9,6 +9,7 @@ import (
 	"github.com/meta-super-app/backend/internal/domain"
 	"github.com/meta-super-app/backend/internal/infrastructure/database"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func (r *GormRepository) CreateUser(ctx context.Context, user *domain.User) error {
@@ -67,6 +68,13 @@ func (r *GormRepository) AddMember(ctx context.Context, accountID, userID string
 		Role:      string(role),
 	}
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if actor := domain.AuditActor(ctx); actor != "" {
+			var m database.MembershipModel
+			if e := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("account_id=? AND user_id=?", accountID, actor).Take(&m).Error; e != nil || !domain.CanManageWorkspaceRole(domain.Role(m.Role), role) {
+				return fmt.Errorf("role forbidden")
+			}
+		}
+
 		if err := tx.Create(&membership).Error; err != nil {
 			return err
 		}
@@ -80,6 +88,9 @@ func (r *GormRepository) AddMember(ctx context.Context, accountID, userID string
 				return err
 			}
 		}
+		if actor := domain.AuditActor(ctx); actor != "" {
+			return tx.Create(&database.WorkspaceAuditEvent{ID: uuid.NewString(), AccountID: accountID, ActorID: actor, Action: "member_invited", TargetID: userID, Detail: string(role)}).Error
+		}
 		return nil
 	})
 }
@@ -87,10 +98,22 @@ func (r *GormRepository) AddMember(ctx context.Context, accountID, userID string
 func (r *GormRepository) UpdateMemberRole(ctx context.Context, accountID, userID string, role domain.Role, claims []domain.Permission) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var membership database.MembershipModel
-		if err := tx.Where("account_id = ? AND user_id = ?", accountID, userID).First(&membership).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id = ? AND user_id = ?", accountID, userID).First(&membership).Error; err != nil {
 			return err
 		}
 
+		if membership.Role == string(domain.RoleOwner) || role == domain.RoleOwner || domain.WorkspaceRoleRank(role) == 0 {
+			return fmt.Errorf("role forbidden")
+		}
+		if actor := domain.AuditActor(ctx); actor != "" {
+			var caller database.MembershipModel
+			if actor == userID {
+				return fmt.Errorf("role forbidden")
+			}
+			if e := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("account_id=? AND user_id=?", accountID, actor).Take(&caller).Error; e != nil || !domain.CanManageWorkspaceRole(domain.Role(caller.Role), domain.Role(membership.Role)) || !domain.CanManageWorkspaceRole(domain.Role(caller.Role), role) {
+				return fmt.Errorf("role forbidden")
+			}
+		}
 		membership.Role = string(role)
 		if err := tx.Save(&membership).Error; err != nil {
 			return err
@@ -112,12 +135,40 @@ func (r *GormRepository) UpdateMemberRole(ctx context.Context, accountID, userID
 				return err
 			}
 		}
+		if actor := domain.AuditActor(ctx); actor != "" {
+			return tx.Create(&database.WorkspaceAuditEvent{ID: uuid.NewString(), AccountID: accountID, ActorID: actor, Action: "member_role_updated", TargetID: userID, Detail: string(role)}).Error
+		}
 		return nil
 	})
 }
 
 func (r *GormRepository) RemoveMember(ctx context.Context, accountID, userID string) error {
-	return r.db.WithContext(ctx).Where("account_id = ? AND user_id = ?", accountID, userID).Delete(&database.MembershipModel{}).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var target database.MembershipModel
+		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND user_id=?", accountID, userID).Take(&target).Error; e != nil {
+			return e
+		}
+		if target.Role == string(domain.RoleOwner) {
+			return fmt.Errorf("owner cannot be removed")
+		}
+		actor := domain.AuditActor(ctx)
+		if actor != "" {
+			var caller database.MembershipModel
+			if actor == userID {
+				return fmt.Errorf("cannot remove self")
+			}
+			if e := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("account_id=? AND user_id=?", accountID, actor).Take(&caller).Error; e != nil || !domain.CanManageWorkspaceRole(domain.Role(caller.Role), domain.Role(target.Role)) {
+				return fmt.Errorf("role forbidden")
+			}
+		}
+		if e := tx.Delete(&target).Error; e != nil {
+			return e
+		}
+		if actor != "" {
+			return tx.Create(&database.WorkspaceAuditEvent{ID: uuid.NewString(), AccountID: accountID, ActorID: actor, Action: "member_removed", TargetID: userID, Detail: target.Role}).Error
+		}
+		return nil
+	})
 }
 
 func (r *GormRepository) EnsureDefaultAccount(ctx context.Context, userID, name string) error {
@@ -167,4 +218,3 @@ func (r *GormRepository) EnsureDefaultAccount(ctx context.Context, userID, name 
 		return nil
 	})
 }
-

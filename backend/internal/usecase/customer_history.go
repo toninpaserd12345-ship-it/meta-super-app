@@ -2,9 +2,11 @@ package usecase
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	carrier "github.com/meta-super-app/backend/internal/infrastructure/anousith"
+	"gorm.io/gorm"
 	"strings"
-	"time"
 
 	db "github.com/meta-super-app/backend/internal/infrastructure/database"
 )
@@ -48,6 +50,7 @@ func historyPhoneAliases(phone string) []string {
 }
 
 type CustomerHistoryOrder struct {
+	IsCOD             bool    `json:"isCod"`
 	ID                string  `json:"id"`
 	OrderNumber       string  `json:"orderNumber"`
 	CustomerName      string  `json:"customerName"`
@@ -63,34 +66,78 @@ type CustomerHistoryOrder struct {
 	Currency          string  `json:"currency"`
 	CreatedAt         string  `json:"createdAt"`
 }
+type CustomerHistoryTotals struct {
+	Currency         string `json:"currency"`
+	Orders           int64  `json:"orders"`
+	Delivered        int64  `json:"delivered"`
+	Returned         int64  `json:"returned"`
+	Active           int64  `json:"active"`
+	RecordedNetMinor *int64 `json:"recordedNetMinor,omitempty"`
+}
 type CustomerHistoryResult struct {
-	Orders []CustomerHistoryOrder `json:"orders"`
-	Total  int64                  `json:"total"`
+	Summary             []CustomerHistoryTotals `json:"summary"`
+	WarehouseRestricted bool                    `json:"-"`
+	Orders              []CustomerHistoryOrder  `json:"orders"`
+	Total               int64                   `json:"total"`
 }
 
-func (u *Orders) CustomerHistory(ctx context.Context, a, phone string, offset int) (CustomerHistoryResult, error) {
-	result := CustomerHistoryResult{Orders: []CustomerHistoryOrder{}}
+func (u *Orders) CustomerHistory(ctx context.Context, a, phone string, offset int, includeFinance ...bool) (CustomerHistoryResult, error) {
+	result := CustomerHistoryResult{Orders: []CustomerHistoryOrder{}, Summary: []CustomerHistoryTotals{}}
 	aliases := historyPhoneAliases(phone)
 	if len(aliases) == 0 || offset < 0 || offset > 10000 {
 		return result, ErrHistoryPhone
 	}
 	// Scope first; exact normalized variants only. No wildcard matching.
-	g := u.db.WithContext(ctx).Model(&db.OrderModel{}).Where("account_id=? AND regexp_replace(customer_phone, '[^0-9]', '', 'g') IN ?", a, aliases)
+	scope, err := requestWarehouseScope(ctx, u.db, a, false)
+	if err != nil {
+		return result, err
+	}
+	result.WarehouseRestricted = scope.Restricted
+	g := scope.Apply(u.db.WithContext(ctx).Model(&db.OrderModel{}), "", "warehouse_id").Where("regexp_replace(customer_phone, '[^0-9]', '', 'g') IN ?", aliases)
 	if e := g.Count(&result.Total).Error; e != nil {
 		return result, e
 	}
 	var orders []db.OrderModel
-	if e := g.Select("id, order_number, customer_name, customer_phone, page_id, customer_platform, origin, fulfillment_status, payment_status, cod_transfer_status, delivery_tracking, total_amount, currency, created_at").Order("created_at DESC, id DESC").Limit(50).Offset(offset).Find(&orders).Error; e != nil {
+	if e := g.Select("id, order_number, customer_name, customer_phone, page_id, customer_platform, origin, fulfillment_status, payment_status, cod_transfer_status, is_cod, delivery_tracking, total_amount, currency, created_at").Order("created_at DESC, id DESC").Limit(50).Offset(offset).Find(&orders).Error; e != nil {
 		return result, e
 	}
 	for _, o := range orders {
-		result.Orders = append(result.Orders, CustomerHistoryOrder{ID: o.ID, OrderNumber: o.OrderNumber, CustomerName: o.CustomerName, CustomerPhone: o.CustomerPhone, PageID: o.PageID, Platform: o.CustomerPlatform, Origin: o.Origin, FulfillmentStatus: o.FulfillmentStatus, PaymentStatus: o.PaymentStatus, CODTransferStatus: o.CODTransferStatus, Tracking: o.DeliveryTracking, TotalAmount: o.TotalAmount, Currency: o.Currency, CreatedAt: o.CreatedAt.Format("2006-01-02T15:04:05Z07:00")})
+		result.Orders = append(result.Orders, CustomerHistoryOrder{IsCOD: o.IsCOD, ID: o.ID, OrderNumber: o.OrderNumber, CustomerName: o.CustomerName, CustomerPhone: o.CustomerPhone, PageID: o.PageID, Platform: o.CustomerPlatform, Origin: o.Origin, FulfillmentStatus: o.FulfillmentStatus, PaymentStatus: o.PaymentStatus, CODTransferStatus: o.CODTransferStatus, Tracking: o.DeliveryTracking, TotalAmount: o.TotalAmount, Currency: o.Currency, CreatedAt: o.CreatedAt.Format("2006-01-02T15:04:05Z07:00")})
+	}
+	cohort := scope.Apply(u.db.WithContext(ctx).Model(&db.OrderModel{}), "", "warehouse_id").Where("regexp_replace(customer_phone, '[^0-9]', '', 'g') IN ?", aliases)
+	if e := cohort.Session(&gorm.Session{}).Select("currency,COUNT(*) AS orders, COUNT(*) FILTER(WHERE fulfillment_status='delivered') AS delivered,COUNT(*) FILTER(WHERE fulfillment_status='returned') AS returned,COUNT(*) FILTER(WHERE fulfillment_status NOT IN ('delivered','returned','cancelled')) AS active").Group("currency").Order("currency").Scan(&result.Summary).Error; e != nil {
+		return result, e
+	}
+	if len(includeFinance) > 0 && includeFinance[0] && !scope.Restricted {
+		type funds struct {
+			Currency string
+			Net      int64
+		}
+		var recorded []funds
+		ids := cohort.Session(&gorm.Session{}).Select("id")
+		if e := u.db.WithContext(ctx).Model(&db.MoneyEvent{}).Where("account_id=? AND order_id IN (?) AND kind IN ('receipt','refund')", a, ids).Select("currency, SUM(CASE WHEN kind='receipt' THEN amount_minor ELSE -amount_minor END) AS net").Group("currency").Scan(&recorded).Error; e != nil {
+			return result, e
+		}
+		net := map[string]int64{}
+		for _, r := range recorded {
+			net[r.Currency] += r.Net
+		}
+		var cod int64
+		if e := cohort.Session(&gorm.Session{}).Where("currency='LAK' AND is_cod=true").Select("COALESCE(SUM(cod_recorded_net_lak),0)").Scan(&cod).Error; e != nil {
+			return result, e
+		}
+		net["LAK"] += cod
+		for i := range result.Summary {
+			v := net[result.Summary[i].Currency]
+			result.Summary[i].RecordedNetMinor = &v
+		}
 	}
 	return result, nil
 }
 
-// Carrier history is derived only from the last complete merchant snapshot.
-// It is never a remote cross-shop phone lookup and never creates a local order.
+// Search only actual stored parcel observations from the connected merchant.
+// This never calls the provider, never merges identities, and never treats a
+// parcel record as revenue or stock movement.
 func (u *Anousith) CustomerCarrierHistory(ctx context.Context, a, phone string) (CarrierInboxResult, error) {
 	result := CarrierInboxResult{Rows: []InboxParcel{}}
 	aliases := historyPhoneAliases(phone)
@@ -102,39 +149,29 @@ func (u *Anousith) CustomerCarrierHistory(ctx context.Context, a, phone string) 
 	if e != nil {
 		return result, e
 	}
-	var saved db.AnousithInbox
-	if e = g.Where("account_id=? AND revision=?", a, session.Revision).Take(&saved).Error; e != nil {
+	var rows []db.CarrierParcelSnapshot
+	if e = g.Where("account_id=? AND provider=? AND merchant=? AND regexp_replace(receiver_phone, '[^0-9]', '', 'g') IN ?", a, "Anousith Express", session.Merchant, aliases).Order("last_seen_at DESC").Limit(500).Find(&rows).Error; e != nil {
 		return result, e
 	}
-	from, e := time.Parse(time.DateOnly, saved.From)
-	if e != nil {
+	var links []db.AnousithShipment
+	if e = g.Where("account_id=? AND merchant=?", a, session.Merchant).Find(&links).Error; e != nil {
 		return result, e
 	}
-	through, e := time.Parse(time.DateOnly, saved.Through)
-	if e != nil {
-		return result, e
+	byTracking := map[string]string{}
+	for _, v := range links {
+		byTracking[v.Tracking] = v.OrderID
 	}
-	result, e = u.Inbox(ctx, a, from, through, false)
-	if e != nil {
-		return result, e
-	}
-	aSet := map[string]bool{}
-	for _, v := range aliases {
-		aSet[v] = true
-	}
-	matches := []InboxParcel{}
-	for _, row := range result.Rows {
-		found := false
-		for _, v := range historyPhoneAliases(row.ReceiverPhone) {
-			if aSet[v] {
-				found = true
-				break
-			}
+	for _, p := range rows {
+		var row carrier.MerchantParcel
+		if e = json.Unmarshal(p.Data, &row); e != nil || row.Customer.ID.String() != session.Merchant {
+			return CarrierInboxResult{}, carrier.Unavailable
 		}
-		if found {
-			matches = append(matches, row)
+		row.Customer.ID = ""
+		if result.FetchedAt == nil || p.LastSeenAt.After(*result.FetchedAt) {
+			t := p.LastSeenAt
+			result.FetchedAt = &t
 		}
+		result.Rows = append(result.Rows, InboxParcel{MerchantParcel: row, LinkedOrderID: byTracking[row.TrackingID]})
 	}
-	result.Rows = matches
 	return result, nil
 }

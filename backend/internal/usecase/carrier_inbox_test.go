@@ -59,7 +59,7 @@ func TestCarrierInboxIsolationDB(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = g.AutoMigrate(&db.OrderModel{}, &db.AnousithConnection{}, &db.AnousithDirectory{}, &db.AnousithCooldown{}, &db.AnousithInbox{}, &db.AnousithShipment{}); e != nil {
+	if e = g.AutoMigrate(&db.OrderModel{}, &db.AnousithConnection{}, &db.AnousithDirectory{}, &db.AnousithCooldown{}, &db.AnousithInbox{}, &db.CarrierParcelSnapshot{}, &db.AnousithShipment{}); e != nil {
 		t.Fatal(e)
 	}
 	ctx := context.Background()

@@ -29,7 +29,7 @@ func TestCheckoutDB(t *testing.T) {
 	}
 	g, e := gorm.Open(postgres.Open("host="+sock+" dbname=postgres sslmode=disable"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
 	check(e)
-	check(g.AutoMigrate(&db.AdEvidence{}, &db.OrderModel{}, &db.OrderItemModel{}, &db.ProductModel{}, &db.WarehouseStockModel{}, &db.WarehouseModel{}, &db.SpendSnapshot{}, &db.LeadModel{}, &db.AutomationRuleModel{}))
+	check(g.AutoMigrate(&db.AdEvidence{}, &db.OrderModel{}, &db.OrderItemModel{}, &db.ProductModel{}, &db.WarehouseStockModel{}, &db.WarehouseModel{}, &db.PurchaseSKUCost{}, &db.StaffCommissionRate{}, &db.StockMovement{}, &db.WorkspaceAuditEvent{}, &db.MembershipModel{}, &db.WarehouseScopePolicy{}, &db.SpendSnapshot{}, &db.LeadModel{}, &db.AutomationRuleModel{}))
 	a, p, w := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	q := int64(2)
 	price, cost := 100., 30.

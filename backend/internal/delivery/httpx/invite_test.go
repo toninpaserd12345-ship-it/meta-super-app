@@ -45,7 +45,7 @@ func testInviteAndImport(t *testing.T, g *gorm.DB, a, p, w string) {
 			t.Fatal(e)
 		}
 	}
-	check(g.AutoMigrate(&db.CheckoutInvite{}, &db.InsightSnapshot{}, &db.ChatMessageModel{}))
+	check(g.AutoMigrate(&db.CheckoutInvite{}, &db.InsightSnapshot{}, &db.AdAccountObservation{}, &db.ChatMessageModel{}))
 	repo := repository.NewGormChat(g)
 	stream := usecase.NewChatStream(repo)
 	u := usecase.NewOrders(g, nil, stream, nil)

@@ -1,0 +1,148 @@
+package usecase
+
+import (
+	"bytes"
+	"context"
+	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+
+	db "github.com/meta-super-app/backend/internal/infrastructure/database"
+	"gorm.io/gorm"
+)
+
+var ErrClosedCashDate = errors.New("cash date is closed; record an auditable current-date correction")
+
+type CloseDayInput struct {
+	Date      string `json:"date"`
+	Note      string `json:"note"`
+	Confirmed bool   `json:"confirmed"`
+}
+type CashCloseResult struct {
+	BusinessDate string       `json:"businessDate"`
+	ActorID      string       `json:"actorId"`
+	Note         string       `json:"note"`
+	ClosedAt     time.Time    `json:"closedAt"`
+	Totals       []CashTotals `json:"totals"`
+}
+
+func openCashDate(tx *gorm.DB, a, date string) error {
+	var count int64
+	if e := tx.Model(&db.CashDayClose{}).Where("account_id=? AND business_date=?", a, date).Count(&count).Error; e != nil {
+		return e
+	}
+	if count > 0 {
+		return ErrClosedCashDate
+	}
+	return nil
+}
+func (u *Orders) CloseCashDay(ctx context.Context, a, actor string, in CloseDayInput) (CashCloseResult, error) {
+	out := CashCloseResult{}
+	if !in.Confirmed || actor == "" || len(in.Note) > 500 {
+		return out, ErrMoneyEvidence
+	}
+	zone := time.FixedZone("ICT", 7*3600)
+	day, e := time.ParseInLocation(time.DateOnly, in.Date, zone)
+	if e != nil || day.After(time.Now().In(zone)) {
+		return out, ErrMoneyEvidence
+	}
+	e = u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, key := range []string{"money-event:" + a, "cod-remittance:" + a} {
+			if e := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", key).Error; e != nil {
+				return e
+			}
+		}
+		var prior db.CashDayClose
+		err := tx.Where("account_id=? AND business_date=?", a, in.Date).Take(&prior).Error
+		if err == nil {
+			out = CashCloseResult{BusinessDate: prior.BusinessDate, ActorID: prior.ActorID, Note: prior.Note, ClosedAt: prior.ClosedAt}
+			return json.Unmarshal(prior.Data, &out.Totals)
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		service := &Orders{db: tx}
+		view, e := service.CashOverview(ctx, a, in.Date, in.Date)
+		if e != nil {
+			return e
+		}
+		data, e := json.Marshal(view.Totals)
+		if e != nil {
+			return e
+		}
+		now := time.Now()
+		row := db.CashDayClose{AccountID: a, BusinessDate: in.Date, ActorID: actor, Note: strings.TrimSpace(in.Note), Data: data, ClosedAt: now}
+		if e = tx.Create(&row).Error; e != nil {
+			return e
+		}
+		out = CashCloseResult{BusinessDate: in.Date, ActorID: actor, Note: row.Note, ClosedAt: now, Totals: view.Totals}
+		return nil
+	})
+	return out, e
+}
+func (u *Orders) ListCashCloses(ctx context.Context, a string) ([]CashCloseResult, error) {
+	result := []CashCloseResult{}
+	var list []db.CashDayClose
+	if e := u.db.WithContext(ctx).Where("account_id=?", a).Order("business_date DESC").Limit(100).Find(&list).Error; e != nil {
+		return result, e
+	}
+	for _, row := range list {
+		out := CashCloseResult{BusinessDate: row.BusinessDate, ActorID: row.ActorID, Note: row.Note, ClosedAt: row.ClosedAt}
+		if e := json.Unmarshal(row.Data, &out.Totals); e != nil {
+			return nil, e
+		}
+		result = append(result, out)
+	}
+	return result, nil
+}
+func safeCSV(s string) string {
+	if len(s) > 0 && strings.ContainsAny(s[:1], "=+-@\t\r\n") {
+		return "'" + s
+	}
+	return s
+}
+func (u *Orders) ExportCash(ctx context.Context, a, from, through string) ([]byte, error) {
+	zone := time.FixedZone("ICT", 7*3600)
+	st, e := time.ParseInLocation(time.DateOnly, from, zone)
+	if e != nil {
+		return nil, ErrMoneyEvidence
+	}
+	end, e := time.ParseInLocation(time.DateOnly, through, zone)
+	if e != nil || end.Before(st) || end.After(st.AddDate(0, 0, 365)) {
+		return nil, ErrMoneyEvidence
+	}
+	end = end.AddDate(0, 0, 1)
+	g := u.db.WithContext(ctx)
+	var events []db.MoneyEvent
+	if e = g.Where("account_id=? AND occurred_at>=? AND occurred_at<?", a, st, end).Order("occurred_at,created_at").Limit(10001).Find(&events).Error; e != nil {
+		return nil, e
+	}
+	var batches []db.CODRemittanceBatch
+	if e = g.Where("account_id=? AND transferred_at>=? AND transferred_at<?", a, st, end).Order("transferred_at,created_at").Limit(10001).Find(&batches).Error; e != nil {
+		return nil, e
+	}
+	if len(events) > 10000 || len(batches) > 10000 {
+		return nil, ErrMoneyEvidence
+	}
+	b := bytes.Buffer{}
+	w := csv.NewWriter(&b)
+	_ = w.Write([]string{"date_ict", "source", "type", "reference", "order_id", "currency", "amount_minor", "gross_minor", "deductions_minor", "note"})
+	for _, r := range events {
+		order := ""
+		if r.OrderID != nil {
+			order = *r.OrderID
+		}
+		_ = w.Write([]string{r.OccurredAt.In(zone).Format(time.DateOnly), "owner_cash_ledger", r.Kind, safeCSV(r.Reference), order, r.Currency, strconv.FormatInt(r.AmountMinor, 10), "", "", safeCSV(r.Note)})
+	}
+	for _, r := range batches {
+		_ = w.Write([]string{r.TransferredAt.In(zone).Format(time.DateOnly), safeCSV(r.Provider), "cod_remittance_net", safeCSV(r.Reference), "", "LAK", strconv.FormatInt(r.NetLAK, 10), strconv.FormatInt(r.GrossLAK, 10), strconv.FormatInt(r.FreightLAK+r.FeeLAK, 10), ""})
+	}
+	w.Flush()
+	if w.Error() != nil {
+		return nil, w.Error()
+	}
+	return b.Bytes(), nil
+}

@@ -60,8 +60,11 @@ func TestOrderPushDB(t *testing.T) {
 		}
 	}
 	check(e)
-	check(g.AutoMigrate(&db.OrderPushSubscription{}, &db.OrderPushJob{}, &db.NotificationPreferenceModel{}))
+	check(g.AutoMigrate(&db.OrderPushSubscription{}, &db.OrderPushJob{}, &db.NotificationPreferenceModel{}, &db.MembershipModel{}, &db.WarehouseScopePolicy{}, &db.WarehouseModel{}, &db.OrderModel{}))
 	a, b, x, y, z := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	check(g.Create(&db.MembershipModel{ID: uuid.NewString(), AccountID: a, UserID: x, Role: "owner"}).Error)
+	check(g.Create(&db.MembershipModel{ID: uuid.NewString(), AccountID: a, UserID: y, Role: "staff"}).Error)
+	check(g.Create(&db.MembershipModel{ID: uuid.NewString(), AccountID: b, UserID: z, Role: "owner"}).Error)
 	ctx := t.Context()
 	auth := NewAuth(nil, pushMemberships{allowed: map[string]bool{a + ":" + x: true, a + ":" + y: true, b + ":" + z: true}}, nil, nil)
 	pub, priv := DefaultVAPIDKeys(strings.Repeat("x", 32))

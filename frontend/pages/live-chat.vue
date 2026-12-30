@@ -26,6 +26,9 @@ interface Lead {
   status: string
   assignedUserId?: string
   alertRead?: boolean
+  followUpConsent?: boolean
+  followUpConsentAt?: string
+  followUpState?: string
   createdAt?: string
   updatedAt?: string
 }
@@ -116,7 +119,7 @@ const quickOrderForm = reactive({
   size: '',
   quantity: 1,
   shippingFee: 0,
-  deliveryCourier: 'Anousith Express',
+  deliveryCourier: '',
   deliveryTracking: '',
   notes: '',
 })
@@ -581,7 +584,7 @@ watch(quickOrderDialog, async (open, _, cleanup) => {
   loadError.value = ''
   rememberDestination.value=true
   preferredDestinationName.value=lead?.defaultAnousithBranchName||''
-  Object.assign(quickOrderForm, { branchId:lead?.defaultAnousithBranchId||'',carrierCategoryId:'46',productId:'', quantity:1, notes:'', warehouseId:'',deliveryCourier:'Anousith Express',deliveryTracking:'', shippingFee:0 })
+  Object.assign(quickOrderForm, { branchId:lead?.defaultAnousithBranchId||'',carrierCategoryId:'46',productId:'', quantity:1, notes:'', warehouseId:'',deliveryCourier:warehouses.value.find((w:Warehouse)=>w.isDefault)?.defaultCourier|| (lead?.defaultAnousithBranchId?'Anousith Express':''),deliveryTracking:'', shippingFee:0 })
   Object.assign(recipient, { name:lead?.name || conversations.value[activeSender.value]?.find(m=>m.platform!=='system' && m.sender_name)?.sender_name || '', phone:lead?.phone || '', address:lead?.address || '', method:'cod' })
   if (lead?.id && lead.sourceType === 'ad') {
     const result = await $fetch<{productId:string}>('/api/proxy/api/v1/orders/bound/' + encodeURIComponent(lead.id)).catch(() => null)
@@ -629,7 +632,8 @@ const quickCartIssue=computed(()=>{
 const quickOrderIssue=computed(()=>{
   if(quickCartIssue.value)return quickCartIssue.value
   if(!recipient.name.trim())return l({lo:'ປ້ອນຊື່ຜູ້ຮັບ',th:'กรอกชื่อผู้รับ',en:'Enter recipient name.'})
-  if(!validOrderPhone(recipient.phone,quickOrderForm.deliveryCourier||'Anousith Express'))return l({lo:'ກວດເບີໂທຜູ້ຮັບ (020 / 030)',th:'ตรวจสอบเบอร์ผู้รับ',en:'Enter a valid recipient phone.'})
+  if(!quickOrderForm.deliveryCourier)return l({lo:'ເລືອກຂົນສົ່ງ ຫຼື ຮັບເອງ',th:'เลือกขนส่งหรือรับเอง',en:'Choose delivery method.'})
+  if(!validOrderPhone(recipient.phone,quickOrderForm.deliveryCourier))return l({lo:'ກວດເບີໂທຜູ້ຮັບ (020 / 030)',th:'ตรวจสอบเบอร์ผู้รับ',en:'Enter a valid recipient phone.'})
   if(!quickDeliveryAddress.value)return l({lo:'ເລືອກສາຂາປາຍທາງ ຫຼື ໃສ່ທີ່ຢູ່',th:'เลือกสาขาปลายทางหรือใส่ที่อยู่',en:'Select a destination branch or enter an address.'})
   if(!Number.isFinite(Number(quickOrderForm.shippingFee||0))||Number(quickOrderForm.shippingFee||0)<0)return l({lo:'ກວດຄ່າສົ່ງ',th:'ตรวจค่าส่ง',en:'Check delivery fee.'})
   return ''
@@ -897,7 +901,7 @@ const submitQuickOrder = async () => {
        rememberOrigin:quickOrderForm.deliveryCourier==='Anousith Express'&&!!quickOrderForm.shippingOriginBranchId&&quickOrderForm.rememberOrigin,
        rememberDestination:quickOrderForm.deliveryCourier==='Anousith Express'&&!!quickOrderForm.branchId&&rememberDestination.value,
        carrierCategoryId:quickOrderForm.deliveryCourier==='Anousith Express'?quickOrderForm.carrierCategoryId:'',
-       deliveryCourier:quickOrderForm.deliveryCourier||'Anousith Express',deliveryTracking:supportsAutomaticShipping(quickOrderForm.deliveryCourier)?'':quickOrderForm.deliveryTracking||'',notes:quickOrderForm.notes,
+       deliveryCourier:quickOrderForm.deliveryCourier,deliveryTracking:supportsAutomaticShipping(quickOrderForm.deliveryCourier)?'':quickOrderForm.deliveryTracking||'',notes:quickOrderForm.notes,
        items:cartItems.value.map(({line,product,price})=>({productId:line.productId,productCode:product?.code,productName:product?.name,productImage:product?.imageUrl,color:line.color||'',size:line.size||'',quantity:line.quantity,unitPrice:price}))
       }
     }
@@ -1663,6 +1667,13 @@ const formatTime = (ts: string) => {
           ></textarea>
         </div>
 
+        <div v-if="activeSender" class="pancake-card">
+          <div class="pancake-section-label"><span>{{l({lo:'ການຍິນຍອມຕິດຕາມ',th:'ความยินยอมติดตาม',en:'Follow-up consent'})}}</span></div>
+          <p>{{l({lo:'ເປີດເມື່ອລູກຄ້າຍິນຍອມແທ້. ສົ່ງໄດ້ສະເພາະໃນຊ່ວງທີ່ Channel ອະນຸຍາດ.',th:'เปิดเมื่อได้รับความยินยอมจริง ส่งเฉพาะช่วงเวลาที่ช่องทางอนุญาต',en:'Enable only with actual customer consent, within the allowed messaging window.'})}}</p>
+          <v-btn v-if="!leads[activeSender]?.followUpConsentAt" variant="outlined" @click="updateLeadField(activeSender,{followUpConsent:true})">{{l({lo:'ລູກຄ້າຍິນຍອມແລ້ວ',th:'ลูกค้ายินยอมแล้ว',en:'Customer consent received'})}}</v-btn>
+          <v-btn v-else variant="outlined" color="error" @click="updateLeadField(activeSender,{followUpConsent:false})">{{l({lo:'ຢຸດການຕິດຕາມ',th:'หยุดติดตาม',en:'Stop follow-up'})}}</v-btn>
+          <small v-if="leads[activeSender]?.followUpState">{{leads[activeSender]?.followUpState}}</small>
+        </div>
         <!-- Customer Tags (Pancake Feature) -->
         <div class="pancake-card">
           <div class="pancake-section-label">
@@ -1866,7 +1877,7 @@ const formatTime = (ts: string) => {
           <label>{{l({lo:'ຜູ້ຮັບ',th:'ผู้รับ',en:'Recipient'})}}<input v-model.trim="recipient.name" maxlength="255"></label>
           <label>{{l({lo:'ເບີໂທ',th:'เบอร์โทร',en:'Phone'})}}<input v-model.trim="recipient.phone" type="tel" maxlength="50"></label>
             <label>{{l({lo:'ວິທີຮັບສິນຄ້າ',th:'ขนส่ง',en:'Delivery method'})}}<select v-model="quickOrderForm.deliveryCourier" :aria-label="l({lo:'ບໍລິສັດຂົນສົ່ງ',th:'บริษัทขนส่ง',en:'Delivery method'})" class="order-select">
-                <option v-for="carrier in shippingChoices" :key="carrier.value" :value="carrier.value">{{carrier.label}}</option>
+                <option disabled value="">{{l({lo:'ເລືອກຂົນສົ່ງ',th:'เลือกขนส่ง',en:'Choose delivery method'})}}</option><option v-for="carrier in shippingChoices" :key="carrier.value" :value="carrier.value">{{carrier.label}}</option>
               </select></label>
           <template v-if="quickOrderForm.deliveryCourier==='Anousith Express'">
             <AnousithPicker compact origin v-model:branch="quickOrderForm.shippingOriginBranchId" :saved="quickOriginName"/>

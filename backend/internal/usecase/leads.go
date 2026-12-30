@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"sort"
 	"strings"
 	"time"
 
@@ -22,13 +21,14 @@ import (
 
 type LeadInput struct{ AccountID, PageID, SenderID, SourceType, SourceID, ProductID, Name string }
 type LeadDetailsInput struct {
-	Name           *string `json:"name"`
-	Phone          *string `json:"phone"`
-	Address        *string `json:"address"`
-	Notes          *string `json:"notes"`
-	Tags           *string `json:"tags"`
-	Status         *string `json:"status"`
-	AssignedUserID *string `json:"assignedUserId"`
+	Name            *string `json:"name"`
+	Phone           *string `json:"phone"`
+	Address         *string `json:"address"`
+	Notes           *string `json:"notes"`
+	Tags            *string `json:"tags"`
+	Status          *string `json:"status"`
+	AssignedUserID  *string `json:"assignedUserId"`
+	FollowUpConsent *bool   `json:"followUpConsent,omitempty"`
 }
 type LeadSettingsInput struct {
 	AssignmentMode                              string `json:"assignmentMode"`
@@ -113,14 +113,7 @@ func (u *Leads) capture(ctx context.Context, in LeadInput) error {
 			assigned = members[int(count)%len(members)].UserID
 		}
 	}
-	lead := database.LeadModel{ID: uuid.NewString(), AccountID: in.AccountID, PageID: in.PageID, SenderID: in.SenderID, SourceType: in.SourceType, SourceID: in.SourceID, ProductID: in.ProductID, Name: in.Name, Status: "new", AssignedUserID: assigned, AlertRead: !settings.AlertsEnabled, FollowUpEnabled: settings.FollowUpEnabled}
-	if settings.FollowUpEnabled {
-		var step database.LeadFollowUpStepModel
-		if u.db.WithContext(ctx).Where("account_id=? AND is_enabled=?", in.AccountID, true).Order("step_index asc").First(&step).Error == nil {
-			t := time.Now().Add(time.Duration(step.DelayMinutes) * time.Minute)
-			lead.NextFollowUpAt = &t
-		}
-	}
+	lead := database.LeadModel{ID: uuid.NewString(), AccountID: in.AccountID, PageID: in.PageID, SenderID: in.SenderID, SourceType: in.SourceType, SourceID: in.SourceID, ProductID: in.ProductID, Name: in.Name, Status: "new", AssignedUserID: assigned, AlertRead: !settings.AlertsEnabled, FollowUpEnabled: false}
 	if err := u.db.WithContext(ctx).Create(&lead).Error; err != nil {
 		return err
 	}
@@ -264,30 +257,59 @@ func (u *Leads) CAPIHealth(ctx context.Context, accountID string) (CAPIHealth, e
 }
 
 func (u *Leads) ProcessFollowUps(ctx context.Context) {
+	if u.chatStream == nil || u.messenger == nil {
+		return
+	}
 	var leads []database.LeadModel
-	u.db.WithContext(ctx).Where("follow_up_enabled=? AND next_follow_up_at<=?", true, time.Now()).Find(&leads)
+	if u.db.WithContext(ctx).Where("follow_up_enabled=true AND follow_up_consent_at IS NOT NULL AND next_follow_up_at<=? AND status NOT IN ('purchased','lost')", time.Now()).Limit(100).Find(&leads).Error != nil {
+		return
+	}
 	for _, lead := range leads {
-		var steps []database.LeadFollowUpStepModel
-		u.db.WithContext(ctx).Where("account_id=? AND is_enabled=?", lead.AccountID, true).Order("step_index asc").Find(&steps)
-		sort.Slice(steps, func(i, j int) bool { return steps[i].StepIndex < steps[j].StepIndex })
-		if lead.FollowUpStep >= len(steps) {
-			u.db.Model(&lead).Updates(map[string]any{"follow_up_enabled": false, "next_follow_up_at": nil})
+		platform := u.chatStream.customerPlatform(ctx, lead.AccountID, lead.PageID, lead.SenderID)
+		allowed, err := u.chatStream.canSendBill(ctx, lead.AccountID, lead.PageID, lead.SenderID, platform, time.Now())
+		if err != nil {
 			continue
 		}
-		step := steps[lead.FollowUpStep]
-		if u.messenger.SendMessage(ctx, lead.AccountID, lead.PageID, lead.SenderID, step.Message) != nil {
+		where := u.db.WithContext(ctx).Model(&database.LeadModel{}).Where("account_id=? AND id=? AND follow_up_enabled=true AND follow_up_consent_at IS NOT NULL AND follow_up_step=? AND next_follow_up_at<=? AND status NOT IN ('purchased','lost')", lead.AccountID, lead.ID, lead.FollowUpStep, time.Now())
+		if !allowed {
+			where.Updates(map[string]any{"follow_up_enabled": false, "next_follow_up_at": nil, "follow_up_state": "window_closed"})
+			continue
+		}
+		var settings database.LeadSettingsModel
+		if u.db.WithContext(ctx).Where("account_id=? AND follow_up_enabled=true", lead.AccountID).Take(&settings).Error != nil {
+			continue
+		}
+		var steps []database.LeadFollowUpStepModel
+		if u.db.WithContext(ctx).Where("account_id=? AND is_enabled=true", lead.AccountID).Order("step_index ASC").Find(&steps).Error != nil {
+			continue
+		}
+		if lead.FollowUpStep < 0 || lead.FollowUpStep >= len(steps) {
+			where.Updates(map[string]any{"follow_up_enabled": false, "next_follow_up_at": nil, "follow_up_state": "complete"})
+			continue
+		}
+		// Claim once before sending. Ambiguous transport failures must not be replayed.
+		claimed := where.Updates(map[string]any{"follow_up_enabled": false, "next_follow_up_at": nil, "follow_up_state": "sending"})
+		if claimed.Error != nil || claimed.RowsAffected != 1 {
+			continue
+		}
+		var current database.LeadModel
+		if u.db.WithContext(ctx).Where("account_id=? AND id=? AND follow_up_consent_at IS NOT NULL AND follow_up_state='sending' AND status NOT IN ('purchased','lost')", lead.AccountID, lead.ID).Take(&current).Error != nil {
+			continue
+		}
+		finish := u.db.WithContext(ctx).Model(&database.LeadModel{}).Where("account_id=? AND id=? AND follow_up_state='sending' AND follow_up_consent_at IS NOT NULL", lead.AccountID, lead.ID)
+		if u.messenger.SendMessage(ctx, lead.AccountID, lead.PageID, lead.SenderID, steps[lead.FollowUpStep].Message) != nil {
+			finish.Update("follow_up_state", "needs_review")
 			continue
 		}
 		next := lead.FollowUpStep + 1
-		updates := map[string]any{"follow_up_step": next}
+		updates := map[string]any{"follow_up_step": next, "follow_up_state": "complete"}
 		if next < len(steps) {
-			t := time.Now().Add(time.Duration(steps[next].DelayMinutes) * time.Minute)
-			updates["next_follow_up_at"] = &t
-		} else {
-			updates["follow_up_enabled"] = false
-			updates["next_follow_up_at"] = nil
+			at := time.Now().Add(time.Duration(steps[next].DelayMinutes) * time.Minute)
+			updates["next_follow_up_at"] = &at
+			updates["follow_up_enabled"] = true
+			updates["follow_up_state"] = "scheduled"
 		}
-		u.db.Model(&lead).Updates(updates)
+		finish.Updates(updates)
 	}
 }
 
@@ -449,6 +471,42 @@ func (u *Leads) UpdateLeadDetailsForPage(ctx context.Context, accountID, pageID,
 			lead.Status = *in.Status
 		}
 		if err := u.db.WithContext(ctx).Model(&lead).Updates(updates).Error; err != nil {
+			return nil, err
+		}
+	}
+
+	if in.FollowUpConsent != nil {
+		if pageID == "" || u.chatStream == nil || lead.PageID != pageID || lead.SenderID != senderID {
+			return nil, errors.New("exact conversation required for consent")
+		}
+		updates := map[string]any{"follow_up_enabled": false, "next_follow_up_at": nil, "follow_up_state": "suppressed", "follow_up_consent_at": nil}
+		if *in.FollowUpConsent {
+			platform := u.chatStream.customerPlatform(ctx, accountID, pageID, senderID)
+			if platform != "facebook" && platform != "whatsapp" {
+				return nil, errors.New("supported conversation required")
+			}
+			now := time.Now()
+			updates["follow_up_consent_at"] = &now
+			updates["follow_up_state"] = "consented"
+			var settings database.LeadSettingsModel
+			var step database.LeadFollowUpStepModel
+			if lead.FollowUpConsentAt == nil && lead.Status != "purchased" && lead.Status != "lost" && u.db.WithContext(ctx).Where("account_id=? AND follow_up_enabled=true", accountID).Take(&settings).Error == nil && u.db.WithContext(ctx).Where("account_id=? AND is_enabled=true", accountID).Order("step_index ASC").First(&step).Error == nil {
+				at := now.Add(time.Duration(step.DelayMinutes) * time.Minute)
+				updates["next_follow_up_at"] = &at
+				updates["follow_up_enabled"] = true
+				updates["follow_up_step"] = 0
+				updates["follow_up_state"] = "scheduled"
+			}
+			if lead.FollowUpConsentAt != nil {
+				updates = map[string]any{}
+			}
+		}
+		if len(updates) > 0 {
+			if err := u.db.WithContext(ctx).Model(&lead).Where("account_id=?", accountID).Updates(updates).Error; err != nil {
+				return nil, err
+			}
+		}
+		if err := u.db.WithContext(ctx).Where("account_id=? AND id=?", accountID, lead.ID).Take(&lead).Error; err != nil {
 			return nil, err
 		}
 	}

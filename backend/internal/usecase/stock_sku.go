@@ -159,7 +159,11 @@ func movement(tx *gorm.DB, a, p, w, actor, key, reason, note, sku string, delta,
 }
 func (u *Inventory) StockHistory(ctx context.Context, a, p string) ([]db.StockMovement, error) {
 	var rows []db.StockMovement
-	e := u.db.WithContext(ctx).Where("account_id=? AND product_id=?", a, p).Order("created_at desc,id desc").Limit(100).Find(&rows).Error
+	scope, err := requestWarehouseScope(ctx, u.db, a, false)
+	if err != nil {
+		return nil, err
+	}
+	e := scope.Apply(u.db.WithContext(ctx), "", "warehouse_id").Where("product_id=?", p).Order("created_at desc,id desc").Limit(100).Find(&rows).Error
 	return rows, e
 }
 func (u *Inventory) AdjustStock(ctx context.Context, a, p, actor string, in StockAdjustment) error {
@@ -179,6 +183,9 @@ func (u *Inventory) AdjustStock(ctx context.Context, a, p, actor string, in Stoc
 	raw, _ := json.Marshal(in)
 	fingerprint := fmt.Sprintf("%x", sha256.Sum256(raw))
 	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := requireRequestWarehouses(ctx, tx, a, in.WarehouseID); err != nil {
+			return err
+		}
 		var prod db.ProductModel
 		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND id=?", a, p).First(&prod).Error; e != nil {
 			return errors.New("product unavailable")
@@ -369,6 +376,11 @@ func (u *Inventory) AdjustStock(ctx context.Context, a, p, actor string, in Stoc
 		auditJSON, e := json.Marshal(audit)
 		if e != nil {
 			return e
+		}
+		if in.Reason == "count" || row.Quantity != old {
+			if e := InvalidatePurchaseSKUCosts(tx, a, wh.ID, p); e != nil {
+				return e
+			}
 		}
 		return movement(tx, a, p, wh.ID, actor, key.String(), in.Reason, in.Note, string(auditJSON), row.Quantity-old, row.Quantity)
 	})

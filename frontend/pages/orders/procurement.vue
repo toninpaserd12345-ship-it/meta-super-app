@@ -1,0 +1,279 @@
+<script setup lang="ts">
+import type { ItemsResponse, Product, Warehouse } from '~/types/automation'
+
+definePageMeta({ middleware: 'auth' })
+const { can, activeAccount } = useAuth()
+if (!can('settings:update')) throw createError({ statusCode: 403 })
+type Supplier = { id: string; name: string; phone: string; note: string; archived: boolean }
+type DraftItem = { productId: string; color: string; size: string; quantity: number; unitCost: number }
+type Item = DraftItem & { id: string; received: number; returned: number; landedTotal: number }
+type Purchase = { id: string; supplierId: string; warehouseId: string; status: string; currency: string; total: number; paid: number; supplierCredit: number; purchaseDate: string; dueDate: string; reference: string; document: string; receivedCost: number; items: Item[]; events?: { id: string; kind: string; quantity: number; amount: number; credit?: number; reference: string; moneyEventId?: string; paymentMethod?: string; paymentDate?: string; createdAt: string }[] }
+const base = '/api/proxy/api/v1/procurement'
+const catalog = '/api/proxy/api/v1'
+const suppliers = ref<Supplier[]>([])
+const purchases = ref<Purchase[]>([])
+const payables = ref<{ supplierId: string; currency: string; outstanding: number; nextDueDate: string | null }[]>([])
+const products = ref<Product[]>([])
+const warehouses = ref<Warehouse[]>([])
+const selected = ref<Purchase>()
+type PurchaseDocument={id:string;filename:string;contentType:string;size:number}
+const documents=ref<PurchaseDocument[]>([]),docFile=ref<File>(),docBusy=ref(false)
+async function loadDocs(id:string){
+ const workspace=activeAccount.value?.id
+ try{const r=await $fetch<ItemsResponse<PurchaseDocument>>(base+'/purchases/'+id+'/documents',{headers:{'X-Packdee-Workspace':workspace||''},retry:0});if(activeAccount.value?.id===workspace&&selected.value?.id===id)documents.value=r.items||[]}catch{documents.value=[]}
+}
+watch(()=>selected.value?.id,id=>{documents.value=[];docFile.value=undefined;if(id)void loadDocs(id)})
+function pickDocument(e:Event){const input=e.target as HTMLInputElement;docFile.value=input.files?.[0];input.value=''}
+async function uploadDocument(){
+ const p=selected.value, f=docFile.value,workspace=activeAccount.value?.id
+ if(!p||!f||!workspace||f.size>2*1024*1024||docBusy.value)return
+ docBusy.value=true;error.value=''
+ try{const bytes=new Uint8Array(await f.arrayBuffer());let content='';for(let i=0;i<bytes.length;i+=32768)content+=String.fromCharCode(...bytes.subarray(i,i+32768));if(activeAccount.value?.id!==workspace||selected.value?.id!==p.id)return
+ await $fetch(base+'/purchases/'+p.id+'/documents',{method:'POST',headers:{'X-Packdee-Workspace':workspace},body:{filename:f.name,contentBase64:btoa(content)},retry:0});docFile.value=undefined;await loadDocs(p.id)
+ }catch(e){error.value=message(e)}finally{docBusy.value=false}
+}
+async function downloadDocument(doc:PurchaseDocument){
+ const p=selected.value,workspace=activeAccount.value?.id;if(!p||!workspace||docBusy.value)return
+ docBusy.value=true;try{const r=await $fetch<{filename:string;contentType:string;contentBase64:string}>(base+'/purchases/'+p.id+'/documents/'+doc.id,{headers:{'X-Packdee-Workspace':workspace},retry:0});if(activeAccount.value?.id!==workspace)return
+ const bytes=Uint8Array.from(atob(r.contentBase64),x=>x.charCodeAt(0));const url=URL.createObjectURL(new Blob([bytes],{type:r.contentType}));const a=document.createElement('a');a.href=url;a.download=r.filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+ }catch(e){error.value=message(e)}finally{docBusy.value=false}
+}
+
+const supplier = ref({ id: '', name: '', phone: '', note: '', archived: false })
+const blankItem = (): DraftItem => ({ productId: '', color: '', size: '', quantity: 1, unitCost: 0 })
+const form = ref({ supplierId: '', warehouseId: '', currency: 'LAK', reference: '', document: '', purchaseDate: '', dueDate: '', freight: 0, duty: 0, discount: 0, items: [blankItem()] })
+const receipt = ref({ itemId: '', quantity: 1, reference: '' })
+const supplierReturn = ref({ itemId: '', quantity: 1, amount: 0, reference: '' })
+const blankPayment = () => ({ amountMinor: 0, reference: '', method: '', date: '', confirmed: false })
+const payment = ref(blankPayment())
+const busy = ref(false)
+const error = ref('')
+const notice = ref('')
+const pendingKeys = new Map<string, string>()
+let loadVersion = 0
+function variants(id: string): { color: string; size: string }[] {
+  try {
+    const value = JSON.parse(products.value.find(item => item.id === id)?.variants || '[]')
+    return Array.isArray(value) ? value : []
+  } catch { return [] }
+}
+function selectSku(item: DraftItem, value: string) {
+  const variant = variants(item.productId)[Number(value)]
+  item.color = variant?.color || ''
+  item.size = variant?.size || ''
+}
+const money = (amount: number, currency: string) => amount.toLocaleString('lo-LA') + ' ' + currency
+const productName = (id: string) => products.value.find(item => item.id === id)?.name || id
+const supplierName = (id: string) => suppliers.value.find(item => item.id === id)?.name || id
+const statuses: Record<string, string> = { ordered: 'ລໍຖ້າຮັບ', partial: 'ຮັບບາງສ່ວນ', received: 'ຮັບຄົບ' }
+function message(failure: unknown) {
+  const detail = failure as { data?: { error?: { message?: string } }; message?: string }
+  return detail.data?.error?.message || detail.message || 'ບັນທຶກບໍ່ສຳເລັດ'
+}
+async function load() {
+  const version = ++loadVersion
+  const workspace = activeAccount.value?.id
+  try {
+    const [s, o, p, w, payableResult] = await Promise.all([
+      $fetch<ItemsResponse<Supplier>>(base + '/suppliers'), $fetch<ItemsResponse<Purchase>>(base + '/purchases'),
+      $fetch<ItemsResponse<Product>>(catalog + '/products'), $fetch<ItemsResponse<Warehouse>>(catalog + '/warehouses'),
+      $fetch<ItemsResponse<(typeof payables.value)[number]>>(base + '/payables'),
+    ])
+    if (version !== loadVersion || workspace !== activeAccount.value?.id) return
+    suppliers.value = s.items || []; purchases.value = o.items || []; products.value = p.items || []; warehouses.value = w.items || []; payables.value = payableResult.items || []
+  } catch (failure) {
+    if (version === loadVersion) error.value = message(failure)
+  }
+}
+async function run(action: () => Promise<void>) {
+  if (busy.value || !can('settings:update')) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try { await action() }
+  catch (failure) { error.value = message(failure) }
+  finally { busy.value = false }
+}
+async function open(id: string) {
+  const workspace = activeAccount.value?.id
+  const result = await $fetch<Purchase>(base + '/purchases/' + encodeURIComponent(id))
+  if (workspace !== activeAccount.value?.id) return
+  selected.value = result
+}
+async function saveSupplier(archive = false) {
+  const id = supplier.value.id
+  await run(async () => {
+    await $fetch(base + '/suppliers' + (id ? '/' + encodeURIComponent(id) : ''), {
+      method: archive ? 'DELETE' : id ? 'PUT' : 'POST', body: archive ? undefined : supplier.value,
+    })
+    supplier.value = { id: '', name: '', phone: '', note: '', archived: false }
+    notice.value = 'ບັນທຶກຜູ້ສະໜອງແລ້ວ'
+    await load()
+  })
+}
+async function createPurchase() {
+  await run(async () => {
+    const row = await $fetch<Purchase>(base + '/purchases', { method: 'POST', body: form.value })
+    form.value.items = [blankItem()]
+    selected.value = row
+    notice.value = 'ສ້າງໃບສັ່ງຊື້ແລ້ວ'
+    await load()
+  })
+}
+async function record(kind: 'receipts' | 'payments' | 'returns') {
+  const row = selected.value
+  if (!row) return
+  await run(async () => {
+    const payload = { ...(kind === 'receipts' ? receipt.value : kind === 'returns' ? supplierReturn.value : payment.value) }
+    const signature = JSON.stringify([activeAccount.value?.id, row.id, kind, payload])
+    const key = pendingKeys.get(signature) || crypto.randomUUID()
+    pendingKeys.set(signature, key)
+    const updated = await $fetch<Purchase>(base + '/purchases/' + encodeURIComponent(row.id) + '/' + kind, {
+      method: 'POST', body: { ...payload, requestKey: key }, retry: 0,
+    })
+    pendingKeys.delete(signature)
+    selected.value = updated
+    if (kind === 'receipts') receipt.value = { itemId: '', quantity: 1, reference: '' }
+    else if (kind === 'returns') supplierReturn.value = { itemId: '', quantity: 1, amount: 0, reference: '' }
+    else payment.value = blankPayment()
+    notice.value = 'ບັນທຶກແລ້ວ'
+    await load()
+  })
+}
+onMounted(load)
+watch(() => activeAccount.value?.id, () => {
+  suppliers.value = []; purchases.value = []; products.value = []; warehouses.value = []; payables.value = []; selected.value = undefined
+  supplier.value = { id: '', name: '', phone: '', note: '', archived: false }
+  form.value = { supplierId: '', warehouseId: '', currency: 'LAK', reference: '', document: '', purchaseDate: '', dueDate: '', freight: 0, duty: 0, discount: 0, items: [blankItem()] }
+  receipt.value = { itemId: '', quantity: 1, reference: '' }
+  payment.value = blankPayment()
+  supplierReturn.value = { itemId: '', quantity: 1, amount: 0, reference: '' }
+  pendingKeys.clear()
+  void load()
+})
+</script>
+
+<template>
+  <main class="procurement">
+    <header><NuxtLink to="/orders">‹ ອໍເດີ</NuxtLink><h1>ຈັດຊື້ ແລະ ຜູ້ສະໜອງ</h1></header>
+    <p v-if="error" role="alert" class="error">{{ error }}</p>
+    <p v-if="notice" role="status">{{ notice }}</p>
+    <details class="panel">
+      <summary>ຜູ້ສະໜອງ</summary>
+      <div class="row" v-for="item in suppliers" :key="item.id">
+        <span>{{ item.name }} · {{ item.phone }} {{ item.archived ? '· ປິດໃຊ້' : '' }}</span>
+        <button type="button" :disabled="busy" @click="supplier = { ...item }">ແກ້ໄຂ</button>
+      </div>
+      <form @submit.prevent="saveSupplier()">
+        <label>ຊື່<input v-model="supplier.name" required maxlength="120"></label>
+        <label>ເບີໂທ<input v-model="supplier.phone" type="tel"></label>
+        <label>ໝາຍເຫດ<input v-model="supplier.note"></label>
+        <label v-if="supplier.id" class="row"><input v-model="supplier.archived" type="checkbox">ປິດໃຊ້</label>
+        <div class="row"><button :disabled="busy">ບັນທຶກ</button><button v-if="supplier.id" type="button" :disabled="busy" @click="supplier = { id: '', name: '', phone: '', note: '', archived: false }">ເພີ່ມໃໝ່</button></div>
+      </form>
+    </details>
+
+    <details class="panel">
+      <summary>ສ້າງໃບສັ່ງຊື້</summary>
+      <form @submit.prevent="createPurchase">
+        <label>ຜູ້ສະໜອງ<select v-model="form.supplierId" required><option value="">ເລືອກ</option><option v-for="item in suppliers.filter(s => !s.archived)" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
+        <label>ສາງ<select v-model="form.warehouseId" required><option value="">ເລືອກ</option><option v-for="item in warehouses.filter(w => w.isActive)" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
+        <label>ສະກຸນເງິນ<input v-model="form.currency" maxlength="3" pattern="[A-Za-z]{3}" required></label>
+        <div class="grid">
+          <label>ວັນທີຊື້<input v-model="form.purchaseDate" type="date"></label>
+          <label>ຄົບກຳນົດຈ່າຍ<input v-model="form.dueDate" type="date" :min="form.purchaseDate || undefined"></label>
+        </div>
+        <label>ເລກອ້າງອີງ<input v-model="form.reference" maxlength="250"></label>
+        <label>ລະຫັດ ຫຼື ລາຍລະອຽດເອກະສານ<input v-model="form.document" maxlength="1000"></label>
+        <p>ໃສ່ຈຳນວນເງິນເປັນຫົວໜ່ວຍນ້ອຍສຸດຂອງສະກຸນເງິນ</p>
+        <div class="grid">
+          <label>ຄ່າຂົນສົ່ງ<input v-model.number="form.freight" type="number" min="0" required></label>
+          <label>ພາສີ<input v-model.number="form.duty" type="number" min="0" required></label>
+          <label>ສ່ວນຫຼຸດ<input v-model.number="form.discount" type="number" min="0" required></label>
+        </div>
+        <fieldset v-for="(item, index) in form.items" :key="index">
+          <label>ສິນຄ້າ<select v-model="item.productId" required @change="selectSku(item, '0')"><option value="">ເລືອກ</option><option v-for="p in products" :key="p.id" :value="p.id">{{ p.name }}</option></select></label>
+          <label v-if="variants(item.productId).length">SKU<select :value="variants(item.productId).findIndex(v => (v.color || '') === item.color && (v.size || '') === item.size)" @change="selectSku(item, ($event.target as HTMLSelectElement).value)"><option v-for="(v, i) in variants(item.productId)" :key="i" :value="i">{{ v.color }} / {{ v.size }}</option></select></label>
+          <div class="grid">
+            <label>ຈຳນວນ<input v-model.number="item.quantity" type="number" min="1" max="10000" required></label>
+            <label>ຕົ້ນທຶນຕໍ່ໜ່ວຍ<input v-model.number="item.unitCost" type="number" min="0" required></label>
+          </div>
+          <button v-if="form.items.length > 1" type="button" @click="form.items.splice(index, 1)">ລຶບລາຍການ</button>
+        </fieldset>
+        <div class="row"><button type="button" :disabled="busy || form.items.length >= 100" @click="form.items.push(blankItem())">ເພີ່ມລາຍການ</button><button :disabled="busy">ສ້າງໃບສັ່ງຊື້</button></div>
+      </form>
+    </details>
+
+    <section v-if="selected" class="panel">
+      <h2>{{ supplierName(selected.supplierId) }} · {{ statuses[selected.status] || selected.status }}</h2>
+      <p>ຍອດສັ່ງຊື້ {{ money(selected.total, selected.currency) }} · ຕົ້ນທຶນທີ່ຮັບ {{ money(selected.receivedCost, selected.currency) }}</p>
+      <p>ຈ່າຍແລ້ວ {{ money(selected.paid, selected.currency) }} · ຄ້າງຈ່າຍ {{ money(selected.total - selected.paid - (selected.supplierCredit || 0), selected.currency) }}</p>
+      <p v-if="selected.reference || selected.document">{{ selected.reference }} · {{ selected.document }}</p>
+      <p v-if="selected.purchaseDate || selected.dueDate">{{ selected.purchaseDate }} · ຄົບກຳນົດ {{ selected.dueDate }}</p>
+      <p v-if="selected.supplierCredit">ຍອດຫັກຈາກຜູ້ສະໜອງ {{ money(selected.supplierCredit, selected.currency) }}</p>
+      <ul><li v-for="item in selected.items" :key="item.id">{{ productName(item.productId) }} {{ item.color }} {{ item.size }} · {{ item.received }}/{{ item.quantity }} · ສົ່ງຄືນ {{ item.returned || 0 }} · {{ money(item.landedTotal, selected.currency) }}</li></ul>
+
+      <form v-if="selected.status !== 'received' " @submit.prevent="record('receipts')">
+        <label>ລາຍການທີ່ຮັບ<select v-model="receipt.itemId" required><option value="">ເລືອກ</option><option v-for="item in selected.items.filter(i => i.received < i.quantity)" :key="item.id" :value="item.id">{{ productName(item.productId) }} {{ item.color }} {{ item.size }} · {{ item.quantity - item.received }}</option></select></label>
+        <label>ຈຳນວນທີ່ຮັບ<input v-model.number="receipt.quantity" type="number" min="1" required></label>
+        <label>ເລກອ້າງອີງ<input v-model="receipt.reference"></label>
+        <button :disabled="busy">ບັນທຶກຮັບສິນຄ້າ</button>
+      </form>
+      <form v-if="can('analytics:read') && selected.total - selected.paid - (selected.supplierCredit || 0) > 0" @submit.prevent="record('payments')">
+        <label>ຈຳນວນທີ່ຈ່າຍແລ້ວ<input v-model.number="payment.amountMinor" type="number" min="1" :max="selected.total - selected.paid - (selected.supplierCredit || 0)" required></label>
+        <label>ວິທີຈ່າຍ<select v-model="payment.method" required><option value="">ເລືອກ</option><option value="cash">ເງິນສົດ</option><option value="transfer">ໂອນເງິນ</option></select></label>
+        <label>ວັນທີຈ່າຍຈິງ<input v-model="payment.date" type="date" required></label>
+        <label>ເລກໃບຮັບເງິນ ຫຼື ເລກໂອນ<input v-model.trim="payment.reference" maxlength="120" required></label>
+        <label class="row"><input v-model="payment.confirmed" type="checkbox" required>ຢືນຢັນວ່າຈ່າຍແລ້ວ ແລະ ມີຫຼັກຖານ</label>
+        <p>ບັນທຶກການຈ່າຍເທົ່ານັ້ນ</p>
+        <button :disabled="busy">ບັນທຶກການຈ່າຍ</button>
+      </form>
+      <details v-if="selected.items.some(i => i.received > (i.returned || 0))">
+        <summary>ສົ່ງຄືນຜູ້ສະໜອງ</summary>
+        <form @submit.prevent="record('returns')">
+          <label>ລາຍການ<select v-model="supplierReturn.itemId" required><option value="">ເລືອກ</option><option v-for="item in selected.items.filter(i => i.received > (i.returned || 0))" :key="item.id" :value="item.id">{{ productName(item.productId) }} {{ item.color }} {{ item.size }}</option></select></label>
+          <label>ຈຳນວນສົ່ງຄືນ<input v-model.number="supplierReturn.quantity" type="number" min="1" required></label>
+          <label>ຍອດຫັກຄ້າງຈ່າຍ<input v-model.number="supplierReturn.amount" type="number" min="0" required></label>
+          <label>ເລກອ້າງອີງ<input v-model="supplierReturn.reference" required></label>
+          <button :disabled="busy">ບັນທຶກສົ່ງຄືນ</button>
+        </form>
+      </details>
+      <h3>ເອກະສານຈັດຊື້</h3>
+          <p class="muted">PDF / PNG / JPG ≤ 2 MB · ເອກະສານສ່ວນຕົວຂອງຮ້ານ, ບໍ່ສ້າງ Public URL.</p>
+          <label>File<input type="file" accept="application/pdf,image/png,image/jpeg" @change="pickDocument"></label><span v-if="docFile">{{ docFile.name }}</span>
+          <v-btn variant="outlined" :disabled="!docFile||docFile.size>2*1024*1024||docBusy" :loading="docBusy" @click="uploadDocument">ແນບເອກະສານ</v-btn>
+          <p v-for="doc in documents" :key="doc.id"><v-btn variant="text" :disabled="docBusy" prepend-icon="mdi-download" @click="downloadDocument(doc)">{{doc.filename}}</v-btn></p>
+          <h3>ປະຫວັດ</h3>
+      <ul><li v-for="event in selected.events || []" :key="event.id">{{ event.kind === 'receipt' ? 'ຮັບເຂົ້າ ' + event.quantity : event.kind === 'return' ? 'ສົ່ງຄືນ ' + event.quantity : 'ຈ່າຍ' }} · {{ money(event.amount, selected.currency) }} {{ event.reference }} · {{ event.paymentDate || (event.createdAt ? new Date(event.createdAt).toLocaleDateString('lo-LA', { timeZone: 'Asia/Vientiane' }) : '—') }}
+        <span v-if="event.kind === 'payment'">{{ event.moneyEventId ? (event.paymentMethod === 'cash' ? '· ເງິນສົດ · ລົງບັນຊີແລ້ວ' : '· ໂອນເງິນ · ລົງບັນຊີແລ້ວ') : '· ລາຍການເກົ່າ ຍັງບໍ່ຢືນຢັນຫຼັກຖານ' }}</span></li></ul>
+    </section>
+
+    <section class="panel">
+      <h2>ຍອດຄ້າງຈ່າຍຜູ້ສະໜອງ</h2>
+      <p v-if="!payables.some(row => row.outstanding > 0)">ບໍ່ມີຍອດຄ້າງຈ່າຍ</p>
+      <p v-for="row in payables.filter(row => row.outstanding > 0)" :key="row.supplierId + row.currency">
+        {{ supplierName(row.supplierId) }} · {{ money(row.outstanding, row.currency) }} <span v-if="row.nextDueDate">· {{ row.nextDueDate }}</span>
+      </p>
+    </section>
+    <section class="panel">
+      <h2>ໃບສັ່ງຊື້ລ່າສຸດ</h2>
+      <p v-if="!purchases.length">ຍັງບໍ່ມີໃບສັ່ງຊື້</p>
+      <button v-for="order in purchases" :key="order.id" type="button" class="purchase" :disabled="busy" @click="run(() => open(order.id))">{{ supplierName(order.supplierId) }} · {{ statuses[order.status] || order.status }} · {{ money(order.total, order.currency) }} ›</button>
+    </section>
+  </main>
+</template>
+
+<style scoped>
+.procurement { max-width: 840px; margin: auto; padding: 16px; display: grid; gap: 16px; }
+.panel { background: white; border: 1px solid #dce4ef; border-radius: 12px; padding: 16px; overflow-wrap: anywhere; }
+summary { font-weight: 700; cursor: pointer; min-height: 44px; }
+form, fieldset { display: grid; gap: 12px; margin-block: 12px; min-width: 0; }
+fieldset { border: 1px solid #dce4ef; border-radius: 8px; padding: 12px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 8px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+label { display: grid; gap: 4px; min-width: 0; }
+input:not([type=checkbox]), select { width: 100%; min-height: 48px; border: 1px solid #ccd7e4; border-radius: 8px; padding: 8px; font-size: 16px; background: #fff; }
+button { min-height: 44px; border: 1px solid #ccd7e4; border-radius: 8px; padding: 8px 12px; color: #245a9d; }
+button:disabled { opacity: .6; }
+.purchase { width: 100%; text-align: start; margin-top: 8px; }
+.error { color: #a52a38; }
+ul { padding-inline-start: 22px; }
+</style>

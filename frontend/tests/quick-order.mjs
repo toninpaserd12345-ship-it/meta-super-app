@@ -19,7 +19,7 @@ let body,attempts=0,stockReads=0
 const scope={
   sendConfirmation:ref(true),
   computed,ref,quickWarehouse:ref(warehouseId),quickIds:ref([productId,secondID].filter(Boolean)),quickStock:{check:()=>stockReads<=1,refresh:async()=>{stockReads++}},pendingQuickOrder:ref(),l:x=>x.en,validOrderPhone:phoneExports.validOrderPhone,requestKey,selectedOrderProduct:ref(product),products:ref(second?[product,second]:[product]),extraItems:ref(second?[{key:'second',productId:second.id,color:'',size:'',quantity:2}]:[]),activeSenderSummary:ref({key:'test',senderId:'test',pageId:'page',platform:'facebook'}),warehouses:ref([{id:warehouseId}]),
-  quickOrderForm:{productId,quantity:1,color:'red',size:'M'},activeSender:ref('test'),
+  quickOrderForm:{productId,quantity:1,color:'red',size:'M',deliveryCourier:'HAL Logistics'},activeSender:ref('test'),
   recipient:{name:'Synthetic',address:'Fixture',phone:'02012345678',method:'cod'},
   conversations:ref({}),leads:ref({test:{id,pageId:'page'}}),submittingOrder:ref(false),
   conversationKey:(page,sender)=>JSON.stringify([page,sender]),linkedOrder:ref(),activeAccount:ref({id:'local'}),shippingOrder:ref(),supportsAutomaticShipping:c=>c==='Anousith Express',nextTick:async()=>{},orderError:ref(''),quickOrderDialog:ref(true),statusNotice:ref(''),loadError:ref(''),setTimeout:()=>{},
@@ -30,7 +30,7 @@ const scope={
     attempts++;if(attempts===1){body=JSON.parse(JSON.stringify(options.body));throw {statusCode:503}}
     assert.deepEqual(JSON.parse(JSON.stringify(options.body)),body)
     body={...options.body,creatorId:"spoofed",origin:"spoofed",customerPlatform:"spoofed"}
-    return {id:'fixture',accountId:'local',deliveryCourier:'Anousith Express',senderId:'test',fulfillmentStatus:'confirmed',orderNumber:'TEST',totalAmount:105,currency:'LAK'}
+    return {id:'fixture',accountId:'local',deliveryCourier:'HAL Logistics',senderId:'test',fulfillmentStatus:'confirmed',orderNumber:'TEST',totalAmount:105,currency:'LAK'}
   }
 }
 const run=Function(...Object.keys(scope),js+';return submitQuickOrder()')
@@ -45,5 +45,6 @@ assert.equal(body.items[0].unitPrice,105)
 assert.equal(body.items.length,second?2:1)
 if(second){assert.equal(body.items[1].productId,second.id);assert.equal(body.items[1].quantity,2);assert.equal(body.items[1].unitPrice,200)}
 assert.equal(scope.linkedOrder.value.id,'fixture')
-assert.equal(scope.shippingOrder.value.id,'fixture')
+assert.equal(body.deliveryCourier,'HAL Logistics')
+assert.equal(scope.shippingOrder.value,undefined)
 process.stdout.write(JSON.stringify(body))

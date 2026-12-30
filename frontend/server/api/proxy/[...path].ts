@@ -19,6 +19,23 @@ export default defineEventHandler(async (event) => {
       requireClaim(context, ['api/v1/anousith/verification','api/v1/anousith/inbox'].includes(path) ? 'settings:update' : path.startsWith('api/v1/orders/') ? 'orders:update' : event.method === 'GET' ? 'orders:read' : 'settings:update')
     }
     if(path==='api/v1/anousith/inbox'||path==='api/v1/orders/customer-history')requireClaim(context,'orders:read')
+    if(['api/v1/orders/cod-remittances','api/v1/orders/cash-overview','api/v1/orders/cash-events','api/v1/orders/owner-overview','api/v1/orders/ad-profit','api/v1/orders/cash-closes','api/v1/orders/cash-export','api/v1/orders/carrier-performance','api/v1/orders/stock-insights','api/v1/orders/profit-statement','api/v1/orders/customer-insights'].includes(path)){requireClaim(context,'analytics:read');requireClaim(context,'settings:update')}
+    if(path==='api/v1/orders/return-inspections')requireClaim(context,'orders:read')
+    if(/^api\/v1\/orders\/[^/]+\/return-inspections$/.test(path))requireClaim(context,'orders:update')
+    if(/^api\/v1\/orders\/[^/]+\/anousith\/link-external$/.test(path)){requireClaim(context,'orders:update');requireClaim(context,'settings:update');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
+    if(path==='api/v1/orders/staff-performance'){requireClaim(context,'analytics:read');requireClaim(context,'users:read')}
+    if(path==='api/v1/orders/staff-commission'){requireClaim(context,'settings:update');requireClaim(context,'users:update')}
+    if(path.startsWith('api/v1/procurement/'))requireClaim(context,'settings:update')
+    if(path==='api/v1/orders/owner-overview')requireClaim(context,'orders:read')
+    if(path==='api/v1/orders/customer-overview'){requireClaim(context,'customers:read');requireClaim(context,'orders:read')}
+    if(/^api\/v1\/team\/warehouse-scopes(?:\/[^/]+)?$/.test(path)){
+      requireClaim(context,'users:read')
+      requireClaim(context,'users:update')
+      if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})
+    }
+    if(path==='api/v1/stock-transfers')requireClaim(context,'pages:connect')
+    if(path==='api/v1/orders/customer-insights')requireClaim(context,'customers:read')
+    if(path==='api/v1/anousith/adopt'){requireClaim(context,'orders:create');requireClaim(context,'settings:update');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
     const requiredClaim = claimForRequest(path, event.method)
     if (requiredClaim) requireClaim(context, requiredClaim)
 

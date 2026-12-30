@@ -1,7 +1,8 @@
 <script setup lang="ts">
 definePageMeta({ middleware: 'auth' })
 const fetchApi = (url: string, options?: any) => $fetch(url, options)
-const { user, can } = useAuth()
+const { user, can, activeAccount } = useAuth()
+const mayManageWarehouse = computed(() => ['owner', 'admin'].some(role => role === user.value?.accounts?.find(member => member.account.id === activeAccount.value?.id)?.role) && can('users:update'))
 const { l } = useLocale()
 
 const members = ref<any[]>([])
@@ -10,7 +11,7 @@ const loadError = ref('')
 const updatingMember = ref('')
 
 const inviteModal = ref(false)
-const inviteForm = ref({ email: '', name: '', role: 'employee' })
+const inviteForm = ref({ email: '', name: '', role: 'member' })
 const inviteError = ref('')
 const inviteLoading = ref(false)
 const inviteResult = ref<any>(null)
@@ -62,7 +63,7 @@ const submitInvite = async () => {
 const closeInviteModal = () => {
   inviteModal.value = false
   inviteResult.value = null
-  inviteForm.value = { email: '', name: '', role: 'employee' }
+  inviteForm.value = { email: '', name: '', role: 'member' }
 }
 
 const removeMember = async (id: string) => {
@@ -93,6 +94,7 @@ onMounted(() => {
   <div class="settings-section">
     <div class="header-row">
       <div>
+        <v-btn v-if="mayManageWarehouse" to="/settings/warehouse-access" variant="text" prepend-icon="mdi-warehouse">{{ l({lo:'ສິດເຂົ້າເຖິງສາງ',th:'สิทธิ์เข้าถึงคลัง',en:'Warehouse access'}) }}</v-btn>
         <h2>{{ l({lo:'ສະມາຊິກທີມ',th:'สมาชิกทีม',en:'Team Members'}) }}</h2>
         <p class="subtitle">{{ l({lo:'ຈັດການຜູ້ທີ່ເຂົ້າໃຊ້ Workspace ໄດ້',th:'จัดการผู้ที่สามารถเข้าถึงพื้นที่ทำงาน',en:'Manage who has access to your workspace.'}) }}</p>
       </div>
@@ -131,7 +133,8 @@ onMounted(() => {
                 <option v-if="member.role==='owner'" value="owner" disabled>{{ l({lo:'ເຈົ້າຂອງຮ້ານ (Owner)',th:'เจ้าของ (Owner)',en:'Owner'}) }}</option>
                 <option value="admin">Admin</option>
                 <option value="manager">Manager</option>
-                <option value="employee">Employee</option>
+                <option value="member">Employee / Cashier</option>
+                <option value="viewer">Viewer</option>
               </select>
             </td>
             <td>
@@ -209,7 +212,8 @@ onMounted(() => {
             >
               <option value="admin">Admin</option>
               <option value="manager">Manager</option>
-              <option value="employee">Employee</option>
+              <option value="member">Employee / Cashier</option>
+                <option value="viewer">Viewer</option>
             </select>
           </div>
           
@@ -269,7 +273,7 @@ onMounted(() => {
 }
 .badge.admin { background: var(--color-error-soft); color: var(--color-error); }
 .badge.manager { background: var(--color-primary-soft); color: var(--color-primary); }
-.badge.employee { background: var(--color-success-soft); color: var(--color-success); }
+.badge.member { background: var(--color-success-soft); color: var(--color-success); }
 
 .text-danger { color: var(--color-error); }
 .role-select{min-height:40px;padding:6px 10px;border:1px solid var(--color-border);border-radius:9px;color:var(--color-text);background:var(--color-surface)}

@@ -28,10 +28,21 @@ type CheckoutInvite struct {
 	Attempted                                                                   bool
 }
 type InsightSnapshot struct {
-	AccountID string `gorm:"primaryKey"`
-	AdAccount string `gorm:"primaryKey"`
-	Period    string `gorm:"primaryKey"`
-	Zone      string
-	Data      string
-	UpdatedAt time.Time
+	AccountID    string `gorm:"primaryKey"`
+	AdAccount    string `gorm:"primaryKey"`
+	Period       string `gorm:"primaryKey"`
+	Zone         string
+	Currency     string
+	FX           float64
+	VerifiedZero bool
+	Data         string
+	UpdatedAt    time.Time
+}
+
+// Last observed ad accounts; retain historical observations to avoid silently
+// losing potentially uncovered spend when access changes.
+type AdAccountObservation struct {
+	AccountID      string    `gorm:"primaryKey;type:uuid" json:"-"`
+	AdAccount      string    `gorm:"primaryKey" json:"adAccount"`
+	LastObservedAt time.Time `json:"lastObservedAt"`
 }

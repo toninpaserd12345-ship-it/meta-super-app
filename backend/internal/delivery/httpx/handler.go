@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/mail"
@@ -174,44 +175,47 @@ func (h *Handler) App() *fiber.App {
 	auth.Get("/api/v1/meta/ad-accounts/:adAccountID/strategy-settings/history", requireAccount(h.auth, domain.ClaimPagesRead), h.getAdStrategySettingsHistory)
 	auth.Get("/api/v1/meta/ad-accounts/:adAccountID/performance-analysis", requireAccount(h.auth, domain.ClaimPagesRead), h.getAdPerformanceAnalysis)
 	auth.Get("/api/v1/products", requireAccount(h.auth, domain.ClaimPagesRead, "orders:create"), h.products)
-	auth.Post("/api/v1/products", requireAccount(h.auth, domain.ClaimPagesConnect), h.saveProduct)
-	auth.Delete("/api/v1/products/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.deleteProduct)
-	auth.Get("/api/v1/products/:id/stock", requireAccount(h.auth, domain.ClaimPagesRead, "orders:create"), h.getProductStocks)
-	auth.Get("/api/v1/products/:id/stock/history", requireAccount(h.auth, domain.ClaimPagesRead), h.stockHistory)
-	auth.Post("/api/v1/products/:id/stock/adjust", requireAccount(h.auth, domain.ClaimPagesConnect), h.adjustStock)
-	auth.Post("/api/v1/products/:id/stock", requireAccount(h.auth, domain.ClaimPagesConnect), h.setProductStock)
+	auth.Post("/api/v1/products", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, h.saveProduct)
+	auth.Delete("/api/v1/products/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, h.deleteProduct)
+	auth.Get("/api/v1/products/:id/stock", requireAccount(h.auth, domain.ClaimPagesRead, "orders:create"), h.warehouseOperation, h.getProductStocks)
+	auth.Get("/api/v1/products/:id/stock/history", requireAccount(h.auth, domain.ClaimPagesRead), h.warehouseOperation, h.stockHistory)
+	auth.Post("/api/v1/products/:id/stock/adjust", requireAccount(h.auth, domain.ClaimPagesConnect), h.warehouseOperation, h.adjustStock)
+	auth.Post("/api/v1/products/:id/stock", requireAccount(h.auth, domain.ClaimPagesConnect), h.warehouseOperation, h.setProductStock)
 
 	// Warehouses & Shops
-	auth.Get("/api/v1/warehouses/:id/stock", requireAccount(h.auth, domain.ClaimPagesRead, "orders:create"), h.locationStocks)
-	auth.Get("/api/v1/warehouses", requireAccount(h.auth, domain.ClaimPagesRead, "orders:create"), h.listWarehouses)
-	auth.Post("/api/v1/warehouses", requireAccount(h.auth, domain.ClaimPagesConnect), h.createWarehouse)
-	auth.Put("/api/v1/warehouses/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.updateWarehouse)
-	auth.Delete("/api/v1/warehouses/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.deleteWarehouse)
+	auth.Get("/api/v1/warehouses/:id/stock", requireAccount(h.auth, domain.ClaimPagesRead, "orders:create"), h.warehouseOperation, h.locationStocks)
+	auth.Post("/api/v1/stock-transfers", requireAccount(h.auth, domain.ClaimPagesConnect), h.warehouseOperation, h.stockTransfer)
+	auth.Get("/api/v1/warehouses", requireAccount(h.auth, domain.ClaimPagesRead, "orders:create"), h.warehouseOperation, h.listWarehouses)
+	auth.Post("/api/v1/warehouses", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, h.createWarehouse)
+	auth.Put("/api/v1/warehouses/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, h.updateWarehouse)
+	auth.Delete("/api/v1/warehouses/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, h.deleteWarehouse)
 
-	auth.Get("/api/v1/anousith/inbox", requireAccount(h.auth, "orders:read"), requireAccount(h.auth, "settings:update"), h.merchantHandler(h.merchantInbox))
-	auth.Get("/api/v1/anousith/requested", requireAccount(h.auth, "orders:read"), h.merchantHandler(h.merchantParcels))
-	auth.Get("/api/v1/anousith/verification", requireAccount(h.auth, "settings:update"), h.merchantHandler(h.merchantVerification))
-	auth.Get("/api/v1/anousith/branches", requireAccount(h.auth, "orders:read"), h.merchantHandler(h.merchantDirectory))
-	auth.Get("/api/v1/anousith", requireAccount(h.auth, "orders:read"), h.merchantHandler(h.merchantStatus))
-	auth.Post("/api/v1/anousith", requireAccount(h.auth, "settings:update"), h.merchantHandler(h.merchantLogin))
-	auth.Delete("/api/v1/anousith", requireAccount(h.auth, "settings:update"), h.merchantHandler(h.merchantDisconnect))
-	auth.Post("/api/v1/orders/:id/shipment/book", requireAccount(h.auth, "orders:update"), h.carrierHandler(h.merchantCreate, func() bool { return h.Orders != nil }))
-	auth.Post("/api/v1/orders/:id/anousith", requireAccount(h.auth, "orders:update"), h.merchantHandler(h.merchantTracking))
+	auth.Get("/api/v1/anousith/inbox", requireAccount(h.auth, "orders:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantInbox))
+	auth.Get("/api/v1/anousith/requested", requireAccount(h.auth, "orders:read"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantParcels))
+	auth.Get("/api/v1/anousith/verification", requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantVerification))
+	auth.Get("/api/v1/anousith/branches", requireAccount(h.auth, "orders:read"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantDirectory))
+	auth.Get("/api/v1/anousith", requireAccount(h.auth, "orders:read"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantStatus))
+	auth.Post("/api/v1/anousith/adopt", requireAccount(h.auth, "orders:create"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantAdoptExternal))
+	auth.Post("/api/v1/anousith", requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantLogin))
+	auth.Delete("/api/v1/anousith", requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantDisconnect))
+	auth.Post("/api/v1/orders/:id/shipment/book", requireAccount(h.auth, "orders:update"), h.unrestrictedWarehouse, h.carrierHandler(h.merchantCreate, func() bool { return h.Orders != nil }))
+	auth.Post("/api/v1/orders/:id/anousith/link-external", requireAccount(h.auth, "orders:update"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantLinkExternal))
+	auth.Post("/api/v1/orders/:id/anousith", requireAccount(h.auth, "orders:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantTracking))
 	// Orders Management & Stock Deduction
-	auth.Get("/api/v1/order-notifications", requireAccount(h.auth, "orders:read"), h.orderPushKey)
-	auth.Put("/api/v1/order-notifications", requireAccount(h.auth, "orders:read"), h.orderPushSubscribe)
+	auth.Get("/api/v1/order-notifications", requireAccount(h.auth, "orders:read"), h.unrestrictedWarehouse, h.orderPushKey)
+	auth.Put("/api/v1/order-notifications", requireAccount(h.auth, "orders:read"), h.unrestrictedWarehouse, h.warehouseOperation, h.orderPushSubscribe)
 	auth.Delete("/api/v1/order-notifications", requireAccount(h.auth, "orders:read"), h.orderPushRevoke)
-	auth.Get("/api/v1/orders", requireAccount(h.auth, "orders:read"), h.listOrders)
-	auth.Post("/api/v1/orders", requireAccount(h.auth, "orders:create"), h.createOrder)
-	auth.Post("/api/v1/orders/invite", requireAccount(h.auth, domain.ClaimPagesConnect), h.invite)
-	auth.Get("/api/v1/orders/bound/:lead", requireAccount(h.auth, domain.ClaimPagesRead), func(c fiber.Ctx) error {
+	auth.Get("/api/v1/orders", requireAccount(h.auth, "orders:read"), h.warehouseOperation, h.listOrders)
+	auth.Post("/api/v1/orders", requireAccount(h.auth, "orders:create"), h.warehouseOperation, h.createOrder)
+	auth.Post("/api/v1/orders/invite", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, h.invite)
+	auth.Get("/api/v1/orders/bound/:lead", requireAccount(h.auth, domain.ClaimPagesRead), h.unrestrictedWarehouse, func(c fiber.Ctx) error {
 		id, e := h.Orders.Bound(c.Context(), c.Locals("accountID").(string), c.Params("lead"))
 		if e != nil {
 			return c.SendStatus(404)
 		}
 		return c.JSON(fiber.Map{"productId": id})
 	})
-	auth.Post("/api/v1/orders/import-spend", requireAccount(h.auth, domain.ClaimPagesConnect), func(c fiber.Ctx) error {
+	auth.Post("/api/v1/orders/import-spend", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, func(c fiber.Ctx) error {
 		var in usecase.SpendImport
 		if c.Bind().JSON(&in) != nil {
 			return c.SendStatus(400)
@@ -221,7 +225,7 @@ func (h *Handler) App() *fiber.App {
 		}
 		return c.SendStatus(204)
 	})
-	auth.Get("/api/v1/orders/profit", requireAccount(h.auth, "analytics:read"), func(c fiber.Ctx) error {
+	auth.Get("/api/v1/orders/profit", requireAccount(h.auth, "analytics:read"), h.unrestrictedWarehouse, func(c fiber.Ctx) error {
 		if c.Query("since") != "" || c.Query("until") != "" {
 			rows, e := h.Orders.PeriodProfit(c.Context(), c.Locals("accountID").(string), c.Query("since"), c.Query("until"))
 			if e != nil {
@@ -235,16 +239,37 @@ func (h *Handler) App() *fiber.App {
 		}
 		return c.JSON(rows)
 	})
-	auth.Put("/api/v1/orders/spend", requireAccount(h.auth, domain.ClaimPagesConnect), h.saveSpend)
-	auth.Get("/api/v1/orders/customer-history", requireAccount(h.auth, "orders:read"), h.customerHistory)
-	auth.Get("/api/v1/orders/:id", requireAccount(h.auth, "orders:read"), h.getOrder)
-	auth.Put("/api/v1/orders/:id/status", requireAccount(h.auth, domain.ClaimPagesConnect), h.updateOrderStatus)
-	auth.Delete("/api/v1/orders/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.deleteOrder)
+	auth.Put("/api/v1/orders/spend", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, h.saveSpend)
+	h.registerProcurement(auth)
+	auth.Get("/api/v1/orders/stock-insights", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.stockInsights)
+	auth.Get("/api/v1/orders/carrier-performance", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.carrierPerformance)
+	auth.Get("/api/v1/orders/owner-overview", requireAccount(h.auth, "orders:read"), requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.ownerOverview)
+	auth.Get("/api/v1/orders/profit-statement", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.profitStatement)
+	auth.Get("/api/v1/orders/ad-profit", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.commerceAttribution)
+	auth.Get("/api/v1/orders/staff-performance", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "users:read"), h.unrestrictedWarehouse, h.staffPerformance)
+	auth.Post("/api/v1/orders/staff-commission", requireAccount(h.auth, "settings:update"), requireAccount(h.auth, "users:update"), h.unrestrictedWarehouse, h.staffCommission)
+	auth.Get("/api/v1/orders/cash-closes", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.listCashCloses)
+	auth.Post("/api/v1/orders/cash-closes", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.closeCashDay)
+	auth.Get("/api/v1/orders/cash-export", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.exportCash)
+	auth.Get("/api/v1/orders/cash-overview", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.cashOverview)
+	auth.Post("/api/v1/orders/cash-events", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.recordMoney)
+	auth.Get("/api/v1/orders/cod-remittances", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.listCODRemittances)
+	auth.Post("/api/v1/orders/cod-remittances", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.recordCODRemittance)
+	auth.Get("/api/v1/orders/return-inspections", requireAccount(h.auth, "orders:read"), h.warehouseOperation, h.listReturnInspections)
+	auth.Post("/api/v1/orders/:id/return-inspections", requireAccount(h.auth, "orders:update"), h.warehouseOperation, h.inspectReturn)
+	auth.Get("/api/v1/orders/customer-insights", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "customers:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.customerInsight)
+	auth.Get("/api/v1/orders/customer-overview", requireAccount(h.auth, "customers:read"), requireAccount(h.auth, "orders:read"), h.unrestrictedWarehouse, h.customerOverview)
+	auth.Get("/api/v1/orders/customer-history", requireAccount(h.auth, "orders:read"), h.warehouseOperation, h.customerHistory)
+	auth.Get("/api/v1/orders/:id", requireAccount(h.auth, "orders:read"), h.warehouseOperation, h.getOrder)
+	auth.Put("/api/v1/orders/:id/status", requireAccount(h.auth, domain.ClaimPagesConnect), h.warehouseOperation, h.updateOrderStatus)
+	auth.Delete("/api/v1/orders/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.warehouseOperation, h.deleteOrder)
+	auth.Get("/api/v1/team/warehouse-scopes", requireAccount(h.auth, "users:read"), requireAccount(h.auth, "users:update"), h.warehouseScopeSettings)
+	auth.Put("/api/v1/team/warehouse-scopes/:userID", requireAccount(h.auth, "users:read"), requireAccount(h.auth, "users:update"), h.setWarehouseScope)
 	// Team Management
 	auth.Get("/api/v1/team", requireAccount(h.auth, "users:read"), h.teamList)
-	auth.Post("/api/v1/team/invite", requireAccount(h.auth, "users:invite"), h.teamInvite)
-	auth.Put("/api/v1/team/:userID", requireAccount(h.auth, "users:update"), h.teamUpdateRole)
-	auth.Delete("/api/v1/team/:userID", requireAccount(h.auth, "users:remove"), h.teamRemove)
+	auth.Post("/api/v1/team/invite", requireAccount(h.auth, "users:invite"), h.unrestrictedWarehouse, h.teamInvite)
+	auth.Put("/api/v1/team/:userID", requireAccount(h.auth, "users:update"), h.unrestrictedWarehouse, h.teamUpdateRole)
+	auth.Delete("/api/v1/team/:userID", requireAccount(h.auth, "users:remove"), h.unrestrictedWarehouse, h.teamRemove)
 
 	// Billing
 	auth.Get("/api/v1/billing/plans", requireAccount(h.auth, "dashboard:read"), h.billingPlans)
@@ -277,11 +302,34 @@ func (h *Handler) App() *fiber.App {
 func (h *Handler) products(c fiber.Ctx) error {
 	ctx, cancel := requestContext(c)
 	defer cancel()
+	if h.Orders == nil {
+		return warehouseScopeError(c, usecase.ErrWarehouseScopeDenied)
+	}
+	scope, err := h.Orders.WarehouseScope(ctx, c.Locals("accountID").(string), userID(c))
+	if err != nil {
+		return warehouseScopeError(c, err)
+	}
 	items, err := h.Product.ListProducts(ctx, userID(c), c.Locals("accountID").(string))
 	if err != nil {
 		return usecaseError(c, err)
 	}
 	for i := range items {
+		if scope.Restricted {
+			items[i].Quantity = nil
+			var variants []map[string]json.RawMessage
+			if json.Unmarshal([]byte(items[i].Variants), &variants) == nil {
+				for _, variant := range variants {
+					delete(variant, "quantity")
+				}
+				data, err := json.Marshal(variants)
+				if err != nil {
+					return usecaseError(c, err)
+				}
+				items[i].Variants = string(data)
+			} else {
+				items[i].Variants = ""
+			}
+		}
 		if !accountCan(c, "analytics:read") {
 			items[i].Cost = nil
 			items[i].PackagingCost = 0
@@ -653,6 +701,11 @@ func (h *Handler) metaAdAccounts(c fiber.Ctx) error {
 	items, err := h.meta.ListAdAccounts(ctx, userID(c), c.Locals("accountID").(string))
 	if err != nil {
 		return usecaseError(c, err)
+	}
+	if h.Orders != nil {
+		if e := h.Orders.RecordObservedAdAccounts(ctx, c.Locals("accountID").(string), items); e != nil {
+			return fail(c, 500, "ad_coverage_storage", "Could not save account coverage.")
+		}
 	}
 	return c.JSON(fiber.Map{"items": items})
 }

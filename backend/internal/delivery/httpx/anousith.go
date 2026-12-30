@@ -179,3 +179,28 @@ func (h *Handler) merchantInbox(ctx context.Context, c fiber.Ctx, a string) (any
 	}
 	return h.anousith.Inbox(ctx, a, from, through, refresh == "1")
 }
+
+func (h *Handler) merchantLinkExternal(ctx context.Context, c fiber.Ctx, a string) (any, error) {
+	var input struct {
+		Workspace string
+		Tracking  string
+		Confirm   bool
+	}
+	id := c.Params("id")
+	if _, e := uuid.Parse(id); e != nil || len(c.Body()) > 4096 || c.Bind().JSON(&input) != nil || input.Workspace != a || !input.Confirm {
+		return nil, invalidCarrierRequest
+	}
+	return h.anousith.LinkExternalParcel(ctx, a, id, input.Tracking, input.Confirm)
+}
+
+func (h *Handler) merchantAdoptExternal(ctx context.Context, c fiber.Ctx, a string) (any, error) {
+	var in usecase.ExternalAdoptInput
+	if len(c.Body()) > 32768 || c.Bind().JSON(&in) != nil {
+		return nil, invalidCarrierRequest
+	}
+	o, e := h.anousith.AdoptExternal(ctx, a, userID(c), in)
+	if e != nil {
+		return nil, e
+	}
+	return orderForRole(c, o), nil
+}

@@ -36,6 +36,9 @@ func (u *Team) ListMembers(ctx context.Context, accountID string) ([]domain.Memb
 }
 
 func (u *Team) InviteMember(ctx context.Context, accountID string, in InviteInput) (*InviteOutput, error) {
+	if !domain.CanManageWorkspaceRole(domain.RoleOwner, in.Role) {
+		return nil, ErrUnauthorized
+	}
 	user, err := u.users.FindByEmail(ctx, in.Email)
 	var generatedPassword string
 
@@ -65,6 +68,9 @@ func (u *Team) InviteMember(ctx context.Context, accountID string, in InviteInpu
 }
 
 func (u *Team) UpdateRole(ctx context.Context, accountID, userID string, role domain.Role) error {
+	if !domain.CanManageWorkspaceRole(domain.RoleOwner, role) {
+		return ErrUnauthorized
+	}
 	claims := domain.DefaultRoleClaims[role]
 	return u.accounts.UpdateMemberRole(ctx, accountID, userID, role, claims)
 }

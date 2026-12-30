@@ -52,6 +52,9 @@ func (h *Handler) createOrder(c fiber.Ctx) error {
 	}
 	order, err := h.Orders.CreateOrder(c.Context(), accountID, in)
 	if err != nil {
+		if errors.Is(err, usecase.ErrWarehouseScopeDenied) {
+			return warehouseScopeError(c, err)
+		}
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
 	return c.Status(fiber.StatusCreated).JSON(orderForRole(c, order))
@@ -64,8 +67,12 @@ func (h *Handler) updateOrderStatus(c fiber.Ctx) error {
 	if err := c.Bind().JSON(&in); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid request body"})
 	}
+	in.ActorID = userID(c)
 	order, err := h.Orders.UpdateOrderStatus(c.Context(), accountID, id, in)
 	if err != nil {
+		if errors.Is(err, usecase.ErrWarehouseScopeDenied) {
+			return warehouseScopeError(c, err)
+		}
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
 	return c.JSON(orderForRole(c, order))
@@ -75,6 +82,9 @@ func (h *Handler) deleteOrder(c fiber.Ctx) error {
 	accountID := c.Locals("accountID").(string)
 	id := c.Params("id")
 	if err := h.Orders.DeleteOrder(c.Context(), accountID, id); err != nil {
+		if errors.Is(err, usecase.ErrWarehouseScopeDenied) {
+			return warehouseScopeError(c, err)
+		}
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
 	return c.JSON(fiber.Map{"status": "deleted"})
@@ -122,18 +132,241 @@ func (h *Handler) customerHistory(c fiber.Ctx) error {
 	if e != nil {
 		return c.SendStatus(400)
 	}
-	result, e := h.Orders.CustomerHistory(c.Context(), c.Locals("accountID").(string), c.Query("phone"), offset)
+	result, e := h.Orders.CustomerHistory(c.Context(), c.Locals("accountID").(string), c.Query("phone"), offset, accountCan(c, "analytics:read"))
 	if errors.Is(e, usecase.ErrHistoryPhone) {
 		return fail(c, 400, "history_phone", "Enter a complete phone number.")
 	}
 	if e != nil {
 		return fail(c, 500, "history_unavailable", "Could not load customer history.")
 	}
-	out := fiber.Map{"orders": result.Orders, "total": result.Total}
-	if h.anousith != nil && accountCan(c, "settings:update") {
+	out := fiber.Map{"orders": result.Orders, "total": result.Total, "summary": result.Summary}
+	if !result.WarehouseRestricted && h.anousith != nil && accountCan(c, "settings:update") {
 		if list, err := h.anousith.CustomerCarrierHistory(c.Context(), c.Locals("accountID").(string), c.Query("phone")); err == nil {
 			out["carrier"] = list
 		}
 	}
 	return c.JSON(out)
+}
+
+func (h *Handler) listCODRemittances(c fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	rows, e := h.Orders.ListCODRemittances(c.Context(), c.Locals("accountID").(string))
+	if e != nil {
+		return fail(c, 500, "remittance_unavailable", "Unable to load remittance ledger.")
+	}
+	return c.JSON(fiber.Map{"items": rows})
+}
+func (h *Handler) recordCODRemittance(c fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	var input usecase.CODRemittanceInput
+	if len(c.Body()) > 50000 || c.Bind().JSON(&input) != nil {
+		return c.SendStatus(400)
+	}
+	batch, e := h.Orders.RecordCODRemittance(c.Context(), c.Locals("accountID").(string), userID(c), input)
+	if errors.Is(e, usecase.ErrRemittance) {
+		return fail(c, 400, "remittance_invalid", "Check evidence and reconcile net amount.")
+	}
+	if errors.Is(e, usecase.ErrClosedCashDate) {
+		return fail(c, 409, "cash_date_closed", "Cash date already closed.")
+	}
+	if errors.Is(e, usecase.ErrRemittanceConflict) {
+		return fail(c, 409, "remittance_conflict", "Receipt or order conflicts with recorded evidence.")
+	}
+	if e != nil {
+		return fail(c, 500, "remittance_unavailable", "Unable to record remittance.")
+	}
+	return c.JSON(batch)
+}
+
+func (h *Handler) listReturnInspections(c fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	list, e := h.Orders.ListReturnInspections(c.Context(), c.Locals("accountID").(string))
+	if e != nil {
+		return fail(c, 500, "returns_unavailable", "Unable to load return inspections.")
+	}
+	return c.JSON(fiber.Map{"items": list})
+}
+func (h *Handler) inspectReturn(c fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	var input usecase.ReturnInspectionInput
+	if len(c.Body()) > 50000 || c.Bind().JSON(&input) != nil {
+		return c.SendStatus(400)
+	}
+	result, e := h.Orders.InspectReturn(c.Context(), c.Locals("accountID").(string), userID(c), c.Params("id"), input)
+	if errors.Is(e, usecase.ErrWarehouseScopeDenied) {
+		return warehouseScopeError(c, e)
+	}
+	if errors.Is(e, usecase.ErrReturnInspection) {
+		return fail(c, 409, "return_conflict", "Return not eligible or inspected quantities exceed original order.")
+	}
+	if e != nil {
+		return fail(c, 500, "returns_unavailable", "Unable to record return inspection.")
+	}
+	return c.JSON(result)
+}
+
+func (h *Handler) cashOverview(c fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	result, e := h.Orders.CashOverview(c.Context(), c.Locals("accountID").(string), c.Query("from"), c.Query("through"))
+	if errors.Is(e, usecase.ErrMoneyEvidence) {
+		return c.SendStatus(400)
+	}
+	if e != nil {
+		return fail(c, 500, "cash_unavailable", "Cash ledger is unavailable.")
+	}
+	return c.JSON(result)
+}
+func (h *Handler) recordMoney(c fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	var input usecase.MoneyInput
+	if len(c.Body()) > 8192 || c.Bind().JSON(&input) != nil {
+		return c.SendStatus(400)
+	}
+	row, e := h.Orders.RecordMoney(c.Context(), c.Locals("accountID").(string), userID(c), input)
+	if errors.Is(e, usecase.ErrMoneyEvidence) {
+		return fail(c, 400, "cash_invalid", "Verify the evidence, date and amount.")
+	}
+	if errors.Is(e, usecase.ErrClosedCashDate) {
+		return fail(c, 409, "cash_date_closed", "Cash date already closed.")
+	}
+	if errors.Is(e, usecase.ErrMoneyConflict) {
+		return fail(c, 409, "cash_conflict", "Evidence conflicts with the order or a prior receipt.")
+	}
+	if e != nil {
+		return fail(c, 500, "cash_unavailable", "Cash ledger is unavailable.")
+	}
+	return c.JSON(row)
+}
+
+func (h *Handler) staffPerformance(c fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	result, e := h.Orders.StaffPerformance(c.Context(), c.Locals("accountID").(string), c.Query("from"), c.Query("through"))
+	if errors.Is(e, usecase.ErrCommission) {
+		return c.SendStatus(400)
+	}
+	if e != nil {
+		return fail(c, 500, "staff_report_unavailable", "Staff report unavailable.")
+	}
+	return c.JSON(result)
+}
+func (h *Handler) staffCommission(c fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	var in struct {
+		StaffID string
+		BPS     *int
+	}
+	if len(c.Body()) > 4096 || c.Bind().JSON(&in) != nil || in.BPS == nil {
+		return c.SendStatus(400)
+	}
+	result, e := h.Orders.SetStaffRate(c.Context(), c.Locals("accountID").(string), userID(c), in.StaffID, *in.BPS)
+	if errors.Is(e, usecase.ErrCommission) {
+		return c.SendStatus(400)
+	}
+	if e != nil {
+		return fail(c, 500, "staff_rate_unavailable", "Commission setting unavailable.")
+	}
+	return c.JSON(result)
+}
+
+func (h *Handler) customerOverview(c fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	result, e := h.Orders.CustomerOverview(c.Context(), c.Locals("accountID").(string), c.Query("from"), c.Query("through"))
+	if errors.Is(e, usecase.ErrHistoryPhone) {
+		return c.SendStatus(400)
+	}
+	if e != nil {
+		return fail(c, 500, "customers_unavailable", "Customer summary unavailable.")
+	}
+	// Cash detail is sensitive; operational staff can see counts without money evidence.
+	if !accountCan(c, "analytics:read") {
+		for i := range result.Rows {
+			result.Rows[i].RecordedReceiptsMinor = 0
+			result.Rows[i].RecordedCODNetLAK = 0
+		}
+	}
+	return c.JSON(result)
+}
+
+func (h *Handler) listCashCloses(c fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	result, e := h.Orders.ListCashCloses(c.Context(), c.Locals("accountID").(string))
+	if e != nil {
+		return c.SendStatus(500)
+	}
+	return c.JSON(fiber.Map{"items": result})
+}
+func (h *Handler) closeCashDay(c fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	var input usecase.CloseDayInput
+	if len(c.Body()) > 4096 || c.Bind().JSON(&input) != nil {
+		return c.SendStatus(400)
+	}
+	result, e := h.Orders.CloseCashDay(c.Context(), c.Locals("accountID").(string), userID(c), input)
+	if errors.Is(e, usecase.ErrMoneyEvidence) {
+		return c.SendStatus(400)
+	}
+	if e != nil {
+		return c.SendStatus(500)
+	}
+	return c.JSON(result)
+}
+func (h *Handler) exportCash(c fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	csv, e := h.Orders.ExportCash(c.Context(), c.Locals("accountID").(string), c.Query("from"), c.Query("through"))
+	if errors.Is(e, usecase.ErrMoneyEvidence) {
+		return c.SendStatus(400)
+	}
+	if e != nil {
+		return c.SendStatus(500)
+	}
+	c.Set("Content-Type", "text/csv; charset=utf-8")
+	c.Set("Content-Disposition", "attachment; filename=packdee-cash.csv")
+	return c.Send(csv)
+}
+
+func (h *Handler) carrierPerformance(c fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	r, e := h.Orders.CarrierPerformance(c.Context(), c.Locals("accountID").(string), c.Query("from"), c.Query("through"))
+	if errors.Is(e, usecase.ErrMoneyEvidence) {
+		return c.SendStatus(400)
+	}
+	if e != nil {
+		return fail(c, 500, "carrier_report_unavailable", "Carrier performance unavailable.")
+	}
+	return c.JSON(r)
+}
+
+func (h *Handler) stockTransfer(c fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	var in usecase.StockTransferInput
+	if len(c.Body()) > 4096 || c.Bind().JSON(&in) != nil {
+		return c.SendStatus(400)
+	}
+	row, e := h.Inventory.TransferStock(c.Context(), c.Locals("accountID").(string), userID(c), in)
+	if errors.Is(e, usecase.ErrWarehouseScopeDenied) {
+		return warehouseScopeError(c, e)
+	}
+	if errors.Is(e, usecase.ErrStockTransfer) {
+		return fail(c, 409, "stock_transfer_conflict", "Check source warehouse, SKU and quantity.")
+	}
+	if e != nil {
+		return fail(c, 500, "stock_transfer_failed", "Stock transfer not recorded. Check SKU counts.")
+	}
+	return c.JSON(row)
+}
+
+func (h *Handler) stockInsights(c fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	days, e := strconv.Atoi(c.Query("targetDays", "14"))
+	if e != nil {
+		return c.SendStatus(400)
+	}
+	result, e := h.Orders.StockInsights(c.Context(), c.Locals("accountID").(string), c.Query("from"), c.Query("through"), days)
+	if errors.Is(e, usecase.ErrHistoryPhone) {
+		return c.SendStatus(400)
+	}
+	if e != nil {
+		return fail(c, 500, "stock_insights_unavailable", "Stock insight unavailable.")
+	}
+	return c.JSON(result)
 }

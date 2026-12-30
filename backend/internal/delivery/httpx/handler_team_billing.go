@@ -24,7 +24,11 @@ func (h *Handler) teamInvite(c fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "email and role are required")
 	}
 
-	out, err := h.team.InviteMember(c.Context(), c.Locals("accountID").(string), body)
+	caller, _ := c.Locals("accountMembership").(*domain.Membership)
+	if caller == nil || !domain.CanManageWorkspaceRole(caller.Role, body.Role) {
+		return fail(c, 403, "role_forbidden", "Cannot assign that workspace role.")
+	}
+	out, err := h.team.InviteMember(domain.WithAuditActor(c.Context(), userID(c)), c.Locals("accountID").(string), body)
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
@@ -33,7 +37,7 @@ func (h *Handler) teamInvite(c fiber.Ctx) error {
 }
 
 func (h *Handler) teamUpdateRole(c fiber.Ctx) error {
-	userID := c.Params("userID")
+	targetID := c.Params("userID")
 	var body struct {
 		Role domain.Role `json:"role"`
 	}
@@ -41,7 +45,13 @@ func (h *Handler) teamUpdateRole(c fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid role")
 	}
 
-	if err := h.team.UpdateRole(c.Context(), c.Locals("accountID").(string), userID, body.Role); err != nil {
+	accountID := c.Locals("accountID").(string)
+	caller, _ := c.Locals("accountMembership").(*domain.Membership)
+	target, err := h.auth.Membership(c.Context(), targetID, accountID)
+	if caller == nil || targetID == userID(c) || err != nil || target == nil || !domain.CanManageWorkspaceRole(caller.Role, target.Role) || !domain.CanManageWorkspaceRole(caller.Role, body.Role) {
+		return fail(c, 403, "role_forbidden", "Cannot change own, peer or higher role.")
+	}
+	if err := h.team.UpdateRole(domain.WithAuditActor(c.Context(), userID(c)), accountID, targetID, body.Role); err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(fiber.Map{"status": "ok"})
@@ -56,11 +66,12 @@ func (h *Handler) teamRemove(c fiber.Ctx) error {
 
 	accountID := c.Locals("accountID").(string)
 	mem, err := h.auth.Membership(c.Context(), targetUserID, accountID)
-	if err == nil && mem != nil && mem.Role == domain.RoleOwner {
+	caller, _ := c.Locals("accountMembership").(*domain.Membership)
+	if err != nil || mem == nil || caller == nil || !domain.CanManageWorkspaceRole(caller.Role, mem.Role) {
 		return fail(c, fiber.StatusBadRequest, "cannot_remove_owner", "You cannot remove the owner of the workspace.")
 	}
 
-	if err := h.team.RemoveMember(c.Context(), accountID, targetUserID); err != nil {
+	if err := h.team.RemoveMember(domain.WithAuditActor(c.Context(), callerID), accountID, targetUserID); err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(fiber.Map{"status": "ok"})

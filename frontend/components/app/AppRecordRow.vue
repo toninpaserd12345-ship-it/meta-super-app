@@ -13,7 +13,10 @@ function onImageError(){imageFailed.value=true;emit('imageError')}
       <v-icon v-else :icon="icon" size="21" aria-hidden="true"/>
     </span>
     <NuxtLink v-if="to" :to="to" class="packdee-record-copy"><strong>{{ title }}</strong><small v-if="subtitle">{{ subtitle }}</small></NuxtLink>
-    <button v-else type="button" class="packdee-record-copy" @click="$emit('open')"><strong>{{ title }}</strong><small v-if="subtitle">{{ subtitle }}</small></button>
+    <button v-else type="button" class="packdee-record-copy" @click="$emit('open')">
+      <strong>{{ title }}</strong>
+      <slot name="summary"><small v-if="subtitle">{{ subtitle }}</small></slot>
+    </button>
     <div class="packdee-record-actions"><slot/></div>
     <div v-if="$slots.facts" class="packdee-record-facts"><slot name="facts"/></div>
   </article>
