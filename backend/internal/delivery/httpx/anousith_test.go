@@ -215,6 +215,7 @@ func TestAnousithDB(t *testing.T) {
 	check(g.AutoMigrate(&db.OrderItemModel{}, &db.WarehouseModel{}, &db.AnousithDirectory{}, &db.AnousithCooldown{}, &db.AnousithConnection{}, &db.AnousithShipment{}, &db.OrderModel{}))
 	a, b := uuid.NewString(), uuid.NewString()
 	order := db.OrderModel{ID: uuid.NewString(), OrderNumber: uuid.NewString(), AccountID: a, WarehouseID: uuid.NewString(), FulfillmentStatus: "confirmed", IsCOD: true, CODTransferStatus: "pending", PaymentStatus: "unpaid"}
+	check(g.Create(&db.WarehouseModel{ID: order.WarehouseID, AccountID: a, Name: "Fixture warehouse"}).Error)
 	check(g.Create(&order).Error)
 	other := order
 	other.ID = uuid.NewString()
@@ -392,6 +393,18 @@ func TestAnousithDB(t *testing.T) {
 	d := loaded.ShipmentDraft
 	if fake.calls != after || d == nil || d.State != "draft" || d.OriginBranchName != "Branch1" || d.OriginProvinceID != "1" || loaded.BranchProvinceID != "2" || loaded.BranchName != "Branch2" || loaded.CarrierReferencePrice == nil || *loaded.CarrierReferencePrice != 8000 || loaded.CODAmount != order.CODAmount || loaded.TotalAmount != order.TotalAmount || loaded.PaymentStatus != "unpaid" || loaded.FulfillmentStatus != "confirmed" || loaded.DeliveryTracking != "" {
 		t.Fatal("draft isolation")
+	}
+
+	remembered, err := h.Orders.UpdateOrderStatus(context.Background(), a, order.ID, usecase.UpdateOrderStatusInput{ShipmentDraft: d, RememberOrigin: true})
+	check(err)
+	if remembered.Warehouse == nil || remembered.Warehouse.DefaultAnousithOriginID != "1" || remembered.Warehouse.DefaultAnousithOriginName != "Branch1" {
+		t.Fatal("warehouse origin was not saved")
+	}
+	if _, err := h.Orders.UpdateOrderStatus(context.Background(), b, order.ID, usecase.UpdateOrderStatusInput{ShipmentDraft: d, RememberOrigin: true}); err == nil {
+		t.Fatal("foreign workspace changed origin")
+	}
+	if fake.calls != after {
+		t.Fatal("remember origin called carrier")
 	}
 	fake.mode = "blocked"
 	call(a, "GET", dirURL+"?refresh=1", 429, "carrier_limit")

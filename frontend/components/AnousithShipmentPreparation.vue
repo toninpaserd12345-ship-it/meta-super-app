@@ -23,10 +23,14 @@ function review(value:boolean){
 }
 const pending=ref(false)
 const error=ref('')
+const rememberOrigin=ref(true)
+const editingRecipient=ref(!order.customerName||!order.customerPhone)
+const estimatedWeight=order.items?.length&&order.items.every(x=>typeof x.weightKg==='number'&&x.weightKg>0)?Math.round(order.items.reduce((sum,x)=>sum+Number(x.weightKg)*x.quantity,0)*100)/100:null
+const parcelLabel=order.items?.map(i=>[i.productName,i.color,i.size,'× '+i.quantity].filter(Boolean).join(' · ')).join(', ')||''
 const draft=reactive<ShipmentDraft>(order.shipmentDraft ? {...order.shipmentDraft} : {
-  originBranchId:'',parcelName:order.items?.map(i=>i.productName).join(', ') || '',
+  originBranchId:order.warehouse?.defaultAnousithOriginId||'',parcelName:parcelLabel,
   recipient:order.customerName,phone:order.customerPhone || '',feePaid:false,
-  weightKg:null,lengthCm:null,widthCm:null,heightCm:null,cod:!!order.isCod,codAmount:order.codAmount ?? 0
+  weightKg:estimatedWeight,lengthCm:null,widthCm:null,heightCm:null,cod:!!order.isCod,codAmount:order.codAmount ?? 0
 })
 draft.cod=!!order.isCod
 draft.codAmount=order.isCod?order.codAmount??0:0
@@ -51,10 +55,11 @@ const feeLabel=computed(()=>draft.feePaid?l({lo:'ຈ່າຍຄ່າຝາກ�
 const draftLabel=computed(()=>l({lo:'ຮ່າງໃບຝາກ',th:'ร่างใบส่ง',en:'Shipment draft'}))
 const customSize=computed(()=>category.value==='46')
 const effectiveParcelName=computed(()=>customSize.value?draft.parcelName:(destination.value?.parcel?.title || (category.value===order.carrierCategoryId?order.carrierCategoryTitle:'') || draft.parcelName))
-const originPreference=workspace?'packdee:shipping:anousith:origin:'+workspace:''
+const originPreference=workspace&&order.warehouseId?'packdee:shipping:anousith:origin:'+workspace+':'+order.warehouseId:''
+const legacyOriginPreference=workspace?'packdee:shipping:anousith:origin:'+workspace:''
 onMounted(()=>{
  if(originPreference&&!draft.originBranchId){
-  try{draft.originBranchId=localStorage.getItem(originPreference)||''}catch{}
+  try{draft.originBranchId=localStorage.getItem(originPreference)||localStorage.getItem(legacyOriginPreference)||''}catch{}
  }
 })
 const totalSize=computed(()=>Math.ceil(Number(draft.lengthCm||0)+Number(draft.widthCm||0)+Number(draft.heightCm||0)))
@@ -71,9 +76,9 @@ async function save(sync=false){
   error.value=''
   try{
     await $fetch('/api/proxy/api/v1/orders/'+order.id+'/status',{method:'PUT',retry:0,headers:{'X-Packdee-Workspace':workspace},
-      body:{deliveryCourier:'Anousith Express',branchId:branch.value,carrierCategoryId:category.value,
+      body:{deliveryCourier:'Anousith Express',branchId:branch.value,carrierCategoryId:category.value,rememberOrigin:rememberOrigin.value,
         shipmentDraft:{...draft,parcelName:effectiveParcelName.value,...(!customSize.value?{weightKg:0,lengthCm:0,widthCm:0,heightCm:0}:{}),phone:'+856'+phone.value,codAmount:draft.cod?draft.codAmount:0}}})
-    if(originPreference){try{localStorage.setItem(originPreference,draft.originBranchId)}catch{}}
+    if(originPreference&&rememberOrigin.value){try{localStorage.setItem(originPreference,draft.originBranchId)}catch{}}
     if(sync){
       if(workspace!==activeAccount.value?.id){emit('saved');return}
       const result=await $fetch<{state:string;parcelId?:string;trackingId?:string}>('/api/shipping/'+order.id,{method:'POST',retry:0,credentials:'same-origin',headers:{'X-Packdee-Workspace':workspace},body:{workspace,confirm:true}})
@@ -97,19 +102,21 @@ async function save(sync=false){
    <v-card-text class="draft-body">
     <p class="mode">{{l({lo:'ພາຍໃນປະເທດ · ຮັບຢູ່ສາຂາ',th:'ในประเทศ · รับที่สาขา',en:'Domestic · Branch pickup'})}}</p>
     <div v-show="!reviewing" class="edit">
-     <AnousithPicker ref="origin" origin v-model:branch="draft.originBranchId" :saved="draft.originBranchId===order.shipmentDraft?.originBranchId?draft.originBranchName:''"/>
+     <AnousithPicker compact ref="origin" origin v-model:branch="draft.originBranchId" :saved="draft.originBranchId===order.shipmentDraft?.originBranchId?draft.originBranchName:order.warehouse?.defaultAnousithOriginId===draft.originBranchId?order.warehouse?.defaultAnousithOriginName:''"/>
+     <label v-if="draft.originBranchId" class="remember-origin"><input v-model="rememberOrigin" type="checkbox"> {{l({lo:'ຈື່ສາຂາຕົ້ນທາງຂອງສາງນີ້',th:'จำสาขาต้นทางของคลังนี้',en:'Remember origin for this warehouse'})}}</label>
      <h3>{{l({lo:'ຜູ້ຮັບ',th:'ผู้รับ',en:'Recipient'})}}</h3>
-     <div class="pair">
+     <div v-if="!editingRecipient" class="recipient-line"><div><strong>{{draft.recipient}}</strong><small>+856{{phone}}</small></div><button type="button" @click="editingRecipient=true">{{l({lo:'ແກ້ໄຂ',th:'แก้ไข',en:'Edit'})}}</button></div>
+     <div v-else class="pair">
       <label>{{l({lo:'ຊື່',th:'ชื่อ',en:'Name'})}}<input v-model="draft.recipient" autocomplete="off"></label>
       <label>{{l({lo:'ເບີໂທ',th:'เบอร์โทร',en:'Phone'})}} · +856<input v-model="phone" type="tel" maxlength="12"></label>
      </div>
-     <small>{{order.customerAddress}}</small>
-     <AnousithPicker ref="destination" v-model:branch="branch" v-model:category="category" :saved="saved"/>
+     <AnousithPicker compact ref="destination" v-model:branch="branch" v-model:category="category" :saved="saved"/>
      <h3>{{l({lo:'ພັດສະດຸ',th:'พัสดุ',en:'Parcel'})}}</h3>
      <label v-if="customSize">{{l({lo:'ຊື່ພັດສະດຸ',th:'ชื่อพัสดุ',en:'Contents'})}}<input v-model="draft.parcelName"></label>
      <div v-if="customSize" class="pair">
       <label v-for="(key,i) in measurements" :key="key">{{labels[i]}}<input type="number" min="0" inputmode="decimal" step="any" v-model.number="draft[key]"></label>
      </div>
+     <small v-if="customSize&&estimatedWeight">{{l({lo:'ນ້ຳໜັກຈາກສິນຄ້າ, ກວດຊັ່ງຈິງກ່ອນຝາກ',th:'น้ำหนักจากสินค้า ตรวจชั่งจริงก่อนส่ง',en:'Weight estimated from products; verify packed weight'})}}</small>
      <small v-if="customSize">{{l({lo:'ຂະໜາດລວມ',th:'ขนาดรวม',en:'Total size'})}} {{totalSize}} cm (40–350 cm, 1–80 kg)</small>
      <small>{{l({lo:'ຄ່າຝາກຈິງຂຶ້ນກັບຂະໜາດ ແລະ ນ້ຳໜັກ',th:'ค่าจัดส่งจริงขึ้นกับขนาดและน้ำหนัก',en:'Final fee depends on measured size and weight.'})}}</small>
      <h3>{{l({lo:'ຄ່າຝາກ ແລະ COD',th:'ค่าจัดส่งและ COD',en:'Shipping fee and COD'})}}</h3>
@@ -153,4 +160,6 @@ footer{border-top:1px solid #dce5ef;padding-bottom:calc(12px + env(safe-area-ins
 @media(max-width:390px){.pair:first-of-type{grid-template-columns:1fr}}
 @media(max-height:480px){footer small{font-size:12px}header,footer{padding-block:4px}}
 @media(prefers-reduced-motion:reduce){.prepare *{transition:none!important}}
+
+.recipient-line{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #dce5ef}.recipient-line small{display:block}.recipient-line button{min-width:44px;min-height:44px;color:#165bb3}.remember-origin{display:flex;align-items:center;gap:8px;min-height:44px;font-weight:500}.remember-origin input{width:18px;height:18px;min-height:18px;margin:0;accent-color:#165bb3}
 </style>

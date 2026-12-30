@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { conversationKey, platformLabel } from "~/utils/chat-channel"
 import { validOrderPhone } from "~/utils/order-phone"
-import { supportsAutomaticShipping } from "~/utils/shipping-providers"
+import { supportsAutomaticShipping, shippingChoices } from "~/utils/shipping-providers"
 import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import type { ItemsResponse, Order, Product, ReplySet, Warehouse } from '~/types/automation'
 import { normalizeMediaFile } from '~/composables/useMediaUpload'
@@ -19,6 +19,8 @@ interface Lead {
   name?: string
   phone?: string
   address?: string
+  defaultAnousithBranchId?:string
+  defaultAnousithBranchName?:string
   notes?: string
   tags?: string
   status: string
@@ -535,6 +537,10 @@ const filteredCannedPhrases = computed(() => {
 
 const selectedOrderProduct = computed(() => products.value.find(p => p.id === quickOrderForm.productId))
 const recipient = reactive({ name:'', phone:'', address:'', method:'cod' })
+watch(()=>quickOrderForm.deliveryCourier,courier=>{
+ if(courier==='Store Pickup'){quickOrderForm.shippingFee=0;quickOrderForm.deliveryTracking='';if(recipient.method==='cod')recipient.method='cash'}
+ else if(recipient.method==='cash')recipient.method='cod'
+})
 const boundId = ref('')
 let requestKey = ''
 const pendingQuickOrder=ref<Record<string,unknown>>()
@@ -566,7 +572,9 @@ watch(quickOrderDialog, async (open, _, cleanup) => {
   boundId.value = ''
   extraItems.value=[]
   loadError.value = ''
-  Object.assign(quickOrderForm, { branchId:'',carrierCategoryId:'',productId:'', quantity:1, notes:'', warehouseId:'',deliveryCourier:'Anousith Express',deliveryTracking:'', shippingFee:0 })
+  rememberDestination.value=true
+  preferredDestinationName.value=lead?.defaultAnousithBranchName||''
+  Object.assign(quickOrderForm, { branchId:lead?.defaultAnousithBranchId||'',carrierCategoryId:'46',productId:'', quantity:1, notes:'', warehouseId:'',deliveryCourier:'Anousith Express',deliveryTracking:'', shippingFee:0 })
   Object.assign(recipient, { name:lead?.name || conversations.value[activeSender.value]?.find(m=>m.platform!=='system' && m.sender_name)?.sender_name || '', phone:lead?.phone || '', address:lead?.address || '', method:'cod' })
   if (lead?.id && lead.sourceType === 'ad') {
     const result = await $fetch<{productId:string}>('/api/proxy/api/v1/orders/bound/' + encodeURIComponent(lead.id)).catch(() => null)
@@ -593,8 +601,17 @@ const cartItems=computed(()=>[quickOrderForm,...extraItems.value].map(line=>{
 }))
 const cartSubtotal=computed(()=>cartItems.value.reduce((sum,item)=>sum+item.price*Number(item.line.quantity||0),0))
 const cartQuantity=computed(()=>cartItems.value.reduce((sum,item)=>sum+Number(item.line.quantity||0),0))
+const rememberDestination=ref(true)
+const preferredDestinationName=ref('')
 const quickOrderPicker=ref<{selected?:{name:string;province?:string;district?:string;address?:string}}>()
-const quickDeliveryAddress=computed(()=>recipient.address.trim() || (quickOrderForm.deliveryCourier==='Anousith Express'&&quickOrderForm.branchId&&quickOrderPicker.value?.selected?[quickOrderPicker.value.selected.name,quickOrderPicker.value.selected.district,quickOrderPicker.value.selected.province].filter(Boolean).join(' · '):''))
+const quickDeliveryAddress=computed(()=>{
+ if(quickOrderForm.deliveryCourier==='Anousith Express'){
+  const b=quickOrderPicker.value?.selected
+  return b?[b.name,b.district,b.province,b.address].filter(Boolean).join(' · '):''
+ }
+ if(quickOrderForm.deliveryCourier==='Store Pickup')return l({lo:'ຮັບຢູ່ຮ້ານ',th:'รับที่ร้าน',en:'Store pickup'})
+ return recipient.address.trim()
+})
 const quickOrderIssue=computed(()=>{
   if(!quickOrderForm.productId)return l({lo:'ເລືອກສິນຄ້າກ່ອນ',th:'เลือกสินค้าก่อน',en:'Choose a product.'})
   if(cartItems.value.some(i=>!i.product||!Number.isFinite(i.price)||i.price<=0||!Number.isInteger(i.line.quantity)||i.line.quantity<1))return l({lo:'ກວດສິນຄ້າ, ລາຄາ ແລະ ຈຳນວນທຸກລາຍການ',th:'ตรวจสินค้า ราคา และจำนวนทุกรายการ',en:'Check each product, price and quantity.'})
@@ -857,8 +874,9 @@ const submitQuickOrder = async () => {
        senderId,leadId:lead?.id||undefined,pageId,warehouseId:whId,requestKey,confirmed:true,
        customerName:recipient.name.trim(),customerPhone:recipient.phone.trim(),customerAddress:quickDeliveryAddress.value,
        shippingFee:Number(quickOrderForm.shippingFee||0),currency:prod.currency||'LAK',
-       paymentStatus:recipient.method==='cod'?'unpaid':'paid',paymentMethod:recipient.method,fulfillmentStatus:'confirmed',
+       paymentStatus:recipient.method==='transfer'?'paid':'unpaid',paymentMethod:recipient.method,fulfillmentStatus:'confirmed',
        branchId:quickOrderForm.deliveryCourier==='Anousith Express'?quickOrderForm.branchId:'',
+       rememberDestination:quickOrderForm.deliveryCourier==='Anousith Express'&&!!quickOrderForm.branchId&&rememberDestination.value,
        carrierCategoryId:quickOrderForm.deliveryCourier==='Anousith Express'?quickOrderForm.carrierCategoryId:'',
        deliveryCourier:quickOrderForm.deliveryCourier||'Anousith Express',deliveryTracking:quickOrderForm.deliveryTracking||'',notes:quickOrderForm.notes,
        items:cartItems.value.map(({line,product,price})=>({productId:line.productId,productCode:product?.code,productName:product?.name,productImage:product?.imageUrl,color:line.color||'',size:line.size||'',quantity:line.quantity,unitPrice:price}))
@@ -868,6 +886,12 @@ const submitQuickOrder = async () => {
     // identical request before checking stock again; backend idempotency wins.
     const createdOrder=await $fetch<Order>('/api/proxy/api/v1/orders',{method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace||''},body:pendingQuickOrder.value})
     if(workspace!==activeAccount.value?.id||key!==activeSender.value)return
+    const remembered=pendingQuickOrder.value?.rememberDestination
+    if(remembered&&createdOrder.leadId&&createdOrder.branchId){
+      const c=activeSenderSummary.value
+      const existing=leads.value[key]
+      if(c)leads.value[key]={...existing,id:createdOrder.leadId,accountId:workspace||'',pageId:c.pageId,senderId:c.senderId,sourceType:existing?.sourceType||'message',sourceId:existing?.sourceId||'',status:'purchased',name:createdOrder.customerName,phone:createdOrder.customerPhone,address:createdOrder.customerAddress,defaultAnousithBranchId:createdOrder.branchId,defaultAnousithBranchName:createdOrder.branchName}
+    }
     pendingQuickOrder.value=undefined;orderError.value=''
     linkedOrder.value=createdOrder;quickOrderDialog.value=false
     if(supportsAutomaticShipping(createdOrder.deliveryCourier)&&!createdOrder.deliveryTracking&&!createdOrder.carrierSyncState){
@@ -1908,24 +1932,23 @@ const formatTime = (ts: string) => {
           <h3>{{l({lo:'ການຈັດສົ່ງ',th:'การจัดส่ง',en:'Delivery'})}}</h3>
           <label>{{l({lo:'ຜູ້ຮັບ',th:'ผู้รับ',en:'Recipient'})}}<input v-model.trim="recipient.name" maxlength="255"></label>
           <label>{{l({lo:'ເບີໂທ',th:'เบอร์โทร',en:'Phone'})}}<input v-model.trim="recipient.phone" type="tel" maxlength="50"></label>
-          <label>{{l({lo:'ທີ່ຢູ່',th:'ที่อยู่',en:'Delivery address'})}}<textarea v-model.trim="recipient.address" :placeholder="quickDeliveryAddress||l({lo:'ເລືອກສາຂາ ຫຼື ໃສ່ທີ່ຢູ່',th:'เลือกสาขาหรือใส่ที่อยู่',en:'Select a branch or enter an address'})" rows="2"/></label>
+            <label>{{l({lo:'ວິທີຮັບສິນຄ້າ',th:'ขนส่ง',en:'Delivery method'})}}<select v-model="quickOrderForm.deliveryCourier" :aria-label="l({lo:'ບໍລິສັດຂົນສົ່ງ',th:'บริษัทขนส่ง',en:'Delivery method'})" class="order-select">
+                <option v-for="carrier in shippingChoices" :key="carrier.value" :value="carrier.value">{{carrier.label}}</option>
+              </select></label>
+          <template v-if="quickOrderForm.deliveryCourier==='Anousith Express'">
+            <AnousithPicker compact ref="quickOrderPicker" v-model:branch="quickOrderForm.branchId" v-model:category="quickOrderForm.carrierCategoryId" :saved="preferredDestinationName"/>
+            <label v-if="quickOrderForm.branchId" class="remember-destination"><input type="checkbox" v-model="rememberDestination"> {{l({lo:'ຈື່ສາຂານີ້ໄວ້ສຳລັບລູກຄ້າ',th:'จำสาขานี้สำหรับลูกค้า',en:'Remember this customer’s branch'})}}</label>
+          </template>
+          <label v-else-if="quickOrderForm.deliveryCourier!=='Store Pickup'">{{l({lo:'ທີ່ຢູ່',th:'ที่อยู่',en:'Delivery address'})}}<textarea v-model.trim="recipient.address" rows="2"/></label>
           <h3>{{l({lo:'ຍອດເກັບເງິນ',th:'ยอดเรียกเก็บ',en:'Amount due'})}}</h3>
           <div class="sale-pair">
-            <label>{{l({lo:'ການຊຳລະ',th:'การชำระเงิน',en:'Payment'})}}<select v-model="recipient.method"><option value="cod">COD</option><option value="transfer">{{l({lo:'ໄດ້ຮັບເງິນໂອນແລ້ວ',th:'ได้รับเงินโอนแล้ว',en:'Transfer received'})}}</option></select></label>
-            <label>{{l({lo:'ຄ່າສົ່ງ',th:'ค่าส่ง',en:'Delivery fee'})}}<input type="number" min="0" v-model.number="quickOrderForm.shippingFee"></label>
+            <label>{{l({lo:'ການຊຳລະ',th:'การชำระเงิน',en:'Payment'})}}<select v-model="recipient.method"><option v-if="quickOrderForm.deliveryCourier!=='Store Pickup'" value="cod">COD</option><option v-else value="cash">{{l({lo:'ຈ່າຍຕອນມາຮັບ',th:'จ่ายเมื่อมารับ',en:'Pay at pickup'})}}</option><option value="transfer">{{l({lo:'ໄດ້ຮັບເງິນໂອນແລ້ວ',th:'ได้รับเงินโอนแล้ว',en:'Transfer received'})}}</option></select></label>
+            <label v-if="quickOrderForm.deliveryCourier!=='Store Pickup'">{{l({lo:'ຄ່າສົ່ງ',th:'ค่าส่ง',en:'Delivery fee'})}}<input type="number" min="0" v-model.number="quickOrderForm.shippingFee"></label>
           </div>
-          <AnousithPicker ref="quickOrderPicker" v-if="quickOrderForm.deliveryCourier==='Anousith Express'" v-model:branch="quickOrderForm.branchId" v-model:category="quickOrderForm.carrierCategoryId"/>
           <details><summary>{{ quickOrderForm.deliveryCourier }} · {{l({lo:'ສາງ ແລະ ໝາຍເຫດ',th:'คลังและบันทึก',en:'Warehouse & notes'})}}</summary>
 
-            <label>{{l({lo:'ຂົນສົ່ງ',th:'ขนส่ง',en:'Courier'})}}<select v-model="quickOrderForm.deliveryCourier" :aria-label="l({lo:'ບໍລິສັດຂົນສົ່ງ',th:'บริษัทขนส่ง',en:'Courier'})" class="order-select">
-                <option value="Anousith Express">Anousith Express (ອານຸສິດ)</option>
-                <option value="HAL Logistics">HAL Logistics (ຮຸ່ງອາລຸນ)</option>
-                <option value="Houngaloun">Houngaloun (ຮຸ່ງອາລຸນ)</option>
-                <option value="Flash Express">Flash Express</option>
-                <option value="Kerry Express">Kerry Express</option>
-                <option value="Store Pickup">ຮັບເອງທີ່ຮ້ານ (Store Pickup)</option>
-              </select></label>
-            <label>{{l({lo:'ເລກພັດສະດຸ',th:'เลขพัสดุ',en:'Tracking'})}}<input v-model.trim="quickOrderForm.deliveryTracking"></label>
+
+            <label v-if="quickOrderForm.deliveryCourier!=='Store Pickup'">{{l({lo:'ເລກພັດສະດຸ',th:'เลขพัสดุ',en:'Tracking'})}}<input v-model.trim="quickOrderForm.deliveryTracking"></label>
             <label>{{l({lo:'ໝາຍເຫດ',th:'หมายเหตุ',en:'Notes'})}}<textarea rows="2" v-model="quickOrderForm.notes"/></label>
           </details>
           <details v-if="boundId && boundId===quickOrderForm.productId && !extraItems.length" class="mb-3">
@@ -1939,7 +1962,7 @@ const formatTime = (ts: string) => {
           <p v-if="orderError" role="alert">{{ orderError }}</p>
           <template v-if="selectedOrderProduct">
             <small>{{cartItems.length}} {{l({lo:'ລາຍການ',th:'รายการ',en:'items'})}} · {{cartQuantity}} {{l({lo:'ອັນ',th:'ชิ้น',en:'units'})}}</small>
-            <strong>{{recipient.method==='cod'?'COD':'Paid'}} · {{ cartSubtotal ? selectedOrderTotal : '—' }} {{selectedOrderProduct.currency || 'LAK'}}</strong>
+            <strong>{{recipient.method==='cod'?'COD':recipient.method==='cash'?l({lo:'ຈ່າຍຕອນຮັບ',th:'จ่ายเมื่อรับ',en:'Pay at pickup'}):'Paid'}} · {{ cartSubtotal ? selectedOrderTotal : '—' }} {{selectedOrderProduct.currency || 'LAK'}}</strong>
           </template>
           <small v-if="quickOrderIssue&&!orderError" aria-live="polite">{{quickOrderIssue}}</small>
           <v-btn block color="primary" size="large" :loading="submittingOrder" :disabled="(!pendingQuickOrder&&!!quickOrderIssue)||submittingOrder" @click="submitQuickOrder">
@@ -3666,6 +3689,8 @@ const formatTime = (ts: string) => {
 @media(prefers-reduced-motion:no-preference){.conv-item,.chat-layout button{transition:background-color .14s,filter .14s,box-shadow .14s}}
 @media(prefers-reduced-motion:reduce){.chat-layout *,.sale-fields *,.sale-footer *{transition:none!important;animation:none!important}}
  .channel-filters{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:6px 12px 8px;min-width:0}.channel-filters select{min-width:0;width:100%;min-height:38px;border:1px solid var(--color-border,#d9e1ea);border-radius:8px;background:var(--color-surface,#fff);padding:6px;font-size:12px;color:var(--color-text,#253c54)}.cart-line{border:1px solid #dce4ec;border-radius:10px;padding:12px;display:grid;gap:10px;margin:10px 0}.cart-line-head{display:flex;justify-content:space-between;align-items:center}.cart-line-head button{width:44px;height:44px;color:#7b3540}.add-cart-line{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:48px;border:1px solid #bdd3ee;color:#2360aa;background:#f3f8ff;border-radius:10px;font-weight:650;margin:10px 0}.conv-meta .page-tag{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.remember-destination{display:flex!important;align-items:center;gap:8px;min-height:44px;font-weight:500}.remember-destination input{width:18px!important;height:18px!important;min-height:18px!important;accent-color:var(--color-primary,#2563eb);margin:0!important}
 </style>
 
 <style scoped>.quick-fields{border:0;padding:0;margin:0;min-width:0;display:contents}</style>

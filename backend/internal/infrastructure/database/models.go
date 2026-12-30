@@ -199,16 +199,19 @@ type MetaWhatsAppConnectionModel struct {
 }
 
 type LeadModel struct {
-	ID              string     `gorm:"type:uuid;primaryKey" json:"id"`
-	AccountID       string     `gorm:"type:uuid;index;not null" json:"accountId"`
-	PageID          string     `gorm:"size:50;index;not null" json:"pageId"`
-	SenderID        string     `gorm:"size:50;index;not null" json:"senderId"`
-	SourceType      string     `gorm:"size:20" json:"sourceType"`
-	SourceID        string     `gorm:"size:100" json:"sourceId"`
-	ProductID       string     `gorm:"type:uuid;index" json:"productId,omitempty"`
-	Name            string     `gorm:"size:255" json:"name"`
-	Phone           string     `gorm:"size:50" json:"phone"`
-	Address         string     `gorm:"type:text" json:"address"`
+	ID                        string `gorm:"type:uuid;primaryKey" json:"id"`
+	AccountID                 string `gorm:"type:uuid;index;not null" json:"accountId"`
+	PageID                    string `gorm:"size:50;index;not null" json:"pageId"`
+	SenderID                  string `gorm:"size:50;index;not null" json:"senderId"`
+	SourceType                string `gorm:"size:20" json:"sourceType"`
+	SourceID                  string `gorm:"size:100" json:"sourceId"`
+	ProductID                 string `gorm:"type:uuid;index" json:"productId,omitempty"`
+	Name                      string `gorm:"size:255" json:"name"`
+	Phone                     string `gorm:"size:50" json:"phone"`
+	Address                   string `gorm:"type:text" json:"address"`
+	DefaultAnousithBranchID   string `gorm:"size:100" json:"defaultAnousithBranchId,omitempty"`
+	DefaultAnousithBranchName string `gorm:"size:255" json:"defaultAnousithBranchName,omitempty"`
+
 	Notes           string     `gorm:"type:text" json:"notes"`
 	Tags            string     `gorm:"size:255" json:"tags"`
 	Status          string     `gorm:"size:50;index" json:"status"`
@@ -264,18 +267,21 @@ type CAPIEventModel struct {
 }
 
 type WarehouseModel struct {
-	ID        string       `gorm:"type:uuid;primaryKey" json:"id"`
-	AccountID string       `gorm:"type:uuid;index;not null" json:"accountId"`
-	Account   AccountModel `gorm:"foreignKey:AccountID;constraint:OnDelete:CASCADE" json:"-"`
-	Code      string       `gorm:"size:50;index" json:"code"`
-	Name      string       `gorm:"size:160;not null" json:"name"`
-	Type      string       `gorm:"size:30;not null;default:'warehouse'" json:"type"` // "warehouse" or "shop"
-	Address   string       `gorm:"type:text" json:"address"`
-	Phone     string       `gorm:"size:50" json:"phone"`
-	IsDefault bool         `gorm:"default:false" json:"isDefault"`
-	IsActive  bool         `gorm:"default:true" json:"isActive"`
-	CreatedAt time.Time    `json:"createdAt"`
-	UpdatedAt time.Time    `json:"updatedAt"`
+	ID                        string       `gorm:"type:uuid;primaryKey" json:"id"`
+	AccountID                 string       `gorm:"type:uuid;index;not null" json:"accountId"`
+	Account                   AccountModel `gorm:"foreignKey:AccountID;constraint:OnDelete:CASCADE" json:"-"`
+	Code                      string       `gorm:"size:50;index" json:"code"`
+	Name                      string       `gorm:"size:160;not null" json:"name"`
+	Type                      string       `gorm:"size:30;not null;default:'warehouse'" json:"type"` // "warehouse" or "shop"
+	Address                   string       `gorm:"type:text" json:"address"`
+	Phone                     string       `gorm:"size:50" json:"phone"`
+	IsDefault                 bool         `gorm:"default:false" json:"isDefault"`
+	IsActive                  bool         `gorm:"default:true" json:"isActive"`
+	DefaultAnousithOriginID   string       `gorm:"size:100" json:"defaultAnousithOriginId,omitempty"`
+	DefaultAnousithOriginName string       `gorm:"size:255" json:"defaultAnousithOriginName,omitempty"`
+
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 type WarehouseStockModel struct {
@@ -430,8 +436,10 @@ type OrderItemModel struct {
 	Quantity     int           `gorm:"not null;default:1" json:"quantity"`
 	UnitPrice    float64       `gorm:"type:decimal(18,2);not null" json:"unitPrice"`
 	TotalPrice   float64       `gorm:"type:decimal(18,2);not null" json:"totalPrice"`
-	CostPrice    float64       `gorm:"type:decimal(18,2);default:0" json:"costPrice"`
-	TotalCost    float64       `gorm:"type:decimal(18,2);default:0" json:"totalCost"`
+	WeightKg     *float64      `gorm:"type:decimal(10,2)" json:"weightKg,omitempty"`
+
+	CostPrice float64 `gorm:"type:decimal(18,2);default:0" json:"costPrice"`
+	TotalCost float64 `gorm:"type:decimal(18,2);default:0" json:"totalCost"`
 }
 
 type AdStrategySettingsModel struct {

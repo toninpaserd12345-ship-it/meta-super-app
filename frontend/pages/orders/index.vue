@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { validOrderPhone } from "~/utils/order-phone"
 import { platformLabel } from "~/utils/chat-channel"
-import { supportsAutomaticShipping } from "~/utils/shipping-providers"
+import { supportsAutomaticShipping, shippingChoices } from "~/utils/shipping-providers"
 import { describeAnousithError } from "~/utils/anousith-error"
 import type { ItemsResponse, MetaPage, Order, OrderItem, Product, Warehouse } from '~/types/automation'
 
@@ -51,6 +51,7 @@ const noticeType = ref<'success' | 'error'>('success')
 const createDialog = ref(false)
 const creating = ref(false)
 let createRequestKey=""
+const pendingManualOrder = shallowRef<{workspace:string; payload:Record<string,unknown>}>()
 
 interface OrderFormItem {
   productId: string
@@ -238,17 +239,7 @@ const statusForm = reactive<{
 })
 
 // Couriers List
-const couriers = [
-  { value: 'Anousith Express', label: 'Anousith Express (ອານຸສິດ)' },
-  { value: 'HAL Logistics', label: 'HAL Logistics (ຮຸ່ງອາລຸນ)' },
-  { value: 'Houngaloun', label: 'Houngaloun (ຮຸ່ງອາລຸນ)' },
-  { value: 'Flash Express', label: 'Flash Express' },
-  { value: 'Kerry Express', label: 'Kerry Express' },
-  { value: 'J&T Express', label: 'J&T Express' },
-  { value: 'Lao Post', label: 'ໄປສະນີລາວ (Lao Post)' },
-  { value: 'Store Pickup', label: 'ຮັບເອງທີ່ຮ້ານ (Store Pickup)' },
-  { value: 'Other', label: 'ອື່ນໆ (Other)' },
-]
+const couriers = shippingChoices
 
 const paymentMethods = [
   { value: 'Bank Transfer', label: 'ໂອນຜ່ານທະນາຄານ (Bank Transfer)' },
@@ -268,6 +259,10 @@ const formTotal = computed(() => {
   return Math.max(0, total)
 })
 
+watch(()=>orderForm.deliveryCourier,courier=>{
+ if(courier==='Store Pickup'){orderForm.shippingFee=0;orderForm.deliveryTracking='';if(orderForm.paymentMethod==='COD')orderForm.paymentMethod='Cash'}
+ else if(orderForm.paymentMethod==='Cash'&&orderForm.paymentStatus==='unpaid')orderForm.paymentMethod='COD'
+})
 watch(() => orderForm.paymentMethod, (method) => {
   orderForm.paymentStatus = 'unpaid'
   orderForm.prepaidAmount = 0
@@ -394,6 +389,7 @@ function formatDate(iso?: string) {
 }
 
 function openCreateOrder() {
+  if(pendingManualOrder.value){createDialog.value=true;return}
   const defaultWh = warehouses.value.find((w) => w.isDefault) || warehouses.value[0]
   orderForm.warehouseId = defaultWh ? defaultWh.id : ''
   orderForm.pageId = ''
@@ -457,7 +453,10 @@ const manualStock=useCartStock()
 const manualIds=computed(()=>[...new Set(orderForm.items.map(i=>i.productId))].sort())
 watch([manualIds,()=>orderForm.warehouseId,createDialog],()=>{if(createDialog.value)void manualStock.refresh(manualIds.value,orderForm.warehouseId)})
 async function submitCreateOrder() {
-  if(creating.value)return
+  if(creating.value || !can('orders:create'))return
+  const workspace=activeAccount.value?.id
+  if(!workspace || pendingManualOrder.value?.workspace && pendingManualOrder.value.workspace!==workspace)return
+  if(!pendingManualOrder.value){
   if (!orderForm.customerName.trim() || !validOrderPhone(orderForm.customerPhone,orderForm.deliveryCourier)) {
     noticeType.value = 'error'
     notice.value = l({
@@ -486,18 +485,21 @@ async function submitCreateOrder() {
     return
   }
 
+  }
   creating.value = true
   notice.value = ''
   try {
+    if(!pendingManualOrder.value){
     await manualStock.refresh(manualIds.value,orderForm.warehouseId)
+    if(workspace!==activeAccount.value?.id)return
     if(!manualStock.check(orderForm.items)){noticeType.value="error";notice.value="Check stock for each SKU in this warehouse";return}
-    const payload = {
+    const payload:Record<string,unknown> = {
       requestKey:createRequestKey,confirmed:true,
       warehouseId: orderForm.warehouseId,
       pageId: undefined,
       customerName: orderForm.customerName.trim(),
       customerPhone: orderForm.customerPhone.trim(),
-      customerAddress: orderForm.customerAddress.trim(),
+      customerAddress: orderForm.deliveryCourier==='Store Pickup'?'Store pickup':orderForm.deliveryCourier==='Anousith Express'&&draftBranch.value?'':orderForm.customerAddress.trim(),
       subtotal: formSubtotal.value,
       shippingFee: Number(orderForm.shippingFee || 0),
       discount: Number(orderForm.discount || 0),
@@ -526,11 +528,14 @@ async function submitCreateOrder() {
       })),
     }
 
+    pendingManualOrder.value={workspace,payload}
+    }
     const created = await $fetch<Order>('/api/proxy/api/v1/orders', {
-      method: 'POST',retry:0,
-      body: payload,
+      method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace},
+      body:pendingManualOrder.value!.payload,
     })
-
+    if(workspace!==activeAccount.value?.id)return
+    pendingManualOrder.value=undefined
     createDialog.value = false
     noticeType.value = 'success'
     notice.value = l({
@@ -541,8 +546,11 @@ async function submitCreateOrder() {
     await refresh()
     if(supportsAutomaticShipping(created.deliveryCourier) && canPrepare(created))prepare(created)
   } catch (err: any) {
+    if(workspace!==activeAccount.value?.id)return
+    const status=err?.statusCode||err?.response?.status
+    if(status===400||status===403||status===422){pendingManualOrder.value=undefined}
     noticeType.value = 'error'
-    notice.value = err?.data?.error || err?.message || l({
+    notice.value = pendingManualOrder.value?l({lo:'ຜົນບໍ່ທັນຢືນຢັນ. ກົດລອງອໍເດີເດີມອີກຄັ້ງ, ບໍ່ສ້າງຊ້ຳ.',th:'ผลยังไม่ยืนยัน กดลองออเดอร์เดิมอีกครั้ง ไม่สร้างซ้ำ',en:'Result unconfirmed. Retry the same order without duplication.'}):err?.data?.error || err?.message || l({
       lo: 'ສ້າງອໍເດີບໍ່ສຳເລັດ ກະລຸນາກວດສອບສະຕ໋ອກສິນຄ້າ',
       th: 'สร้างออเดอร์ไม่สำเร็จ โปรดตรวจสอบสต็อกสินค้า',
       en: 'Failed to create order. Please check stock.',
@@ -774,13 +782,13 @@ async function saveStatusUpdate() {
 
     <ShipmentPreparation v-if="preparing" :key="preparing.id" :order="preparing" @close="preparing=undefined" @saved="savedDraft"/>
     <!-- Create Order Dialog -->
-    <AppEditorDialog v-model="createDialog" max-width="680" scrollable>
+    <AppEditorDialog v-model="createDialog" max-width="680" scrollable :persistent="creating||!!pendingManualOrder">
       <v-card class="dialog-card">
         <v-card-title class="dialog-header">
           <v-icon icon="mdi-cart-plus" class="mr-2" color="primary"/>
           {{ l({ lo: 'ສ້າງອໍເດີໃໝ່', th: 'สร้างออเดอร์ใหม่', en: 'Create New Order' }) }}
         </v-card-title>
-        <v-card-text class="dialog-body">
+        <v-card-text class="dialog-body"><fieldset :disabled="creating||!!pendingManualOrder" :inert="creating||!!pendingManualOrder" style="border:0;padding:0;margin:0;min-width:0">
           <!-- Step 1: Location & Customer -->
           <div class="form-section-title">
             <v-icon icon="mdi-map-marker-radius" size="16" class="mr-1"/>
@@ -822,7 +830,16 @@ async function saveStatusUpdate() {
             />
           </div>
 
-          <v-textarea
+            <v-select
+              v-model="orderForm.deliveryCourier"
+              :items="couriers"
+              item-title="label"
+              item-value="value"
+              :label="l({ lo: 'ບໍລິສັດຂົນສົ່ງ', th: 'บริษัทขนส่ง', en: 'Courier' })"
+              density="compact"
+              variant="outlined"
+            />
+          <v-textarea v-if="orderForm.deliveryCourier!=='Anousith Express' && orderForm.deliveryCourier!=='Store Pickup'"
             v-model="orderForm.customerAddress"
             :label="l({ lo: 'ທີ່ຢູ່ຈັດສົ່ງສິນຄ້າ', th: 'ที่อยู่จัดส่งสินค้า', en: 'Delivery Address' })"
             placeholder="ບ້ານ, ເມືອງ, ແຂວງ (ຫຼື ຈຸດສົ່ງ Anousith/HAL)"
@@ -832,6 +849,7 @@ async function saveStatusUpdate() {
             class="mb-3"
           />
 
+          <AnousithPicker compact v-if="orderForm.deliveryCourier==='Anousith Express'" v-model:branch="draftBranch" v-model:category="draftCategory"/>
           <!-- Step 2: Line Items -->
           <div class="form-section-title">
             <v-icon icon="mdi-package-variant" size="16" class="mr-1"/>
@@ -936,7 +954,7 @@ async function saveStatusUpdate() {
           </div>
 
           <div class="fields-row-3 mb-2">
-            <v-text-field
+            <v-text-field v-if="orderForm.deliveryCourier!=='Store Pickup'"
               v-model.number="orderForm.shippingFee"
               type="number"
               min="0"
@@ -962,16 +980,8 @@ async function saveStatusUpdate() {
           </div>
 
           <div class="fields-row-2 mb-2">
-            <v-select
-              v-model="orderForm.deliveryCourier"
-              :items="couriers"
-              item-title="label"
-              item-value="value"
-              :label="l({ lo: 'ບໍລິສັດຂົນສົ່ງ', th: 'บริษัทขนส่ง', en: 'Courier' })"
-              density="compact"
-              variant="outlined"
-            />
-            <v-text-field
+
+            <v-text-field v-if="orderForm.deliveryCourier!=='Store Pickup'"
               v-model="orderForm.deliveryTracking"
               :label="l({ lo: 'ເລກຕິດຕາມ (Tracking)', th: 'เลขพัสดุ (Tracking)', en: 'Tracking #' })"
               placeholder="AN123456LA"
@@ -979,7 +989,6 @@ async function saveStatusUpdate() {
               variant="outlined"
             />
           </div>
-          <AnousithPicker v-if="orderForm.deliveryCourier==='Anousith Express'" v-model:branch="draftBranch" v-model:category="draftCategory"/>
 
           <div class="fields-row-2 mb-2">
             <v-select
@@ -997,7 +1006,7 @@ async function saveStatusUpdate() {
             />
             <v-select
               v-model="orderForm.paymentMethod"
-              :items="paymentMethods"
+              :items="orderForm.deliveryCourier==='Store Pickup'?paymentMethods.filter(m=>m.value!=='COD'):paymentMethods"
               item-title="label"
               item-value="value"
               :label="l({ lo: 'ວິທີຊຳລະເງິນ', th: 'วิธีชำระเงิน', en: 'Payment Method' })"
@@ -1036,21 +1045,21 @@ async function saveStatusUpdate() {
               <strong class="total-price">{{ formatMoney(formTotal, orderForm.currency) }}</strong>
             </div>
           </div>
-        </v-card-text>
+        </fieldset><p v-if="pendingManualOrder && notice" role="alert">{{notice}}</p></v-card-text>
 
         <v-card-actions class="dialog-actions">
-          <v-btn variant="text" @click="createDialog = false">
+          <v-btn variant="text" :disabled="creating||!!pendingManualOrder" @click="createDialog = false">
             {{ l({ lo: 'ຍົກເລີກ', th: 'ยกเลิก', en: 'Cancel' }) }}
           </v-btn>
           <v-spacer/>
           <v-btn
             color="primary"
             :loading="creating"
-            :disabled="!orderForm.customerName.trim() || !validOrderPhone(orderForm.customerPhone,orderForm.deliveryCourier) || orderForm.items.length === 0 || !manualStock.check(orderForm.items)"
+            :disabled="creating||(!pendingManualOrder&&(!orderForm.customerName.trim() || !validOrderPhone(orderForm.customerPhone,orderForm.deliveryCourier) || orderForm.items.length === 0 || !manualStock.check(orderForm.items) || (orderForm.deliveryCourier==='Anousith Express' && !draftBranch)))"
             @click="submitCreateOrder"
           >
             <v-icon icon="mdi-check" class="mr-1"/>
-            {{ l({ lo: 'ຢືນຢັນສ້າງອໍເດີ (ຕັດສະຕ໋ອກ)', th: 'ยืนยันสร้างออเดอร์ (ตัดสต็อก)', en: 'Confirm Order (Deduct Stock)' }) }}
+            {{ pendingManualOrder ? l({lo:'ລອງອໍເດີເດີມ',th:'ลองออเดอร์เดิม',en:'Retry same order'}) : l({ lo: 'ຢືນຢັນສ້າງອໍເດີ (ຕັດສະຕ໋ອກ)', th: 'ยืนยันสร้างออเดอร์ (ตัดสต็อก)', en: 'Confirm Order (Deduct Stock)' }) }}
           </v-btn>
         </v-card-actions>
       </v-card>

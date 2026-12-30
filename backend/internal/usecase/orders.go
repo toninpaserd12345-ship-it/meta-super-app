@@ -44,13 +44,14 @@ type CreateOrderItemInput struct {
 }
 
 type CreateOrderInput struct {
-	CarrierCategoryID string `json:"carrierCategoryId"`
-	BranchID          string `json:"branchId"`
-	CreatorID         string `json:"-"`
-	invite            *database.CheckoutInvite
-	Key               string `json:"requestKey"`
-	Confirmed         bool   `json:"confirmed"`
-	POS               bool   `json:"pos"`
+	RememberDestination bool   `json:"rememberDestination,omitempty"`
+	CarrierCategoryID   string `json:"carrierCategoryId"`
+	BranchID            string `json:"branchId"`
+	CreatorID           string `json:"-"`
+	invite              *database.CheckoutInvite
+	Key                 string `json:"requestKey"`
+	Confirmed           bool   `json:"confirmed"`
+	POS                 bool   `json:"pos"`
 
 	WarehouseID       string                 `json:"warehouseId"`
 	CustomerName      string                 `json:"customerName"`
@@ -79,6 +80,7 @@ type CreateOrderInput struct {
 var draftPhone = regexp.MustCompile(`^\+856[0-9]{7,12}$`)
 
 type UpdateOrderStatusInput struct {
+	RememberOrigin    bool                    `json:"rememberOrigin,omitempty"`
 	ShipmentDraft     *database.ShipmentDraft `json:"shipmentDraft"`
 	CarrierCategoryID *string                 `json:"carrierCategoryId"`
 	BranchID          *string                 `json:"branchId"`
@@ -171,9 +173,15 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 	costKnown := true
 	token := uuid.NewString()
 	if quick {
-		if _, err := uuid.Parse(in.Key); err != nil || !in.Confirmed || (len(in.Items) > 30 || in.invite != nil && len(in.Items) != 1) || in.SenderID == "" || in.PageID == "" || strings.TrimSpace(in.CustomerName) == "" || strings.TrimSpace(in.CustomerPhone) == "" || strings.TrimSpace(in.CustomerAddress) == "" || in.ShippingFee < 0 || in.Discount != 0 || in.PackagingCost != nil || in.StoreShippingCost != nil || fulStatus != "confirmed" || !(in.PaymentMethod == "cod" && payStatus == "unpaid" || in.PaymentMethod == "transfer" && payStatus == "paid") {
+		if _, err := uuid.Parse(in.Key); err != nil || !in.Confirmed || (len(in.Items) > 30 || in.invite != nil && len(in.Items) != 1) || in.SenderID == "" || in.PageID == "" || strings.TrimSpace(in.CustomerName) == "" || strings.TrimSpace(in.CustomerPhone) == "" || (strings.TrimSpace(in.CustomerAddress) == "" && !(in.DeliveryCourier == "Anousith Express" && in.BranchID != "")) || in.ShippingFee < 0 || in.Discount != 0 || in.PackagingCost != nil || in.StoreShippingCost != nil || fulStatus != "confirmed" || !(in.PaymentMethod == "cod" && payStatus == "unpaid" || in.PaymentMethod == "transfer" && payStatus == "paid" || in.DeliveryCourier == "Store Pickup" && in.PaymentMethod == "cash" && payStatus == "unpaid") {
 			return nil, errors.New("invalid quick order")
 		}
+	}
+	if !in.POS && in.DeliveryCourier == "Store Pickup" && (strings.EqualFold(in.PaymentMethod, "cod") || in.ShippingFee != 0 || in.BranchID != "" || in.CarrierCategoryID != "" || in.DeliveryTracking != "") {
+		return nil, errors.New("pickup requires no carrier, COD or shipping fee")
+	}
+	if in.RememberDestination && (!quick || in.invite != nil || in.BranchID == "" || in.DeliveryCourier != "Anousith Express") {
+		return nil, errors.New("destination default requires a verified customer and carrier branch")
 	}
 	if in.POS {
 		if _, err := uuid.Parse(in.Key); err != nil || !in.Confirmed || len(in.Items) > 30 || in.WarehouseID == "" || in.SenderID != "" || in.PageID != "" || in.LeadID != "" || in.AdID != "" || in.CampaignID != "" || in.Discount < 0 || in.ShippingFee != 0 || in.PackagingCost != nil || in.StoreShippingCost != nil || in.DeliveryCourier != "Store Pickup" || in.DeliveryTracking != "" || in.BranchID != "" || in.CarrierCategoryID != "" || fulStatus != "delivered" || payStatus != "paid" || !(in.PaymentMethod == "cash" || in.PaymentMethod == "transfer") {
@@ -246,6 +254,12 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 		branch, branchErr := branchFields(tx, accountID, in.DeliveryCourier, in.BranchID, in.CarrierCategoryID)
 		if branchErr != nil {
 			return branchErr
+		}
+		if in.DeliveryCourier == "Anousith Express" && in.BranchID != "" && strings.TrimSpace(in.CustomerAddress) == "" {
+			in.CustomerAddress = branch["branch_name"].(string)
+			if place := branch["branch_address"].(string); place != "" {
+				in.CustomerAddress += " · " + place
+			}
 		}
 		var warehouse database.WarehouseModel
 		if err := tx.Where("id = ? AND account_id = ?", warehouseID, accountID).First(&warehouse).Error; err != nil {
@@ -329,6 +343,7 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 				Quantity:     itemIn.Quantity,
 				UnitPrice:    unitPrice,
 				TotalPrice:   itemTotal,
+				WeightKg:     prod.Weight,
 				CostPrice:    unitCost,
 				TotalCost:    itemTotalCost,
 			})
@@ -395,6 +410,27 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			leadIDPtr = &in.LeadID
 		}
 
+		if quick && in.RememberDestination && leadIDPtr == nil {
+			var rows []database.LeadModel
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND page_id=? AND sender_id=?", accountID, in.PageID, in.SenderID).Limit(2).Find(&rows).Error; err != nil {
+				return err
+			}
+			if len(rows) > 1 {
+				return errors.New("ambiguous customer; select a Page")
+			}
+			if len(rows) == 1 {
+				leadIDPtr = &rows[0].ID
+			} else {
+				if platform == "" || platform == "ambiguous" {
+					return errors.New("customer channel unavailable")
+				}
+				lead := database.LeadModel{ID: uuid.NewString(), AccountID: accountID, PageID: in.PageID, SenderID: in.SenderID, SourceType: "message", Status: "new", AlertRead: true}
+				if e := tx.Omit("ProductID", "AssignedUserID").Create(&lead).Error; e != nil {
+					return e
+				}
+				leadIDPtr = &lead.ID
+			}
+		}
 		adID := strings.TrimSpace(in.AdID)
 		campaignID := strings.TrimSpace(in.CampaignID)
 		if leadIDPtr != nil {
@@ -543,7 +579,12 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 		}
 
 		if quick && leadIDPtr != nil {
-			if err := tx.Model(&database.LeadModel{}).Where("id=? AND account_id=? AND sender_id=? AND page_id=?", *leadIDPtr, accountID, in.SenderID, in.PageID).Updates(map[string]any{"name": orderRow.CustomerName, "phone": orderRow.CustomerPhone, "address": orderRow.CustomerAddress, "status": "purchased", "follow_up_enabled": false}).Error; err != nil {
+			leadUpdates := map[string]any{"name": orderRow.CustomerName, "phone": orderRow.CustomerPhone, "address": orderRow.CustomerAddress, "status": "purchased", "follow_up_enabled": false}
+			if in.RememberDestination {
+				leadUpdates["default_anousith_branch_id"] = orderRow.BranchID
+				leadUpdates["default_anousith_branch_name"] = orderRow.BranchName
+			}
+			if err := tx.Model(&database.LeadModel{}).Where("id=? AND account_id=? AND sender_id=? AND page_id=?", *leadIDPtr, accountID, in.SenderID, in.PageID).Updates(leadUpdates).Error; err != nil {
 				return err
 			}
 		}
@@ -705,6 +746,9 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 				updates[key] = value
 			}
 		}
+		if in.RememberOrigin && in.ShipmentDraft == nil {
+			return errors.New("origin default requires a validated shipment draft")
+		}
 		if in.ShipmentDraft != nil {
 			if in.ActualShipping != nil || in.Fees != nil || in.LabelURL != nil || in.PaymentStatus != nil || in.FulfillmentStatus != nil || in.DeliveryTracking != nil || in.Notes != nil || in.ReturnFee != nil || in.CODTransferStatus != nil || order.DeliveryTracking != "" || (order.FulfillmentStatus != "pending" && order.FulfillmentStatus != "confirmed") {
 				return errors.New("draft requires an unshipped order and a separate save")
@@ -721,7 +765,7 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 				}
 			}
 			// Replaying the same normalized local draft must not change updated_at or require a directory refresh.
-			if saved := order.ShipmentDraft; saved != nil && branchID == order.BranchID && category == order.CarrierCategoryID && courier == order.DeliveryCourier {
+			if saved := order.ShipmentDraft; saved != nil && !in.RememberOrigin && branchID == order.BranchID && category == order.CarrierCategoryID && courier == order.DeliveryCourier {
 				d.OriginBranchName, d.OriginProvinceID, d.State = saved.OriginBranchName, saved.OriginProvinceID, "draft"
 				if d == *saved {
 					return nil
@@ -740,6 +784,15 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 			}
 			d.OriginBranchName = origin["branch_name"].(string)
 			d.OriginProvinceID = origin["branch_province_id"].(string)
+			if in.RememberOrigin {
+				r := tx.Model(&database.WarehouseModel{}).Where("id=? AND account_id=?", order.WarehouseID, accountID).Updates(map[string]any{"default_anousith_origin_id": d.OriginBranchID, "default_anousith_origin_name": d.OriginBranchName})
+				if r.Error != nil {
+					return r.Error
+				}
+				if r.RowsAffected != 1 {
+					return errors.New("warehouse unavailable")
+				}
+			}
 			d.State = "draft"
 			raw, e := json.Marshal(d)
 			if e != nil {
@@ -752,20 +805,39 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 		if err := applyShipment(manualCarrier{}, order, in, updates); err != nil {
 			return err
 		}
-		if in.PaymentStatus != nil && strings.TrimSpace(*in.PaymentStatus) != "" {
-			updates["payment_status"] = strings.TrimSpace(*in.PaymentStatus)
-		}
-		if in.PaymentMethod != nil {
-			pm := strings.TrimSpace(*in.PaymentMethod)
-			updates["payment_method"] = pm
+		// Reconcile payment facts regardless of whether the method or status
+		// changed. An unpaid transfer is not revenue received; COD is separate.
+		if in.PaymentStatus != nil || in.PaymentMethod != nil {
+			payStatus, pm := order.PaymentStatus, order.PaymentMethod
+			if in.PaymentStatus != nil {
+				payStatus = strings.TrimSpace(*in.PaymentStatus)
+				updates["payment_status"] = payStatus
+			}
+			if in.PaymentMethod != nil {
+				pm = strings.TrimSpace(*in.PaymentMethod)
+				updates["payment_method"] = pm
+			}
 			isCOD := strings.EqualFold(pm, "cod")
+			if isCOD != order.IsCOD && (order.CarrierSyncState != "" || order.DeliveryTracking != "") {
+				return errors.New("cannot change COD after carrier submission")
+			}
+			if isCOD != order.IsCOD && order.ShipmentDraft != nil {
+				updates["shipment_draft"] = nil
+			}
 			updates["is_cod"] = isCOD
 			if isCOD {
 				updates["cod_amount"] = order.TotalAmount
 				updates["prepaid_amount"] = 0.0
 			} else {
-				updates["prepaid_amount"] = order.TotalAmount
+				prepaid := 0.0
+				if payStatus == "paid" {
+					prepaid = order.TotalAmount
+				}
+				updates["prepaid_amount"] = prepaid
 				updates["cod_amount"] = 0.0
+				if order.IsCOD {
+					updates["cod_transfer_status"] = "pending"
+				}
 			}
 		}
 		if in.FulfillmentStatus != nil && strings.TrimSpace(*in.FulfillmentStatus) != "" {
@@ -774,9 +846,25 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 		if in.Notes != nil {
 			updates["notes"] = strings.TrimSpace(*in.Notes)
 		}
-		if in.ReturnFee != nil {
-			updates["return_fee"] = *in.ReturnFee
-			totVar := order.ProductCost + order.PackagingCost + order.StoreShippingCost + *in.ReturnFee
+		// Persist the same cost basis that the profit report actually uses.
+		if in.ReturnFee != nil || in.ActualShipping != nil || in.Fees != nil {
+			shipping, fees, returnFee := order.StoreShippingCost, 0.0, order.ReturnFee
+			if order.ActualShipping != nil {
+				shipping = *order.ActualShipping
+			}
+			if order.Fees != nil {
+				fees = *order.Fees
+			}
+			if in.ActualShipping != nil {
+				shipping = *in.ActualShipping
+			}
+			if in.Fees != nil {
+				fees = *in.Fees
+			}
+			if in.ReturnFee != nil {
+				returnFee = *in.ReturnFee
+			}
+			totVar := order.ProductCost + order.PackagingCost + shipping + fees + returnFee
 			updates["total_variable_cost"] = totVar
 			updates["net_profit_before_ads"] = order.TotalAmount - totVar
 		}

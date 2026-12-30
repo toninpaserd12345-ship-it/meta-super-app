@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/meta-super-app/backend/internal/domain"
+	carrier "github.com/meta-super-app/backend/internal/infrastructure/anousith"
 	"io"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -264,6 +266,25 @@ func TestMultiChannelCartDB(t *testing.T) {
 	if unpaidOrder.PrepaidAmount != 0 || unpaidOrder.PaymentStatus != "unpaid" || unpaidOrder.CODAmount != 0 {
 		t.Fatal("unpaid transfer incorrectly counted as received money")
 	}
+	paidStatus, unpaidStatus := "paid", "unpaid"
+	updatedPay, e := u.UpdateOrderStatus(ctx, a, unpaidOrder.ID, usecase.UpdateOrderStatusInput{PaymentStatus: &paidStatus})
+	check(e)
+	if updatedPay.PrepaidAmount != unpaidOrder.TotalAmount {
+		t.Fatal("recorded transfer is missing prepaid amount")
+	}
+	updatedPay, e = u.UpdateOrderStatus(ctx, a, unpaidOrder.ID, usecase.UpdateOrderStatusInput{PaymentStatus: &unpaidStatus})
+	check(e)
+	if updatedPay.PrepaidAmount != 0 {
+		t.Fatal("unpaid status retains revenue received")
+	}
+	ship, fees, returns := 10., 5., 2.
+	updatedPay, e = u.UpdateOrderStatus(ctx, a, unpaidOrder.ID, usecase.UpdateOrderStatusInput{ActualShipping: &ship, Fees: &fees, ReturnFee: &returns})
+	check(e)
+	expectedCost := unpaidOrder.ProductCost + unpaidOrder.PackagingCost + ship + fees + returns
+	if updatedPay.TotalVariableCost != expectedCost || updatedPay.NetProfitBeforeAds != unpaidOrder.TotalAmount-expectedCost {
+		t.Fatal("persisted order costs and profit do not reconcile")
+	}
+
 	unpaid.Key = uuid.NewString()
 	unpaid.PaymentMethod = "COD"
 	unpaid.PaymentStatus = "paid"
@@ -312,6 +333,59 @@ func TestMultiChannelCartDB(t *testing.T) {
 	if strings.Contains(staffReceipt, `"costPrice"`) || !strings.Contains(staffReceipt, `"origin":"pos"`) {
 		t.Fatal("staff receipt payload incorrect")
 	}
+	check(g.AutoMigrate(&db.AnousithDirectory{}, &db.AnousithConnection{}))
+	revision := uuid.NewString()
+	check(g.Create(&db.AnousithConnection{AccountID: a, Merchant: "1", Ciphertext: []byte("synthetic"), Revision: revision, ExpiresAt: time.Now().Add(time.Hour)}).Error)
+	dir := carrier.Directory{Branches: []carrier.Location{{ID: "12", Name: "Fixture branch", ProvinceID: "1", Province: "Fixture province", District: "Fixture district"}}, Categories: []carrier.Category{{ID: "46", Title: "Custom"}}}
+	rawDir, err := json.Marshal(dir)
+	check(err)
+	check(g.Create(&db.AnousithDirectory{AccountID: a, Revision: revision, Expires: time.Now().Add(time.Hour), Data: rawDir}).Error)
+	check(g.Model(&db.ProductModel{}).Where("account_id=? AND id=?", a, q).Update("weight", 0.25).Error)
+	savedDefault := usecase.CreateOrderInput{Key: uuid.NewString(), Confirmed: true, WarehouseID: w, PageID: "page", SenderID: "test", LeadID: fb, CustomerName: "Fixture", CustomerPhone: "02012345678", CustomerAddress: "", RememberDestination: true, BranchID: "12", CarrierCategoryID: "46", DeliveryCourier: "Anousith Express", Currency: "LAK", PaymentStatus: "unpaid", PaymentMethod: "cod", FulfillmentStatus: "confirmed", Items: []usecase.CreateOrderItemInput{{ProductID: q, Quantity: 1, UnitPrice: 200}}}
+	newOrder := post(savedDefault, 201)
+	if !strings.Contains(newOrder.CustomerAddress, "Fixture branch") || len(newOrder.Items) != 1 || newOrder.Items[0].WeightKg == nil || *newOrder.Items[0].WeightKg != 0.25 {
+		t.Fatal("branch address derivation or weight snapshot failed")
+	}
+	if post(savedDefault, 201).ID != newOrder.ID {
+		t.Fatal("preference replay duplicated order")
+	}
+	var fbSaved, waSaved db.LeadModel
+	check(g.Where("id=?", fb).First(&fbSaved).Error)
+	check(g.Where("id=?", wa).First(&waSaved).Error)
+	if fbSaved.DefaultAnousithBranchID != "12" || fbSaved.DefaultAnousithBranchName != "Fixture branch" || waSaved.DefaultAnousithBranchID != "" {
+		t.Fatal("destination preference crossed customer channel")
+	}
+	savedDefault.Key = uuid.NewString()
+	savedDefault.BranchID = "invalid"
+	post(savedDefault, 400)
+
+	pickup := savedDefault
+	pickup.Key = uuid.NewString()
+	pickup.RememberDestination = false
+	pickup.BranchID = ""
+	pickup.CarrierCategoryID = ""
+	pickup.CustomerAddress = "Store pickup"
+	pickup.DeliveryCourier = "Store Pickup"
+	pickup.PaymentMethod = "cod"
+	pickup.PaymentStatus = "unpaid"
+	post(pickup, 400)
+	pickup.Key = uuid.NewString()
+	pickup.PaymentMethod = "cash"
+	collected := post(pickup, 201)
+	if collected.IsCOD || collected.CODAmount != 0 || collected.ShippingFee != 0 || collected.PaymentStatus != "unpaid" || collected.DeliveryCourier != "Store Pickup" {
+		t.Fatal("pickup was incorrectly classified as carrier COD")
+	}
+	external := pickup
+	external.Key = uuid.NewString()
+	external.DeliveryCourier = "HAL Logistics"
+	external.PaymentMethod = "cod"
+	external.CustomerAddress = "Synthetic dropoff"
+	external.ShippingFee = 10
+	shipped := post(external, 201)
+	if !shipped.IsCOD || shipped.CODAmount != 210 || shipped.DeliveryCourier != "HAL Logistics" || shipped.BranchID != "" {
+		t.Fatal("other carrier checkout incorrectly required Anousith")
+	}
+
 	ownerProducts := roleCall("owner", a, "GET", "/api/v1/products", nil, 200)
 	if !strings.Contains(ownerProducts, `"cost"`) {
 		t.Fatal("owner lost catalog cost access")

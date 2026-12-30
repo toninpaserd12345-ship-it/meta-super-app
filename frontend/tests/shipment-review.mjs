@@ -17,12 +17,13 @@ const inject={exports,require:name=>name==='vue'?vue:name.includes('order-phone'
   $fetch:async(path,opts)=>{calls.push({path,...opts});return {state:'accepted',parcelId:'fixture-id'}},...Object.fromEntries(['ref','reactive','computed','nextTick','onMounted'].map(k=>[k,vue[k]]))}
 new Function(...Object.keys(inject),js)(...Object.values(inject))
 const component=exports.default
-const order={id:'synthetic',customerName:'Fixture',customerPhone:'02012345678',items:[{productName:'Scarf'}],currency:'LAK',isCod:true,codAmount:10000,branchId:'to',carrierCategoryId:'46'}
+const order={id:'synthetic',customerName:'Fixture',customerPhone:'02012345678',items:[{productName:'Scarf',color:'black',size:'M',quantity:2,weightKg:0.25}],currency:'LAK',isCod:true,codAmount:10000,branchId:'to',carrierCategoryId:'46'}
 let vm,saved=0
 const app=vue.createSSRApp({...component,setup(props,ctx){vm=component.setup(props,ctx);return ()=>vue.h('div',vm.draft.recipient)}},
  {order,onSaved:()=>saved++})
 assert.match(await renderToString(app),/Fixture/)
-assert.equal(vm.draft.parcelName,'Scarf')
+assert.equal(vm.draft.parcelName,'Scarf · black · M · × 2')
+assert.equal(vm.draft.weightKg,0.5)
 assert.equal(vm.draft.codAmount,10000)
 await vm.save()
 assert.ok(vm.error.value)
@@ -47,8 +48,9 @@ const [call]=calls
 assert.equal(call.method,'PUT')
 assert.equal(call.path,'/api/proxy/api/v1/orders/synthetic/status')
 assert.equal(call.headers['X-Packdee-Workspace'],'shop')
-assert.deepEqual(Object.keys(call.body).sort(),['branchId','carrierCategoryId','deliveryCourier','shipmentDraft'])
+assert.deepEqual(Object.keys(call.body).sort(),['branchId','carrierCategoryId','deliveryCourier','rememberOrigin','shipmentDraft'])
 assert.equal(call.body.branchId,'to')
+assert.equal(call.body.rememberOrigin,true)
 assert.equal(call.body.shipmentDraft.originBranchId,'from')
 assert.equal(call.body.shipmentDraft.phone,'+8562012345678')
 calls.length=0

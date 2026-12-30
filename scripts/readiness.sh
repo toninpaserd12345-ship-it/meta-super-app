@@ -32,7 +32,7 @@ PG_STARTED=1
 mkdir "$WORK/frontend"
 rsync -a --exclude='.env*' --exclude='node_modules' --exclude='.nuxt' --exclude='.output' --exclude='dist' --exclude='.git' "$ROOT/frontend/" "$WORK/frontend/"
 ln -s "$ROOT/frontend/node_modules" "$WORK/frontend/node_modules"
-(cd "$WORK/frontend";step frontend-typecheck npm run typecheck;step frontend-proxy node tests/commerce-proxy.mjs;step sku-cart node tests/cart-stock.mjs;step auto-reply node tests/auto-reply-flow.mjs;step shipment-review node tests/shipment-review.mjs
+(cd "$WORK/frontend";step frontend-typecheck npm run typecheck;step frontend-proxy node tests/commerce-proxy.mjs;step sku-cart node tests/cart-stock.mjs;step manual-order node tests/manual-order.mjs;step auto-reply node tests/auto-reply-flow.mjs;step shipment-review node tests/shipment-review.mjs
 if [[ "$MODE" == full ]];then
   step node-build env NITRO_PRESET=node-server npm run build
   step facebook-session node tests/facebook-session.mjs

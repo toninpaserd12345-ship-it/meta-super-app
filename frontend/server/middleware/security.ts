@@ -1,6 +1,9 @@
 const buckets = new Map<string, { count: number; resetAt: number }>()
 
 export default defineEventHandler((event) => {
+  // SSR HTML contains workspace data and deployment-specific asset references.
+  // Do not cache it; hashed static assets retain their independent cache policy.
+  if (!event.path.startsWith('/_nuxt/')) setHeader(event, 'Cache-Control', 'private, no-store, max-age=0, must-revalidate')
   if (!event.path.startsWith('/api/')) return
 
   const method = event.method.toUpperCase()

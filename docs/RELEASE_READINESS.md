@@ -47,3 +47,22 @@ Stop when these core flows pass end-to-end in isolated tests and production read
 - Reference for seller workflow (not visual copying): [Lazada University seller learning journey](https://university.lazada.com.my/?hotContent=tab1&newSellerTraining=tab1) and [Lazada Seller Center](https://sellercenter.lazada.com.my/portal/register/lazmall/joining) separate catalog setup (single/bulk) and fulfillment; Packdee adapts for social storefront chat, POS, SKU stock and carrier fulfillment. Signed-in Lazada seller UI was not inspected.
 
 - 22:36 ICT: resumed interrupted isolated build: Node production target, Anousith screen/SSR/error regression and Cloudflare production build all PASS. Prior Go/PostgreSQL, role, SKU, TypeScript and focused regression gate PASS. Candidate not deployed yet.
+
+### 22:46 production verification — 4898c6a
+- Backend CI/CD completed successfully; matching Cloudflare Pages deployment 00e2149d live. Initial browser retained previous deployment JS entry, fresh canonical URL loaded new asset and controls worked.
+- QA product persisted with exact 4 SKU balances 2/3/4/5. Batch receive +1 Black M +2 White L → total 17; batch damage reversal -1/-2 → 14. History verified one receive +3 and one damage -3 with per-SKU before/after values. Synthetic QA stock only.
+- Real Web Manual Order: default COD unpaid, Black M Stock 2 and increment capped at 2. Quick Order (owner's own existing FB chat): White L Stock 5, price 110000. Both forms cancelled; no order/payment/shipment created. Shipping settings and Anousith connection showed connected.
+- Actual staff/viewer browser sessions, order completion and carrier booking not yet verified; synthetic RBAC, carrier SSR and DB tests passed.
+
+### Next local iteration
+- Add private no-store response header for SSR (hashed static assets retain cache), manual order replay of exact pending request after timeout and unit regression, Viewer report edit controls removed, explicitly tenant-scope Profit requests and defer report loading until opened. Reconcile prepaid amount on non-COD payment changes and persisted actual shipping/fees/return costs with Profit; isolated Go/PostgreSQL regression passed.
+- Current user requested actual shipment to self; recipient phone, real item/qty, exact origin/destination and COD/payment choice pending. Confirm dimensions and fee before irreversible real carrier submission; do not treat synthetic QA inventory as physical goods.
+
+### Simplified delivery UX — local iteration (23:07 ICT)
+- Merchant feedback: branch selection and the same recipient address should not be entered twice. Use Anousith's domestic branch flow, add Packdee cart data and support alternate carriers/pickup.
+- Quick Order and Manual Order share the delivery choices. Anousith has direct branch search with optional province/district filters, and no duplicate free-text address; confirmed orders derive the branch address from the workspace's validated directory. Explicit customer preference saved in the authenticated Page+sender lead; explicit origin preference saved per warehouse, using the same committed shipment-draft transaction. Different sender/channel and tenant cannot overwrite another default.
+- Carrier preparation reuses selected destination, recipient name/phone, parcel item name/color/size/quantity and product weight snapshot (estimated; packed weight must be confirmed). Recipient edits are optional. Shared directory cache is workspace scoped; carrier validates actual branches again.
+- Other providers have manual-address and tracking workflows, no fake automatic integration. For store pickup omit carrier fields/shipping fee and COD; cash at pickup remains unpaid until collected. Test ensures actual another-provider COD and pickup without COD.
+- Local Go/PostgreSQL/TypeScript and regression gate PASSED after these fixes. Latest frontend production artifact rebuild/SSR check pending. No new release deployed and no real carrier booking; user's existing draft remains on previous Web release pending payment/parcel measurements and final confirmation.
+
+- 23:09 ICT: latest shared delivery choices and pickup changes passed focused Go/PostgreSQL, TypeScript, Node production build, Anousith SSR and Cloudflare production build. Ready for approved release.

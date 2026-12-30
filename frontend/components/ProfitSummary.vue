@@ -1,5 +1,8 @@
 <script setup lang="ts">
 const base='/api/proxy/api/v1/orders/'
+const {can,activeAccount}=useAuth()
+const mayEdit=computed(()=>can('pages:connect'))
+const saving=ref(false)
 const rows=ref<Record<string,string|number>[]>([])
 const error=ref('')
 const spend=reactive({adAccount:'',campaign:'',adSet:'',adId:'',currency:'LAK',fx:1,spend:''})
@@ -12,28 +15,37 @@ async function showPeriod(){
   await load()
 }
 async function importReport(){
+  if(!mayEdit.value||importing.value)return
+  const workspace=activeAccount.value?.id
+  if(!workspace)return
   importing.value=true
   try {
-    await $fetch(base+'import-spend',{method:'POST',retry:0,body:{...period,fx:Number(period.fx)}})
-    await showPeriod()
+    await $fetch(base+'import-spend',{method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace},body:{...period,fx:Number(period.fx)}})
+    if(workspace===activeAccount.value?.id)await showPeriod()
   } catch { error.value='No replacement saved. Check Ads access, matching timezones, spend coverage, currency and FX.' }
   finally { importing.value=false }
 }
 async function load(){
   const key=++revision
-  rows.value=[]
+  const workspace=activeAccount.value?.id
+  rows.value=[];if(!workspace)return
 
-  try { const result=await $fetch<Record<string,string|number>[]>(base+'profit',{query:current.value}); if(key===revision){ rows.value=result;error.value='' } }
+  try { const result=await $fetch<Record<string,string|number>[]>(base+'profit',{query:current.value,headers:{'X-Packdee-Workspace':workspace}}); if(key===revision&&workspace===activeAccount.value?.id){ rows.value=result;error.value='' } }
   catch { if(key===revision) error.value='No report available for this period' }
 }
 async function save(){
+  if(!mayEdit.value||saving.value)return
+  const workspace=activeAccount.value?.id
+  if(!workspace)return
+  saving.value=true
   try {
-    await $fetch(base+'spend',{method:'PUT',body:{...spend, spend:Number(spend.spend)}})
+    await $fetch(base+'spend',{method:'PUT',retry:0,headers:{'X-Packdee-Workspace':workspace},body:{...spend, spend:Number(spend.spend)}})
+    if(workspace!==activeAccount.value?.id)return
     current.value=undefined
     await load()
-  } catch { error.value='Check spend and Ad identity' }
+  } catch { error.value='Check spend and Ad identity' } finally {saving.value=false}
 }
-onMounted(load)
+watch(()=>activeAccount.value?.id,()=>{revision++;rows.value=[];current.value=undefined;error.value=''})
 </script>
 <template>
  <details class="profit" @toggle="($event.target as HTMLDetailsElement).open && load()">
@@ -47,10 +59,10 @@ onMounted(load)
     <label>Through<input type="date" v-model="period.until" required></label>
     <button type="button" :disabled="!period.since || !period.until" @click="showPeriod">View saved period</button>
     <button type="button" @click="current=undefined;load()">All time · manual</button>
-    <label>Ad account ID<input required v-model.trim="period.adAccount"></label>
-    <label>Account currency<input required pattern="[A-Z]{3}" v-model.trim="period.currency"></label>
-    <label>LAK per unit<input required type="number" min="0" step="any" v-model="period.fx"></label>
-    <button :disabled="importing">Read Meta Insights and save</button>
+    <label v-if="mayEdit">Ad account ID<input required v-model.trim="period.adAccount"></label>
+    <label v-if="mayEdit">Account currency<input required pattern="[A-Z]{3}" v-model.trim="period.currency"></label>
+    <label v-if="mayEdit">LAK per unit<input required type="number" min="0" step="any" v-model="period.fx"></label>
+    <button v-if="mayEdit" :disabled="importing">Read Meta Insights and save</button>
    </form>
   </details>
   <p role="alert">{{ error }}</p>
@@ -60,11 +72,11 @@ onMounted(load)
     <div v-for="k in ['Orders','Sales','COGS','Packaging','Shipping','Fees','Returns','Spend','Estimated','Delivered','Settled','Unsettled','Incomplete']" :key="k">{{ k }} <b>{{ Number(r[k]).toLocaleString() }}</b></div>
    </article>
   </div>
-  <details><summary>Replace lifetime Ad spend from a verified report</summary>
+  <details v-if="mayEdit"><summary>Replace lifetime Ad spend from a verified report</summary>
    <form class="grid" @submit.prevent="save">
     <label v-for="k in (['adAccount','campaign','adSet','adId','currency'] as const)" :key="k">{{ k }}<input v-model.trim="spend[k]" :required="!['campaign','adSet'].includes(k)" /></label>
     <label>Spend<input required type="number" step="any" min="0" v-model="spend.spend" /></label>
-    <label>LAK per unit<input required type="number" step="any" min="0" v-model.number="spend.fx" /></label>
+    <label v-if="mayEdit">LAK per unit<input required type="number" step="any" min="0" v-model.number="spend.fx" /></label>
     <button>Save snapshot</button>
    </form>
   </details>

@@ -72,6 +72,7 @@ try{
  assert.ok(hubHTML.includes('href="/settings/anousith"') && hubHTML.includes('Anousith Express') && hubHTML.includes('HAL Logistics'))
  const queue=await fetch(base+'/orders',{headers,redirect:'manual'})
  assert.equal(queue.status,200)
+ assert.match(queue.headers.get("cache-control")||"",/no-store/)
  const rows=(await queue.text()).split('<script type="application/json"')[0]
  for(const name of ['carrier-connection','order-queue','prepare-shipment','edit-shipment-draft']){
   assert.ok(rows.includes('data-testid="'+name+'"'),name)

@@ -45,6 +45,8 @@ export interface Warehouse {
   type: 'warehouse' | 'shop'
   address?: string
   phone?: string
+  defaultAnousithOriginId?:string
+  defaultAnousithOriginName?:string
   isDefault: boolean
   isActive: boolean
   createdAt?: string
@@ -75,6 +77,7 @@ export interface OrderItem {
   quantity: number
   unitPrice: number
   totalPrice: number
+  weightKg?:number|null
   costPrice?: number
   totalCost?: number
 }
