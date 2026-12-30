@@ -1809,13 +1809,14 @@ const formatTime = (ts: string) => {
       </v-card>
     </v-dialog>
 
-    <AppEditorDialog v-model="quickOrderDialog" max-width="500" :persistent="submittingOrder">
+    <AppEditorDialog v-model="quickOrderDialog" max-width="540" :persistent="submittingOrder">
       <v-card rounded="lg">
         <v-card-title class="d-flex align-center justify-space-between">
           {{ l({lo:'ສ້າງອໍເດີ',th:'สร้างออเดอร์',en:'Create order'}) }}
           <v-btn icon="mdi-close" variant="text" aria-label="Cancel" :disabled="submittingOrder" @click="quickOrderDialog=false"/>
         </v-card-title>
         <v-card-text class="sale-fields">
+          <h3>{{l({lo:'ລາຍການຂາຍ',th:'รายการขาย',en:'Order items'})}}</h3>
           <label>{{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Product'})}}
             <select v-model="quickOrderForm.productId">
               <option value="">—</option>
@@ -1826,18 +1827,24 @@ const formatTime = (ts: string) => {
           <div class="sale-pair">
             <label v-if="availableColorsForQuickOrder.length">{{l({lo:'ສີ',th:'สี',en:'Color'})}}<select v-model="quickOrderForm.color"><option v-for="c in availableColorsForQuickOrder" :key="c">{{c}}</option></select></label>
             <label v-if="availableSizesForQuickOrder.length">{{l({lo:'ຂະໜາດ',th:'ขนาด',en:'Size'})}}<select v-model="quickOrderForm.size"><option v-for="size in availableSizesForQuickOrder" :key="size">{{size}}</option></select></label>
-            <label>{{l({lo:'ຈຳນວນ',th:'จำนวน',en:'Quantity'})}}<input type="number" min="1" v-model.number="quickOrderForm.quantity"></label>
+            </div>
+          <div class="qty"><label for="quick-qty">{{l({lo:'ຈຳນວນ',th:'จำนวน',en:'Quantity'})}}</label>
+           <button type="button" aria-label="−1" :disabled="quickOrderForm.quantity<=1" @click="quickOrderForm.quantity--">−</button>
+           <input id="quick-qty" type="number" inputmode="numeric" min="1" v-model.number="quickOrderForm.quantity">
+           <button type="button" aria-label="+1" @click="quickOrderForm.quantity++">+</button>
           </div>
-          <small v-if="selectedOrderProduct && !quotedPrice">Check price and available stock for this option.</small>
+          <small v-if="selectedOrderProduct && !quotedPrice">{{l({lo:'ກວດລາຄາ ແລະ ສິນຄ້າໃນສາງ',th:'ตรวจสอบราคาและสต็อก',en:'Check price and stock for this option.'})}}</small>
+          <h3>{{l({lo:'ການຈັດສົ່ງ',th:'การจัดส่ง',en:'Delivery'})}}</h3>
           <label>{{l({lo:'ຜູ້ຮັບ',th:'ผู้รับ',en:'Recipient'})}}<input v-model.trim="recipient.name" maxlength="255"></label>
           <label>{{l({lo:'ເບີໂທ',th:'เบอร์โทร',en:'Phone'})}}<input v-model.trim="recipient.phone" type="tel" maxlength="50"></label>
           <label>{{l({lo:'ທີ່ຢູ່',th:'ที่อยู่',en:'Delivery address'})}}<textarea v-model.trim="recipient.address" rows="2"/></label>
+          <h3>{{l({lo:'ຍອດເກັບເງິນ',th:'ยอดเรียกเก็บ',en:'Amount due'})}}</h3>
           <div class="sale-pair">
             <label>{{l({lo:'ການຊຳລະ',th:'การชำระเงิน',en:'Payment'})}}<select v-model="recipient.method"><option value="cod">COD</option><option value="transfer">Transfer received</option></select></label>
             <label>{{l({lo:'ຄ່າສົ່ງ',th:'ค่าส่ง',en:'Delivery fee'})}}<input type="number" min="0" v-model.number="quickOrderForm.shippingFee"></label>
           </div>
           <AnousithPicker v-if="quickOrderForm.deliveryCourier==='Anousith Express'" v-model:branch="quickOrderForm.branchId" v-model:category="quickOrderForm.carrierCategoryId"/>
-          <details><summary>{{ quickOrderForm.deliveryCourier }} · Warehouse & notes</summary>
+          <details><summary>{{ quickOrderForm.deliveryCourier }} · {{l({lo:'ສາງ ແລະ ໝາຍເຫດ',th:'คลังและบันทึก',en:'Warehouse & notes'})}}</summary>
             <label>{{l({lo:'ສາງ',th:'คลัง',en:'Location'})}}<select v-model="quickOrderForm.warehouseId"><option value="">Default</option><option v-for="w in warehouses" :key="w.id" :value="w.id">{{ w.name }}</option></select></label>
             <label>Courier<select v-model="quickOrderForm.deliveryCourier" :aria-label="l({lo:'ບໍລິສັດຂົນສົ່ງ',th:'บริษัทขนส่ง',en:'Courier'})" class="order-select">
                 <option value="Anousith Express">Anousith Express (ອານຸສິດ)</option>
@@ -3555,7 +3562,22 @@ const formatTime = (ts: string) => {
 .chat-layout .conv-item:active,.chat-layout button:active,.sale-fields summary:active{filter:brightness(.94)}
 .chat-messages{background:#f4f6fa;padding:16px;gap:12px}
 .bubble-content{font-size:15px;line-height:1.6;border-radius:12px;padding:8px 12px;overflow-wrap:anywhere}
-.sale-fields{gap:16px}
+
+.sale-fields{gap:12px;overflow-y:auto;min-height:0;align-content:start;scroll-padding:24px}
+.sale-fields h3{font-size:16px;color:#205493}
+.sale-fields h3:not(:first-child){border-top:1px solid #dde5ef;padding-top:16px;margin-top:4px}
+.sale-fields .qty{display:flex;align-items:center}
+.qty label{margin-right:auto}
+.qty button{width:44px;height:44px;background:#edf4ff;color:#18559c;border-radius:8px;font-size:20px}
+.qty button:disabled{color:#66778a;background:#f6f7f9}
+.qty button:active{background:#dceaff}
+.sale-fields .qty input{width:70px;margin:0 4px;text-align:center;appearance:textfield}
+.sale-pair:empty{display:none}
+.sale-footer{flex-shrink:0;background:white}
+.sale-footer strong{font-size:18px;font-variant-numeric:tabular-nums}
+.linked-order{min-height:44px}
+@media(max-height:480px){.sale-footer small{display:none}.sale-footer{padding-block:4px}}
+
 .sale-footer{padding:12px 16px calc(12px + env(safe-area-inset-bottom));gap:8px}
 .sale-fields label{font-weight:600}
 .sale-fields :is(input,textarea,select){font-weight:400;background:#fff}

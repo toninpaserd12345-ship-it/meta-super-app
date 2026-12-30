@@ -125,11 +125,13 @@ func (f *fixtureCarrier) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 	case "CustomerLogin":
 		f.logins++
-		if in.Variables.Where.Username != "02000000000" || in.Variables.Where.Password != "synthetic-password" || r.Header.Get("Authorization") != "" {
+		if in.Variables.Where.Username != "02000000000" || in.Variables.Where.Password != "synthetic-password" || r.Header.Values("Authorization") != nil || r.Header.Values("Origin") != nil {
 			return nil, fmt.Errorf("wrong login contract")
 		}
-		body = `{"data":{"customerLogin":{"accessToken":"synthetic-token","data":{"id_list":"771","isActive":true}}}}`
+		body = `{"data":{"customerLogin":{"accessToken":"synthetic-token","data":{"id_list":"771","isActive":1,"isVerify":"1","status":1,"address":null,"district":{"id_list":"6"},"state":{"id_state":"5"},"contact_info":"synthetic-private"}}}}`
 		switch f.mode {
+		case "incorrect":
+			body = `{"errors":[{"message":"PHONE_NUMBER_OR_PASSWORD_IS_INCORRECT","locations":[{"line":2,"column":3}],"path":["customerLogin"],"extensions":{"code":"INTERNAL_SERVER_ERROR"}}],"data":{"customerLogin":null}}`
 		case "deadline":
 			return nil, context.DeadlineExceeded
 		case "internal":
@@ -243,7 +245,7 @@ func TestAnousithDB(t *testing.T) {
 		}
 		result, e := io.ReadAll(res.Body)
 		check(e)
-		if res.StatusCode != code || !strings.Contains(string(result), want) || bytes.Contains(result, []byte("02000000000")) || bytes.Contains(result, []byte("771")) || bytes.Contains(result, []byte("synthetic-")) {
+		if res.StatusCode != code || !strings.Contains(string(result), want) || bytes.Contains(result, []byte("02000000000")) || bytes.Contains(result, []byte(`"771"`)) || bytes.Contains(result, []byte(`"id_list"`)) || bytes.Contains(result, []byte(`"merchantId"`)) || bytes.Contains(result, []byte("synthetic-")) {
 			t.Fatalf("unexpected or unsafe response %d expected %d", res.StatusCode, code)
 		}
 	}
@@ -255,6 +257,12 @@ func TestAnousithDB(t *testing.T) {
 	call(a, "POST", path, 422, "reconnect")
 	if fake.calls != 0 {
 		t.Fatal("provider contacted before login")
+	}
+	fake.mode = "incorrect"
+	call(a, "POST", "/api/v1/anousith", 422, "reconnect")
+	call(a, "GET", "/api/v1/anousith", 200, "disconnected")
+	if fake.calls != 1 {
+		t.Fatal("incorrect login retried")
 	}
 	for _, mode := range []string{"internal", "deadline", "gateway"} {
 		fake.mode = mode
@@ -451,4 +459,13 @@ func TestAnousithDB(t *testing.T) {
 	}
 	call(a, "GET", "/account", 200, "connected")
 	call(a, "DELETE", "/account", 200, "disconnected")
+	check(g.Model(&db.AnousithShipment{}).Where("account_id=? AND order_id=? AND tracking=?", a, order.ID, "FX001").Count(&n).Error)
+	if n != 1 {
+		t.Fatal("disconnect removed shipment evidence")
+	}
+	var preserved db.OrderModel
+	check(g.Where("id=? AND account_id=?", order.ID, a).First(&preserved).Error)
+	if !preserved.UpdatedAt.Equal(result.UpdatedAt) || preserved.DeliveryTracking != result.DeliveryTracking || preserved.ShipmentDraft == nil {
+		t.Fatal("disconnect changed order or draft")
+	}
 }

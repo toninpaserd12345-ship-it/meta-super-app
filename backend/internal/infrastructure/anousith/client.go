@@ -21,7 +21,33 @@ var (
 
 const endpoint = "https://pro.api.anousith.express/graphql"
 const loginQuery = `mutation CustomerLogin($where: CustomerLoginInput!) {
- customerLogin(where:$where) { accessToken data { id_list isActive } }
+  customerLogin(where: $where) {
+    accessToken
+    data {
+      id_list
+      full_name
+      profile_img
+      status
+      contact_info
+      address
+      village
+      district {
+        id_list
+        title
+      }
+      state {
+        provinceName
+        id_state
+      }
+      Bank_KIP
+      BANK_THB
+      BANK_USD
+      BANK_NAME
+      gender
+      isActive
+      isVerify
+    }
+  }
 }`
 const trackingQuery = `query itemsFinalCustomers($where:ItemFinalCustomerWhereInput,$limit:Int,$skip:Int,$orderBy:OrderByItemFinal){
  itemsFinalCustomers(where:$where,limit:$limit,skip:$skip,orderBy:$orderBy){
@@ -54,17 +80,38 @@ func (c Client) call(ctx context.Context, op, query, token string, variables map
 	if e != nil {
 		return Unavailable
 	}
+	return c.send(ctx, op, token, body, target)
+}
+
+// Keep the merchant login payload in the same field order as the verified request.
+type loginRequest struct {
+	OperationName string `json:"operationName"`
+	Variables     struct {
+		Where struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+		} `json:"where"`
+	} `json:"variables"`
+	Query string `json:"query"`
+}
+
+func (c Client) send(ctx context.Context, op, token string, body []byte, target any) error {
 	req, e := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if e != nil {
 		return Unavailable
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Cache-Control", "no-store")
-	req.Header.Set("Origin", "https://app.anousith.express")
 	req.Header.Set("Referer", "https://app.anousith.express/")
-	if token != "" {
-		req.Header.Set("Authorization", token)
+	if op == "CustomerLogin" {
+		// The verified merchant login is unauthenticated. Never forward session headers.
+		req.Header.Set("Accept", "*/*")
+	} else {
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Cache-Control", "no-store")
+		req.Header.Set("Origin", "https://app.anousith.express")
+		if token != "" {
+			req.Header.Set("Authorization", token)
+		}
 	}
 	client := http.Client{Transport: c.Transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, e := client.Do(req)
@@ -108,6 +155,13 @@ func (c Client) call(ctx context.Context, op, query, token string, variables map
 				return cooldown(res.Header.Get("Retry-After"), false)
 			}
 		}
+		if op == "CustomerLogin" {
+			for _, issue := range out.Errors {
+				if issue.Message == "PHONE_NUMBER_OR_PASSWORD_IS_INCORRECT" {
+					return Unauthorized
+				}
+			}
+		}
 		for _, issue := range out.Errors {
 			switch issue.Extensions.Code {
 			case "INTERNAL_SERVER_ERROR", "GRAPHQL_VALIDATION_FAILED", "SERVICE_UNAVAILABLE":
@@ -134,7 +188,16 @@ func (c Client) Login(ctx context.Context, user, password string) (string, strin
 			}
 		}
 	}
-	err := c.call(ctx, "CustomerLogin", loginQuery, "", map[string]any{"where": map[string]string{"username": user, "password": password}}, &out)
+	request := loginRequest{OperationName: "CustomerLogin", Query: loginQuery}
+	request.Variables.Where.Username = user
+	request.Variables.Where.Password = password
+	var body bytes.Buffer
+	encoder := json.NewEncoder(&body)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(request); err != nil {
+		return "", "", Unavailable
+	}
+	err := c.send(ctx, request.OperationName, "", bytes.TrimSuffix(body.Bytes(), []byte{'\n'}), &out)
 	if err != nil {
 		return "", "", err
 	}

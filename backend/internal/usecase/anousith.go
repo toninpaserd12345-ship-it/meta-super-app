@@ -194,7 +194,13 @@ func (u *Anousith) Connect(ctx context.Context, a, user, password string) (Conne
 	return value.(ConnectionStatus), nil
 }
 func (u *Anousith) Disconnect(ctx context.Context, a string) error {
-	return u.changeSession(ctx, a, func(tx *gorm.DB) error { return tx.Where("account_id=?", a).Delete(&db.AnousithConnection{}).Error })
+	return u.changeSession(ctx, a, func(tx *gorm.DB) error {
+		// Remove local merchant data only. Preserve shipment evidence and carrier cooldowns.
+		if err := tx.Where("account_id=?", a).Delete(&db.AnousithDirectory{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("account_id=?", a).Delete(&db.AnousithConnection{}).Error
+	})
 }
 
 type TrackingResult struct {

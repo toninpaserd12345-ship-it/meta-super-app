@@ -26,6 +26,8 @@ const options=computed(()=>matching.value.filter(b=>!district.value||b.district=
   title:[b.name,b.code,b.district,b.province,b.address].filter(Boolean).join(' · '),value:b.id
 })))
 const summary=computed(()=>[selected.value?.name,parcel.value?.title].filter(Boolean).join(' · ') || ((branch.value||category.value) && props.saved) || (props.origin ? l({lo:'ສາຂາຕົ້ນທາງ',th:'สาขาต้นทาง',en:'Origin branch'}) : l({lo:'ສາຂາປາຍທາງ ແລະ ປະເພດພັດສະດຸ',th:'สาขาปลายทางและประเภทพัสดุ',en:'Destination branch & parcel category'})))
+defineExpose({selected,parcel})
+const routeLabel=computed(()=>props.origin?l({lo:'ຕົ້ນທາງ',th:'ต้นทาง',en:'From'}):l({lo:'ປາຍທາງ',th:'ปลายทาง',en:'To'}))
 function setProvince(id:string|null){
   province.value=id || ''
   district.value=''
@@ -61,20 +63,25 @@ function toggle(){
 }
 </script>
 <template>
- <section class="directory">
+ <section class="directory" :aria-busy="pending">
   <button type="button" class="summary" :aria-expanded="open" @click="toggle">
-   <v-icon icon="mdi-map-marker-outline" size="19"/><span>{{summary}}</span><v-icon :icon="open?'mdi-chevron-up':'mdi-chevron-down'" size="18"/>
+   <v-icon :icon="origin?'mdi-store-outline':'mdi-map-marker-outline'" size="20"/>
+   <span><small>{{routeLabel}}</small>{{summary}}</span><v-icon :icon="open?'mdi-chevron-up':'mdi-chevron-down'" size="18"/>
   </button>
   <div v-if="open" class="fields">
+   <div role="status" v-if="pending">{{l({lo:'ກຳລັງໂຫຼດສາຂາ…',th:'กำลังโหลดสาขา…',en:'Loading directory…'})}}</div>
    <div class="actions">
     <button type="button" :disabled="pending" @click="load(true)"><v-icon icon="mdi-refresh" size="18"/> {{pending?'…':l({lo:'ໂຫຼດໃໝ່',th:'รีเฟรช',en:'Refresh'})}}</button>
     <button v-if="branch || category || province || district" type="button" @click="province='';district='';branch='';category='';error=''">{{l({lo:'ລ້າງ',th:'ล้าง',en:'Clear'})}}</button>
    </div>
    <small v-if="error" role="alert">{{error}}</small>
    <template v-if="directory">
+    <small v-if="!options.length" role="status">{{l({lo:'ບໍ່ພົບສາຂາ ກະລຸນາປ່ຽນແຂວງ ຫຼື ເມືອງ',th:'ไม่พบสาขา ลองเปลี่ยนจังหวัดหรืออำเภอ',en:'No branches here. Change province or district.'})}}</small>
     <small v-if="directory.fetchedAt">Directory · {{new Date(directory.fetchedAt).toLocaleString()}}</small>
+    <div class="area">
     <v-autocomplete :model-value="province" :items="directory.provinces" item-title="name" item-value="id" :label="l({lo:'ແຂວງ',th:'จังหวัด',en:'Province'})" @update:model-value="setProvince" clearable hide-details variant="outlined" density="comfortable"/>
     <v-autocomplete v-if="districts.length" :model-value="district" :items="districts" :label="l({lo:'ເມືອງ',th:'อำเภอ',en:'District'})" @update:model-value="setDistrict" clearable hide-details variant="outlined" density="comfortable"/>
+    </div>
     <v-autocomplete :model-value="branch" :items="options" :label="l({lo:'ສາຂາ / ລະຫັດ',th:'สาขา / รหัส',en:'Branch / code'})" @update:model-value="branch=$event || ''" clearable hide-details variant="outlined" density="comfortable">
       <template #item="{props:item}"><v-list-item v-bind="item" lines="three"/></template>
     </v-autocomplete>
@@ -96,4 +103,10 @@ function toggle(){
 .actions{display:flex;justify-content:space-between}
 .fields{display:grid;gap:12px;grid-template-columns:minmax(0,1fr);padding-bottom:16px}
 small{color:#52627b;line-height:1.6}small span{display:block}button:active{background:#edf4ff}
+.summary{padding:8px 4px;min-height:64px!important}.summary small{display:block;font-size:12px;font-weight:500}
+.area{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:12px}
+.fields :deep(.v-field){min-height:46px}
+.directory button:focus-visible{outline:2px solid #1962bb;outline-offset:2px}
+.directory [role=alert]{color:#9f302a}
+@media(prefers-reduced-motion:no-preference){.summary{transition:background .15s}}
 </style>

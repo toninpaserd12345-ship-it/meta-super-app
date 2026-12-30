@@ -29,6 +29,11 @@ const mock=createServer(async(req,res)=>{
    if(mode===200)return send(200,{state:'connected'})
    return send(mode,{error:{message:'do-not-reflect',code:'unavailable'}})
  }
+ if(req.url==='/api/v1/orders')return send(200,{items:[false,true].map((draft,index)=>({
+  id:'order'+index,orderNumber:'Q-'+index,customerName:'Synthetic '+index,items:[],currency:'LAK',totalAmount:12000,
+  fulfillmentStatus:'confirmed',paymentStatus:'unpaid',deliveryCourier:'Anousith Express',shipmentDraft:draft?{recipient:'Synthetic 1'}:undefined
+ }))})
+ if(req.method==='GET'&&req.url.startsWith('/api/v1/'))return send(200,{items:[]})
  send(404)
 })
 await new Promise(resolve=>mock.listen(0,'127.0.0.1',resolve))
@@ -59,6 +64,16 @@ try{
   assert.equal(reads,1)
   assert.equal(writes,0)
  }
+ mode='connected'
+ const queue=await fetch(base+'/orders',{headers,redirect:'manual'})
+ assert.equal(queue.status,200)
+ const rows=(await queue.text()).split('<script type="application/json"')[0]
+ for(const name of ['carrier-connection','order-queue','prepare-shipment','edit-shipment-draft']){
+  assert.ok(rows.includes('data-testid="'+name+'"'),name)
+ }
+ assert.ok(rows.includes('href="/settings/anousith"'))
+ assert.equal(writes,0)
+ console.log('Orders SSR and shipment actions passed')
  for(const [scenario,expected] of [[200,200],[422,422],[429,429],[503,503],['html',503],['reset',503],['slow',504]]){
   mode=scenario
   writes=0
@@ -69,6 +84,7 @@ try{
   assert.equal(res.status,expected)
   assert.doesNotMatch(body,/do-not-reflect|fixture-only|02000000000|<html>/)
   assert.match(res.headers.get('content-type'),/json/)
+  if(scenario===422)assert.equal(JSON.parse(body).message,'Check the Anousith phone number and password.')
   if(scenario===429)assert.equal(res.headers.get('retry-after'),'60')
  }
  console.log('PASS Anousith screen and permission checks')

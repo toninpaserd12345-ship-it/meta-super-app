@@ -26,12 +26,22 @@ type transport func(*http.Request) (*http.Response, error)
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 type report struct {
-	HTTP  int    `json:"provider_http"`
-	Graph string `json:"graphql"`
-	Token bool   `json:"token_returned"`
-	ID    bool   `json:"id_returned"`
+	Code     string `json:"graphql_code,omitempty"`
+	Path     string `json:"graphql_path,omitempty"`
+	Category string `json:"category"`
+	HTTP     int    `json:"provider_http"`
+	Graph    string `json:"graphql"`
+	Token    bool   `json:"token_returned"`
+	ID       bool   `json:"id_returned"`
 }
 type login struct{ Workspace, Username, Password string }
+
+// Match Go's default TLS protocol negotiation without routing test secrets through environment proxies.
+func loginTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil
+	return t
+}
 
 func main() {
 	if !run() {
@@ -49,7 +59,7 @@ func run() bool {
 	}
 	input.Workspace = "00000000-0000-4000-8000-000000000001"
 	session := rand.Text()
-	var used, attempt atomic.Bool
+	var used, attempt, accepted atomic.Bool
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Header.Get("Authorization") != "Bearer "+session {
@@ -67,13 +77,13 @@ func run() bool {
 		}
 		result := report{Graph: "unavailable"}
 		client := anousith.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
-			if req.URL.String() != "https://pro.api.anousith.express/graphql" || req.Method != "POST" || req.Header.Values("Authorization") != nil || req.Header.Get("Accept") != "application/json" || req.Header.Get("Content-Type") != "application/json" || req.Header.Get("Origin") != "https://app.anousith.express" || req.Header.Get("Referer") != "https://app.anousith.express/" || !attempt.CompareAndSwap(false, true) {
+			if req.URL.String() != "https://pro.api.anousith.express/graphql" || req.Method != "POST" || req.Header.Values("Authorization") != nil || req.Header.Get("Accept") != "*/*" || req.Header.Values("Accept-Language") != nil || req.Header.Get("Content-Type") != "application/json" || req.Header.Values("Origin") != nil || req.Header.Get("Referer") != "https://app.anousith.express/" || !attempt.CompareAndSwap(false, true) {
 				return nil, errors.New("blocked")
 			}
 			var res *http.Response
 			if live {
 				// Dedicated transport, no environment proxy, redirects or reused connections.
-				t := &http.Transport{DisableKeepAlives: true, TLSHandshakeTimeout: 10 * time.Second}
+				t := loginTransport()
 				var err error
 				res, err = t.RoundTrip(req)
 				if err != nil {
@@ -97,35 +107,22 @@ func run() bool {
 			if err != nil {
 				return nil, err
 			}
-			var envelope struct {
-				Errors []json.RawMessage
-				Data   struct {
-					CustomerLogin *struct {
-						AccessToken string
-						Data        struct {
-							ID json.Number `json:"id_list"`
-						}
-					}
-				}
-			}
-			if json.Unmarshal(b, &envelope) == nil {
-				if len(envelope.Errors) > 0 {
-					result.Graph = "error"
-				} else if m := envelope.Data.CustomerLogin; m != nil {
-					result.Graph = "data"
-					result.Token = m.AccessToken != ""
-					result.ID = m.Data.ID != ""
-				}
-			}
+			result = inspect(res.StatusCode, b)
 			res.Body = io.NopCloser(bytes.NewReader(b))
 			return res, nil
 		})}
-		_, _, err := client.Login(r.Context(), got.Username, got.Password)
+		id, token, err := client.Login(r.Context(), got.Username, got.Password)
 		json.NewEncoder(os.Stdout).Encode(result)
-		if err != nil {
+		if !result.valid(id, token, err) {
+			var limited *anousith.RateLimit
+			if errors.As(err, &limited) {
+				w.WriteHeader(429)
+				return
+			}
 			w.WriteHeader(422)
 			return
 		}
+		accepted.Store(true)
 		io.WriteString(w, `{"state":"connected"}`)
 	}))
 	defer api.Close()
@@ -164,5 +161,7 @@ func run() bool {
 	body, _ := json.Marshal(map[string]string{"workspace": input.Workspace, "username": input.Username, "password": input.Password})
 	status := call("POST", "/api/proxy/api/v1/anousith", bytes.NewReader(body))
 	fmt.Printf("proxy_http=%d\n", status)
-	return status == 200 && attempt.Load()
+	ok := status == 200 && attempt.Load() && accepted.Load()
+	fmt.Printf("live_pass=%t fixture_only=%t\n", live && ok, !live)
+	return ok
 }
