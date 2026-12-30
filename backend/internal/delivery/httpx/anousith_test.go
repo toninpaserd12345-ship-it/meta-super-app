@@ -449,8 +449,16 @@ func TestAnousithDB(t *testing.T) {
 	call(b, "POST", "/account", 429, "carrier_limit")
 	before = fake.calls
 	call(b, "POST", "/account", 429, "carrier_limit")
+	if fake.calls != before+1 {
+		t.Fatal("manual login was blocked by the local-only backoff")
+	}
+	// A genuine Retry-After must supersede the fabricated local window.
+	fake.mode = "limited"
+	call(b, "POST", "/account", 429, "carrier_limit")
+	before = fake.calls
+	call(b, "POST", "/account", 429, "carrier_limit")
 	if fake.calls != before {
-		t.Fatal("daily limit ignored")
+		t.Fatal("provider retry-after was ignored")
 	}
 	fake.mode = ""
 	h.anousith = newService()

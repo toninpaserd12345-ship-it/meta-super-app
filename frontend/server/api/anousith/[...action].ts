@@ -52,7 +52,7 @@ export default defineEventHandler(async event => {
     if(abort.signal.aborted)return fail(504,'packdee_timeout')
     if(!response.ok){
       const wait=response.headers.get('retry-after')
-      if(status===429 && wait && /^\d+$/.test(wait))setHeader(event,'Retry-After',wait)
+      if(status===429 && wait && /^\d+$/.test(wait))setHeader(event,'Retry-After',Number(wait))
       if(status===404||status===405)return fail(tracking?404:503,'packdee_route')
       if(status>=300 && status<400)return fail(503,'packdee_redirect')
       const safe=['login_session','login_transport','login_http','login_graphql','login_response','login_unavailable']

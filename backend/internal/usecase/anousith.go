@@ -114,9 +114,15 @@ func (u *Anousith) Status(ctx context.Context, a string) (ConnectionStatus, erro
 	}
 	return connected(c), nil
 }
-func checkCooldown(g *gorm.DB, a string) error {
+func checkCooldown(g *gorm.DB, a string, manualLogin ...bool) error {
 	var limit db.AnousithCooldown
-	if e := g.Where("account_id=? AND retry_at>?", a, time.Now()).Limit(1).Find(&limit).Error; e != nil {
+	query := g.Where("account_id=? AND retry_at>?", a, time.Now())
+	// Explicit user login must not be blocked by a fabricated one-hour window.
+	// Background operations still respect local backoff; provider Retry-After always applies.
+	if len(manualLogin) > 0 && manualLogin[0] {
+		query = query.Where("local_backoff = false")
+	}
+	if e := query.Limit(1).Find(&limit).Error; e != nil {
 		return e
 	}
 	if limit.AccountID != "" {
@@ -137,7 +143,7 @@ func saveCooldown(g *gorm.DB, a string, err error) error {
 	if row.LocalBackoff {
 		row.RetryAt = time.Now().Add(time.Hour)
 	}
-	return g.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "account_id"}}, DoUpdates: clause.AssignmentColumns([]string{"retry_at", "local_backoff"}), Where: clause.Where{Exprs: []clause.Expression{gorm.Expr("excluded.retry_at > anousith_cooldowns.retry_at")}}}).Create(&row).Error
+	return g.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "account_id"}}, DoUpdates: clause.AssignmentColumns([]string{"retry_at", "local_backoff"}), Where: clause.Where{Exprs: []clause.Expression{gorm.Expr("(anousith_cooldowns.local_backoff AND NOT excluded.local_backoff) OR anousith_cooldowns.retry_at <= ? OR (anousith_cooldowns.local_backoff = excluded.local_backoff AND excluded.retry_at > anousith_cooldowns.retry_at)", time.Now())}}}).Create(&row).Error
 }
 func (u *Anousith) changeSession(ctx context.Context, a string, fn func(*gorm.DB) error) error {
 	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -167,7 +173,7 @@ func (u *Anousith) Connect(ctx context.Context, a, user, password string) (Conne
 			if !errors.Is(e, carrier.Unauthorized) && !errors.Is(e, gorm.ErrRecordNotFound) {
 				return e
 			}
-			if e = checkCooldown(tx, a); e != nil {
+			if e = checkCooldown(tx, a, true); e != nil {
 				return e
 			}
 			merchant, token, e := u.api.Login(ctx, user, password)
