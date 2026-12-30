@@ -99,7 +99,8 @@ func processOrderNotices(ctx context.Context, dbConn *gorm.DB, chat *ChatStream,
 		if e = g.Model(&db.OrderModel{}).Where("account_id=? AND id=? AND order_notice_state=?", o.AccountID, o.ID, "attempted").Update("order_notice_state", state).Error; e != nil {
 			return e
 		}
-		if state == "sent" {
+		// Facebook already supplies the authoritative outbound MID via webhook.
+		if state == "sent" && o.CustomerPlatform == "whatsapp" {
 			chat.Broadcast(o.AccountID, ChatEvent{AccountID: o.AccountID, PageID: o.PageID, SenderID: o.SenderID, Platform: "system", Type: "text", Message: o.OrderNoticeText, Timestamp: strconv.FormatInt(time.Now().UnixMilli(), 10)})
 		}
 	}

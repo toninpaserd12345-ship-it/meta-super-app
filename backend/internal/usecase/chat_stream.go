@@ -2,6 +2,8 @@ package usecase
 
 import (
 	"context"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -87,7 +89,11 @@ func (s *ChatStream) Broadcast(accountID string, event ChatEvent) {
 
 func (s *ChatStream) GetHistory(ctx context.Context, accountID string) ([]ChatEvent, error) {
 	if s.repo != nil {
-		return s.repo.GetRecentMessages(ctx, accountID, 500)
+		events, err := s.repo.GetRecentMessages(ctx, accountID, 500)
+		if err != nil {
+			return nil, err
+		}
+		return collapseNoticeEchoes(events), nil
 	}
 	return []ChatEvent{}, nil
 }
@@ -132,4 +138,43 @@ func (s *ChatStream) canSendBill(ctx context.Context, a, page, sender, platform 
 		}
 	}
 	return false, nil
+}
+
+// Remove only a local automated notice shadow when a matching provider echo
+// exists. Keep actual provider MIDs, inbound messages and ordinary repeated text.
+func collapseNoticeEchoes(events []ChatEvent) []ChatEvent {
+	type key struct{ a, p, s, text string }
+	valid := func(e ChatEvent) bool {
+		return e.Platform == "system" && !e.Inbound && e.Type == "text" &&
+			(strings.HasPrefix(e.Message, "ສະບາຍດີ! ໃບຝາກພັດສະດຸ Anousith ຂອງທ່ານ\n") ||
+				strings.HasPrefix(e.Message, "ຂອບໃຈທີ່ອຸດໜູນຮ້ານ! ອໍເດີຂອງທ່ານສ້າງສຳເລັດແລ້ວ.\n"))
+	}
+	index := map[key][]int64{}
+	for _, e := range events {
+		if valid(e) && e.MID != "" {
+			if ts, err := strconv.ParseInt(e.Timestamp, 10, 64); err == nil && ts > 0 {
+				k := key{e.AccountID, e.PageID, e.SenderID, e.Message}
+				index[k] = append(index[k], ts)
+			}
+		}
+	}
+	result := make([]ChatEvent, 0, len(events))
+	for _, e := range events {
+		shadow := false
+		if valid(e) && e.MID == "" {
+			if ts, err := strconv.ParseInt(e.Timestamp, 10, 64); err == nil && ts > 0 {
+				for _, echo := range index[key{e.AccountID, e.PageID, e.SenderID, e.Message}] {
+					d := echo - ts
+					if d >= -120000 && d <= 120000 {
+						shadow = true
+						break
+					}
+				}
+			}
+		}
+		if !shadow {
+			result = append(result, e)
+		}
+	}
+	return result
 }
