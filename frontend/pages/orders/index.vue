@@ -51,6 +51,9 @@ const noticeType = ref<'success' | 'error'>('success')
 const createDialog = ref(false)
 const creating = ref(false)
 let createRequestKey=""
+const manualStep=ref<1|2>(1)
+const manualStepTitle=ref<HTMLElement>()
+function changeManualStep(step:1|2){if(creating.value||pendingManualOrder.value||step===2&&(!orderForm.warehouseId||!orderForm.items.length||!manualStock.check(orderForm.items)))return;manualStep.value=step;notice.value="";nextTick(()=>manualStepTitle.value?.focus())}
 const pendingManualOrder = shallowRef<{workspace:string; payload:Record<string,unknown>}>()
 
 interface OrderFormItem {
@@ -402,6 +405,7 @@ function formatDate(iso?: string) {
 
 function openCreateOrder() {
   if(pendingManualOrder.value){createDialog.value=true;return}
+  manualStep.value=1
   const defaultWh = warehouses.value.find((w) => w.isDefault) || warehouses.value[0]
   orderForm.warehouseId = defaultWh ? defaultWh.id : ''
   orderForm.pageId = ''
@@ -814,12 +818,8 @@ async function saveStatusUpdate() {
           {{ l({ lo: 'ສ້າງອໍເດີໃໝ່', th: 'สร้างออเดอร์ใหม่', en: 'Create New Order' }) }}
         </v-card-title>
         <v-card-text class="dialog-body"><fieldset :disabled="creating||!!pendingManualOrder" :inert="creating||!!pendingManualOrder" style="border:0;padding:0;margin:0;min-width:0">
-          <!-- Step 1: Location & Customer -->
-          <div class="form-section-title">
-            <v-icon icon="mdi-map-marker-radius" size="16" class="mr-1"/>
-            {{ l({ lo: '1. ສະຖານທີ່ ແລະ ຂໍ້ມູນລູກຄ້າ', th: '1. สถานที่และข้อมูลลูกค้า', en: '1. Location & Customer' }) }}
-          </div>
-
+          <p ref="manualStepTitle" class="step-progress" tabindex="-1">{{manualStep}} / 2 · {{manualStep===1?l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Products'}):l({lo:'ຂົນສົ່ງ & ຊຳລະ',th:'จัดส่งและชำระเงิน',en:'Delivery & payment'})}}</p>
+          <section v-show="manualStep===1" data-testid="manual-order-products">
           <v-select
             v-model="orderForm.warehouseId"
             :items="warehouses"
@@ -836,53 +836,10 @@ async function saveStatusUpdate() {
           </v-select>
 
 
-          <div class="fields-row-2 mb-2">
-            <v-text-field
-              v-model="orderForm.customerName"
-              :label="l({ lo: 'ຊື່ລູກຄ້າ *', th: 'ชื่อลูกค้า *', en: 'Customer Name *' })"
-              placeholder="ທ້າວ ສົມສັກ..."
-              density="compact"
-              variant="outlined"
-              required
-            />
-            <v-text-field
-              v-model="orderForm.customerPhone"
-              :label="l({ lo: 'ເບີໂທລະສັບ *', th: 'เบอร์โทรศัพท์ *', en: 'Phone *' })"
-              placeholder="020 xxxxxxxx"
-              density="compact"
-              variant="outlined"
-              required
-            />
-          </div>
-
-            <v-select
-              v-model="orderForm.deliveryCourier"
-              :items="couriers"
-              item-title="label"
-              item-value="value"
-              :label="l({ lo: 'ບໍລິສັດຂົນສົ່ງ', th: 'บริษัทขนส่ง', en: 'Courier' })"
-              density="compact"
-              variant="outlined"
-            />
-          <v-textarea v-if="orderForm.deliveryCourier!=='Anousith Express' && orderForm.deliveryCourier!=='Store Pickup'"
-            v-model="orderForm.customerAddress"
-            :label="l({ lo: 'ທີ່ຢູ່ຈັດສົ່ງສິນຄ້າ', th: 'ที่อยู่จัดส่งสินค้า', en: 'Delivery Address' })"
-            placeholder="ບ້ານ, ເມືອງ, ແຂວງ (ຫຼື ຈຸດສົ່ງ Anousith/HAL)"
-            rows="2"
-            density="compact"
-            variant="outlined"
-            class="mb-3"
-          />
-
-          <template v-if="orderForm.deliveryCourier==='Anousith Express'">
-          <AnousithPicker compact origin v-model:branch="orderForm.shippingOriginBranchId" :saved="manualOriginName"/>
-          <label v-if="orderForm.shippingOriginBranchId" class="d-flex align-center ga-2 py-2"><input type="checkbox" v-model="orderForm.rememberOrigin"> {{l({lo:'ຈື່ສາຂາຕົ້ນທາງຂອງສາງນີ້',th:'จำสาขาต้นทางของคลังนี้',en:'Remember origin for this warehouse'})}}</label>
-          <AnousithPicker compact v-model:branch="draftBranch" v-model:category="draftCategory"/>
-          </template>
           <!-- Step 2: Line Items -->
           <div class="form-section-title">
             <v-icon icon="mdi-package-variant" size="16" class="mr-1"/>
-            {{ l({ lo: '2. ເລືອກສິນຄ້າທີ່ສັ່ງຊື້', th: '2. เลือกสินค้าที่สั่งซื้อ', en: '2. Order Line Items' }) }}
+            {{ l({ lo: 'ເລືອກສິນຄ້າ', th: 'เลือกสินค้า', en: 'Order items' }) }}
           </div>
 
           <div class="product-picker-row mb-2">
@@ -976,14 +933,61 @@ async function saveStatusUpdate() {
             </div>
           </div>
 
+          <strong>{{formatMoney(formSubtotal,orderForm.currency)}}</strong>
+          </section>
+          <section v-show="manualStep===2" data-testid="manual-order-delivery">
+          <div class="order-step-summary"><div><strong>{{orderForm.items.length}} {{l({lo:'ລາຍການ',th:'รายการ',en:'items'})}} · {{formatMoney(formSubtotal,orderForm.currency)}}</strong><small v-for="(it,index) in orderForm.items" :key="index">{{it.productName}} · {{[it.color,it.size].filter(Boolean).join(' / ')}} × {{it.quantity}}</small></div><button type="button" @click="changeManualStep(1)">{{l({lo:'ແກ້ໄຂສິນຄ້າ',th:'แก้ไขสินค้า',en:'Edit items'})}}</button></div>
+          <div class="fields-row-2 mb-2">
+            <v-text-field
+              v-model="orderForm.customerName"
+              :label="l({ lo: 'ຊື່ລູກຄ້າ *', th: 'ชื่อลูกค้า *', en: 'Customer Name *' })"
+              placeholder="ທ້າວ ສົມສັກ..."
+              density="compact"
+              variant="outlined"
+              required
+            />
+            <v-text-field
+              v-model="orderForm.customerPhone"
+              :label="l({ lo: 'ເບີໂທລະສັບ *', th: 'เบอร์โทรศัพท์ *', en: 'Phone *' })"
+              placeholder="020 xxxxxxxx"
+              density="compact"
+              variant="outlined"
+              required
+            />
+          </div>
+
+            <v-select
+              v-model="orderForm.deliveryCourier"
+              :items="couriers"
+              item-title="label"
+              item-value="value"
+              :label="l({ lo: 'ບໍລິສັດຂົນສົ່ງ', th: 'บริษัทขนส่ง', en: 'Courier' })"
+              density="compact"
+              variant="outlined"
+            />
+          <v-textarea v-if="orderForm.deliveryCourier!=='Anousith Express' && orderForm.deliveryCourier!=='Store Pickup'"
+            v-model="orderForm.customerAddress"
+            :label="l({ lo: 'ທີ່ຢູ່ຈັດສົ່ງສິນຄ້າ', th: 'ที่อยู่จัดส่งสินค้า', en: 'Delivery Address' })"
+            placeholder="ບ້ານ, ເມືອງ, ແຂວງ (ຫຼື ຈຸດສົ່ງ Anousith/HAL)"
+            rows="2"
+            density="compact"
+            variant="outlined"
+            class="mb-3"
+          />
+
+          <template v-if="orderForm.deliveryCourier==='Anousith Express'">
+          <AnousithPicker compact origin v-model:branch="orderForm.shippingOriginBranchId" :saved="manualOriginName"/>
+          <label v-if="orderForm.shippingOriginBranchId" class="d-flex align-center ga-2 py-2"><input type="checkbox" v-model="orderForm.rememberOrigin"> {{l({lo:'ຈື່ສາຂາຕົ້ນທາງຂອງສາງນີ້',th:'จำสาขาต้นทางของคลังนี้',en:'Remember origin for this warehouse'})}}</label>
+          <AnousithPicker compact v-model:branch="draftBranch" v-model:category="draftCategory"/>
+          </template>
           <!-- Step 3: Payment, Delivery & Calculation -->
           <div class="form-section-title">
             <v-icon icon="mdi-calculator" size="16" class="mr-1"/>
-            {{ l({ lo: '3. ຄ່າຈັດສົ່ງ, ສ່ວນຫຼຸດ ແລະ ການຊຳລະ', th: '3. ค่าจัดส่ง ส่วนลด และการชำระเงิน', en: '3. Delivery, Discount & Payment' }) }}
+            {{ l({ lo: 'ຄ່າຈັດສົ່ງ, ສ່ວນຫຼຸດ ແລະ ການຊຳລະ', th: 'ค่าจัดส่ง ส่วนลด และการชำระเงิน', en: 'Delivery, Discount & Payment' }) }}
           </div>
 
           <div class="fields-row-3 mb-2">
-            <v-text-field v-if="orderForm.deliveryCourier!=='Store Pickup' && !supportsAutomaticShipping(orderForm.deliveryCourier)"
+            <v-text-field v-if="orderForm.deliveryCourier!=='Store Pickup'"
               v-model.number="orderForm.shippingFee"
               type="number"
               min="0"
@@ -1074,6 +1078,7 @@ async function saveStatusUpdate() {
               <strong class="total-price">{{ formatMoney(formTotal, orderForm.currency) }}</strong>
             </div>
           </div>
+          </section>
         </fieldset><p v-if="pendingManualOrder && notice" role="alert">{{notice}}</p></v-card-text>
 
         <v-card-actions class="dialog-actions">
@@ -1081,7 +1086,8 @@ async function saveStatusUpdate() {
             {{ l({ lo: 'ຍົກເລີກ', th: 'ยกเลิก', en: 'Cancel' }) }}
           </v-btn>
           <v-spacer/>
-          <v-btn
+          <v-btn v-if="manualStep===1" color="primary" :disabled="!orderForm.warehouseId||!orderForm.items.length||!manualStock.check(orderForm.items)" @click="changeManualStep(2)">{{l({lo:'ຕໍ່ໄປ · ການຈັດສົ່ງ',th:'ถัดไป · จัดส่ง',en:'Next · Delivery'})}}</v-btn>
+          <v-btn v-if="manualStep===2"
             color="primary"
             :loading="creating"
             :disabled="creating||(!pendingManualOrder&&(!orderForm.customerName.trim() || !validOrderPhone(orderForm.customerPhone,orderForm.deliveryCourier) || orderForm.items.length === 0 || !manualStock.check(orderForm.items) || (orderForm.deliveryCourier==='Anousith Express' && !draftBranch)))"
@@ -3100,7 +3106,7 @@ async function saveStatusUpdate() {
 .receipt-card,.order-editor{font-family:"Noto Sans Lao","Noto Sans Thai",system-ui,sans-serif;background:white;color:#203956;max-height:100dvh}
 .receipt-card{padding:0}.receipt-header{padding:12px 16px;justify-content:start;white-space:normal}.receipt-header h3{font-size:17px}
 .receipt-meta{flex-wrap:wrap;gap:12px}.receipt-customer{background:#f3f7fc;padding:12px 16px;font-size:15px}
-.receipt-body,.order-editor .dialog-body{min-height:0;overflow:auto;padding:16px!important;scroll-padding-block:24px}
+.step-progress{font-size:13px;color:#52677d;font-weight:650;margin:0 0 12px}.order-step-summary{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:12px;border:1px solid #dce5ef;border-radius:10px;margin-bottom:14px}.order-step-summary small{display:block;overflow-wrap:anywhere}.order-step-summary button{min-height:44px;color:#165bb3;white-space:nowrap}.receipt-body,.order-editor .dialog-body{min-height:0;overflow:auto;padding:16px!important;scroll-padding-block:24px}
 .receipt-actions,.order-editor .dialog-actions{padding:8px 16px calc(8px + env(safe-area-inset-bottom));border-top:1px solid #dce5ef;background:white}
 .receipt-actions :deep(.v-btn){font-size:13px;white-space:normal;max-width:100%}
 .edit-summary{font-size:15px;color:#274766;overflow-wrap:anywhere;margin-bottom:12px}

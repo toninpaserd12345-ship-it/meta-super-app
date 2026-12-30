@@ -545,6 +545,9 @@ watch(()=>quickOrderForm.deliveryCourier,courier=>{
 const boundId = ref('')
 let requestKey = ''
 const pendingQuickOrder=ref<Record<string,unknown>>()
+const quickStep=ref<1|2>(1)
+const quickStepTitle=ref<HTMLElement>()
+function changeQuickStep(step:1|2){if(submittingOrder.value||pendingQuickOrder.value||step===2&&quickCartIssue.value)return;quickStep.value=step;orderError.value="";nextTick(()=>quickStepTitle.value?.focus())}
 const invitation = ref('')
 const preparing = ref(false)
 async function inviteCustomer(send:boolean){
@@ -568,6 +571,7 @@ watch(quickOrderDialog, async (open, _, cleanup) => {
   cleanup(() => { stale = true })
   const lead = leads.value[activeSender.value]
   orderError.value=''
+  quickStep.value=1
   invitation.value=''
   requestKey = crypto.randomUUID()
   boundId.value = ''
@@ -613,11 +617,15 @@ const quickDeliveryAddress=computed(()=>{
  if(quickOrderForm.deliveryCourier==='Store Pickup')return l({lo:'ຮັບຢູ່ຮ້ານ',th:'รับที่ร้าน',en:'Store pickup'})
  return recipient.address.trim()
 })
-const quickOrderIssue=computed(()=>{
+const quickCartIssue=computed(()=>{
   if(!quickOrderForm.productId)return l({lo:'ເລືອກສິນຄ້າກ່ອນ',th:'เลือกสินค้าก่อน',en:'Choose a product.'})
   if(cartItems.value.some(i=>!i.product||!Number.isFinite(i.price)||i.price<=0||!Number.isInteger(i.line.quantity)||i.line.quantity<1))return l({lo:'ກວດສິນຄ້າ, ລາຄາ ແລະ ຈຳນວນທຸກລາຍການ',th:'ตรวจสินค้า ราคา และจำนวนทุกรายการ',en:'Check each product, price and quantity.'})
   if(cartItems.value.some(i=>(i.product?.currency||'LAK')!==(selectedOrderProduct.value?.currency||'LAK')))return l({lo:'ສິນຄ້າຕ້ອງໃຊ້ສະກຸນເງິນດຽວກັນ',th:'สินค้าต้องใช้สกุลเงินเดียวกัน',en:'All items must use the same currency.'})
   if(!quickWarehouse.value||!quickStock.check(cartItems.value.map(i=>i.line)))return l({lo:'ກວດ Stock ຂອງສາງທີ່ເລືອກ',th:'ตรวจสอบสต็อกคลังที่เลือก',en:'Check available stock in the selected warehouse.'})
+  return ''
+})
+const quickOrderIssue=computed(()=>{
+  if(quickCartIssue.value)return quickCartIssue.value
   if(!recipient.name.trim())return l({lo:'ປ້ອນຊື່ຜູ້ຮັບ',th:'กรอกชื่อผู้รับ',en:'Enter recipient name.'})
   if(!validOrderPhone(recipient.phone,quickOrderForm.deliveryCourier||'Anousith Express'))return l({lo:'ກວດເບີໂທຜູ້ຮັບ (020 / 030)',th:'ตรวจสอบเบอร์ผู้รับ',en:'Enter a valid recipient phone.'})
   if(!quickDeliveryAddress.value)return l({lo:'ເລືອກສາຂາປາຍທາງ ຫຼື ໃສ່ທີ່ຢູ່',th:'เลือกสาขาปลายทางหรือใส่ที่อยู่',en:'Select a destination branch or enter an address.'})
@@ -1813,6 +1821,8 @@ const formatTime = (ts: string) => {
           <v-btn icon="mdi-close" variant="text" aria-label="Cancel" :disabled="submittingOrder||!!pendingQuickOrder" @click="quickOrderDialog=false"/>
         </v-card-title>
         <v-card-text class="sale-fields"><fieldset :disabled="submittingOrder||!!pendingQuickOrder" class="quick-fields">
+          <p class="step-progress" ref="quickStepTitle" tabindex="-1">{{quickStep}} / 2 · {{quickStep===1?l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Products'}):l({lo:'ຂົນສົ່ງ & ຊຳລະ',th:'จัดส่งและชำระเงิน',en:'Delivery & payment'})}}</p>
+          <section v-show="quickStep===1" data-testid="quick-order-products">
           <h3>{{l({lo:'ລາຍການຂາຍ',th:'รายการขาย',en:'Order items'})}}</h3>
           <label>{{l({lo:'ສາງຕັດ Stock',th:'คลังตัดสต็อก',en:'Stock location'})}}<select v-model="quickOrderForm.warehouseId"><option value="">{{l({lo:'ສາງຫຼັກ',th:'คลังหลัก',en:'Default warehouse'})}}</option><option v-for="w in warehouses" :key="w.id" :value="w.id">{{w.name}}</option></select></label>
           <small v-if="quickStockLoading">{{l({lo:'ກຳລັງກວດ Stock',th:'กำลังตรวจสต็อก',en:'Checking stock'})}}…</small>
@@ -1843,6 +1853,9 @@ const formatTime = (ts: string) => {
             <small v-if="line.productId">Stock: {{quickStockLoading?'…':quickStock.available(line)??'—'}} · {{extraQuote(line)?(extraQuote(line)*line.quantity).toLocaleString():l({lo:'ກວດລາຄາ ແລະ Stock',th:'ตรวจราคาและสต็อก',en:'Check price and stock'})}} {{products.find(p=>p.id===line.productId)?.currency||'LAK'}}</small>
           </div>
           <button type="button" class="add-cart-line" :disabled="extraItems.length>=29" @click="addCartLine"><v-icon icon="mdi-plus" size="20"/> {{l({lo:'ເພີ່ມສິນຄ້າ',th:'เพิ่มสินค้า',en:'Add product'})}}</button>
+          </section>
+          <section v-show="quickStep===2" data-testid="quick-order-delivery">
+          <div class="order-step-summary"><div><strong>{{cartItems.length}} {{l({lo:'ລາຍການ',th:'รายการ',en:'items'})}} · {{cartSubtotal.toLocaleString()}} {{selectedOrderProduct?.currency||'LAK'}}</strong><small v-for="(item,index) in cartItems" :key="index">{{item.product?.name}} · {{[item.line.color,item.line.size].filter(Boolean).join(' / ')}} × {{item.line.quantity}}</small></div><button type="button" @click="changeQuickStep(1)">{{l({lo:'ແກ້ໄຂສິນຄ້າ',th:'แก้ไขสินค้า',en:'Edit items'})}}</button></div>
           <h3>{{l({lo:'ການຈັດສົ່ງ',th:'การจัดส่ง',en:'Delivery'})}}</h3>
           <label>{{l({lo:'ຜູ້ຮັບ',th:'ผู้รับ',en:'Recipient'})}}<input v-model.trim="recipient.name" maxlength="255"></label>
           <label>{{l({lo:'ເບີໂທ',th:'เบอร์โทร',en:'Phone'})}}<input v-model.trim="recipient.phone" type="tel" maxlength="50"></label>
@@ -1873,16 +1886,18 @@ const formatTime = (ts: string) => {
             <v-btn :disabled="preparing || invitation==='Sent'" @click="inviteCustomer(true)">Send in chat</v-btn>
             <p v-if="invitation" style="overflow-wrap:anywhere;user-select:all">{{ invitation }}</p>
           </details>
+          </section>
         </fieldset></v-card-text>
         <div class="sale-footer">
           <p v-if="orderError" role="alert">{{ orderError }}</p>
           <template v-if="selectedOrderProduct">
             <small>{{cartItems.length}} {{l({lo:'ລາຍການ',th:'รายการ',en:'items'})}} · {{cartQuantity}} {{l({lo:'ອັນ',th:'ชิ้น',en:'units'})}}</small>
-            <small v-if="quickOrderForm.deliveryCourier!=='Store Pickup'">{{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Items'})}} {{cartSubtotal.toLocaleString()}} + {{l({lo:'ຄ່າສົ່ງ',th:'ค่าส่ง',en:'Shipping'})}} {{Number(quickOrderForm.shippingFee||0).toLocaleString()}} {{selectedOrderProduct.currency||'LAK'}}</small>
-            <strong>{{recipient.method==='cod'?'COD':recipient.method==='cash'?l({lo:'ຈ່າຍຕອນຮັບ',th:'จ่ายเมื่อรับ',en:'Pay at pickup'}):'Paid'}} · {{ cartSubtotal ? selectedOrderTotal : '—' }} {{selectedOrderProduct.currency || 'LAK'}}</strong>
+            <small v-if="quickStep===2 && quickOrderForm.deliveryCourier!=='Store Pickup'">{{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Items'})}} {{cartSubtotal.toLocaleString()}} + {{l({lo:'ຄ່າສົ່ງ',th:'ค่าส่ง',en:'Shipping'})}} {{Number(quickOrderForm.shippingFee||0).toLocaleString()}} {{selectedOrderProduct.currency||'LAK'}}</small>
+            <strong v-if="quickStep===2">{{recipient.method==='cod'?'COD':recipient.method==='cash'?l({lo:'ຈ່າຍຕອນຮັບ',th:'จ่ายเมื่อรับ',en:'Pay at pickup'}):'Paid'}} · {{ cartSubtotal ? selectedOrderTotal : '—' }} {{selectedOrderProduct.currency || 'LAK'}}</strong>
           </template>
-          <small v-if="quickOrderIssue&&!orderError" aria-live="polite">{{quickOrderIssue}}</small>
-          <v-btn block color="primary" size="large" :loading="submittingOrder" :disabled="(!pendingQuickOrder&&!!quickOrderIssue)||submittingOrder" @click="submitQuickOrder">
+          <small v-if="(quickStep===1?quickCartIssue:quickOrderIssue)&&!orderError" aria-live="polite">{{quickStep===1?quickCartIssue:quickOrderIssue}}</small>
+          <v-btn v-if="quickStep===1" block color="primary" size="large" :disabled="!!quickCartIssue" @click="changeQuickStep(2)">{{l({lo:'ຕໍ່ໄປ · ການຈັດສົ່ງ',th:'ถัดไป · จัดส่ง',en:'Next · Delivery'})}}</v-btn>
+          <v-btn v-if="quickStep===2" block color="primary" size="large" :loading="submittingOrder" :disabled="(!pendingQuickOrder&&!!quickOrderIssue)||submittingOrder" @click="submitQuickOrder">
             {{pendingQuickOrder?l({lo:'ລອງອໍເດີເດີມ',th:'ลองออเดอร์เดิม',en:'Retry same order'}):l({lo:'ຢືນຢັນອໍເດີ',th:'ยืนยันออเดอร์',en:'Confirm order'})}}
           </v-btn>
         </div>
@@ -3592,7 +3607,7 @@ const formatTime = (ts: string) => {
 .linked-order{min-height:44px}.bill-link-label{margin-left:auto;font-weight:650;white-space:nowrap}
 @media(max-height:480px){.sale-footer small{display:none}.sale-footer{padding-block:4px}}
 
-.sale-footer{padding:12px 16px calc(12px + env(safe-area-inset-bottom));gap:8px}
+.step-progress{font-size:13px;color:#52677d;font-weight:650;margin:0 0 12px}.order-step-summary{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:12px;border:1px solid #dce5ef;border-radius:10px;margin-bottom:14px}.order-step-summary small{display:block;overflow-wrap:anywhere}.order-step-summary button{min-height:44px;color:#165bb3;white-space:nowrap}.sale-footer{padding:12px 16px calc(12px + env(safe-area-inset-bottom));gap:8px}
 .sale-fields label{font-weight:600}
 .sale-fields :is(input,textarea,select){font-weight:400;background:#fff}
 .sale-fields :is(input,textarea,select):focus-visible{outline:2px solid #2459a5}
