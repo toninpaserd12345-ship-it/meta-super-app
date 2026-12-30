@@ -92,7 +92,20 @@ func (h *Handler) carrierAction(c fiber.Ctx) error {
 		if errors.Is(e, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return fail(c, 504, "login_timeout", "Login timed out. Check workspace connection status before retrying.")
 		}
-		return fail(c, 503, "login_unavailable", "Login unavailable. Check workspace connection status before retrying.")
+		code := "login_unavailable"
+		switch {
+		case errors.Is(e, usecase.ErrAnousithSession):
+			code = "login_session"
+		case errors.Is(e, carrier.LoginTransport):
+			code = "login_transport"
+		case errors.Is(e, carrier.LoginHTTP):
+			code = "login_http"
+		case errors.Is(e, carrier.LoginGraphQL):
+			code = "login_graphql"
+		case errors.Is(e, carrier.Unavailable):
+			code = "login_response"
+		}
+		return fail(c, 503, code, "Login unavailable. Check workspace connection status before retrying.")
 	default:
 		return fail(c, 502, "unavailable", "Anousith unavailable. Existing shipment details were preserved.")
 	}

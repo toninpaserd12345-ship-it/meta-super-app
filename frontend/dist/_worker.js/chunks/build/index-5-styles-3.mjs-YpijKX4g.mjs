@@ -1,2 +1,0 @@
-var a=".prepare[data-v-9df17007]{grid-template-columns:minmax(0,1fr);gap:8px;margin-bottom:16px;display:grid}.toggle[data-v-9df17007]{color:#195da8;justify-content:space-between;align-items:center;min-height:44px;font-weight:600;display:flex}.toggle[data-v-9df17007]:active{background:#edf5ff}.pair[data-v-9df17007]{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;display:grid}small[data-v-9df17007]{color:#50617a;line-height:1.5}p[data-v-9df17007]{color:#ad2525}";export{a as S};
-//# sourceMappingURL=index-5-styles-3.mjs-YpijKX4g.mjs.map

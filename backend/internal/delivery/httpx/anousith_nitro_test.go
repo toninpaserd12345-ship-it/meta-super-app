@@ -190,4 +190,15 @@ func TestAnousithNitro(t *testing.T) {
 			t.Fatal("other workspace affected")
 		}
 	}
+	for mode, code := range map[string]string{"gateway": "login_http", "transport": "login_transport", "internal": "login_graphql"} {
+		fake.mu.Lock()
+		fake.mode = mode
+		fake.mu.Unlock()
+		_, before := counts()
+		visit("manager", a, "POST", path, 503, code)
+		visit("manager", a, "GET", path, 200, "disconnected")
+		if _, after := counts(); after != before+1 {
+			t.Fatal("login failure retried")
+		}
+	}
 }

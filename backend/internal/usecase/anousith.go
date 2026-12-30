@@ -147,6 +147,9 @@ func (u *Anousith) changeSession(ctx context.Context, a string, fn func(*gorm.DB
 		return fn(tx)
 	})
 }
+
+var ErrAnousithSession = errors.New("merchant session unavailable")
+
 func (u *Anousith) Connect(ctx context.Context, a, user, password string) (ConnectionStatus, error) {
 	user = strings.TrimSpace(user)
 	if user == "" || strings.TrimSpace(password) == "" || len(user) > 160 || len(password) > 512 {
@@ -184,7 +187,11 @@ func (u *Anousith) Connect(ctx context.Context, a, user, password string) (Conne
 			return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&c).Error
 		})
 		if err != nil {
-			return nil, err
+			var limit *carrier.RateLimit
+			if errors.As(err, &limit) || errors.Is(err, ErrShipmentConflict) || errors.Is(err, carrier.Unauthorized) || errors.Is(err, context.DeadlineExceeded) {
+				return nil, err
+			}
+			return nil, ErrAnousithSession
 		}
 		return status, failure
 	})

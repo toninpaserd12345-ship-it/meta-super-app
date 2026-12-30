@@ -8,6 +8,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'Invalid API path.' })
   }
   const merchantLogin=path==='api/v1/anousith' && event.method==='POST'
+  let forwarding=false
   try {
     const context = await getAuthContext(event)
     const carrier = ['api/v1/anousith','api/v1/anousith/branches','api/v1/anousith/verification','api/v1/anousith/requested'].includes(path) || /^api\/v1\/orders\/[^/]+\/anousith$/.test(path)
@@ -58,6 +59,7 @@ export default defineEventHandler(async (event) => {
         : await readBody(event)
     // A standalone client avoids Nitro trying to resolve the dynamic upstream
     // URL against every locally typed server route in development mode.
+    forwarding=true
     return await ofetch(getUpstreamUrl(event, path), {
       method: event.method as any,
       ...(carrier ? { redirect:'error' as const, retry:0, query:carrierQuery } : { query }),
@@ -101,6 +103,15 @@ export default defineEventHandler(async (event) => {
       }
       setHeader(event,'Cache-Control','no-store')
       setResponseStatus(event,statusCode)
+      // Preserve only recognized failure stages. Never reflect upstream text or headers.
+      if(statusCode===503){
+        const detail=(error as {data?:{error?:{code?:unknown}}}).data?.error?.code
+        const known=['login_session','login_transport','login_http','login_graphql','login_response','login_unavailable']
+        const code=!forwarding?'packdee_context':!upstream?'packdee_transport':
+          status===503 && typeof detail==='string' && known.includes(detail)?detail:
+          status===404 || status===405?'packdee_route':'packdee_upstream'
+        return {statusCode,code,message:messages[statusCode]}
+      }
       return {statusCode,message:messages[statusCode]}
     }
     throw upstreamError(error)

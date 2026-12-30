@@ -136,6 +136,8 @@ func (f *fixtureCarrier) RoundTrip(r *http.Request) (*http.Response, error) {
 			return nil, context.DeadlineExceeded
 		case "internal":
 			body = `{"errors":[{"message":"synthetic-private","extensions":{"code":"INTERNAL_SERVER_ERROR"}}]}`
+		case "transport":
+			return nil, fmt.Errorf("synthetic-private")
 		case "gateway":
 			status = 502
 			body = "synthetic-private"
@@ -264,13 +266,13 @@ func TestAnousithDB(t *testing.T) {
 	if fake.calls != 1 {
 		t.Fatal("incorrect login retried")
 	}
-	for _, mode := range []string{"internal", "deadline", "gateway"} {
+	for _, mode := range []string{"internal", "deadline", "gateway", "transport"} {
 		fake.mode = mode
 		before := fake.calls
 		if mode == "deadline" {
 			call(a, "POST", "/api/v1/anousith", 504, "login_timeout")
 		} else {
-			call(a, "POST", "/api/v1/anousith", 503, "login_unavailable")
+			call(a, "POST", "/api/v1/anousith", 503, map[string]string{"internal": "login_graphql", "gateway": "login_http", "transport": "login_transport"}[mode])
 		}
 		call(a, "GET", "/api/v1/anousith", 200, "disconnected")
 		if fake.calls != before+1 {

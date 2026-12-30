@@ -22,6 +22,7 @@ const mock=createServer(async(req,res)=>{
    assert.deepEqual(JSON.parse(raw),payload)
    assert.equal(req.headers['x-account-id'],'shop')
    assert.match(req.headers['content-type'],/application\/json/)
+   if(typeof mode==='string' && mode.startsWith('login_'))return send(503,{error:{code:mode,message:'do-not-reflect'}})
    if(mode==='reset')return req.socket.destroy()
    if(mode==='slow')return
    if(mode==='html'){res.writeHead(502,{'Content-Type':'text/html'});return res.end('<html>gateway</html>')}
@@ -74,7 +75,7 @@ try{
  assert.ok(rows.includes('href="/settings/anousith"'))
  assert.equal(writes,0)
  console.log('Orders SSR and shipment actions passed')
- for(const [scenario,expected] of [[200,200],[422,422],[429,429],[503,503],['html',503],['reset',503],['slow',504]]){
+ for(const [scenario,expected] of [[200,200],[422,422],[429,429],[503,503],[404,503],...['login_session','login_transport','login_http','login_graphql','login_response','login_do-not-reflect'].map(k=>[k,503]),['html',503],['reset',503],['slow',504]]){
   mode=scenario
   writes=0
   const res=await fetch(base+'/api/proxy/api/v1/anousith',{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(35000)})
@@ -84,6 +85,7 @@ try{
   assert.equal(res.status,expected)
   assert.doesNotMatch(body,/do-not-reflect|fixture-only|02000000000|<html>/)
   assert.match(res.headers.get('content-type'),/json/)
+  if(expected===503)assert.equal(JSON.parse(body).code,scenario==='reset'?'packdee_transport':scenario===404?'packdee_route':String(scenario).startsWith('login_')&&scenario!=='login_do-not-reflect'?scenario:'packdee_upstream')
   if(scenario===422)assert.equal(JSON.parse(body).message,'Check the Anousith phone number and password.')
   if(scenario===429)assert.equal(res.headers.get('retry-after'),'60')
  }

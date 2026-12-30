@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -14,9 +15,12 @@ import (
 )
 
 var (
-	Unauthorized = errors.New("reconnect required")
-	Unavailable  = errors.New("carrier unavailable")
-	Missing      = errors.New("tracking not verified")
+	Unauthorized   = errors.New("reconnect required")
+	Unavailable    = errors.New("carrier unavailable")
+	LoginTransport = fmt.Errorf("login transport: %w", Unavailable)
+	LoginHTTP      = fmt.Errorf("login HTTP: %w", Unavailable)
+	LoginGraphQL   = fmt.Errorf("login GraphQL: %w", Unavailable)
+	Missing        = errors.New("tracking not verified")
 )
 
 const endpoint = "https://pro.api.anousith.express/graphql"
@@ -75,6 +79,23 @@ func cooldown(header string, daily bool) error {
 
 type Client struct{ Transport http.RoundTripper }
 
+// NewDirectTransport keeps standard TLS and HTTP/2 negotiation, without an
+// environment proxy for merchant credentials or authenticated carrier calls.
+func NewDirectTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil
+	return t
+}
+
+var directTransport = NewDirectTransport()
+
+func (c Client) transport() http.RoundTripper {
+	if c.Transport != nil {
+		return c.Transport
+	}
+	return directTransport
+}
+
 func (c Client) call(ctx context.Context, op, query, token string, variables map[string]any, target any) error {
 	body, e := json.Marshal(map[string]any{"operationName": op, "query": query, "variables": variables})
 	if e != nil {
@@ -102,23 +123,18 @@ func (c Client) send(ctx context.Context, op, token string, body []byte, target 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Referer", "https://app.anousith.express/")
-	if op == "CustomerLogin" {
-		// The verified merchant login is unauthenticated. Never forward session headers.
-		req.Header.Set("Accept", "*/*")
-	} else {
-		req.Header.Set("Accept", "application/json")
-		req.Header.Set("Cache-Control", "no-store")
-		req.Header.Set("Origin", "https://app.anousith.express")
-		if token != "" {
-			req.Header.Set("Authorization", token)
-		}
+	if op != "CustomerLogin" && token != "" {
+		req.Header.Set("Authorization", token)
 	}
-	client := http.Client{Transport: c.Transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := http.Client{Transport: c.transport(), Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, e := client.Do(req)
 	if errors.Is(e, context.DeadlineExceeded) {
 		return context.DeadlineExceeded
 	}
 	if e != nil {
+		if op == "CustomerLogin" {
+			return LoginTransport
+		}
 		return Unavailable
 	}
 	defer res.Body.Close()
@@ -129,6 +145,9 @@ func (c Client) send(ctx context.Context, op, token string, body []byte, target 
 		return Unauthorized
 	}
 	if res.StatusCode != 200 {
+		if op == "CustomerLogin" {
+			return LoginHTTP
+		}
 		return Unavailable
 	}
 	var out struct {
@@ -165,6 +184,9 @@ func (c Client) send(ctx context.Context, op, token string, body []byte, target 
 		for _, issue := range out.Errors {
 			switch issue.Extensions.Code {
 			case "INTERNAL_SERVER_ERROR", "GRAPHQL_VALIDATION_FAILED", "SERVICE_UNAVAILABLE":
+				if op == "CustomerLogin" {
+					return LoginGraphQL
+				}
 				return Unavailable
 			}
 		}

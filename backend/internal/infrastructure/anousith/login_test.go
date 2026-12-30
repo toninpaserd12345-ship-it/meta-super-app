@@ -20,7 +20,7 @@ func TestCustomerLoginWireContract(t *testing.T) {
 		calls := 0
 		client := Client{Transport: loginTransport(func(r *http.Request) (*http.Response, error) {
 			calls++
-			if r.Method != "POST" || r.URL.String() != "https://pro.api.anousith.express/graphql" || r.Header.Get("Content-Type") != "application/json" || r.Header.Get("Accept") != "*/*" || r.Header.Values("Accept-Language") != nil || r.Header.Get("Referer") != "https://app.anousith.express/" || r.Header.Values("Origin") != nil || r.Header.Values("Authorization") != nil {
+			if r.Method != "POST" || r.URL.String() != "https://pro.api.anousith.express/graphql" || r.Header.Get("Content-Type") != "application/json" || r.Header.Values("Accept") != nil || r.Header.Values("Accept-Language") != nil || r.Header.Get("Referer") != "https://app.anousith.express/" || r.Header.Values("Origin") != nil || r.Header.Values("Authorization") != nil {
 				t.Fatal("login transport mismatch")
 			}
 			if end, ok := r.Context().Deadline(); !ok || time.Until(end) > 15*time.Second {

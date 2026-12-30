@@ -27,7 +27,7 @@ func checkLogin(username, password string, next http.RoundTripper) (report, bool
 	result := report{Graph: "unavailable", Category: "transport"}
 	client := anousith.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
 		if !sent.CompareAndSwap(false, true) || req.Method != "POST" || req.URL.String() != "https://pro.api.anousith.express/graphql" ||
-			req.Header.Values("Authorization") != nil || req.Header.Get("Accept") != "*/*" || req.Header.Values("Accept-Language") != nil || req.Header.Get("Content-Type") != "application/json" ||
+			req.Header.Values("Authorization") != nil || req.Header.Values("Accept") != nil || req.Header.Values("Accept-Language") != nil || req.Header.Get("Content-Type") != "application/json" ||
 			req.Header.Values("Origin") != nil || req.Header.Get("Referer") != "https://app.anousith.express/" {
 			result.Category = "contract"
 			return nil, errors.New("blocked")

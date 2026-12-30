@@ -38,9 +38,7 @@ type login struct{ Workspace, Username, Password string }
 
 // Match Go's default TLS protocol negotiation without routing test secrets through environment proxies.
 func loginTransport() *http.Transport {
-	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.Proxy = nil
-	return t
+	return anousith.NewDirectTransport()
 }
 
 func main() {
@@ -77,7 +75,7 @@ func run() bool {
 		}
 		result := report{Graph: "unavailable"}
 		client := anousith.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
-			if req.URL.String() != "https://pro.api.anousith.express/graphql" || req.Method != "POST" || req.Header.Values("Authorization") != nil || req.Header.Get("Accept") != "*/*" || req.Header.Values("Accept-Language") != nil || req.Header.Get("Content-Type") != "application/json" || req.Header.Values("Origin") != nil || req.Header.Get("Referer") != "https://app.anousith.express/" || !attempt.CompareAndSwap(false, true) {
+			if req.URL.String() != "https://pro.api.anousith.express/graphql" || req.Method != "POST" || req.Header.Values("Authorization") != nil || req.Header.Values("Accept") != nil || req.Header.Values("Accept-Language") != nil || req.Header.Get("Content-Type") != "application/json" || req.Header.Values("Origin") != nil || req.Header.Get("Referer") != "https://app.anousith.express/" || !attempt.CompareAndSwap(false, true) {
 				return nil, errors.New("blocked")
 			}
 			var res *http.Response

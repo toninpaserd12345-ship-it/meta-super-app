@@ -22,7 +22,7 @@ func TestSyntheticLoginWireCapture(t *testing.T) {
 	}
 	for _, h2 := range []bool{false, true} {
 		s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			for _, key := range []string{"Authorization", "Origin", "Accept-Language", "Cache-Control"} {
+			for _, key := range []string{"Authorization", "Origin", "Accept", "Accept-Language", "Cache-Control"} {
 				if len(r.Header.Values(key)) != 0 {
 					t.Errorf("unexpected login header %s", key)
 				}
@@ -60,5 +60,13 @@ func TestSyntheticLoginWireCapture(t *testing.T) {
 		if err != nil {
 			t.Fatal("loopback failed")
 		}
+	}
+}
+
+func TestDirectCarrierTransport(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	tr, ok := (Client{}).transport().(*http.Transport)
+	if !ok || tr.Proxy != nil || !tr.ForceAttemptHTTP2 || tr == http.DefaultTransport {
+		t.Fatal("expected dedicated direct carrier transport with HTTP/2 support")
 	}
 }
