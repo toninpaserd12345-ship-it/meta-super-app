@@ -40,7 +40,7 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 	var saved db.AnousithInbox
 	e = g.Where("account_id=? AND revision=?", a, session.Revision).Take(&saved).Error
 	if e != nil && !errors.Is(e, gorm.ErrRecordNotFound) {
-		return result, e
+		return result, &carrier.InboxFailure{Stage: "cache_read", Cause: e}
 	}
 	matches := saved.From == result.From && saved.Through == result.Through
 	if refresh && (!matches || time.Since(saved.FetchedAt) >= 5*time.Minute) {
@@ -48,7 +48,7 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 			// Re-read under the singleflight and refuse overlapping window fetches.
 			var prior db.AnousithInbox
 			if err := g.Where("account_id=? AND revision=?", a, session.Revision).Take(&prior).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil, err
+				return nil, &carrier.InboxFailure{Stage: "cache_read", Cause: err}
 			}
 			if !prior.FetchedAt.IsZero() && time.Since(prior.FetchedAt) < 30*time.Second {
 				return prior, nil
@@ -68,7 +68,7 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 			}
 			data, err := json.Marshal(rows)
 			if err != nil {
-				return nil, err
+				return nil, &carrier.InboxFailure{Stage: "cache_encode", Cause: err}
 			}
 			next := db.AnousithInbox{AccountID: a, Revision: session.Revision, From: result.From, Through: result.Through, Data: data, FetchedAt: time.Now()}
 			err = g.Transaction(func(tx *gorm.DB) error {
@@ -78,7 +78,10 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 				}
 				return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&next).Error
 			})
-			return next, err
+			if err != nil {
+				return nil, &carrier.InboxFailure{Stage: "cache_write", Cause: err}
+			}
+			return next, nil
 		})
 		if err != nil {
 			return result, err
@@ -94,12 +97,12 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 	}
 	var rows []carrier.MerchantParcel
 	if e = json.Unmarshal(saved.Data, &rows); e != nil {
-		return result, e
+		return result, &carrier.InboxFailure{Stage: "cache_decode", Cause: e}
 	}
 	// A current, verified registry association is the only accepted order match.
 	var links []db.AnousithShipment
 	if e = g.Where("account_id=? AND merchant=?", a, session.Merchant).Find(&links).Error; e != nil {
-		return result, e
+		return result, &carrier.InboxFailure{Stage: "link_lookup", Cause: e}
 	}
 	byTracking := map[string]string{}
 	for _, link := range links {

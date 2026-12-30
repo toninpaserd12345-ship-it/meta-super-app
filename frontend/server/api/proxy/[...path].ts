@@ -13,11 +13,12 @@ export default defineEventHandler(async (event) => {
     const context = await getAuthContext(event)
     const requestedWorkspace=getHeader(event,'x-packdee-workspace')
     if(requestedWorkspace && requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403,statusMessage:'Workspace changed; reopen this screen.'})
-    const carrier = ['api/v1/anousith','api/v1/anousith/branches','api/v1/anousith/verification','api/v1/anousith/requested'].includes(path) || /^api\/v1\/orders\/[^/]+\/anousith$/.test(path)
+    const carrier = ['api/v1/anousith','api/v1/anousith/branches','api/v1/anousith/verification','api/v1/anousith/requested','api/v1/anousith/inbox'].includes(path) || /^api\/v1\/orders\/[^/]+\/anousith$/.test(path)
     if (carrier) {
       if (getHeader(event,'x-packdee-workspace') !== context.activeAccount.id) throw createError({statusCode:403})
-      requireClaim(context, path === 'api/v1/anousith/verification' ? 'settings:update' : path.startsWith('api/v1/orders/') ? 'orders:update' : event.method === 'GET' ? 'orders:read' : 'settings:update')
+      requireClaim(context, ['api/v1/anousith/verification','api/v1/anousith/inbox'].includes(path) ? 'settings:update' : path.startsWith('api/v1/orders/') ? 'orders:update' : event.method === 'GET' ? 'orders:read' : 'settings:update')
     }
+    if(path==='api/v1/anousith/inbox'||path==='api/v1/orders/customer-history')requireClaim(context,'orders:read')
     const requiredClaim = claimForRequest(path, event.method)
     if (requiredClaim) requireClaim(context, requiredClaim)
 

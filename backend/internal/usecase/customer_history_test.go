@@ -1,0 +1,57 @@
+package usecase
+
+import (
+	"context"
+	"github.com/google/uuid"
+	db "github.com/meta-super-app/backend/internal/infrastructure/database"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"os"
+	"testing"
+)
+
+func TestHistoryPhoneAliases(t *testing.T) {
+	for _, p := range []string{"12345678", "020 12345678", "+856 20 12345678", "00856-20-12345678"} {
+		a := historyPhoneAliases(p)
+		if len(a) != 5 || a[0] != "12345678" {
+			t.Fatalf("aliases %q %+v", p, a)
+		}
+	}
+	if len(historyPhoneAliases("12")) != 0 || len(historyPhoneAliases("00000000")) != 0 {
+		t.Fatal("invalid phone accepted")
+	}
+}
+func TestCustomerHistoryDB(t *testing.T) {
+	sock := os.Getenv("PACKDEE_TEST_SOCKET")
+	if sock == "" {
+		t.Skip("disposable PostgreSQL required")
+	}
+	g, e := gorm.Open(postgres.Open("host="+sock+" dbname=postgres sslmode=disable"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = g.AutoMigrate(&db.OrderModel{}); e != nil {
+		t.Fatal(e)
+	}
+	a, b := uuid.NewString(), uuid.NewString()
+	for _, f := range []struct{ tenant, phone string }{{a, "+856 20 12345678"}, {a, "020-12345678"}, {a, "12345679"}, {b, "12345678"}} {
+		o := testCarrierOrder(f.tenant)
+		o.CustomerPhone = f.phone
+		o.OrderNumber = uuid.NewString()
+		if e = g.Create(&o).Error; e != nil {
+			t.Fatal(e)
+		}
+	}
+	u := &Orders{db: g}
+	result, e := u.CustomerHistory(context.Background(), a, "12345678", 0)
+	if e != nil || result.Total != 2 || len(result.Orders) != 2 {
+		t.Fatalf("phone history %v count %d", e, result.Total)
+	}
+	if result.Orders[0].CustomerPhone == "12345679" {
+		t.Fatal("similar phone included")
+	}
+	result, e = u.CustomerHistory(context.Background(), uuid.NewString(), "12345678", 0)
+	if e != nil || result.Total != 0 {
+		t.Fatal("tenant isolation", e)
+	}
+}

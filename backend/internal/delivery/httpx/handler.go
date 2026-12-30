@@ -236,6 +236,7 @@ func (h *Handler) App() *fiber.App {
 		return c.JSON(rows)
 	})
 	auth.Put("/api/v1/orders/spend", requireAccount(h.auth, domain.ClaimPagesConnect), h.saveSpend)
+	auth.Get("/api/v1/orders/customer-history", requireAccount(h.auth, "orders:read"), h.customerHistory)
 	auth.Get("/api/v1/orders/:id", requireAccount(h.auth, "orders:read"), h.getOrder)
 	auth.Put("/api/v1/orders/:id/status", requireAccount(h.auth, domain.ClaimPagesConnect), h.updateOrderStatus)
 	auth.Delete("/api/v1/orders/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.deleteOrder)

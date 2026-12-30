@@ -1,0 +1,66 @@
+# Packdee complete business system — acceptance tracker
+As of 2026-12-31 02:47 ICT. Scope includes all new topics agreed with Tonxay. A checkbox means its stated workflow was verified in real Web, not merely local build. Unchecked items may already have partial implementations; do not claim complete until verified. 12 modules, 48 acceptance checkpoints. 9 verified; 39 outstanding (including partial). No full module closed yet. Test fixtures must not become real sales; no duplicate carrier bookings or external messaging without scope.
+
+## 1. Owner Dashboard
+- [ ] 1.1 Daily/monthly overview by workspace, channel, and branch; distinct sales, actual funds, COD receivables, expenses and provisional margin.
+- [ ] 1.2 Prioritized work queue, unread messages, packing, failed sync, overdue delivery, returns and unsettled COD with drilldowns.
+- [ ] 1.3 Cash flow, working capital locked in stock/COD, payables, deadlines and reconciliation evidence.
+- [ ] 1.4 Mobile and desktop owner overview with consistent typography, compact filters, real data/freshness and no horizontal overflow.
+## 2. Ads / marketing
+- [ ] 2.1 Multiple connected Meta ad accounts with exact per-account/date/timezone/FX spend coverage.
+- [ ] 2.2 Verified Ad→Campaign→Account→Page→Product→Order attribution, unattributed and unknown costs separate.
+- [ ] 2.3 Profitable channel/creative comparisons and stop/scale recommendations from actual margin after returns, not ROAS alone.
+- [ ] 2.4 Funnel from Chat→Order→delivery→settlement, per channel and time period, with no double counting.
+## 3. Inbox and automation
+- [x] 3.1 Verified real own Facebook conversation cold/deep link opens; no SSR 500.
+- [ ] 3.2 FB/IG/WA multichannel, message and attachment history, reusable files, notifications + sound on actual supported mobile/PC.
+- [ ] 3.3 Auto replies, precise ad/product bindings, order confirmation opt-in and recipient/window guards verified end-to-end (confirmation deployed, real new-order proof pending).
+- [x] 3.4 Real carrier bill sent to authorized own chat; exactly one visible row after echo dedup, official tracking link correct.
+## 4. Orders and POS
+- [x] 4.1 Real Web own Chat order created once, correct product variant, qty and intended COD; exact order ID recorded.
+- [x] 4.2 Two-step items→delivery/payment; edit item quantity/back without losing fee and draft data in real Web.
+- [ ] 4.3 POS checkout of multiple products and payment methods with accurate invoice/receipt, role permissions, discounts and refunds.
+- [ ] 4.4 Orders from direct carrier/manual/pickup/multiple channels linked safely, customer/order/parcel identities and retry idempotence proven.
+## 5. Products and stock
+- [x] 5.1 Real Web variant stock after authorized QA order: black L 3→2, total 11→10.
+- [x] 5.2 Folded package dimensions and weight saved and prefilled in real shipment; editable.
+- [ ] 5.3 Multi-warehouse inventory, reservation, SKU color/size, transfers and count/adjustment; audit movements, prevent oversell.
+- [ ] 5.4 Return receiving/inspection, sellable vs damaged/lost, low stock checks, valuation with cost snapshots.
+## 6. Purchasing
+- [ ] 6.1 Suppliers and purchase order with item/SKU, quantity and currency; partial receiving.
+- [ ] 6.2 Landed cost, inbound freight, duties, discounts, allocated cost per SKU.
+- [ ] 6.3 Supplier payables, payment reconciliation, purchase returns and documents.
+- [ ] 6.4 Replenishment recommendations based on sell-through, stock days, lead time and cash requirements.
+## 7. Shipping
+- [x] 7.1 Real Packdee→Anousith one approved parcel, correct sender/recipient/origin/destination, carrier returned real tracking.
+- [x] 7.2 Official bill and fee checked in actual Anousith Web, carrier requested/awaiting acceptance distinct from transit.
+- [ ] 7.3 Anousith→Packdee external bills with date pagination, exact IDs, safe linking and no stock/revenue double counting. Inbox deployed; live Sync presently fails; diagnostic CI pending.
+- [ ] 7.4 Returns tracking and receipt confirmation, real fees/route, additional carrier/cross-border/home delivery/pickup per adapter.
+## 8. Finance and COD
+- [ ] 8.1 Actual payments, deposits, cash change, transfer evidence, refund and unpaid amounts; financial dates.
+- [ ] 8.2 COD receivable and real remittance batches (all/confirmed/transferred), gross/deductions/net, actual bank evidence and partial matching.
+- [ ] 8.3 Actual freight payer, carrier/COD fees, returns/insurance, import costs, packaging, recurring expenses, no double deduction.
+- [ ] 8.4 Daily/monthly close and export, exception review, receipt/refund and expenses reconciliation; cash not inferred from fulfilled status.
+## 9. CRM
+- [ ] 9.1 Workspace-normalized phone lookup with channel identity, linked/unlinked external parcel histories and no automatic merge by phone alone.
+- [ ] 9.2 Customer lifetime value, purchase/repeat/return and pending order history, editable default address with consent.
+- [ ] 9.3 Follow-up work queue for unresolved orders/chat, safe opt-in messages and channel window compliance.
+- [ ] 9.4 Retention and segments, cross-sell insights based on actual purchases, access/suppression and privacy controls.
+## 10. Staff and roles
+- [ ] 10.1 Default least-privilege roles and exact backend + UI enforcement, tenant and branch isolation.
+- [ ] 10.2 Staff queues, sales performance, order handover, commissions and clear attribution.
+- [ ] 10.3 Audit log for order/stock/payment/role/automation modifications, actor and timestamps.
+- [ ] 10.4 Actual Owner vs authorized Staff E2E incl POS receipt, denied other tenant and restricted finance actions.
+## 11. Reporting and intelligence
+- [ ] 11.1 Actual realized vs estimated gross, revenue, COGS, spend and net profit per SKU/Ad/Page/account/branch; completeness and currency.
+- [ ] 11.2 Return rate, overdue parcels, courier service/fee/remittance performance and problem resolution drilldown.
+- [ ] 11.3 Stock forecast, dead inventory, working capital, break-even price and product recommendations with uncertainty.
+- [ ] 11.4 Reports/exports with exact date/source, alerts for loss/negative stock/duplicate bills/missing payments/ad spend, no invented data.
+## 12. Settings and security
+- [x] 12.1 Actual Web access to Packdee and authorized Anousith session reuse (same merchant) during QA.
+- [ ] 12.2 Workspace/saved origin/destination defaults, multi-carrier configuration, session expiration/reconnect and 429 controls.
+- [ ] 12.3 Mobile/PC Web push permissions/sound, uploads dedup and retry, full responsive QA, accessibility and localization.
+- [ ] 12.4 Backup/restore test, migrations and rollback safety, tenant security and monitoring, release CI and operational runbook.
+
+## Release reporting
+Report counts when meaningful milestones change. Separate verified Web, passed local fixtures, and blocked/unverified. Keep user updates in Lao with technical terms English. Prioritize carrier inbox failure → external reconciliation and phone lookup → COD actual settlement/returns → profit/owner dashboard → procurement/forecast and remaining tests. Never mark a module fully complete until all four pass and no critical blocker remains.

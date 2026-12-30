@@ -2,10 +2,12 @@ package httpx
 
 import (
 	"encoding/json"
+	"errors"
 	"github.com/gofiber/fiber/v3"
 	"github.com/meta-super-app/backend/internal/domain"
 	"github.com/meta-super-app/backend/internal/infrastructure/database"
 	"github.com/meta-super-app/backend/internal/usecase"
+	"strconv"
 )
 
 func (h *Handler) listOrders(c fiber.Ctx) error {
@@ -111,4 +113,27 @@ func operationalOrder(o *database.OrderModel) map[string]any {
 		}
 	}
 	return out
+}
+
+func (h *Handler) customerHistory(c fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	// A POST or unrelated workspace must not be able to search this directory.
+	offset, e := strconv.Atoi(c.Query("offset", "0"))
+	if e != nil {
+		return c.SendStatus(400)
+	}
+	result, e := h.Orders.CustomerHistory(c.Context(), c.Locals("accountID").(string), c.Query("phone"), offset)
+	if errors.Is(e, usecase.ErrHistoryPhone) {
+		return fail(c, 400, "history_phone", "Enter a complete phone number.")
+	}
+	if e != nil {
+		return fail(c, 500, "history_unavailable", "Could not load customer history.")
+	}
+	out := fiber.Map{"orders": result.Orders, "total": result.Total}
+	if h.anousith != nil && accountCan(c, "settings:update") {
+		if list, err := h.anousith.CustomerCarrierHistory(c.Context(), c.Locals("accountID").(string), c.Query("phone")); err == nil {
+			out["carrier"] = list
+		}
+	}
+	return c.JSON(out)
 }

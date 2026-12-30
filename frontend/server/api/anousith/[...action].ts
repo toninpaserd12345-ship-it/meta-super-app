@@ -59,7 +59,7 @@ export default defineEventHandler(async event => {
       if(status>=300 && status<400)return fail(503,'packdee_redirect')
       const safe=['login_session','login_transport','login_http','login_graphql','login_response','login_unavailable']
       const code=data?.error?.code
-      if(action==="inbox" && typeof code==="string" && /^inbox_(requested|accepted)_(validation|transport|http|graphql|decode)$/.test(code))return fail(502,code)
+      if(action==="inbox" && typeof code==="string" && /^inbox_(requested|accepted|cache_read|cache_encode|cache_write|cache_decode|link_lookup)_(validation|transport|http|graphql|decode)$/.test(code))return fail(502,code)
       return fail([400,401,403,409,422,429,504].includes(status)?status:503,
         status===503 && safe.includes(code)?code:'packdee_upstream')
     }
