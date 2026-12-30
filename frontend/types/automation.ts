@@ -83,6 +83,7 @@ export interface OrderItem {
 }
 
 export interface ShipmentDraft {
+  autoSendBill?:boolean
   state?:string
   originBranchId:string
   originBranchName?:string
@@ -100,6 +101,11 @@ export interface ShipmentDraft {
 }
 
 export interface Order {
+  carrierBillUrl?:string
+  carrierTrackingStatus?:string
+  carrierTrackingCheckedAt?:string
+  carrierBillNoticeState?:string
+  carrierBillNoticeAt?:string
   carrierSyncState?:'submitting'|'ambiguous'|'accepted'|'synced'
   carrierParcelId?:string
   carrierSubmittedAt?:string

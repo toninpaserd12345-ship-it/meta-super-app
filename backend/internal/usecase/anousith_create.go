@@ -300,7 +300,11 @@ func (u *Anousith) reconcileCreate(ctx context.Context, a string, o db.OrderMode
 			if tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&link).RowsAffected != 1 {
 				return ErrShipmentConflict
 			}
-			if e := tx.Model(&current).Updates(map[string]any{"carrier_sync_state": "synced", "delivery_tracking": p.Tracking}).Error; e != nil {
+			patch := billPatch(current, p.Tracking, "REQUESTED")
+			patch["carrier_sync_state"] = "synced"
+			patch["delivery_tracking"] = p.Tracking
+			patch["carrier_next_check_at"] = time.Now().Add(10 * time.Minute)
+			if e := tx.Model(&current).Updates(patch).Error; e != nil {
 				return e
 			}
 			o.CarrierSyncState = "synced"

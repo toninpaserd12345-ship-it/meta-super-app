@@ -335,9 +335,13 @@ func (u *Anousith) SyncSelection(ctx context.Context, a, id, tracking string, br
 			}
 			patch = fields
 		}
+		for k, v := range billPatch(o, tracking, status) {
+			patch[k] = v
+		}
 		if len(patch) == 0 && o.DeliveryTracking == tracking && o.FulfillmentStatus == next && o.DeliveryCourier == "Anousith Express" {
 			return nil
 		}
+		patch["carrier_sync_state"] = "synced"
 		patch["delivery_tracking"] = tracking
 		patch["delivery_courier"] = "Anousith Express"
 		patch["fulfillment_status"] = next

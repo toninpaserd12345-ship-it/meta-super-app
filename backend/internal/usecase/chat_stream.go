@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"sync"
+	"time"
 )
 
 type ChatEvent struct {
@@ -101,4 +102,34 @@ func (s *ChatStream) customerPlatform(ctx context.Context, workspace, page, send
 		return ""
 	}
 	return repo.CustomerPlatform(ctx, workspace, page, sender)
+}
+
+// A conservative customer messaging window based on a real inbound text on the
+// same tenant, verified channel and customer. No proactive messages outside it.
+func (s *ChatStream) canSendBill(ctx context.Context, a, page, sender, platform string, now time.Time) (bool, error) {
+	if s == nil || s.repo == nil || a == "" || page == "" || sender == "" || (platform != "facebook" && platform != "whatsapp") {
+		return false, nil
+	}
+	if source, ok := s.repo.(interface {
+		LatestInboundText(context.Context, string, string, string, string) (ChatEvent, error)
+	}); ok {
+		m, e := source.LatestInboundText(ctx, a, page, sender, platform)
+		if e != nil {
+			return false, e
+		}
+		_, ok = window(m, now)
+		return ok, nil
+	}
+	history, e := s.GetHistory(ctx, a)
+	if e != nil {
+		return false, e
+	}
+	for _, m := range history {
+		if m.AccountID == a && m.PageID == page && m.SenderID == sender && m.Platform == platform {
+			if _, ok := window(m, now); ok {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }

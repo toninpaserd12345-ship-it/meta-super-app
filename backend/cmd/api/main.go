@@ -157,7 +157,32 @@ func main() {
 	adAnalyzerUseCase := usecase.NewAdAnalyzer(db, meta)
 	notificationPreferencesUseCase := usecase.NewNotificationPreferences(db)
 
-	app := httpx.NewHandler(auth, meta, team, billing, storageUseCase, replyUseCase, automationUseCase, productUseCase, chatStream, leads, inventoryUseCase, ordersUseCase, adAnalyzerUseCase, notificationPreferencesUseCase, tokens, metaMode, cfg.MetaFrontendRedirect, admin).WithAnousith(usecase.NewAnousith(db, cfg.JWTSecret, anousith.Client{})).WithOrderPush(orderPush).WithChatMedia(usecase.NewChatMedia(db, storageUseCase)).App()
+	anousithService := usecase.NewAnousith(db, cfg.JWTSecret, anousith.Client{})
+	if anousithService != nil {
+		go func() {
+			ticker := time.NewTicker(time.Minute)
+			defer ticker.Stop()
+			for range ticker.C {
+				ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+				if e := anousithService.ProcessTracking(ctx); e != nil {
+					slog.Warn("carrier tracking loop failed", "error", e)
+				}
+				cancel()
+			}
+		}()
+		go func() {
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			for range ticker.C {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				if e := anousithService.ProcessBillNotices(ctx, chatStream, meta); e != nil {
+					slog.Warn("carrier bill notification loop failed")
+				}
+				cancel()
+			}
+		}()
+	}
+	app := httpx.NewHandler(auth, meta, team, billing, storageUseCase, replyUseCase, automationUseCase, productUseCase, chatStream, leads, inventoryUseCase, ordersUseCase, adAnalyzerUseCase, notificationPreferencesUseCase, tokens, metaMode, cfg.MetaFrontendRedirect, admin).WithAnousith(anousithService).WithOrderPush(orderPush).WithChatMedia(usecase.NewChatMedia(db, storageUseCase)).App()
 	go func() {
 		slog.Info("Fiber API listening", "address", cfg.HTTPAddr, "environment", cfg.Environment, "storage", cfg.StorageDriver, "meta", metaMode)
 		if err := app.Listen(cfg.HTTPAddr); err != nil {

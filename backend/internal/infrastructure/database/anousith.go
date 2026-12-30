@@ -17,6 +17,7 @@ type AnousithShipment struct {
 	Tracking      string `gorm:"uniqueIndex:idx_ans_tracking"`
 	Merchant      string `json:"-"`
 	CarrierStatus string
+	NextCheckAt   *time.Time `gorm:"index"`
 	UpdatedAt     time.Time
 }
 

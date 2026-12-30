@@ -55,6 +55,11 @@ func (manualCarrier) Apply(order database.OrderModel, in UpdateOrderStatusInput,
 	if in.DeliveryTracking != nil {
 		tracking = strings.TrimSpace(*in.DeliveryTracking)
 	}
+	// A carrier tracking number is written by verified synchronization only.
+	// Existing unverified legacy values may be explicitly cleared, never replaced.
+	if carrier == "Anousith Express" && tracking != "" && (tracking != order.DeliveryTracking || order.DeliveryCourier != carrier) {
+		return errors.New("verify Anousith tracking before saving")
+	}
 	if in.FulfillmentStatus != nil && *in.FulfillmentStatus == "shipping" && (carrier == "" || tracking == "") {
 		return errors.New("carrier and tracking required")
 	}

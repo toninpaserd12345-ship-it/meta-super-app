@@ -333,6 +333,7 @@ type SpendSnapshot struct {
 
 // ShipmentDraft is local preparation only. Destination and category are order snapshots.
 type ShipmentDraft struct {
+	AutoSendBill     bool    `json:"autoSendBill,omitempty"`
 	State            string  `json:"state"`
 	OriginBranchID   string  `json:"originBranchId"`
 	OriginBranchName string  `json:"originBranchName"`
@@ -350,10 +351,16 @@ type ShipmentDraft struct {
 }
 
 type OrderModel struct {
-	CarrierSyncState   string     `gorm:"size:24;default:''" json:"carrierSyncState,omitempty"`
-	CarrierParcelID    string     `gorm:"size:120" json:"carrierParcelId,omitempty"`
-	CarrierMerchant    string     `gorm:"size:120" json:"-"`
-	CarrierSubmittedAt *time.Time `json:"carrierSubmittedAt,omitempty"`
+	CarrierBillURL           string     `json:"carrierBillUrl,omitempty"`
+	CarrierTrackingStatus    string     `json:"carrierTrackingStatus,omitempty"`
+	CarrierTrackingCheckedAt *time.Time `json:"carrierTrackingCheckedAt,omitempty"`
+	CarrierNextCheckAt       *time.Time `gorm:"index" json:"-"`
+	CarrierBillNoticeState   string     `gorm:"size:24;index" json:"carrierBillNoticeState,omitempty"`
+	CarrierBillNoticeAt      *time.Time `json:"carrierBillNoticeAt,omitempty"`
+	CarrierSyncState         string     `gorm:"size:24;default:''" json:"carrierSyncState,omitempty"`
+	CarrierParcelID          string     `gorm:"size:120" json:"carrierParcelId,omitempty"`
+	CarrierMerchant          string     `gorm:"size:120" json:"-"`
+	CarrierSubmittedAt       *time.Time `json:"carrierSubmittedAt,omitempty"`
 
 	ShipmentDraft         *ShipmentDraft `gorm:"serializer:json;type:text" json:"shipmentDraft,omitempty"`
 	CarrierCategoryID     string         `json:"carrierCategoryId,omitempty"`

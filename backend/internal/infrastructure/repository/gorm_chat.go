@@ -79,3 +79,9 @@ func (r *GormChat) CustomerPlatform(ctx context.Context, workspace, page, sender
 	}
 	return platforms[0]
 }
+
+func (r *GormChat) LatestInboundText(ctx context.Context, a, page, sender, platform string) (usecase.ChatEvent, error) {
+	var m database.ChatMessageModel
+	e := r.db.WithContext(ctx).Where("account_id=? AND page_id=? AND sender_id=? AND platform=? AND inbound=true AND type=? AND mid<>?", a, page, sender, platform, "text", "").Order("created_at DESC").Limit(1).Find(&m).Error
+	return usecase.ChatEvent{AccountID: m.AccountID, PageID: m.PageID, SenderID: m.SenderID, Platform: m.Platform, Inbound: m.Inbound, MID: m.MID, Timestamp: m.Timestamp, Type: m.Type, Message: m.Message}, e
+}

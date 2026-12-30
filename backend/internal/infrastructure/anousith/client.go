@@ -240,9 +240,30 @@ func (c Client) Login(ctx context.Context, user, password string) (string, strin
 }
 
 func (c Client) Track(ctx context.Context, merchant, token, tracking string) (string, error) {
+	statuses, e := c.TrackMany(ctx, merchant, token, []string{tracking})
+	if e != nil {
+		return "", e
+	}
+	if status := statuses[tracking]; status != "" {
+		return status, nil
+	}
+	return "", Missing
+}
+
+func (c Client) TrackMany(ctx context.Context, merchant, token string, requested []string) (map[string]string, error) {
+	wanted := map[string]bool{}
+	for _, tracking := range requested {
+		if tracking != "" {
+			wanted[tracking] = true
+		}
+	}
+	found := map[string]string{}
+	if len(wanted) == 0 {
+		return found, nil
+	}
 	id, e := strconv.ParseInt(merchant, 10, 64)
 	if e != nil || id <= 0 || token == "" {
-		return "", Unauthorized
+		return nil, Unauthorized
 	}
 	end := time.Now().In(time.FixedZone("ICT", 7*3600)).AddDate(0, 0, 1)
 	filter := map[string]any{"customerId": id, "originReceiveDate_gte": end.AddDate(0, 0, -30).Format(time.DateOnly), "originReceiveDate_lt": end.Format(time.DateOnly), "isDeleted": 0, "searchMultipleCOD": []string{"0", "1"}, "multipleItemStatus": []string{"TRANSIT_TO_DEST_BRANCH", "TRANSIT_TO_ORIGIN_BRANCH", "DEST_BRANCH_RECEIVED_FORWARD", "ORIGIN_BRANCH_RECEIVED_BACKWARD", "DEST_BRANCH_RECEIVED_BACKWARD", "ORIGIN_BRANCH_RECEIVED_FORWARD", "COMPLETED"}}
@@ -260,21 +281,24 @@ func (c Client) Track(ctx context.Context, merchant, token, tracking string) (st
 		}
 		e := c.call(ctx, "itemsFinalCustomers", trackingQuery, token, map[string]any{"where": filter, "orderBy": "originReceiveDate_DESC", "skip": skip, "limit": 500}, &out)
 		if e != nil {
-			return "", e
+			return nil, e
 		}
 		page := out.ItemsFinalCustomers
 		if page == nil || page.Total == nil || *page.Total < 0 || page.Data == nil || len(page.Data) > 500 || (len(page.Data) == 0 && skip < *page.Total) {
-			return "", Unavailable
+			return nil, Unavailable
 		}
 		for _, row := range page.Data {
-			if row.TrackingID == tracking && row.CustomerID.ID.String() == merchant && row.ItemStatus != "" {
-				return row.ItemStatus, nil
+			if wanted[row.TrackingID] && row.CustomerID.ID.String() == merchant && row.ItemStatus != "" {
+				found[row.TrackingID] = row.ItemStatus
+				if len(found) == len(wanted) {
+					return found, nil
+				}
 			}
 		}
 		skip += len(page.Data)
 		if skip >= *page.Total {
-			return "", Missing
+			return found, nil
 		}
 	}
-	return "", Unavailable
+	return nil, Unavailable
 }

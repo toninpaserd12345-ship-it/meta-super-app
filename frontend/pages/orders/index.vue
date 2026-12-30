@@ -175,6 +175,15 @@ const waybillPrintSize = ref<'thermal' | 'a4'>('thermal')
 
 function openWaybill(order: Order) {
   if(order.origin==='pos'){openReceipt(order);void printSalesReceipt();return}
+  if (supportsAutomaticShipping(order.deliveryCourier)) {
+    if (order.carrierSyncState==='synced' && order.deliveryTracking) {
+      window.open('https://app.anousith.express/landing/search_tracking/bill_share?tacking_number='+encodeURIComponent(order.deliveryTracking),'_blank','noopener,noreferrer')
+    } else {
+      noticeType.value='error'
+      notice.value=l({lo:'ຕ້ອງ Sync ກັບ Anousith ກ່ອນພິມໃບຝາກຈິງ',th:'ต้อง Sync กับ Anousith ก่อนพิมพ์ใบฝากจริง',en:'Sync with Anousith before printing the carrier bill.'})
+    }
+    return
+  }
   waybillOrder.value = order
   initSenderInfo(order)
   waybillDialog.value = true
@@ -519,7 +528,7 @@ async function submitCreateOrder() {
       rememberOrigin:orderForm.deliveryCourier==='Anousith Express'&&!!orderForm.shippingOriginBranchId&&orderForm.rememberOrigin,
       carrierCategoryId:orderForm.deliveryCourier==='Anousith Express'?draftCategory.value:'',
       deliveryCourier: orderForm.deliveryCourier,
-      deliveryTracking: orderForm.deliveryTracking.trim(),
+      deliveryTracking: supportsAutomaticShipping(orderForm.deliveryCourier)?'':orderForm.deliveryTracking.trim(),
       notes: orderForm.notes.trim(),
       items: orderForm.items.map((it) => ({
         productId: it.productId,
@@ -645,6 +654,7 @@ async function syncAnousith(){
     if (id===statusForm.orderId && workspace===activeAccount.value?.id){
       statusForm.fulfillmentStatus=result.fulfillment
       statusForm.deliveryTracking=tracking
+      if(shipmentOrder.value?.id===id)shipmentOrder.value={...shipmentOrder.value,deliveryTracking:tracking,carrierSyncState:'synced'}
       carrierNotice.value=(['TRANSIT_TO_ORIGIN_BRANCH','DEST_BRANCH_RECEIVED_BACKWARD'].includes(result.status)?'Return in transit · ':'Saved · ')+result.status
     }
     await refresh()
@@ -672,6 +682,10 @@ function openStatusModal(order: Order) {
 
 async function saveStatusUpdate() {
   if (!statusForm.orderId) return
+  if (statusForm.deliveryCourier==='Anousith Express' && statusForm.deliveryTracking.trim() && statusForm.deliveryTracking.trim()!==shipmentOrder.value?.deliveryTracking) {
+    carrierNotice.value=l({lo:'ກົດກວດພັດສະດຸກ່ອນບັນທຶກ Tracking',th:'ตรวจสอบเลขพัสดุก่อนบันทึก',en:'Verify the carrier tracking number before saving.'})
+    return
+  }
   updatingStatus.value = true
   notice.value = ''
   try {
@@ -688,7 +702,7 @@ async function saveStatusUpdate() {
         branchId:statusForm.deliveryCourier==='Anousith Express'?shipment.branch:'',
         carrierCategoryId:statusForm.deliveryCourier==='Anousith Express'?shipment.category:'',
         deliveryCourier: statusForm.deliveryCourier,
-        deliveryTracking: statusForm.deliveryTracking.trim(),
+        deliveryTracking: statusForm.deliveryCourier==='Anousith Express' && statusForm.deliveryTracking.trim() && statusForm.deliveryTracking.trim()!==shipmentOrder.value?.deliveryTracking ? undefined : statusForm.deliveryTracking.trim(),
         notes: statusForm.notes.trim(),
       },
     })
@@ -772,9 +786,12 @@ async function saveStatusUpdate() {
         </div>
         <div>
           <span class="queue-stage" :data-state="order.fulfillmentStatus">{{statusNames[order.fulfillmentStatus]||order.fulfillmentStatus}}</span>
-          <small>{{order.deliveryTracking || (order.shipmentDraft && canPrepare(order) ? statusNames.drafts : order.deliveryCourier) || '—'}}</small>
+          <small v-if="supportsAutomaticShipping(order.deliveryCourier)&&order.deliveryTracking&&order.carrierSyncState!=='synced'">{{l({lo:'Tracking ຍັງບໍ່ໄດ້ກວດ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'})}}</small><small>{{order.deliveryTracking || (order.shipmentDraft && canPrepare(order) ? statusNames.drafts : order.deliveryCourier) || '—'}}</small>
           <small v-if="order.branchName">{{order.branchName}}</small>
+          <small v-if="order.carrierTrackingStatus">{{order.carrierTrackingStatus}}<template v-if="order.carrierTrackingCheckedAt"> · {{formatDate(order.carrierTrackingCheckedAt)}}</template></small>
+          <small v-if="order.carrierBillNoticeState">{{l({lo:"ສົ່ງໃບຝາກ",th:"ส่งใบฝาก",en:"Bill message"})}}: {{order.carrierBillNoticeState}}</small>
           <small v-if="order.carrierSyncState">{{carrierStateLabel(order)}}<template v-if="order.carrierParcelId"> · {{order.carrierParcelId}}</template></small>
+          <a v-if="order.carrierBillUrl && order.carrierSyncState==='synced'" :href="order.carrierBillUrl" target="_blank" rel="noopener noreferrer">Anousith bill</a>
           <a v-if="order.labelUrl"  :href="order.labelUrl" target="_blank" rel="noopener noreferrer">Label</a>
         </div>
         <div class="queue-actions">
@@ -966,7 +983,7 @@ async function saveStatusUpdate() {
           </div>
 
           <div class="fields-row-3 mb-2">
-            <v-text-field v-if="orderForm.deliveryCourier!=='Store Pickup'"
+            <v-text-field v-if="orderForm.deliveryCourier!=='Store Pickup' && !supportsAutomaticShipping(orderForm.deliveryCourier)"
               v-model.number="orderForm.shippingFee"
               type="number"
               min="0"
@@ -993,7 +1010,7 @@ async function saveStatusUpdate() {
 
           <div class="fields-row-2 mb-2">
 
-            <v-text-field v-if="orderForm.deliveryCourier!=='Store Pickup'"
+            <v-text-field v-if="orderForm.deliveryCourier!=='Store Pickup' && !supportsAutomaticShipping(orderForm.deliveryCourier)"
               v-model="orderForm.deliveryTracking"
               :label="l({ lo: 'ເລກຕິດຕາມ (Tracking)', th: 'เลขพัสดุ (Tracking)', en: 'Tracking #' })"
               placeholder="AN123456LA"
@@ -1272,7 +1289,8 @@ async function saveStatusUpdate() {
           />
 
           <div v-if="statusForm.deliveryCourier==='Anousith Express' && can('orders:update')" class="mb-4">
-            <p>{{l({lo:'ໃຊ້ເລກບິນທີ່ຈອງແລ້ວ. ການກວດຈະບັນທຶກສະຖານະທັນທີ.',th:'ตรวจเลขใบส่งที่จองแล้วและบันทึกสถานะทันที',en:'Use a booked bill. Verification saves tracking and status immediately.'})}}</p>
+            <v-btn v-if="shipmentOrder?.deliveryTracking && !shipmentOrder.carrierSyncState" variant="text" color="warning" @click="statusForm.deliveryTracking=''">{{l({lo:'ລ້າງເລກທີ່ຜິດ (ບໍ່ແມ່ນຍົກເລີກພັດສະດຸ)',th:'ล้างเลขที่ผิด (ไม่ยกเลิกพัสดุ)',en:'Clear incorrect number (does not cancel parcel)'})}}</v-btn>
+            <p>{{l({lo:'ໃສ່ເລກບິນຈາກ Anousith ແລ້ວກົດກວດ. ຖ້າເລກເກົ່າຜິດ ໃຫ້ລ້າງເລກ ແລະກົດອັບເດດ ກ່ອນກຽມຝາກ.',th:'ตรวจเลขใบส่งที่จองแล้วและบันทึกสถานะทันที',en:'Enter a carrier-issued tracking number and press Verify. To remove an incorrect old number, clear it and save Update before preparing a shipment.'})}}</p>
             <v-btn :loading="carrierBusy" :disabled="!statusForm.deliveryTracking.trim() || updatingStatus" color="primary" variant="tonal" @click="syncAnousith">{{l({lo:'ກວດພັດສະດຸ',th:'ตรวจพัสดุ',en:'Verify and sync tracking'})}}</v-btn>
             <NuxtLink v-if="can('settings:update')" class="d-block" to="/settings/anousith">Merchant connection</NuxtLink>
             <p role="status">{{ carrierNotice }}</p>
@@ -1511,7 +1529,7 @@ async function saveStatusUpdate() {
               <div class="an-track-meta">
                 <div>
                   <small>Tracking No / ເລກພັດສະດຸ:</small>
-                  <strong>{{ waybillOrder.deliveryTracking || `AN-${waybillOrder.orderNumber}` }}</strong>
+                  <strong>{{ waybillOrder.deliveryTracking || '—' }}</strong>
                 </div>
                 <div>
                   <small>ວັນທີສົ່ງ / Date:</small>

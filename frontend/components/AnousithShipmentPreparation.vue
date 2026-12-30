@@ -27,11 +27,13 @@ const rememberOrigin=ref(true)
 const editingRecipient=ref(!order.customerName||!order.customerPhone)
 const estimatedWeight=order.items?.length&&order.items.every(x=>typeof x.weightKg==='number'&&x.weightKg>0)?Math.round(order.items.reduce((sum,x)=>sum+Number(x.weightKg)*x.quantity,0)*100)/100:null
 const parcelLabel=order.items?.map(i=>[i.productName,i.color,i.size,'× '+i.quantity].filter(Boolean).join(' · ')).join(', ')||''
+const eligibleBillChat=!!order.pageId&&!!order.senderId&&['facebook','whatsapp'].includes(order.customerPlatform||'')
 const draft=reactive<ShipmentDraft>(order.shipmentDraft ? {...order.shipmentDraft} : {
   originBranchId:order.shippingOriginBranchId||order.warehouse?.defaultAnousithOriginId||'',parcelName:parcelLabel,
   recipient:order.customerName,phone:order.customerPhone || '',feePaid:false,
-  weightKg:estimatedWeight,lengthCm:null,widthCm:null,heightCm:null,cod:!!order.isCod,codAmount:order.codAmount ?? 0
+  autoSendBill:eligibleBillChat,weightKg:estimatedWeight,lengthCm:null,widthCm:null,heightCm:null,cod:!!order.isCod,codAmount:order.codAmount ?? 0
 })
+draft.autoSendBill=eligibleBillChat&&!!draft.autoSendBill
 draft.cod=!!order.isCod
 draft.codAmount=order.isCod?order.codAmount??0:0
 const phone=ref(anousithNationalPhone(draft.phone))
@@ -130,6 +132,7 @@ async function save(sync=false){
        <div class="cod-total"><span>{{l({lo:'ຍອດ COD ທີ່ເກັບ',th:'ยอด COD ที่เก็บ',en:'COD to collect'})}}</span><strong>{{currencyAmount(draft.codAmount)}}</strong></div>
        <small>{{l({lo:'ຄ່າຝາກຈິງຂອງຂົນສົ່ງແຍກຈາກຍອດ COD; ກວດວ່າໃຜຈ່າຍ ເພື່ອບໍ່ເກັບຄ່າສົ່ງຊ້ຳ.',th:'ค่าฝากจริงแยกจากยอด COD ตรวจสอบผู้จ่ายเพื่อไม่เก็บค่าส่งซ้ำ',en:'Carrier freight is separate from COD. Confirm who pays to avoid charging shipping twice.'})}}</small>
      </div>
+     <label v-if="eligibleBillChat" class="remember-origin"><input v-model="draft.autoSendBill" type="checkbox"> {{l({lo:"ສົ່ງ Link ໃບຝາກໃນ Chat ຫຼັງ Sync ສຳເລັດ",th:"ส่งลิงก์ใบฝากในแชตหลัง Sync สำเร็จ",en:"Send carrier bill link to chat after successful sync"})}}</label>
      <small v-if="draft.cod">{{l({lo:'COD ອ້າງອີງຈາກ Order. ກວດບັນຊີຮັບເງິນກັບ Anousith ກ່ອນຝາກ.',th:'COD จากออเดอร์ ตรวจสอบบัญชี Anousith ก่อนส่ง',en:'COD comes from the order. Verify carrier bank account before dispatch.'})}}</small>
     </div>
     <dl v-if="reviewing" data-testid="draft-review">

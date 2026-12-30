@@ -67,6 +67,7 @@ func TestBuildCarrierItem(t *testing.T) {
 
 type createFixture struct {
 	creates  atomic.Int32
+	polls    atomic.Int32
 	fail     atomic.Bool
 	tracking atomic.Bool
 }
@@ -94,6 +95,9 @@ func (f *createFixture) RoundTrip(r *http.Request) (*http.Response, error) {
 			return nil, errors.New("network failure after write")
 		}
 		body = `{"data":{"createItemV2":{"_id":"parcel-123"}}}`
+	case "itemsFinalCustomers":
+		f.polls.Add(1)
+		body = `{"data":{"itemsFinalCustomers":{"total":3,"data":[{"trackingId":"TRACK123","itemStatus":"TRANSIT_TO_DEST_BRANCH","customerId":{"id_list":"123"}},{"trackingId":"TRACK456","itemStatus":"COMPLETED","customerId":{"id_list":"123"}},{"trackingId":"FOREIGN","itemStatus":"COMPLETED","customerId":{"id_list":"999"}}]}}}`
 	case "ItemsFinalCustomers":
 		body = `{"data":{"itemsFinalCustomers":{"total":0,"data":[]}}}`
 		if f.tracking.Load() {
@@ -181,6 +185,31 @@ func TestCarrierCreateDB(t *testing.T) {
 	var stored db.OrderModel
 	if e = g.Where("id=?", o.ID).First(&stored).Error; e != nil || stored.FulfillmentStatus != "confirmed" || stored.DeliveryTracking != "TRACK123" {
 		t.Fatalf("order tracking/state mismatch: %v", e)
+	}
+	// Verify one read-only batch covers both linked shipments, no duplicate carrier
+	// mutation, no payment change, and no repoll until the lease expires.
+	second := testCarrierOrder(a)
+	second.CarrierSyncState = "synced"
+	second.DeliveryTracking = "TRACK456"
+	second.PaymentStatus = "unpaid"
+	if e = g.Create(&second).Error; e != nil {
+		t.Fatal(e)
+	}
+	if e = g.Create(&db.AnousithShipment{AccountID: a, OrderID: second.ID, Merchant: "123", Tracking: "TRACK456", CarrierStatus: "REQUESTED"}).Error; e != nil {
+		t.Fatal(e)
+	}
+	if e = svc.ProcessTracking(ctx); e != nil {
+		t.Fatal(e)
+	}
+	if e = g.Where("id=?", o.ID).First(&stored).Error; e != nil || stored.FulfillmentStatus != "shipping" || stored.CarrierTrackingStatus != "TRANSIT_TO_DEST_BRANCH" {
+		t.Fatalf("tracking did not advance: %+v %v", stored.FulfillmentStatus, e)
+	}
+	var secondStored db.OrderModel
+	if e = g.Where("id=?", second.ID).First(&secondStored).Error; e != nil || secondStored.FulfillmentStatus != "delivered" || secondStored.PaymentStatus != "unpaid" {
+		t.Fatalf("second tracking/payment %+v %v", secondStored.FulfillmentStatus, e)
+	}
+	if e = svc.ProcessTracking(ctx); e != nil || fake.polls.Load() != 1 || fake.creates.Load() != 1 {
+		t.Fatalf("unexpected request count: polls %d creates %d: %v", fake.polls.Load(), fake.creates.Load(), e)
 	}
 	o2 := testCarrierOrder(a)
 	if e = g.Create(&o2).Error; e != nil {

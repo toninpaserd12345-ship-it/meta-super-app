@@ -182,6 +182,9 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			return nil, errors.New("invalid quick order")
 		}
 	}
+	if in.DeliveryCourier == "Anousith Express" && strings.TrimSpace(in.DeliveryTracking) != "" {
+		return nil, errors.New("Anousith tracking must be verified after order creation")
+	}
 	if !in.POS && in.DeliveryCourier == "Store Pickup" && (strings.EqualFold(in.PaymentMethod, "cod") || in.ShippingFee != 0 || in.BranchID != "" || in.CarrierCategoryID != "" || in.DeliveryTracking != "") {
 		return nil, errors.New("pickup requires no carrier, COD or shipping fee")
 	}
@@ -716,6 +719,17 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 			return err
 		}
 
+		// Legacy imported shipments can already have a verified registry even if
+		// the old application did not persist carrier_sync_state.
+		if order.CarrierSyncState == "" && (in.ShipmentDraft != nil || in.DeliveryTracking != nil && strings.TrimSpace(*in.DeliveryTracking) != order.DeliveryTracking || in.DeliveryCourier != nil && strings.TrimSpace(*in.DeliveryCourier) != order.DeliveryCourier) {
+			var shipmentCount int64
+			if err := tx.Model(&database.AnousithShipment{}).Where("account_id=? AND order_id=?", accountID, id).Count(&shipmentCount).Error; err != nil {
+				return err
+			}
+			if shipmentCount > 0 {
+				return errors.New("verified shipment already exists; reconcile before changing shipment")
+			}
+		}
 		if order.CarrierSyncState != "" && (in.ShipmentDraft != nil || in.BranchID != nil && *in.BranchID != order.BranchID || in.CarrierCategoryID != nil && *in.CarrierCategoryID != order.CarrierCategoryID || in.DeliveryCourier != nil && *in.DeliveryCourier != order.DeliveryCourier || in.DeliveryTracking != nil && *in.DeliveryTracking != order.DeliveryTracking) {
 			return errors.New("carrier submission is recorded; reconcile before changing shipment")
 		}

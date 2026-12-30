@@ -883,7 +883,7 @@ const submitQuickOrder = async () => {
        rememberOrigin:quickOrderForm.deliveryCourier==='Anousith Express'&&!!quickOrderForm.shippingOriginBranchId&&quickOrderForm.rememberOrigin,
        rememberDestination:quickOrderForm.deliveryCourier==='Anousith Express'&&!!quickOrderForm.branchId&&rememberDestination.value,
        carrierCategoryId:quickOrderForm.deliveryCourier==='Anousith Express'?quickOrderForm.carrierCategoryId:'',
-       deliveryCourier:quickOrderForm.deliveryCourier||'Anousith Express',deliveryTracking:quickOrderForm.deliveryTracking||'',notes:quickOrderForm.notes,
+       deliveryCourier:quickOrderForm.deliveryCourier||'Anousith Express',deliveryTracking:supportsAutomaticShipping(quickOrderForm.deliveryCourier)?'':quickOrderForm.deliveryTracking||'',notes:quickOrderForm.notes,
        items:cartItems.value.map(({line,product,price})=>({productId:line.productId,productCode:product?.code,productName:product?.name,productImage:product?.imageUrl,color:line.color||'',size:line.size||'',quantity:line.quantity,unitPrice:price}))
       }
     }
@@ -1864,7 +1864,7 @@ const formatTime = (ts: string) => {
           <details><summary>{{ quickOrderForm.deliveryCourier }} · {{l({lo:'ສາງ ແລະ ໝາຍເຫດ',th:'คลังและบันทึก',en:'Warehouse & notes'})}}</summary>
 
 
-            <label v-if="quickOrderForm.deliveryCourier!=='Store Pickup'">{{l({lo:'ເລກພັດສະດຸ',th:'เลขพัสดุ',en:'Tracking'})}}<input v-model.trim="quickOrderForm.deliveryTracking"></label>
+            <label v-if="quickOrderForm.deliveryCourier!=='Store Pickup' && !supportsAutomaticShipping(quickOrderForm.deliveryCourier)">{{l({lo:'ເລກພັດສະດຸ',th:'เลขพัสดุ',en:'Tracking'})}}<input v-model.trim="quickOrderForm.deliveryTracking"></label>
             <label>{{l({lo:'ໝາຍເຫດ',th:'หมายเหตุ',en:'Notes'})}}<textarea rows="2" v-model="quickOrderForm.notes"/></label>
           </details>
           <details v-if="boundId && boundId===quickOrderForm.productId && !extraItems.length" class="mb-3">
