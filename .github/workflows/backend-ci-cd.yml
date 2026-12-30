@@ -14,6 +14,10 @@ on:
       - 'backend/**'
       - '.github/workflows/backend-ci-cd.yml'
 
+concurrency:
+  group: packdee-backend-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   # ----------------------------------------------------
   # 1. ຂັ້ນຕອນການກວດສອບ ແລະ ທົດສອບໂຄດ (CI)
@@ -109,37 +113,45 @@ jobs:
           username: ${{ secrets.DO_USERNAME }}
           key: ${{ secrets.DO_SSH_KEY }}
           script: |
-            # ໃຫ້ເຊີບເວີ Login ເຂົ້າ GHCR ອັດຕະໂນມັດ
-            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
-            
-            # ເຂົ້າໄປທີ່ໂຟນເດີໂປຣເຈັກ (ທີ່ເຮົາຫາກໍ Copy ໄຟລ໌ໄປໄວ້)
+            set -euo pipefail
+            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
             cd meta-super-app
-
-            # Keep the shared Embedded Signup configuration in sync. WABA and
-            # phone IDs are captured per workspace and are never global.
             export META_WHATSAPP_CONFIG_ID=991544757321935
-            
-            # ດຶງ Image ໃໝ່
-            docker pull ghcr.io/toninpaserd12345-ship-it/meta-super-app/backend:latest
-            
-            # ແກ້ບັນຫາ Bug ຂອງ docker-compose ເກົ່າ (ContainerConfig error) ໂດຍການລຶບສະເພາະ api ອອກກ່ອນແລ້ວສ້າງໃໝ່
-            docker-compose -p meta-super-app -f docker-compose.prod.yml stop api
-            docker-compose -p meta-super-app -f docker-compose.prod.yml rm -f api
-            docker-compose -p meta-super-app -f docker-compose.prod.yml up -d
-
-            # Do not report a successful deployment until the API is actually
-            # serving traffic. Print the container logs when startup fails so
-            # migration/configuration errors are visible in the workflow.
-            healthy=0
-            for attempt in $(seq 1 20); do
-              if curl -fsS http://127.0.0.1:8080/health >/dev/null; then
-                healthy=1
-                break
+            repo=ghcr.io/toninpaserd12345-ship-it/meta-super-app/backend
+            release_sha="${{ github.sha }}"
+            wanted="$repo:sha-${release_sha:0:7}"
+            compose() { docker-compose -p meta-super-app -f docker-compose.prod.yml "$@"; }
+            old_cid=$(compose ps -q api)
+            test -n "$old_cid"
+            old_image=$(docker inspect -f '{{.Image}}' "$old_cid")
+            docker tag "$old_image" packdee-rollback:previous
+            docker pull "$wanted"
+            target=$(docker image inspect -f '{{.Id}}' "$wanted")
+            # Use the immutable image built for the triggering commit, not a racing latest tag.
+            docker tag "$wanted" "$repo:latest"
+            replace_api() {
+              compose stop api && compose rm -f api && compose up -d --no-deps api
+            }
+            healthy() {
+              local expect="$1" cid
+              for attempt in $(seq 1 25); do
+                cid=$(compose ps -q api)
+                if [ -n "$cid" ] && [ "$(docker inspect -f '{{.Image}}' "$cid")" = "$expect" ] && curl -fsS http://127.0.0.1:8080/health >/dev/null; then
+                  return 0
+                fi
+                sleep 3
+              done
+              return 1
+            }
+            if replace_api && healthy "$target"; then
+              printf 'DEPLOY PASS: matching commit %s, healthy API.\n' "$release_sha"
+            else
+              echo 'New API failed health check; restoring previous image (no database restore).'
+              docker tag "$old_image" "$repo:latest"
+              if replace_api && healthy "$old_image"; then
+                echo 'ROLLBACK PASS: previous API healthy.'
+              else
+                echo 'ROLLBACK FAILED: manual recovery required.'
               fi
-              sleep 3
-            done
-            if [ "$healthy" -ne 1 ]; then
-              docker-compose -p meta-super-app -f docker-compose.prod.yml logs --tail=120 api
               exit 1
             fi
-            
