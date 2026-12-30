@@ -4294,6 +4294,38 @@ func (g *GraphConnector) SaveReplyFlow(_ context.Context, _, accountID string, f
 	return &copy, nil
 }
 
+// Outbound sends only use the selected workspace's connected channel.
+func (g *GraphConnector) findOutboundPage(accountID, pageID string) (graphPage, bool) {
+	if accountID == "" || pageID == "" {
+		return graphPage{}, false
+	}
+	if g.db != nil {
+		var wa database.MetaWhatsAppConnectionModel
+		if g.db.Where("account_id=? AND phone_number_id=? AND is_connected=true", accountID, pageID).Take(&wa).Error == nil {
+			token := g.decryptToken(wa.AccessToken)
+			if token != "" {
+				return graphPage{MetaPage: domain.MetaPage{ID: wa.PhoneNumberID, Name: firstNonEmpty(wa.VerifiedName, wa.DisplayPhoneNumber, "WhatsApp"), Category: "WhatsApp", Connected: true, TokenReady: true}, AccessToken: token}, true
+			}
+		}
+		var tm database.MetaPageTokenModel
+		if g.db.Where("account_id=? AND page_id=? AND is_connected=true", accountID, pageID).Take(&tm).Error == nil {
+			token := g.decryptToken(tm.AccessToken)
+			if token != "" {
+				return graphPage{MetaPage: domain.MetaPage{ID: tm.PageID, Name: tm.Name, Category: tm.Category, Connected: true, TokenReady: true}, AccessToken: token}, true
+			}
+		}
+		return graphPage{}, false
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if session := g.sessions[accountID]; session != nil {
+		if p, ok := session.Pages[pageID]; ok && p.Connected && p.AccessToken != "" {
+			return p, true
+		}
+	}
+	return graphPage{}, false
+}
+
 func (g *GraphConnector) SendMessage(ctx context.Context, accountID, pageID, recipientID, text string) error {
 	if pageID == "" && accountID != "" {
 		g.mu.RLock()
@@ -4314,8 +4346,8 @@ func (g *GraphConnector) SendMessage(ctx context.Context, accountID, pageID, rec
 		}
 	}
 
-	owner, page, found := g.findPage(pageID)
-	if !found || owner != accountID || !page.Connected || page.AccessToken == "" {
+	page, found := g.findOutboundPage(accountID, pageID)
+	if !found || page.AccessToken == "" {
 		return errors.New("meta page not found or not connected")
 	}
 
@@ -4391,7 +4423,7 @@ func (g *GraphConnector) SendMedia(ctx context.Context, accountID, pageID, recip
 		}
 	}
 
-	_, page, found := g.findPage(pageID)
+	page, found := g.findOutboundPage(accountID, pageID)
 	if !found || page.AccessToken == "" {
 		return errors.New("meta page not found or not connected")
 	}

@@ -5,7 +5,6 @@ import { validOrderPhone } from "~/utils/order-phone"
 import { supportsAutomaticShipping, shippingChoices } from "~/utils/shipping-providers"
 import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import type { ItemsResponse, Order, Product, ReplySet, Warehouse } from '~/types/automation'
-import { normalizeMediaFile } from '~/composables/useMediaUpload'
 
 definePageMeta({ middleware: 'auth' })
 
@@ -976,8 +975,9 @@ const sendReply = async (explicitCode?: string, explicitReplySetId?: string) => 
   }
 }
 
-const mediaFileInput = ref<HTMLInputElement | null>(null)
-const uploadingMedia = ref(false)
+const mediaLibraryOpen=ref(false)
+const mediaLibraryWorkspace=ref('')
+const mediaLibraryChat=ref('')
 const lightboxOpen = ref(false)
 const lightboxUrl = ref('')
 const lightboxType = ref<'image' | 'video'>('image')
@@ -989,97 +989,11 @@ const openLightbox = (url: string, type: 'image' | 'video' = 'image') => {
   lightboxOpen.value = true
 }
 
-const triggerMediaPick = () => {
-  mediaFileInput.value?.click()
-}
-
-const handleMediaSelected = async (event: Event) => {
-  const target = event.target as HTMLInputElement
-  const rawFile = target.files?.[0]
-  if (!rawFile || !activeSender.value) return
-  const targetChannel=activeSenderSummary.value
-  const targetWorkspace=activeAccount.value?.id
-  if(!targetChannel?.pageId||!targetChannel.senderId||targetChannel.platform==='unknown')return
-
-  uploadingMedia.value = true
-  loadError.value = ''
-  sendSuccessNotice.value = ''
-
-  let file = rawFile
-  try {
-    file = await normalizeMediaFile(rawFile)
-  } catch (e) {
-    console.warn('normalizeMediaFile error:', e)
-  }
-
-  if (file.size > 25 * 1024 * 1024) {
-    const sizeMb = (file.size / (1024 * 1024)).toFixed(1)
-    loadError.value = l({
-      lo: `ຂະໜາດໄຟລ໌ (${sizeMb}MB) ໃຫຍ່ເກີນ 25MB (ກະລຸນາເລືອກໄຟລ໌ທີ່ນ້ອຍກວ່າ 25MB)`,
-      th: `ขนาดไฟล์ (${sizeMb}MB) ใหญ่เกิน 25MB (โปรดเลือกไฟล์ที่ขนาดไม่เกิน 25MB)`,
-      en: `File size (${sizeMb}MB) exceeds 25MB limit. Please choose a smaller file.`
-    })
-    uploadingMedia.value = false
-    target.value = ''
-    return
-  }
-
-  let mediaType = 'image'
-  const fileType = file.type.toLowerCase()
-  const fileName = file.name.toLowerCase()
-  if (fileType.startsWith('video/') || fileName.endsWith('.mp4') || fileName.endsWith('.mov') || fileName.endsWith('.qt') || fileName.endsWith('.webm') || fileName.endsWith('.3gp')) {
-    mediaType = 'video'
-  } else if (fileType.startsWith('audio/') || fileName.endsWith('.mp3') || fileName.endsWith('.m4a') || fileName.endsWith('.wav') || fileName.endsWith('.ogg') || fileName.endsWith('.aac') || fileName.endsWith('.weba')) {
-    mediaType = 'audio'
-  }
-
-  try {
-    const formData = new FormData()
-    formData.append('file', file)
-    formData.append('folder', 'chat')
-
-    const uploadRes = await $fetch<{ url: string }>('/api/proxy/api/v1/storage/upload', {
-      method: 'POST',
-      body: formData,
-    })
-
-    if(activeAccount.value?.id!==targetWorkspace)return
-    const senderId=targetChannel.senderId
-    const pageId=targetChannel.pageId
-
-    await $fetch('/api/proxy/api/v1/chat/send', {
-      method: 'POST',
-      body: {
-        page_id: pageId,
-        recipient_id: senderId,
-        media_url: uploadRes.url,
-        media_type: mediaType,
-      },
-    })
-
-    sendSuccessNotice.value = l({
-      lo: `✓ ສົ່ງ ${mediaType === 'audio' ? 'ສຽງ' : mediaType === 'video' ? 'ວິດີໂອ' : 'ຮູບພາບ'} ຂຶ້ນ Cloudflare ສຳເລັດແລ້ວ!`,
-      th: `✓ ส่ง ${mediaType === 'audio' ? 'เสียง' : mediaType === 'video' ? 'วิดีโอ' : 'รูปภาพ'} ขึ้น Cloudflare สำเร็จแล้ว!`,
-      en: `✓ Uploaded ${mediaType} to Cloudflare and sent!`,
-    })
-    setTimeout(() => { sendSuccessNotice.value = '' }, 4000)
-
-    await fetchHistoryAndLeads(true)
-    scrollToBottom()
-  } catch (err: any) {
-    console.error('Failed to send media:', err)
-    const upstream = err?.data?.error
-    const upstreamMsg = typeof upstream === 'string' ? upstream : upstream?.message || err?.data?.message
-    loadError.value = upstreamMsg || err?.statusMessage || err?.message || l({
-      lo: 'ອັບໂຫລດໄຟລ໌ຂຶ້ນ Cloudflare ບໍ່ສຳເລັດ',
-      th: 'อัปโหลดไฟล์ขึ้น Cloudflare ไม่สำเร็จ',
-      en: 'Failed to upload media to Cloudflare.'
-    })
-  } finally {
-    uploadingMedia.value = false
-    target.value = ''
-  }
-}
+const triggerMediaPick=()=>{if(!activeSender.value||!activeAccount.value?.id)return;mediaLibraryWorkspace.value=activeAccount.value.id;mediaLibraryChat.value=activeSender.value;mediaLibraryOpen.value=true}
+watch([activeSender,()=>activeAccount.value?.id],()=>{mediaLibraryOpen.value=false})
+async function sendSavedMedia(id:string){const channel=activeSenderSummary.value;const workspace=mediaLibraryWorkspace.value,key=mediaLibraryChat.value;if(!workspace||workspace!==activeAccount.value?.id||key!==activeSender.value||!channel?.pageId||!channel.senderId||channel.platform==='unknown')throw new Error('Conversation changed')
+ await $fetch('/api/proxy/api/v1/chat/send',{method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace},body:{page_id:channel.pageId,recipient_id:channel.senderId,media_id:id}})
+ if(workspace===activeAccount.value?.id&&key===activeSender.value){sendSuccessNotice.value=l({lo:'ສົ່ງໄຟລ໌ສຳເລັດ',th:'ส่งไฟล์สำเร็จ',en:'Media sent.'});setTimeout(()=>{sendSuccessNotice.value=''},4000);await fetchHistoryAndLeads(true);scrollToBottom()}}
 
 let reconnectTimeout: any = null
 
@@ -1565,22 +1479,14 @@ const formatTime = (ts: string) => {
             <v-icon icon="mdi-chat-quote-outline" size="18"/>
             <span class="quick-btn-text">{{ l({lo:'ຕອບດ່ວນ',th:'ตอบด่วน',en:'Quick'}) }}</span>
           </button>
-          <input
-            ref="mediaFileInput"
-            type="file"
-            accept="image/*,video/*,audio/*,.jpg,.jpeg,.png,.webp,.gif,.heic,.heif,.mp3,.m4a,.wav,.ogg,.opus,.aac,.mp4,.mov,.webm,.3gp,.qt"
-            style="display: none"
-            @change="handleMediaSelected"
-          />
           <button
             type="button"
             class="quick-reply-btn attach-btn"
-            :disabled="uploadingMedia || sending"
+            :disabled="sending"
             @click="triggerMediaPick"
             :title="l({ lo: 'ອັບໂຫລດໄຟລ໌ ສຽງ / ວິດີໂອ / ຮູບພາບ ຂຶ້ນ Cloudflare R2', th: 'อัปโหลดไฟล์ เสียง / วิดีโอ / รูปภาพ ขึ้น Cloudflare R2', en: 'Attach Audio / Video / Image to Cloudflare R2' })"
           >
-            <v-progress-circular v-if="uploadingMedia" indeterminate size="16" width="2" color="primary"/>
-            <v-icon v-else icon="mdi-paperclip" size="18"/>
+            <v-icon icon="mdi-paperclip" size="18"/>
             <span class="quick-btn-text">{{ l({ lo: 'ໄຟລ໌', th: 'ไฟล์', en: 'Attach' }) }}</span>
           </button>
           <input
@@ -1984,6 +1890,7 @@ const formatTime = (ts: string) => {
     </AppEditorDialog>
 
     <ShipmentPreparation v-if="shippingOrder" :key="shippingOrder.id" :order="shippingOrder" @close="shippingOrder=undefined" @saved="shippingSaved"/>
+    <ChatMediaLibrary v-if="mediaLibraryOpen" v-model="mediaLibraryOpen" :workspace="mediaLibraryWorkspace" :send="sendSavedMedia"/>
     <v-dialog v-model="lightboxOpen" max-width="900" class="chat-media-lightbox">
       <v-card class="lightbox-card">
         <div class="lightbox-header">

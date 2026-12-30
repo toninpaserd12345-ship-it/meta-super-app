@@ -157,7 +157,7 @@ func main() {
 	adAnalyzerUseCase := usecase.NewAdAnalyzer(db, meta)
 	notificationPreferencesUseCase := usecase.NewNotificationPreferences(db)
 
-	app := httpx.NewHandler(auth, meta, team, billing, storageUseCase, replyUseCase, automationUseCase, productUseCase, chatStream, leads, inventoryUseCase, ordersUseCase, adAnalyzerUseCase, notificationPreferencesUseCase, tokens, metaMode, cfg.MetaFrontendRedirect, admin).WithAnousith(usecase.NewAnousith(db, cfg.JWTSecret, anousith.Client{})).WithOrderPush(orderPush).App()
+	app := httpx.NewHandler(auth, meta, team, billing, storageUseCase, replyUseCase, automationUseCase, productUseCase, chatStream, leads, inventoryUseCase, ordersUseCase, adAnalyzerUseCase, notificationPreferencesUseCase, tokens, metaMode, cfg.MetaFrontendRedirect, admin).WithAnousith(usecase.NewAnousith(db, cfg.JWTSecret, anousith.Client{})).WithOrderPush(orderPush).WithChatMedia(usecase.NewChatMedia(db, storageUseCase)).App()
 	go func() {
 		slog.Info("Fiber API listening", "address", cfg.HTTPAddr, "environment", cfg.Environment, "storage", cfg.StorageDriver, "meta", metaMode)
 		if err := app.Listen(cfg.HTTPAddr); err != nil {

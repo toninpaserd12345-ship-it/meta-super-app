@@ -496,3 +496,18 @@ type OrderPushJob struct {
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 }
+
+// Only merchant-uploaded chat assets belong here, never inbound private customer files or billing receipts.
+type ChatMediaAsset struct {
+	ID         string `gorm:"type:uuid;primaryKey"`
+	AccountID  string `gorm:"type:uuid;not null;uniqueIndex:idx_chat_media_hash;index"`
+	CreatedBy  string `gorm:"type:uuid;not null"`
+	SHA256     string `gorm:"size:64;not null;uniqueIndex:idx_chat_media_hash"`
+	Name       string `gorm:"size:200;not null"`
+	Kind       string `gorm:"size:20;not null"`
+	ObjectKey  string `gorm:"type:text;not null"`
+	Size       int64
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	LastUsedAt *time.Time
+}

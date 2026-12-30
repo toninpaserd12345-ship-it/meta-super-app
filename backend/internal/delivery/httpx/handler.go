@@ -41,6 +41,7 @@ type Handler struct {
 	AdAnalyzer    *usecase.AdAnalyzer
 	Notifications *usecase.NotificationPreferences
 	OrderPush     *usecase.OrderPush
+	ChatMedia     *usecase.ChatMedia
 	admin         *usecase.Admin
 
 	tokens                         domain.TokenService
@@ -116,6 +117,8 @@ func (h *Handler) App() *fiber.App {
 	auth.Get("/api/v1/accounts", h.accounts)
 	auth.Get("/api/v1/chat/history", requireAccount(h.auth, domain.ClaimPagesRead), h.getChatHistory)
 	auth.Post("/api/v1/chat/send", requireAccount(h.auth, domain.ClaimPagesConnect), h.sendChatMessage)
+	auth.Get("/api/v1/chat/media", requireAccount(h.auth, domain.ClaimPagesConnect), h.listChatMedia)
+	auth.Post("/api/v1/chat/media", requireAccount(h.auth, domain.ClaimPagesConnect), h.uploadChatMedia)
 	auth.Get("/api/v1/chat/stream", requireAccount(h.auth, domain.ClaimPagesRead), h.chatStream)
 	auth.Get("/api/v1/leads", requireAccount(h.auth, "customers:read"), h.listLeads)
 	auth.Get("/api/v1/leads/settings", requireAccount(h.auth, "settings:read"), h.leadSettings)

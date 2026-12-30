@@ -181,6 +181,7 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 		ReplySetID  string `json:"reply_set_id"`
 		MediaURL    string `json:"media_url"`
 		MediaType   string `json:"media_type"`
+		MediaID     string `json:"media_id"`
 	}
 	if err := c.Bind().JSON(&body); err != nil {
 		return fail(c, fiber.StatusBadRequest, "invalid_request", err.Error())
@@ -194,6 +195,16 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 		return fail(c, 400, "page_required", "Select the exact Page or WhatsApp channel.")
 	}
 
+	if body.MediaID != "" {
+		if strings.TrimSpace(body.MediaURL) != "" || strings.TrimSpace(body.ReplySetID) != "" || strings.TrimSpace(body.Message) != "" {
+			return fail(c, 400, "invalid_media", "Choose one saved media item.")
+		}
+		item, e := h.ChatMedia.Get(c.Context(), accountID, body.MediaID)
+		if e != nil {
+			return fail(c, 404, "media_not_found", "Media not found in this workspace.")
+		}
+		body.MediaURL, body.MediaType = item.URL, item.Kind
+	}
 	// Check if admin entered a code matching a Reply Set or requested a specific set
 	matchedSet, matchedProd, resolveErr := h.resolveReplySet(c.Context(), accountID, body.ReplySetID, body.Message)
 	if resolveErr != nil {
@@ -298,6 +309,9 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 		}
 		if err := h.meta.SendMedia(c.Context(), accountID, body.PageID, body.RecipientID, mType, body.MediaURL); err != nil {
 			return fail(c, fiber.StatusInternalServerError, "send_failed", err.Error())
+		}
+		if body.MediaID != "" {
+			h.ChatMedia.Touch(c.Context(), accountID, body.MediaID)
 		}
 		if h.Stream != nil {
 			h.Stream.Broadcast(accountID, usecase.ChatEvent{
