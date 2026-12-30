@@ -136,6 +136,9 @@ func (u *Auth) Membership(ctx context.Context, userID, accountID string) (*domai
 }
 
 func (u *Auth) LoginOrCreateByFacebook(ctx context.Context, fbid, name, email string) (*LoginOutput, error) {
+	if strings.TrimSpace(fbid) == "" {
+		return nil, fmt.Errorf("missing Facebook identity")
+	}
 	user, err := u.users.FindByFacebookID(ctx, fbid)
 	if err != nil {
 		if strings.Contains(err.Error(), "not found") {

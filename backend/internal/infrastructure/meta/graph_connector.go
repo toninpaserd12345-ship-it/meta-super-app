@@ -1962,7 +1962,10 @@ func (g *GraphConnector) CompleteAuthorization(ctx context.Context, state, code 
 		Name  string `json:"name"`
 		Email string `json:"email"`
 	}
-	_ = g.getJSON(ctx, "https://graph.facebook.com/"+g.cfg.Version+"/me?fields=id,name,email&access_token="+token.AccessToken, &profile)
+	profileErr := g.getJSON(ctx, "https://graph.facebook.com/"+g.cfg.Version+"/me?fields=id,name,email&access_token="+url.QueryEscape(token.AccessToken), &profile)
+	if pending.UserID == "" && (profileErr != nil || strings.TrimSpace(profile.ID) == "") {
+		return nil, errors.New("load Facebook login profile")
+	}
 	return &domain.MetaOAuthResult{UserID: pending.UserID, AccountID: pending.AccountID, AccessToken: token.AccessToken, FacebookID: profile.ID, Name: profile.Name, Email: profile.Email}, nil
 }
 

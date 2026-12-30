@@ -1112,3 +1112,47 @@ func TestUnlinkedCampaignDoesNotTriggerAutoReply(t *testing.T) {
 		}
 	}
 }
+
+func TestPrimaryFacebookLoginProfileAndReplay(t *testing.T) {
+	for _, profile := range []string{`{"id":"123","name":"Fixture"}`, `{}`, `{"error":{"message":"fixture"}}`} {
+		g := NewGraphConnector(GraphConfig{AppID: "fixture", AppSecret: "mock", Version: "v23.0", RedirectURI: "https://example.invalid/api/v1/meta/oauth/callback"}, nil)
+		calls := 0
+		g.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			body := `{"access_token":"mock+token"}`
+			if strings.HasSuffix(r.URL.Path, "/me") {
+				if r.URL.Query().Get("access_token") != "mock+token" {
+					t.Fatal("token encoding")
+				}
+				body = profile
+			} else if calls == 1 && r.URL.Query().Get("redirect_uri") != g.cfg.RedirectURI {
+				t.Fatal("callback mismatch")
+			}
+			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}
+		ctx := context.Background()
+		raw, err := g.AuthorizationURL(ctx, "", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse(raw)
+		if err != nil || u.Host != "www.facebook.com" || u.Query().Get("redirect_uri") != g.cfg.RedirectURI {
+			t.Fatal("authorization URL")
+		}
+		state := u.Query().Get("state")
+		if _, err = g.CompleteAuthorization(ctx, "wrong", "mock"); err == nil || calls != 0 {
+			t.Fatal("invalid state")
+		}
+		result, err := g.CompleteAuthorization(ctx, state, "mock")
+		if strings.Contains(profile, "123") {
+			if err != nil || result.FacebookID != "123" || result.AccountID != "" {
+				t.Fatal("primary identity")
+			}
+		} else if err == nil || result != nil {
+			t.Fatal("missing profile accepted")
+		}
+		if _, err = g.CompleteAuthorization(ctx, state, "mock"); err == nil || calls != 3 {
+			t.Fatal("state reuse")
+		}
+	}
+}

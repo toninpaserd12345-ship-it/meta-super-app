@@ -466,14 +466,16 @@ func (h *Handler) startMetaOAuth(c fiber.Ctx) error {
 }
 func (h *Handler) completeMetaOAuth(c fiber.Ctx) error {
 	redirect := h.metaFrontendRedirect
-	if message := c.Query("error_description"); message != "" {
-		return c.Redirect().To(redirect + "?meta=error&reason=" + url.QueryEscape(message))
+	c.Set("Cache-Control", "no-store")
+	c.Set("Referrer-Policy", "no-referrer")
+	if c.Query("error") != "" || c.Query("error_description") != "" {
+		return c.Redirect().To(redirect + "?meta=error&reason=" + url.QueryEscape("Facebook authorization was not completed."))
 	}
 	ctx, cancel := requestContext(c)
 	defer cancel()
 	result, err := h.meta.CompleteAuthorization(ctx, c.Query("state"), c.Query("code"))
 	if err != nil {
-		slog.Error("meta oauth callback failed", "error", err)
+		slog.Error("meta oauth callback failed", "stage", metaOAuthFailureReason(err))
 		return c.Redirect().To(redirect + "?meta=error&reason=" + url.QueryEscape(metaOAuthFailureReason(err)))
 	}
 	var login *usecase.LoginOutput
@@ -484,7 +486,7 @@ func (h *Handler) completeMetaOAuth(c fiber.Ctx) error {
 		login, errLogin = h.auth.LoginOrCreateByFacebook(ctx, result.FacebookID, result.Name, result.Email)
 	}
 	if errLogin != nil {
-		slog.Error("facebook app login failed", "error", errLogin)
+		slog.Error("facebook app login failed")
 		return c.Redirect().To(redirect + "?meta=error")
 	}
 	targetAccountID := result.AccountID
@@ -529,11 +531,12 @@ func (h *Handler) completeMetaOAuth(c fiber.Ctx) error {
 }
 
 // metaOAuthFailureReason deliberately exposes only the failed OAuth stage.
-// The detailed Graph error remains in server logs and credentials are never
-// included in the browser redirect.
+// Raw exchange errors can contain credentials and must not enter logs or redirects.
 func metaOAuthFailureReason(err error) string {
 	message := err.Error()
 	switch {
+	case strings.Contains(message, "load Facebook login profile"):
+		return "Facebook profile could not be verified."
 	case strings.Contains(message, "oauth state"):
 		return "The Facebook connection session expired. Start Reconnect Facebook again."
 	case strings.Contains(message, "exchange authorization code"):
