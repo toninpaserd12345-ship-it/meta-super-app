@@ -512,3 +512,31 @@ func TestAnousithDB(t *testing.T) {
 		t.Fatal("disconnect changed order or draft")
 	}
 }
+
+func TestCarrierInboxFailureStatus(t *testing.T) {
+	cases := []struct {
+		cause  error
+		want   string
+		status int
+	}{
+		{&carrier.InboxFailure{Stage: "requested", Cause: carrier.QueryGraphQL}, "inbox_requested_graphql", 424},
+		{&carrier.InboxFailure{Stage: "accepted", Cause: context.DeadlineExceeded}, "inbox_accepted_timeout", 424},
+		{&carrier.InboxFailure{Stage: "cache_write", Cause: fmt.Errorf("private fixture error must not escape")}, "inbox_cache_write_validation", 424},
+		{&carrier.InboxFailure{Stage: "cooldown_write", Cause: fmt.Errorf("private fixture error must not escape")}, "inbox_cooldown_write_validation", 424},
+		{&carrier.InboxFailure{Stage: "requested", Cause: &carrier.RateLimit{Until: time.Now().Add(time.Minute)}}, "carrier_limit", 429},
+	}
+	for _, tc := range cases {
+		h := Handler{}
+		app := fiber.New()
+		app.Get("/inbox", func(c fiber.Ctx) error { c.Locals("accountID", "fixture"); return c.Next() }, h.carrierHandler(func(context.Context, fiber.Ctx, string) (any, error) { return nil, tc.cause }, func() bool { return true }))
+		res, e := app.Test(httptest.NewRequest(http.MethodGet, "/inbox", nil))
+		if e != nil {
+			t.Fatal(e)
+		}
+		b, e := io.ReadAll(res.Body)
+		res.Body.Close()
+		if e != nil || res.StatusCode != tc.status || !strings.Contains(string(b), tc.want) || strings.Contains(string(b), "private fixture") {
+			t.Fatalf("status=%d response=%s err=%v", res.StatusCode, b, e)
+		}
+	}
+}

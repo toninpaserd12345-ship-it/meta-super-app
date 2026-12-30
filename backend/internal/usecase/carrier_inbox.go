@@ -32,7 +32,10 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 		e = carrier.Unauthorized
 	}
 	if e != nil {
-		return result, e
+		if errors.Is(e, carrier.Unauthorized) {
+			return result, e
+		}
+		return result, &carrier.InboxFailure{Stage: "session", Cause: e}
 	}
 	if through.Before(from) || through.After(from.AddDate(0, 0, 30)) {
 		return result, carrier.Unavailable
@@ -54,14 +57,18 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 				return prior, nil
 			}
 			if err := checkCooldown(g, a); err != nil {
-				return nil, err
+				var limit *carrier.RateLimit
+				if errors.As(err, &limit) {
+					return nil, err
+				}
+				return nil, &carrier.InboxFailure{Stage: "cooldown_read", Cause: err}
 			}
 			rows, err := u.api.MerchantParcels(ctx, session.Merchant, token, from, through)
 			if errors.Is(err, carrier.Unauthorized) {
 				g.Model(&db.AnousithConnection{}).Where("account_id=? AND revision=?", a, session.Revision).Update("ciphertext", nil)
 			}
 			if saveErr := saveCooldown(g, a, err); saveErr != nil {
-				return nil, saveErr
+				return nil, &carrier.InboxFailure{Stage: "cooldown_write", Cause: saveErr}
 			}
 			if err != nil {
 				return nil, err

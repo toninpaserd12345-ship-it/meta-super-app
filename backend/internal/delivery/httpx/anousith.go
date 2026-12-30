@@ -67,7 +67,8 @@ func (h *Handler) carrierHandler(run merchantOperation, enabled func() bool) fib
 		case errors.Is(e, carrier.Missing):
 			return fail(c, 404, "unverified", "No matching merchant bill in the recent tracking window.")
 		case errors.As(e, &inbox):
-			return fail(c, 502, inbox.Code(), "Carrier bill retrieval failed. Last complete snapshot is preserved.")
+			// Use Failed Dependency for a structured carrier failure. A proxy/CDN may replace 502 bodies with a generic HTML gateway page.
+			return fail(c, 424, inbox.Code(), "Carrier bill retrieval failed. Last complete snapshot is preserved.")
 		case errors.Is(e, gorm.ErrRecordNotFound):
 			return c.SendStatus(404)
 		case errors.Is(e, usecase.ErrCarrierUnsupported):

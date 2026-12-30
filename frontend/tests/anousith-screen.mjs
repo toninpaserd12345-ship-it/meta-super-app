@@ -15,6 +15,15 @@ const mock=createServer(async(req,res)=>{
    if(typeof mode==='number')return send(mode)
    return send(200,mode==='connected'?{state:mode,maskedAccount:'••••71'}:{state:mode==='staff'?'disconnected':mode})
  }
+ if(req.url.startsWith('/api/v1/anousith/inbox?')&&req.method==='GET'){
+   const q=new URL(req.url,'http://fixture').searchParams
+   assert.equal(q.get('from'),'2026-12-30');assert.equal(q.get('through'),'2026-12-30');assert.equal(q.get('refresh'),'1')
+   assert.equal(req.headers['x-account-id'],'shop')
+   if(mode==='inbox-html'){res.writeHead(502,{'content-type':'text/html'});return res.end('<html>private gateway</html>')}
+   if(mode==='inbox-limited'){res.setHeader('retry-after','60');return send(429,{error:{code:'carrier_limit',message:'do-not-reflect'}})}
+   if(mode==='inbox-unknown')return send(502,{error:{code:'unknown secret',message:'do-not-reflect'}})
+   return send(424,{error:{code:mode,message:'do-not-reflect'}})
+ }
  if(req.url.startsWith('/api/v1/anousith'))writes++
  if(req.url==='/api/v1/anousith' && req.method==='POST'){
    let raw=''
@@ -104,5 +113,22 @@ try{
   if(scenario===422)assert.equal(JSON.parse(body).message,'Check the Anousith phone number and password.')
   if(scenario===429)assert.equal(res.headers.get('retry-after'),'60')
  }
+ for(const [scenario,status,code] of [
+  ['inbox_requested_graphql',424,'inbox_requested_graphql'],
+  ['inbox_accepted_timeout',424,'inbox_accepted_timeout'],
+  ['inbox_cooldown_write_validation',424,'inbox_cooldown_write_validation'],
+  ['inbox-html',502,'packdee_gateway_response'],
+  ['inbox-unknown',502,'packdee_carrier_dependency'],
+  ['inbox-limited',429,'carrier_limit']
+ ]){
+  mode=scenario
+  const res=await fetch(base+'/api/anousith/inbox?from=2026-12-30&through=2026-12-30&refresh=1',{headers})
+  const body=await res.text()
+  assert.equal(res.status,status,scenario)
+  assert.equal(JSON.parse(body).code,code,scenario)
+  assert.doesNotMatch(body,/do-not-reflect|private gateway|unknown secret/)
+  if(status===429)assert.equal(res.headers.get('retry-after'),'60')
+ }
+ console.log('PASS inbox stage and rate-limit diagnostics survive gateway without exposing carrier details')
  console.log('PASS Anousith screen and permission checks')
 }finally{app.kill();mock.closeAllConnections();mock.close()}

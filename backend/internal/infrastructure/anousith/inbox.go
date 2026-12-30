@@ -13,26 +13,27 @@ import (
 // Fields come from the existing merchant ItemsFinalCustomers contract. A
 // summary flag is not bank-transfer evidence and a quoted fee is not payment.
 type MerchantParcel struct {
-	ID                json.Number `json:"_id"`
-	TrackingID        string      `json:"trackingId"`
-	ItemName          string      `json:"itemName"`
-	ReceiverName      string      `json:"receiverName"`
-	ReceiverPhone     string      `json:"receiverPhone"`
-	ItemStatus        string      `json:"itemStatus"`
-	IsCOD             json.Number `json:"isCod"`
-	ItemValueKIP      *int64      `json:"itemValueKIP"`
-	ItemValueTHB      *int64      `json:"itemValueTHB"`
-	ItemValueUSD      *int64      `json:"itemValueUSD"`
-	RealItemValueKIP  *int64      `json:"realItemValueKIP"`
-	PackagePrice      *int64      `json:"packagePrice"`
-	ChargeOnShop      *int        `json:"charge_on_shop"`
-	IsSummary         *int        `json:"isSummary"`
-	IsBackward        *int        `json:"isBackward"`
-	BillNumber        json.Number `json:"billNumber"`
-	BankStatus        *string     `json:"status_pay_by_bank"`
-	OriginReceiveDate *string     `json:"originReceiveDate"`
-	SendCompleteDate  *string     `json:"sendCompleteDate"`
-	OriginBranch      struct {
+	ID                    json.Number `json:"_id"`
+	TrackingID            string      `json:"trackingId"`
+	ItemName              string      `json:"itemName"`
+	ReceiverName          string      `json:"receiverName"`
+	ReceiverPhone         string      `json:"receiverPhone"`
+	ItemStatus            string      `json:"itemStatus"`
+	IsCOD                 json.Number `json:"isCod"`
+	ItemValueKIP          *int64      `json:"itemValueKIP"`
+	ItemValueTHB          *float64    `json:"itemValueTHB"`
+	ItemValueUSD          *float64    `json:"itemValueUSD"`
+	RealItemValueKIP      *int64      `json:"realItemValueKIP"`
+	PackagePrice          *float64    `json:"packagePrice"`
+	ChargeOnShop          *int        `json:"charge_on_shop"`
+	IsSummary             *int        `json:"isSummary"`
+	IsBackward            *int        `json:"isBackward"`
+	BillNumber            string      `json:"billNumber"`
+	InvalidMonetaryFields bool        `json:"invalidMonetaryFields,omitempty"`
+	BankStatus            *string     `json:"status_pay_by_bank"`
+	OriginReceiveDate     *string     `json:"originReceiveDate"`
+	SendCompleteDate      *string     `json:"sendCompleteDate"`
+	OriginBranch          struct {
 		Name string `json:"branch_name"`
 	} `json:"originBranchId"`
 	DestinationBranch struct {
@@ -53,6 +54,8 @@ func (e *InboxFailure) Unwrap() error { return e.Cause }
 func (e *InboxFailure) Code() string {
 	reason := "validation"
 	switch {
+	case errors.Is(e.Cause, context.DeadlineExceeded):
+		reason = "timeout"
 	case errors.Is(e.Cause, QueryTransport):
 		reason = "transport"
 	case errors.Is(e.Cause, QueryHTTP):
@@ -90,13 +93,17 @@ func (c Client) MerchantParcels(ctx context.Context, merchant, token string, fro
 			stage = "requested"
 		}
 		fail := func(err error) error { return &InboxFailure{Stage: stage, Cause: err} }
-		filter := map[string]any{"customerId": id, "isDeleted": 0}
+		filter := map[string]any{"customerId": id}
+		operation, query := "itemsFinalCustomers", inboxQuery
 		vars := map[string]any{"where": filter, "limit": 100}
 		if requested {
+			operation = "ItemsFinalCustomers"
+			query = strings.Replace(inboxQuery, "query itemsFinalCustomers", "query ItemsFinalCustomers", 1)
 			filter["itemStatus"] = "REQUESTED"
 			filter["createdDate_gte"] = from.Format(time.DateOnly)
 			filter["createdDate_lt"] = end.Format(time.DateOnly)
 		} else {
+			filter["isDeleted"] = 0
 			filter["originReceiveDate_gte"] = from.Format(time.DateOnly)
 			filter["originReceiveDate_lt"] = end.Format(time.DateOnly)
 			filter["searchMultipleCOD"] = []string{"0", "1"}
@@ -114,7 +121,7 @@ func (c Client) MerchantParcels(ctx context.Context, merchant, token string, fro
 					Data  []MerchantParcel
 				} `json:"itemsFinalCustomers"`
 			}
-			if e := c.call(ctx, "itemsFinalCustomers", inboxQuery, token, vars, &out); e != nil {
+			if e := c.call(ctx, operation, query, token, vars, &out); e != nil {
 				return nil, fail(e)
 			}
 			p := out.Page

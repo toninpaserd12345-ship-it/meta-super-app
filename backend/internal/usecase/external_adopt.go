@@ -101,7 +101,7 @@ func (u *Anousith) AdoptExternal(ctx context.Context, a, actor string, in Extern
 		}
 		status := carrierFulfillment(row.ItemStatus)
 		// Non-COD may be a gift, return or previously paid sale. Never invent revenue.
-		if status == "" || status == "returned" || row.IsCOD.String() != "1" || row.ItemValueKIP == nil || *row.ItemValueKIP <= 0 || row.ItemValueTHB != nil && *row.ItemValueTHB != 0 || row.ItemValueUSD != nil && *row.ItemValueUSD != 0 || anousithSubscriber(row.ReceiverPhone) == "" || strings.TrimSpace(row.ReceiverName) == "" {
+		if row.InvalidMonetaryFields || status == "" || status == "returned" || row.IsCOD.String() != "1" || row.ItemValueKIP == nil || *row.ItemValueKIP <= 0 || row.ItemValueTHB != nil && *row.ItemValueTHB != 0 || row.ItemValueUSD != nil && *row.ItemValueUSD != 0 || anousithSubscriber(row.ReceiverPhone) == "" || strings.TrimSpace(row.ReceiverName) == "" {
 			return ErrShipmentConflict
 		}
 		var duplicates int64

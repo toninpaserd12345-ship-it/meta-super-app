@@ -35,7 +35,7 @@ func (f *inboxFixture) RoundTrip(r *http.Request) (*http.Response, error) {
 	switch req.OperationName {
 	case "CustomerLogin":
 		body = `{"data":{"customerLogin":{"accessToken":"fixture-token","data":{"id_list":"123"}}}}`
-	case "itemsFinalCustomers":
+	case "itemsFinalCustomers", "ItemsFinalCustomers":
 		f.reads++
 		if f.fail {
 			return nil, errors.New("offline fixture")

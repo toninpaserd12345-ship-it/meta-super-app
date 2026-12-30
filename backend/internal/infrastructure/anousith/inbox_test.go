@@ -17,7 +17,8 @@ func TestMerchantParcels(t *testing.T) {
 		c := Client{Transport: loginTransport(func(r *http.Request) (*http.Response, error) {
 			calls++
 			var req struct {
-				Variables struct {
+				OperationName string
+				Variables     struct {
 					Where map[string]any
 					Skip  int
 				}
@@ -32,6 +33,9 @@ func TestMerchantParcels(t *testing.T) {
 			status := "COMPLETED"
 			track := "DONE"
 			if w["itemStatus"] == "REQUESTED" {
+				if req.OperationName != "ItemsFinalCustomers" || w["isDeleted"] != nil {
+					t.Fatal("requested wire contract differs")
+				}
 				status = "REQUESTED"
 				track = "PENDING"
 				if w["createdDate_gte"] == nil {
@@ -58,5 +62,28 @@ func TestMerchantParcels(t *testing.T) {
 		if e != nil || len(rows) != 2 || calls != 2 || rows[0].TrackingID != "PENDING" || rows[1].TrackingID != "DONE" {
 			t.Fatalf("inbox result: %d %d %v", len(rows), calls, e)
 		}
+	}
+}
+
+func TestMerchantParcelOptionalNumberEncoding(t *testing.T) {
+	var p MerchantParcel
+	body := `{"_id":"55","trackingId":"TRACK","itemStatus":"COMPLETED","isCod":"1","customerId":{"id_list":"123"},"itemValueKIP":"110000.0","itemValueTHB":12.25,"itemValueUSD":"9.99","realItemValueKIP":108000,"packagePrice":"8000","isSummary":"1","isBackward":0,"charge_on_shop":"0","billNumber":123,"status_pay_by_bank":"CONFIRMED"}`
+	if e := json.Unmarshal([]byte(body), &p); e != nil {
+		t.Fatal(e)
+	}
+	if p.ItemValueKIP == nil || *p.ItemValueKIP != 110000 || p.ItemValueTHB == nil || *p.ItemValueTHB != 12.25 || p.ItemValueUSD == nil || *p.ItemValueUSD != 9.99 || p.IsSummary == nil || *p.IsSummary != 1 || p.BankStatus == nil || *p.BankStatus != "CONFIRMED" || p.BillNumber != "123" || p.InvalidMonetaryFields {
+		t.Fatalf("decoded %+v", p)
+	}
+	b, e := json.Marshal(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var again MerchantParcel
+	if e = json.Unmarshal(b, &again); e != nil || again.ItemValueKIP == nil || *again.ItemValueKIP != 110000 {
+		t.Fatalf("snapshot roundtrip: %v", e)
+	}
+	var bad MerchantParcel
+	if e := json.Unmarshal([]byte(`{"itemValueKIP":1.25,"itemValueUSD":"unknown","itemValueTHB":0,"billNumber":"reference-only"}`), &bad); e != nil || !bad.InvalidMonetaryFields || bad.ItemValueKIP != nil || bad.ItemValueUSD != nil || bad.BillNumber != "reference-only" {
+		t.Fatalf("must fail closed: %+v %v", bad, e)
 	}
 }
