@@ -1,7 +1,7 @@
 # Code-first status / 48 acceptance checks
-2026-12-31 04:19 ICT. Local branch packdee-owner-complete, not deployed.
+2026-12-31 04:32 ICT. Local branch packdee-owner-complete, not deployed.
 WEB = prior real Web verified; CODE = implementation candidate present, needs full-system QA; PARTIAL = material feature/contract gap. No local compilation counts as acceptance.
-WEB 9; CODE 36; PARTIAL 3; total 48. All 12 modules have source surfaces.
+WEB 9; CODE 37; PARTIAL 2; total 48. All 12 modules have source surfaces.
 
 | Module | WEB | CODE | PARTIAL |
 |---|---|---|---|
@@ -9,7 +9,7 @@ WEB 9; CODE 36; PARTIAL 3; total 48. All 12 modules have source surfaces.
 | 2 Ads / Marketing | — | 2.1, 2.2, 2.3, 2.4 | — |
 | 3 Inbox / Automation | 3.1, 3.4 | 3.2, 3.3 | — |
 | 4 Orders / POS | 4.1, 4.2 | 4.3, 4.4 | — |
-| 5 Products / Stock | 5.1, 5.2 | 5.4 | 5.3 |
+| 5 Products / Stock | 5.1, 5.2 | 5.3, 5.4 | — |
 | 6 Purchasing | — | 6.1, 6.2, 6.3, 6.4 | — |
 | 7 Shipping | 7.1, 7.2 | 7.3 | 7.4 |
 | 8 Finance / COD | — | 8.1, 8.3, 8.4 | 8.2 |
@@ -26,7 +26,7 @@ WEB 9; CODE 36; PARTIAL 3; total 48. All 12 modules have source surfaces.
 - Tenant + warehouse scope, role guard, actor audit and commission, operational views, CRM insights and carrier performance, encrypted backup/isolated restore scripts.
 
 ## Important remaining limitations
-- 5.3: confirmed-order atomic stock allocation and warehouse transfer tested; separate draft reservation lifecycle remains incomplete.
+- 5.3: explicit 15-minute draft stock holds by workspace/warehouse/SKU, release and atomic conversion implemented. Synthetic PostgreSQL concurrent holds, oversell prevention, actor isolation, adjustment guard, expiry, exact-cart conversion and idempotent order retries PASS. Actual local Web manual order→hold→POS blocked→back/release→renewed order proved.
 - 7.4: real booking of other carriers and cross-border/home delivery APIs need verified carrier-specific contracts. Manual carrier and store pickup supported.
 - 8.2: actual external provider remittance-batch API contract remains missing. Owner-confirmed manual batches and partial remittance tested, but they are not automatic provider settlement.
 - Code candidates include observed ad-account spend coverage, private PO documents, fee/expense categories, lifetime CRM, consent, insight alerts/exports and saved warehouse courier defaults. All still require release acceptance; real Ads and other external integrations cannot be proven by synthetic fixtures.
@@ -34,3 +34,5 @@ WEB 9; CODE 36; PARTIAL 3; total 48. All 12 modules have source surfaces.
 - See OWNER_LOCAL_QA.md for actual synthetic local browser workflow evidence, separate from the 9 earlier production Web checks. No live provider messages, ads, shipments or payments were executed in these local tests.
 
 Full isolated automated release gate passed twice, including after real local file-picker fix. Local Web exercises documented separately. No new production verification or deployment.
+
+04:32: full isolated release gate after stock reservation and frontend retry regression PASS. Exact external provider COD transfer batch/other carrier/special-service contracts still absent from supplied reference and official public search; read-only Anousith COD Web confirms statuses but not wire contract. No new production deploy.

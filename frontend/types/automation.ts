@@ -66,6 +66,8 @@ export interface WarehouseStock {
   quantity: number
   alertThreshold: number
   skuStock?: string
+  availableQuantity?: number
+  availableSkuStock?: string
   updatedAt?: string
 }
 

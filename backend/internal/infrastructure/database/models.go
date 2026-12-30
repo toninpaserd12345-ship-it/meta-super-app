@@ -291,16 +291,18 @@ type WarehouseModel struct {
 }
 
 type WarehouseStockModel struct {
-	ID             string          `gorm:"type:uuid;primaryKey" json:"id"`
-	AccountID      string          `gorm:"type:uuid;index;not null" json:"accountId"`
-	ProductID      string          `gorm:"type:uuid;index;not null" json:"productId"`
-	Product        *ProductModel   `gorm:"foreignKey:ProductID;constraint:OnDelete:CASCADE" json:"product,omitempty"`
-	WarehouseID    string          `gorm:"type:uuid;index;not null" json:"warehouseId"`
-	Warehouse      *WarehouseModel `gorm:"foreignKey:WarehouseID;constraint:OnDelete:CASCADE" json:"warehouse,omitempty"`
-	Quantity       int64           `gorm:"not null;default:0" json:"quantity"`
-	SKUStock       string          `gorm:"type:text" json:"skuStock,omitempty"`
-	AlertThreshold int64           `gorm:"default:5" json:"alertThreshold"`
-	UpdatedAt      time.Time       `json:"updatedAt"`
+	ID                string          `gorm:"type:uuid;primaryKey" json:"id"`
+	AccountID         string          `gorm:"type:uuid;index;not null" json:"accountId"`
+	ProductID         string          `gorm:"type:uuid;index;not null" json:"productId"`
+	Product           *ProductModel   `gorm:"foreignKey:ProductID;constraint:OnDelete:CASCADE" json:"product,omitempty"`
+	WarehouseID       string          `gorm:"type:uuid;index;not null" json:"warehouseId"`
+	Warehouse         *WarehouseModel `gorm:"foreignKey:WarehouseID;constraint:OnDelete:CASCADE" json:"warehouse,omitempty"`
+	Quantity          int64           `gorm:"not null;default:0" json:"quantity"`
+	SKUStock          string          `gorm:"type:text" json:"skuStock,omitempty"`
+	AvailableQuantity *int64          `gorm:"-" json:"availableQuantity,omitempty"`
+	AvailableSKUStock string          `gorm:"-" json:"availableSkuStock,omitempty"`
+	AlertThreshold    int64           `gorm:"default:5" json:"alertThreshold"`
+	UpdatedAt         time.Time       `json:"updatedAt"`
 }
 
 // StockMovement is an immutable physical inventory audit event.

@@ -137,6 +137,7 @@ func (u *Inventory) CreateWarehouse(ctx context.Context, accountID string, in Cr
 	}
 
 	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+
 		if in.IsDefault {
 			if err := tx.Model(&database.WarehouseModel{}).Where("account_id = ?", accountID).Update("is_default", false).Error; err != nil {
 				return err
@@ -183,6 +184,18 @@ func (u *Inventory) UpdateWarehouse(ctx context.Context, accountID, id string, i
 	}
 
 	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if in.IsActive != nil && !*in.IsActive {
+			if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND id=?", accountID, id).Take(&wh).Error; e != nil {
+				return e
+			}
+			var n int64
+			if e := activeHoldQuery(tx, accountID, id, "").Count(&n).Error; e != nil {
+				return e
+			}
+			if n > 0 {
+				return ErrStockHeld
+			}
+		}
 		if in.IsDefault != nil && *in.IsDefault {
 			if err := tx.Model(&database.WarehouseModel{}).Where("account_id = ?", accountID).Update("is_default", false).Error; err != nil {
 				return err
@@ -206,7 +219,22 @@ func (u *Inventory) DeleteWarehouse(ctx context.Context, accountID, id string) e
 	if wh.IsDefault {
 		return errors.New("cannot delete default warehouse")
 	}
-	return u.db.WithContext(ctx).Where("id = ? AND account_id = ?", id, accountID).Delete(&database.WarehouseModel{}).Error
+	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND id=?", accountID, id).Take(&wh).Error; e != nil {
+			return e
+		}
+		if wh.IsDefault {
+			return errors.New("cannot delete default warehouse")
+		}
+		var n int64
+		if e := activeHoldQuery(tx, accountID, id, "").Count(&n).Error; e != nil {
+			return e
+		}
+		if n > 0 {
+			return ErrStockHeld
+		}
+		return tx.Where("id=? AND account_id=?", id, accountID).Delete(&database.WarehouseModel{}).Error
+	})
 }
 
 func (u *Inventory) GetProductStocks(ctx context.Context, accountID, productID string) ([]database.WarehouseStockModel, error) {
@@ -216,6 +244,9 @@ func (u *Inventory) GetProductStocks(ctx context.Context, accountID, productID s
 	}
 	var stocks []database.WarehouseStockModel
 	err = scope.Apply(u.db.WithContext(ctx), "", "warehouse_id").Preload("Warehouse").Where("product_id = ?", productID).Find(&stocks).Error
+	if err == nil {
+		err = annotateStockAvailability(ctx, u.db, stocks)
+	}
 	return stocks, err
 }
 
@@ -235,6 +266,9 @@ func (u *Inventory) LocationStocks(ctx context.Context, accountID, warehouseID s
 	}
 	rows := []database.WarehouseStockModel{}
 	err := u.db.WithContext(ctx).Table("warehouse_stock_models").Select("warehouse_stock_models.*").Joins("JOIN product_models ON product_models.id=warehouse_stock_models.product_id AND product_models.account_id=warehouse_stock_models.account_id").Where("warehouse_stock_models.account_id=? AND warehouse_stock_models.warehouse_id=?", accountID, warehouseID).Find(&rows).Error
+	if err == nil {
+		err = annotateStockAvailability(ctx, u.db, rows)
+	}
 	return rows, err
 }
 
@@ -282,6 +316,10 @@ func (u *Inventory) SetProductStock(ctx context.Context, accountID, productID, w
 		} else if err != nil {
 			return err
 		} else {
+			stock.Quantity = quantity
+			if e := assertReservedBalance(tx, stock); e != nil {
+				return e
+			}
 			if updateErr := tx.Model(&stock).Updates(map[string]any{
 				"quantity":        quantity,
 				"alert_threshold": threshold,

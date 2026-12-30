@@ -53,7 +53,29 @@ const creating = ref(false)
 let createRequestKey=""
 const manualStep=ref<1|2>(1)
 const manualStepTitle=ref<HTMLElement>()
-function changeManualStep(step:1|2){if(creating.value||pendingManualOrder.value||step===2&&(!orderForm.warehouseId||!orderForm.items.length||!manualStock.check(orderForm.items)))return;manualStep.value=step;notice.value="";nextTick(()=>manualStepTitle.value?.focus())}
+const manualDraft=useDraftStockReservation()
+const {busy:manualHoldBusy}=manualDraft
+async function changeManualStep(step:1|2){
+ if(creating.value||pendingManualOrder.value||manualHoldBusy.value||step===manualStep.value)return
+ notice.value=""
+ try{
+  if(step===2){
+   const workspace=activeAccount.value?.id
+   if(!workspace||!orderForm.warehouseId||!orderForm.items.length||!manualStock.check(orderForm.items))return
+   const result=await manualDraft.acquire(workspace,orderForm.warehouseId,orderForm.items)
+   if(!result)return
+   if(workspace!==activeAccount.value?.id||!createDialog.value){await manualDraft.release();return}
+   orderForm.reservationId=result.id;orderForm.reservationExpiresAt=result.expiresAt
+  }else{
+   if(!await manualDraft.release())throw new Error("Could not release draft; try again.")
+   orderForm.reservationId="";orderForm.reservationExpiresAt=""
+   await manualStock.refresh(manualIds.value,orderForm.warehouseId)
+  }
+  manualStep.value=step;nextTick(()=>manualStepTitle.value?.focus())
+ }catch(e:any){noticeType.value="error";notice.value=e?.data?.error||e?.message||"Stock unavailable"}
+}
+watch(createDialog,open=>{if(!open&&!pendingManualOrder.value){void manualDraft.release();orderForm.reservationId="";orderForm.reservationExpiresAt=""}})
+
 const pendingManualOrder = shallowRef<{workspace:string; payload:Record<string,unknown>}>()
 
 interface OrderFormItem {
@@ -69,6 +91,8 @@ interface OrderFormItem {
 
 const orderForm = reactive<{
   pageId: string
+  reservationId: string
+  reservationExpiresAt: string
   warehouseId: string
   shippingOriginBranchId: string
   rememberOrigin: boolean
@@ -87,7 +111,7 @@ const orderForm = reactive<{
   notes: string
   items: OrderFormItem[]
 }>({
-  pageId: '',
+  pageId: '',reservationId:'',reservationExpiresAt:'',
   warehouseId: '',
   shippingOriginBranchId:'',rememberOrigin:true,
   customerName: '',
@@ -348,7 +372,7 @@ async function savedDraft(result?:{state:string;parcelId?:string;trackingId?:str
  if(result){activeTab.value='all';if(['ambiguous','submitting'].includes(result.state))noticeType.value='error'}
  await refresh()
 }
-watch(()=>activeAccount.value?.id,()=>{preparing.value=undefined;statusDialog.value=false;receiptDialog.value=false})
+watch(()=>activeAccount.value?.id,()=>{preparing.value=undefined;statusDialog.value=false;receiptDialog.value=false;createDialog.value=false})
 // Filtered Orders
 const filteredOrders = computed(() => {
   return orders.value.filter((order) => {
@@ -406,6 +430,7 @@ function formatDate(iso?: string) {
 function openCreateOrder() {
   if(pendingManualOrder.value){createDialog.value=true;return}
   manualStep.value=1
+  orderForm.reservationId="";orderForm.reservationExpiresAt=""
   const defaultWh = warehouses.value.find((w) => w.isDefault) || warehouses.value[0]
   orderForm.warehouseId = defaultWh ? defaultWh.id : ''
   orderForm.pageId = ''
@@ -507,11 +532,12 @@ async function submitCreateOrder() {
   notice.value = ''
   try {
     if(!pendingManualOrder.value){
+    if(orderForm.reservationId){if(Date.parse(orderForm.reservationExpiresAt)<=Date.now()){noticeType.value="error";notice.value=l({lo:"ການຈອງໝົດເວລາ. ກົດແກ້ສິນຄ້າເພື່ອຈອງໃໝ່.",th:"การจองหมดเวลา กลับไปแก้สินค้าเพื่อจองใหม่",en:"Draft expired. Edit items to reserve again."});return}}else{
     await manualStock.refresh(manualIds.value,orderForm.warehouseId)
     if(workspace!==activeAccount.value?.id)return
-    if(!manualStock.check(orderForm.items)){noticeType.value="error";notice.value="Check stock for each SKU in this warehouse";return}
+    if(!manualStock.check(orderForm.items)){noticeType.value="error";notice.value="Check stock for each SKU in this warehouse";return}}
     const payload:Record<string,unknown> = {
-      requestKey:createRequestKey,confirmed:true,
+      requestKey:createRequestKey,confirmed:true,reservationId:orderForm.reservationId||undefined,
       warehouseId: orderForm.warehouseId,
       pageId: undefined,
       customerName: orderForm.customerName.trim(),
@@ -556,6 +582,7 @@ async function submitCreateOrder() {
     if(workspace!==activeAccount.value?.id)return
     if(created.warehouse){const wh=warehouses.value.find(w=>w.id===created.warehouseId);if(wh)Object.assign(wh,created.warehouse)}
     pendingManualOrder.value=undefined
+    if(orderForm.reservationId){manualDraft.forget();orderForm.reservationId="";orderForm.reservationExpiresAt=""}
     createDialog.value = false
     noticeType.value = 'success'
     notice.value = l({
@@ -816,7 +843,7 @@ async function saveStatusUpdate() {
 
     <ShipmentPreparation v-if="preparing" :key="preparing.id" :order="preparing" @close="preparing=undefined" @saved="savedDraft"/>
     <!-- Create Order Dialog -->
-    <AppEditorDialog v-model="createDialog" max-width="680" scrollable :persistent="creating||!!pendingManualOrder">
+    <AppEditorDialog v-model="createDialog" max-width="680" scrollable :persistent="creating||manualHoldBusy||!!pendingManualOrder">
       <v-card class="dialog-card">
         <v-card-title class="dialog-header">
           <v-icon icon="mdi-cart-plus" class="mr-2" color="primary"/>
@@ -941,6 +968,7 @@ async function saveStatusUpdate() {
           <strong>{{formatMoney(formSubtotal,orderForm.currency)}}</strong>
           </section>
           <section v-show="manualStep===2" data-testid="manual-order-delivery">
+ <p v-if="orderForm.reservationId" class="text-caption" role="status">{{l({lo:"ຈອງ Stock ໄວ້ຮອດ",th:"จองสต็อกถึง",en:"Stock held until"})}} {{new Date(orderForm.reservationExpiresAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}}</p>
           <div class="order-step-summary"><div><strong>{{orderForm.items.length}} {{l({lo:'ລາຍການ',th:'รายการ',en:'items'})}} · {{formatMoney(formSubtotal,orderForm.currency)}}</strong><small v-for="(it,index) in orderForm.items" :key="index">{{it.productName}} · {{[it.color,it.size].filter(Boolean).join(' / ')}} × {{it.quantity}}</small></div><button type="button" @click="changeManualStep(1)">{{l({lo:'ແກ້ໄຂສິນຄ້າ',th:'แก้ไขสินค้า',en:'Edit items'})}}</button></div>
           <div class="fields-row-2 mb-2">
             <v-text-field
@@ -1091,7 +1119,7 @@ async function saveStatusUpdate() {
             {{ l({ lo: 'ຍົກເລີກ', th: 'ยกเลิก', en: 'Cancel' }) }}
           </v-btn>
           <v-spacer/>
-          <v-btn v-if="manualStep===1" color="primary" :disabled="!orderForm.warehouseId||!orderForm.items.length||!manualStock.check(orderForm.items)" @click="changeManualStep(2)">{{l({lo:'ຕໍ່ໄປ · ການຈັດສົ່ງ',th:'ถัดไป · จัดส่ง',en:'Next · Delivery'})}}</v-btn>
+          <v-btn v-if="manualStep===1" color="primary" :loading="manualHoldBusy" :disabled="manualHoldBusy||!orderForm.warehouseId||!orderForm.items.length||!manualStock.check(orderForm.items)" @click="changeManualStep(2)">{{l({lo:'ຕໍ່ໄປ · ການຈັດສົ່ງ',th:'ถัดไป · จัดส่ง',en:'Next · Delivery'})}}</v-btn>
           <v-btn v-if="manualStep===2"
             color="primary"
             :loading="creating"

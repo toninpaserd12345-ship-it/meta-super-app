@@ -37,7 +37,7 @@ func TestMultiChannelCartDB(t *testing.T) {
 	}
 	g, e := gorm.Open(postgres.Open("host="+sock+" dbname=postgres sslmode=disable"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
 	check(e)
-	check(g.AutoMigrate(&db.OrderModel{}, &db.OrderItemModel{}, &db.ProductModel{}, &db.WarehouseModel{}, &db.WarehouseStockModel{}, &db.StockMovement{}, &db.WorkspaceAuditEvent{}, &db.MembershipModel{}, &db.WarehouseScopePolicy{}, &db.PurchaseSKUCost{}, &db.StaffCommissionRate{}, &db.MoneyEvent{}, &db.CashDayClose{}, &db.LeadModel{}, &db.ChatMessageModel{}, &db.AutomationRuleModel{}, &db.AdEvidence{}, &db.SpendSnapshot{}, &db.MetaWhatsAppConnectionModel{}, &db.MetaPageTokenModel{}))
+	check(g.AutoMigrate(&db.OrderModel{}, &db.OrderItemModel{}, &db.ProductModel{}, &db.WarehouseModel{}, &db.WarehouseStockModel{}, &db.StockMovement{}, &db.StockReservation{}, &db.StockReservationLine{}, &db.WorkspaceAuditEvent{}, &db.MembershipModel{}, &db.WarehouseScopePolicy{}, &db.PurchaseSKUCost{}, &db.StaffCommissionRate{}, &db.MoneyEvent{}, &db.CashDayClose{}, &db.LeadModel{}, &db.ChatMessageModel{}, &db.AutomationRuleModel{}, &db.AdEvidence{}, &db.SpendSnapshot{}, &db.MetaWhatsAppConnectionModel{}, &db.MetaPageTokenModel{}))
 	a, p, q, w := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	quantity := int64(10)
 	price1, price2, cost := 100., 200., 30.

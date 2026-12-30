@@ -224,12 +224,18 @@ func (r *GormRepository) GetProduct(ctx context.Context, accountID, productID st
 }
 
 func (r *GormRepository) DeleteProduct(ctx context.Context, accountID, productID string) error {
-	result := r.db.WithContext(ctx).Where("id = ? AND account_id = ?", productID, accountID).Delete(&database.ProductModel{})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return errors.New("product not found")
-	}
-	return nil
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var product database.ProductModel
+		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND account_id=?", productID, accountID).Take(&product).Error; e != nil {
+			return e
+		}
+		var n int64
+		if e := tx.Table("stock_reservation_lines AS l").Joins("JOIN stock_reservations AS h ON h.id=l.reservation_id").Where("h.account_id=? AND l.product_id=? AND h.state='active' AND h.expires_at>CURRENT_TIMESTAMP", accountID, productID).Count(&n).Error; e != nil {
+			return e
+		}
+		if n > 0 {
+			return errors.New("product has active stock reservation")
+		}
+		return tx.Where("id=? AND account_id=?", productID, accountID).Delete(&database.ProductModel{}).Error
+	})
 }

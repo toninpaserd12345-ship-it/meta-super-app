@@ -19,3 +19,9 @@ Separate from the 9 earlier **production** Web checkpoints. Fresh isolated Postg
 - Final compiled UI: selecting and uploading the same synthetic PDF twice succeeds; one identical attachment row remains. Pending insight exports UI recheck, physical notification permission, external provider inbox and automatic remittance/other carrier integration.
 
 Full isolated automated release gate after the file picker fix: PASS backend PostgreSQL tests/vet, frontend TypeScript, proxy, SKU cart, manual order, auto reply, shipment review, mobile viewport, chat sound, order push service worker, chat media, Node build, Facebook session, Anousith screen, Cloudflare build and diff check. No live external writes.
+
+### Draft stock reservation (04:29–04:32 local, synthetic Web)
+- Main warehouse Black/M available 2. Manual Order selected both items, Next displayed a 15-minute hold. Separate actual POS browser showed Black/M available 0 and disabled; other SKUs remained selectable. Existing order count stayed 3.
+- Edit items released the draft; refreshed POS showed Black/M 2 enabled. Reduced quantity to 1, reserved again, confirmed manual HAL COD order ORD-20261231-90224BBF-9CAC (synthetic, no carrier booking or external message). Actual orders 3→4, Black/M available 2→1. Local PostgreSQL: exactly one released hold for 2 units and one consumed hold for 1 unit linked to one order.
+- Full PostgreSQL integration covers simultaneous holds (one succeeds), no draft sale/COGS/physical movement, tenant/actor guard, quantity mismatch, stock adjustment conflict, release, expiry, atomic conversion and request replay. Frontend tests prove lost-response retry with identical key, release retry, fresh hold and available stock precedence in POS/cart. Full build, Cloudflare build and test gate PASS after latest changes.
+- This upgrades 5.3 to implementation candidate with local Web evidence; production remains unchanged.

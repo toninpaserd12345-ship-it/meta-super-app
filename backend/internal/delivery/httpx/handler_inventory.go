@@ -127,3 +127,34 @@ func (h *Handler) locationStocks(c fiber.Ctx) error {
 	}
 	return c.JSON(fiber.Map{"items": rows})
 }
+
+func (h *Handler) holdStock(c fiber.Ctx) error {
+	var in usecase.StockHoldInput
+	if c.Bind().JSON(&in) != nil {
+		return c.SendStatus(400)
+	}
+	row, e := h.Inventory.HoldStock(c.Context(), c.Locals("accountID").(string), userID(c), in)
+	if e != nil {
+		if errors.Is(e, usecase.ErrWarehouseScopeDenied) {
+			return warehouseScopeError(c, e)
+		}
+		if errors.Is(e, usecase.ErrStockHeld) || errors.Is(e, usecase.ErrReservation) {
+			return c.Status(409).JSON(fiber.Map{"error": e.Error()})
+		}
+		return c.SendStatus(500)
+	}
+	return c.Status(201).JSON(row)
+}
+func (h *Handler) releaseStock(c fiber.Ctx) error {
+	e := h.Inventory.ReleaseStock(c.Context(), c.Locals("accountID").(string), userID(c), c.Params("id"))
+	if e != nil {
+		if errors.Is(e, usecase.ErrWarehouseScopeDenied) {
+			return warehouseScopeError(c, e)
+		}
+		if errors.Is(e, usecase.ErrReservation) {
+			return c.SendStatus(404)
+		}
+		return c.SendStatus(500)
+	}
+	return c.SendStatus(204)
+}

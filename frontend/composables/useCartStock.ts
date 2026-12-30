@@ -21,7 +21,8 @@ export function useCartStock() {
       const rows = await Promise.all([...new Set(ids.filter(Boolean))].map(async id => {
         const data = await $fetch<ItemsResponse<WarehouseStock>>('/api/proxy/api/v1/products/'+encodeURIComponent(id)+'/stock',{retry:0,headers:{'X-Packdee-Workspace':account}})
         const row=data.items.find(s=>s.warehouseId===warehouse)
-        return [id,row?.quantity??0,row?.skuStock?JSON.parse(row.skuStock):null] as const
+        const sku=row?.availableSkuStock||row?.skuStock
+        return [id,row?.availableQuantity??row?.quantity??0,sku?JSON.parse(sku):null] as const
       }))
       if(n===generation&&account===activeAccount.value?.id){balances.value=Object.fromEntries(rows.map(([id,total])=>[id,total]));skuBalances.value=Object.fromEntries(rows.filter(r=>!!r[2]).map(([id,_,sku])=>[id,sku]))}
     } catch { if(n===generation) failed.value=true }
@@ -35,8 +36,8 @@ export function useCartStock() {
       const data=await $fetch<ItemsResponse<WarehouseStock>>('/api/proxy/api/v1/warehouses/'+encodeURIComponent(warehouse)+'/stock',{retry:0,headers:{'X-Packdee-Workspace':account!}})
       const rows=data.items||[]
       if(n!==generation||account!==activeAccount.value?.id)return
-      balances.value=Object.fromEntries(rows.map(r=>[r.productId,r.quantity]))
-      skuBalances.value=Object.fromEntries(rows.filter(r=>r.skuStock).map(r=>[r.productId,JSON.parse(r.skuStock!)]))
+      balances.value=Object.fromEntries(rows.map(r=>[r.productId,r.availableQuantity??r.quantity]))
+      skuBalances.value=Object.fromEntries(rows.filter(r=>r.availableSkuStock||r.skuStock).map(r=>[r.productId,JSON.parse((r.availableSkuStock||r.skuStock)!)]))
       configured.value=rows.map(r=>r.productId)
     }catch{if(n===generation)failed.value=true}
     finally{if(n===generation)loading.value=false}

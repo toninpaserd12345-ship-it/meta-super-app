@@ -47,6 +47,7 @@ type CreateOrderItemInput struct {
 }
 
 type CreateOrderInput struct {
+	ReservationID          string `json:"reservationId,omitempty"`
 	RememberDestination    bool   `json:"rememberDestination,omitempty"`
 	ShippingOriginBranchID string `json:"shippingOriginBranchId,omitempty"`
 	RememberOrigin         bool   `json:"rememberOrigin,omitempty"`
@@ -283,6 +284,14 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 				return err
 			}
 		}
+		if in.ReservationID != "" {
+			if !strict || in.POS || in.invite != nil {
+				return ErrReservation
+			}
+			if e := consumeStockReservation(tx, accountID, in.CreatorID, warehouseID, in.ReservationID, orderID, in.Items); e != nil {
+				return e
+			}
+		}
 		if in.POS {
 			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "money-event:"+accountID).Error; err != nil {
 				return err
@@ -334,7 +343,7 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 				}
 			}
 		}
-		if in.POS && !warehouse.IsActive {
+		if !warehouse.IsActive {
 			return errors.New("warehouse inactive")
 		}
 		if strict {
@@ -354,6 +363,7 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 				}
 			}
 		}
+
 		for _, itemIn := range in.Items {
 			if itemIn.Quantity <= 0 || itemIn.Quantity > 1000000 {
 				return errors.New("invalid quantity")

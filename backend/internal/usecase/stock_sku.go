@@ -130,6 +130,12 @@ func moveLocationSKU(tx *gorm.DB, p db.ProductModel, row db.WarehouseStockModel,
 		return "", e
 	}
 	if len(catalog) == 0 {
+		if delta < 0 {
+			row.Quantity += delta
+			if e := assertReservedBalance(tx, row); e != nil {
+				return "", e
+			}
+		}
 		return "", nil
 	}
 	// Refuse ambiguous legacy multi-location quantities until each location has been counted.
@@ -152,7 +158,17 @@ func moveLocationSKU(tx *gorm.DB, p db.ProductModel, row db.WarehouseStockModel,
 	}
 	values[k] += delta
 	b, e := json.Marshal(values)
-	return string(b), e
+	if e != nil {
+		return "", e
+	}
+	if delta < 0 {
+		row.Quantity += delta
+		row.SKUStock = string(b)
+		if e := assertReservedBalance(tx, row); e != nil {
+			return "", e
+		}
+	}
+	return string(b), nil
 }
 func movement(tx *gorm.DB, a, p, w, actor, key, reason, note, sku string, delta, balance int64) error {
 	return tx.Create(&db.StockMovement{ID: key, AccountID: a, ProductID: p, WarehouseID: w, ActorID: actor, Reason: reason, Note: note, SKU: sku, Delta: delta, Balance: balance, CreatedAt: time.Now()}).Error
@@ -333,6 +349,9 @@ func (u *Inventory) AdjustStock(ctx context.Context, a, p, actor string, in Stoc
 			before := old
 			d := row.Quantity - old
 			audit.Lines = append(audit.Lines, stockAuditLine{Before: &before, After: row.Quantity, Delta: &d})
+		}
+		if e := assertReservedBalance(tx, row); e != nil {
+			return e
 		}
 		if e := tx.Model(&row).Updates(map[string]any{"quantity": row.Quantity, "sku_stock": row.SKUStock, "updated_at": time.Now()}).Error; e != nil {
 			return e
