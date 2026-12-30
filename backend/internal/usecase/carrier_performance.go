@@ -159,7 +159,7 @@ func (u *Orders) CarrierPerformance(ctx context.Context, a, from, through string
 				v := p.LastSeenAt
 				obs.LastSync = &v
 			}
-			switch carrierFulfillment(row.ItemStatus) {
+			switch carrierFulfillmentEvidence(row.ItemStatus, row.IsBackward != nil && *row.IsBackward == 1, "") {
 			case "returned":
 				obs.Returned++
 			case "delivered":

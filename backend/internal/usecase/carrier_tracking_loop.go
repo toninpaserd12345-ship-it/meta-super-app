@@ -25,6 +25,15 @@ func carrierFulfillment(status string) string {
 	return ""
 }
 
+// A carrier completion after a verified backward leg is return completion,
+// not a successful customer delivery. Do not invent a new provider enum.
+func carrierFulfillmentEvidence(status string, backward bool, previous string) string {
+	if status == "COMPLETED" && (backward || previous == "TRANSIT_TO_ORIGIN_BRANCH" || previous == "DEST_BRANCH_RECEIVED_BACKWARD" || previous == "ORIGIN_BRANCH_RECEIVED_BACKWARD") {
+		return "returned"
+	}
+	return carrierFulfillment(status)
+}
+
 // One bounded batch per tick, never one full 30-day provider list per order.
 // Only already-verified parcels, with the current merchant's saved session.
 func (u *Anousith) ProcessTracking(ctx context.Context) error {
@@ -134,7 +143,7 @@ func (u *Anousith) applyTrackingBatch(ctx context.Context, session db.AnousithCo
 		}
 		// Missing from the 30-day carrier listing is not evidence of cancellation.
 		patch := map[string]any{"carrier_tracking_checked_at": now}
-		next := carrierFulfillment(status)
+		next := carrierFulfillmentEvidence(status, false, order.CarrierTrackingStatus)
 		if next != "" && !(order.FulfillmentStatus == "shipping" && next == "confirmed") {
 			if e := tx.Model(&verified).Update("carrier_status", status).Error; e != nil {
 				return e

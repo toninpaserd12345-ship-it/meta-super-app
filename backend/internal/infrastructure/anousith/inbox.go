@@ -13,6 +13,7 @@ import (
 // Fields come from the existing merchant ItemsFinalCustomers contract. A
 // summary flag is not bank-transfer evidence and a quoted fee is not payment.
 type MerchantParcel struct {
+	StatusOnly            bool        `json:"statusOnly,omitempty"`
 	RequestedOnly         bool        `json:"requestedOnly,omitempty"`
 	ID                    json.Number `json:"_id"`
 	TrackingID            string      `json:"trackingId"`
@@ -69,9 +70,14 @@ func (e *InboxFailure) Code() string {
 	return "inbox_" + e.Stage + "_" + reason
 }
 
-const inboxQuery = `query itemsFinalCustomers($where:ItemFinalCustomerWhereInput,$limit:Int,$skip:Int,$orderBy:OrderByItemFinal){
- itemsFinalCustomers(where:$where,limit:$limit,skip:$skip,orderBy:$orderBy){
+const inboxQuery = `query ItemsFinalCustomers($where: ItemFinalCustomerWhereInput) {
+ itemsFinalCustomers(where: $where) {
  total data {_id trackingId itemName receiverName receiverPhone itemStatus isCod itemValueKIP itemValueTHB itemValueUSD realItemValueKIP packagePrice charge_on_shop isSummary isBackward billNumber status_pay_by_bank originReceiveDate sendCompleteDate originBranchId{branch_name} destBranchId{branch_name} customerId{id_list}}
+ }
+}`
+const inboxStatusQuery = `query ItemsFinalCustomers($where: ItemFinalCustomerWhereInput) {
+ itemsFinalCustomers(where: $where) {
+ total data {_id trackingId itemStatus customerId{id_list}}
  }
 }`
 
@@ -112,55 +118,72 @@ func (c Client) MerchantParcels(ctx context.Context, merchant, token string, fro
 		byID[r.ID] = len(rows)
 		rows = append(rows, MerchantParcel{RequestedOnly: true, ID: json.Number(r.ID), TrackingID: tracking, ItemStatus: "REQUESTED"})
 	}
-	// Accepted items use the known, paginated merchant report from the reference project.
-	filter := map[string]any{"customerId": id, "isDeleted": 0, "originReceiveDate_gte": from.Format(time.DateOnly), "originReceiveDate_lt": end.Format(time.DateOnly), "searchMultipleCOD": []string{"0", "1"}, "multipleItemStatus": []string{"TRANSIT_TO_DEST_BRANCH", "TRANSIT_TO_ORIGIN_BRANCH", "DEST_BRANCH_RECEIVED_FORWARD", "ORIGIN_BRANCH_RECEIVED_BACKWARD", "DEST_BRANCH_RECEIVED_BACKWARD", "ORIGIN_BRANCH_RECEIVED_FORWARD", "COMPLETED"}}
-	vars := map[string]any{"where": filter, "limit": 100, "orderBy": "originReceiveDate_DESC"}
+	// Accepted records use the verified where-only operation envelope. Date and
+	// tenant scope remain explicit. Do not guess pagination/sort arguments that
+	// the live provider has rejected; require a complete result or narrow dates.
+	filter := map[string]any{"customerId": id, "isDeleted": 0, "originReceiveDate_gte": from.Format(time.DateOnly), "originReceiveDate_lt": end.Format(time.DateOnly)}
+	vars := map[string]any{"where": filter}
 	fail := func(e error) error { return &InboxFailure{Stage: "accepted", Cause: e} }
+	type acceptedPage struct {
+		Page *struct {
+			Total *int
+			Data  []MerchantParcel
+		} `json:"itemsFinalCustomers"`
+	}
+	var out acceptedPage
+	limited := false
+	if e := c.call(ctx, "ItemsFinalCustomers", inboxQuery, token, vars, &out); e != nil {
+		// At most one fallback, only for a GraphQL rejection. Never retry provider
+		// limits, auth, transport or timeout. A minimal status row has no COD evidence.
+		if !errors.Is(e, QueryGraphQL) {
+			return rows, fail(e)
+		}
+		out = acceptedPage{}
+		if e = c.call(ctx, "ItemsFinalCustomers", inboxStatusQuery, token, vars, &out); e != nil {
+			return rows, fail(e)
+		}
+		limited = true
+	}
+	page := out.Page
+	if page == nil || page.Total == nil || *page.Total < 0 || page.Data == nil || len(page.Data) > 5000 || len(page.Data) != *page.Total {
+		return rows, fail(Unavailable)
+	}
+	// Validate every accepted identity before exposing or storing any accepted data.
 	acceptedSeen := map[string]bool{}
-	for skip := 0; ; {
-		if skip >= 5000 {
-			return nil, fail(Unavailable)
+	for _, r := range page.Data {
+		rid := r.ID.String()
+		if r.Customer.ID.String() != merchant {
+			return nil, Unauthorized
 		}
-		vars["skip"] = skip
-		var out struct {
-			Page *struct {
-				Total *int
-				Data  []MerchantParcel
-			} `json:"itemsFinalCustomers"`
+		if rid == "" || strings.TrimSpace(r.TrackingID) == "" || r.ItemStatus == "" || r.RequestedOnly || acceptedSeen[rid] {
+			return rows, fail(Unavailable)
 		}
-		if e := c.call(ctx, "itemsFinalCustomers", inboxQuery, token, vars, &out); e != nil {
-			return nil, fail(e)
+		acceptedSeen[rid] = true
+		if other := byTracking[r.TrackingID]; other != "" && other != rid {
+			return rows, fail(Unavailable)
 		}
-		p := out.Page
-		if p == nil || p.Total == nil || *p.Total < 0 || p.Data == nil || len(p.Data) > 100 || skip+len(p.Data) > *p.Total || len(p.Data) == 0 && skip < *p.Total {
-			return nil, fail(Unavailable)
+		byTracking[r.TrackingID] = rid
+		if at, ok := byID[rid]; ok && (!rows[at].RequestedOnly || rows[at].TrackingID != "" && rows[at].TrackingID != r.TrackingID) {
+			return rows, fail(Unavailable)
 		}
-		for _, r := range p.Data {
-			rid := r.ID.String()
-			if r.Customer.ID.String() != merchant || rid == "" || strings.TrimSpace(r.TrackingID) == "" || r.ItemStatus == "" || r.RequestedOnly || acceptedSeen[rid] {
-				return nil, fail(Unavailable)
-			}
-			acceptedSeen[rid] = true
-			if other := byTracking[r.TrackingID]; other != "" && other != rid {
-				return nil, fail(Unavailable)
-			}
-			byTracking[r.TrackingID] = rid
-			if at, ok := byID[rid]; ok {
-				// Parcel may have transitioned between the two reads. Replace the minimal
-				// record only if the same provider ID and non-conflicting tracking match.
-				if !rows[at].RequestedOnly || rows[at].TrackingID != "" && rows[at].TrackingID != r.TrackingID {
-					return nil, fail(Unavailable)
-				}
-				rows[at] = r
-			} else {
-				byID[rid] = len(rows)
-				rows = append(rows, r)
-			}
+	}
+	for _, r := range page.Data {
+		rid := r.ID.String()
+		if limited {
+			// Keep only the exact fields returned by the fallback query.
+			limitedRow := MerchantParcel{StatusOnly: true, ID: r.ID, TrackingID: r.TrackingID, ItemStatus: r.ItemStatus}
+			limitedRow.Customer.ID = r.Customer.ID
+			r = limitedRow
 		}
-		skip += len(p.Data)
-		if skip == *p.Total {
-			break
+		if at, ok := byID[rid]; ok {
+			rows[at] = r
+		} else {
+			byID[rid] = len(rows)
+			rows = append(rows, r)
 		}
+	}
+	if limited {
+		return rows, &InboxFailure{Stage: "accepted_details", Cause: QueryGraphQL}
 	}
 	return rows, nil
 }

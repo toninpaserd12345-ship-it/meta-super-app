@@ -88,3 +88,31 @@ func TestMerchantParcelOptionalNumberEncoding(t *testing.T) {
 		t.Fatalf("must fail closed: %+v %v", bad, e)
 	}
 }
+
+func TestMerchantParcelsPartialDetails(t *testing.T) {
+	calls := 0
+	c := Client{Transport: loginTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		var req struct{ Query string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatal(err)
+		}
+		body := ""
+		switch req.Query {
+		case requestedQuery:
+			body = `{"data":{"itemsFinalCustomers":{"total":1,"data":[{"_id":1,"trackingId":"PENDING"}]}}}`
+		case inboxQuery:
+			body = `{"errors":[{"message":"Cannot query field"}]}`
+		case inboxStatusQuery:
+			body = `{"data":{"itemsFinalCustomers":{"total":1,"data":[{"_id":2,"trackingId":"DONE","itemStatus":"COMPLETED","customerId":{"id_list":"123"}}]}}}`
+		default:
+			t.Fatal("unexpected GraphQL request")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+	})}
+	day := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	rows, err := c.MerchantParcels(context.Background(), "123", "fixture", day, day)
+	if err == nil || calls != 3 || len(rows) != 2 || !rows[0].RequestedOnly || !rows[1].StatusOnly || rows[1].ItemValueKIP != nil {
+		t.Fatalf("partial evidence: rows=%+v calls=%d error=%v", rows, calls, err)
+	}
+}

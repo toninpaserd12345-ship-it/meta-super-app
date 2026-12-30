@@ -448,7 +448,7 @@ func TestAnousithDB(t *testing.T) {
 	fake.mode = "returning"
 	call(a, "POST", path, 200, "TRANSIT_TO_ORIGIN_BRANCH")
 	fake.mode = "delivered"
-	call(a, "POST", path, 200, "delivered")
+	call(a, "POST", path, 200, "returned")
 	fake.mode = ""
 	call(a, "POST", path, 409, "conflict")
 	fake.mode = "returned"

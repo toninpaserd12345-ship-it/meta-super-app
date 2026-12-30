@@ -36,7 +36,7 @@ func (u *Anousith) LinkExternalParcel(ctx context.Context, a, orderID, tracking 
 		if e := json.Unmarshal(parcel.Data, &row); e != nil || row.Customer.ID.String() != session.Merchant || row.ID.String() != parcel.ParcelID || row.TrackingID != tracking {
 			return carrier.Missing
 		}
-		next := carrierFulfillment(row.ItemStatus)
+		next := carrierFulfillmentEvidence(row.ItemStatus, row.IsBackward != nil && *row.IsBackward == 1, "")
 		if next == "" {
 			return carrier.Missing
 		}
@@ -44,7 +44,7 @@ func (u *Anousith) LinkExternalParcel(ctx context.Context, a, orderID, tracking 
 		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND id=?", a, orderID).Take(&o).Error; e != nil {
 			return ErrShipmentConflict
 		}
-		if row.InvalidMonetaryFields || o.DeliveryCourier != "Anousith Express" || o.FulfillmentStatus == "cancelled" || o.PaymentStatus == "refunded" || o.DeliveryTracking != "" && o.DeliveryTracking != tracking || o.CarrierMerchant != "" && o.CarrierMerchant != session.Merchant || o.CarrierParcelID != "" && o.CarrierParcelID != parcel.ParcelID || o.CarrierSyncState != "" && o.CarrierSyncState != "synced" {
+		if row.RequestedOnly || row.StatusOnly || row.InvalidMonetaryFields || o.DeliveryCourier != "Anousith Express" || o.FulfillmentStatus == "cancelled" || o.PaymentStatus == "refunded" || o.DeliveryTracking != "" && o.DeliveryTracking != tracking || o.CarrierMerchant != "" && o.CarrierMerchant != session.Merchant || o.CarrierParcelID != "" && o.CarrierParcelID != parcel.ParcelID || o.CarrierSyncState != "" && o.CarrierSyncState != "synced" {
 			return ErrShipmentConflict
 		}
 		if anousithSubscriber(row.ReceiverPhone) == "" || anousithSubscriber(row.ReceiverPhone) != anousithSubscriber(o.CustomerPhone) {

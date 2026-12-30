@@ -16,14 +16,56 @@ type InboxParcel struct {
 	carrier.MerchantParcel
 	LinkedOrderID string `json:"linkedOrderId,omitempty"`
 }
+type partialInboxResult struct {
+	Rows                   []carrier.MerchantParcel
+	From, Through, Warning string
+	FetchedAt              time.Time
+}
 type CarrierInboxResult struct {
-	Rows      []InboxParcel `json:"rows"`
-	FetchedAt *time.Time    `json:"fetchedAt,omitempty"`
-	From      string        `json:"from"`
-	Through   string        `json:"through"`
+	Partial     bool          `json:"partial,omitempty"`
+	WarningCode string        `json:"warningCode,omitempty"`
+	Rows        []InboxParcel `json:"rows"`
+	FetchedAt   *time.Time    `json:"fetchedAt,omitempty"`
+	From        string        `json:"from"`
+	Through     string        `json:"through"`
 }
 
 // Warehouse and financial records are not inferred from carrier-only bills.
+func (u *Anousith) recentPartial(key, from, through string) (partialInboxResult, bool) {
+	u.partialMu.Lock()
+	defer u.partialMu.Unlock()
+	p, ok := u.partialCache[key]
+	if !ok {
+		return p, false
+	}
+	age := time.Since(p.FetchedAt)
+	if p.From == from && p.Through == through && age < 5*time.Minute {
+		return p, true
+	}
+	if age < 30*time.Second {
+		return p, true
+	}
+	return p, false
+}
+func (u *Anousith) savePartial(key string, p partialInboxResult) {
+	u.partialMu.Lock()
+	defer u.partialMu.Unlock()
+	if u.partialCache == nil {
+		u.partialCache = map[string]partialInboxResult{}
+	}
+	for k, v := range u.partialCache {
+		if time.Since(v.FetchedAt) >= 5*time.Minute {
+			delete(u.partialCache, k)
+		}
+	}
+	if len(u.partialCache) >= 1000 {
+		for k := range u.partialCache {
+			delete(u.partialCache, k)
+			break
+		}
+	}
+	u.partialCache[key] = p
+}
 func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time, refresh bool) (CarrierInboxResult, error) {
 	result := CarrierInboxResult{Rows: []InboxParcel{}, From: from.Format(time.DateOnly), Through: through.Format(time.DateOnly)}
 	g := u.db.WithContext(ctx)
@@ -46,6 +88,8 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 		return result, &carrier.InboxFailure{Stage: "cache_read", Cause: e}
 	}
 	matches := saved.From == result.From && saved.Through == result.Through
+	var partial *partialInboxResult
+	partialKey := a + ":" + session.Revision
 	if refresh && (!matches || time.Since(saved.FetchedAt) >= 5*time.Minute) {
 		val, err, _ := u.requests.Do("inbox:"+a+":"+session.Revision, func() (any, error) {
 			// Re-read under the singleflight and refuse overlapping window fetches.
@@ -55,6 +99,9 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 			}
 			if !prior.FetchedAt.IsZero() && time.Since(prior.FetchedAt) < 30*time.Second {
 				return prior, nil
+			}
+			if p, ok := u.recentPartial(partialKey, result.From, result.Through); ok {
+				return p, nil
 			}
 			if err := checkCooldown(g, a); err != nil {
 				var limit *carrier.RateLimit
@@ -71,6 +118,13 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 				return nil, &carrier.InboxFailure{Stage: "cooldown_write", Cause: saveErr}
 			}
 			if err != nil {
+				var f *carrier.InboxFailure
+				var rate *carrier.RateLimit
+				if errors.As(err, &f) && (f.Stage == "accepted" || f.Stage == "accepted_details") && !errors.As(err, &rate) && !errors.Is(err, carrier.Unauthorized) {
+					p := partialInboxResult{Rows: rows, From: result.From, Through: result.Through, Warning: f.Code(), FetchedAt: time.Now()}
+					u.savePartial(partialKey, p)
+					return p, nil
+				}
 				return nil, err
 			}
 			data, err := json.Marshal(rows)
@@ -89,7 +143,7 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 				for _, row := range rows {
 					// Requested lookup exposes IDs only. Do not persist a durable,
 					// independently merchant-verified parcel or allow adoption.
-					if row.RequestedOnly {
+					if row.RequestedOnly || row.StatusOnly {
 						continue
 					}
 					raw, err := json.Marshal(row)
@@ -116,18 +170,36 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 		if err != nil {
 			return result, err
 		}
-		saved = val.(db.AnousithInbox)
+		switch value := val.(type) {
+		case db.AnousithInbox:
+			saved = value
+		case partialInboxResult:
+			partial = &value
+		default:
+			return result, carrier.Unavailable
+		}
 	}
 	// Concurrent different-window refreshes never masquerade as requested dates.
-	if saved.From != result.From || saved.Through != result.Through {
-		return result, nil
-	}
-	if len(saved.Data) == 0 {
+	if partial == nil && (saved.From != result.From || saved.Through != result.Through) {
 		return result, nil
 	}
 	var rows []carrier.MerchantParcel
-	if e = json.Unmarshal(saved.Data, &rows); e != nil {
-		return result, &carrier.InboxFailure{Stage: "cache_decode", Cause: e}
+	if partial != nil {
+		if partial.From != result.From || partial.Through != result.Through {
+			return result, nil
+		}
+		rows = partial.Rows
+		result.Partial = true
+		result.WarningCode = partial.Warning
+		result.FetchedAt = &partial.FetchedAt
+	} else {
+		if len(saved.Data) == 0 {
+			return result, nil
+		}
+		if e = json.Unmarshal(saved.Data, &rows); e != nil {
+			return result, &carrier.InboxFailure{Stage: "cache_decode", Cause: e}
+		}
+		result.FetchedAt = &saved.FetchedAt
 	}
 	// A current, verified registry association is the only accepted order match.
 	var links []db.AnousithShipment
@@ -143,7 +215,6 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 	if e = g.Where("account_id=? AND revision=? AND ciphertext IS NOT NULL", a, session.Revision).Take(&current).Error; e != nil {
 		return result, carrier.Unauthorized
 	}
-	result.FetchedAt = &saved.FetchedAt
 	for _, row := range rows {
 		if !row.RequestedOnly && row.Customer.ID.String() != session.Merchant {
 			return CarrierInboxResult{}, carrier.Unauthorized

@@ -2,6 +2,7 @@
 import { validOrderPhone } from "~/utils/order-phone"
 import { platformLabel } from "~/utils/chat-channel"
 import { supportsAutomaticShipping, shippingChoices } from "~/utils/shipping-providers"
+import {carrierStatusKey,carrierStatusLabels} from "~/utils/carrier-status"
 import { describeAnousithError } from "~/utils/anousith-error"
 import type { ItemsResponse, MetaPage, Order, OrderItem, Product, Warehouse } from '~/types/automation'
 
@@ -36,7 +37,7 @@ function getPageName(pageId?: string) {
   return pages.value.find((p) => p.id === pageId)?.name || pageId
 }
 
-const activeTab = ref<typeof statuses[number]>('all')
+const activeTab = ref<string>('all')
 const searchQuery = ref('')
 const selectedWarehouseFilter = ref<string>('all')
 const orderChannelFilter=ref('all')
@@ -324,9 +325,9 @@ const statusNames=computed<Record<string,string>>(()=>{
     ? ['ทุกออเดอร์','ยืนยันแล้ว','รอดำเนินการ','กำลังส่ง','ส่งแล้ว','ตีกลับ','ยกเลิก','COD','รอเงิน COD','จ่ายล่วงหน้า','จ่ายแล้ว','ยังไม่จ่าย','คืนเงิน']
     : ['All orders','Confirmed','Pending','In transit','Delivered','Returned','Cancelled','COD','COD to settle','Prepaid','Paid','Unpaid','Refunded']
   labels.push(l({lo:'ລໍຖ້າຝາກ',th:'รอเตรียมส่ง',en:'To prepare'}),l({lo:'ຮ່າງໃບຝາກ',th:'ร่างใบส่ง',en:'Drafts'}))
-  return Object.fromEntries(statuses.map((key,i)=>[key,labels[i] || key]))
+  return {...Object.fromEntries(statuses.map((key,i)=>[key,labels[i] || key])),...Object.fromEntries(Object.entries(carrierStatusLabels).map(([key,value])=>['carrier:'+key,l(value)]))}
 })
-const statusOptions=computed(()=>statuses.map(value=>({value,title:statusNames.value[value] || value})))
+const statusOptions=computed(()=>[...statuses,...Object.keys(carrierStatusLabels).map(key=>'carrier:'+key)].map(value=>({value,title:statusNames.value[value] || value})))
 const locations=computed(()=>[{value:'all',title:l({lo:'ທຸກສາງ',th:'ทุกคลัง',en:'All locations'})},...warehouses.value.map(w=>({value:w.id,title:w.name}))])
 const filtered=computed(()=>!!searchQuery.value || activeTab.value!=='all' || selectedWarehouseFilter.value!=='all')
 function settled(o:Order){return o.codTransferStatus==='settled'||o.codTransferStatus==='transferred'}
@@ -342,7 +343,9 @@ watch([()=>route.query.order,orders],([id,list])=>{
   if(row&&openedReceiptId!==id){openedReceiptId=id;searchQuery.value=row.orderNumber;openReceipt(row)}
 },{immediate:true})
 
-const lanes=['all','prepare','drafts','shipping','awaitingCOD','returned'] as const
+const lanes=['all','prepare','carrier:REQUESTED','shipping','carrier:DEST_BRANCH_RECEIVED_FORWARD','delivered','awaitingCOD','returned'] as const
+function visibleFulfillment(o:Order){const code=carrierStatusKey(o);return (code&&statusNames.value['carrier:'+code])||statusNames.value[o.fulfillmentStatus]||o.fulfillmentStatus}
+const providerLocked=computed(()=>!!shipmentOrder.value&&supportsAutomaticShipping(shipmentOrder.value.deliveryCourier)&&(!!shipmentOrder.value.carrierSyncState||!!shipmentOrder.value.deliveryTracking))
 const canPrepare=(o:Order)=>!o.carrierSyncState && !o.deliveryTracking && supportsAutomaticShipping(o.deliveryCourier) && ['confirmed','pending'].includes(o.fulfillmentStatus)
 const needsCOD=(o:Order)=>o.isCod && !settled(o) && o.fulfillmentStatus==='delivered' && o.paymentStatus!=='refunded'
 const preparing=ref<Order>()
@@ -353,7 +356,7 @@ function prepare(o:Order){
  receiptDialog.value=false
  preparing.value=o
 }
-const carrierStateLabel=(o:Order)=>o.carrierSyncState==='synced'?l({lo:'Sync ສຳເລັດ',th:'Sync สำเร็จ',en:'Synced'}):o.carrierSyncState==='accepted'?l({lo:'ສ້າງແລ້ວ · ລໍ Tracking',th:'สร้างแล้ว · รอเลขพัสดุ',en:'Created · awaiting tracking'}):l({lo:'ກວດກັບ Anousith · ຫ້າມສ້າງຊ້ຳ',th:'ตรวจสอบกับ Anousith · ห้ามสร้างซ้ำ',en:'Check carrier · do not resubmit'})
+const carrierStateLabel=(o:Order)=>o.carrierSyncState==='synced'?l({lo:'Sync ບິນສຳເລັດ (ບໍ່ແມ່ນສົ່ງແລ້ວ)',th:'ซิงค์บิลสำเร็จ (ไม่ใช่ส่งแล้ว)',en:'Bill synced (not delivery confirmation)'}):o.carrierSyncState==='accepted'?l({lo:'ສ້າງແລ້ວ · ລໍ Tracking',th:'สร้างแล้ว · รอเลขพัสดุ',en:'Created · awaiting tracking'}):l({lo:'ກວດກັບ Anousith · ຫ້າມສ້າງຊ້ຳ',th:'ตรวจสอบกับ Anousith · ห้ามสร้างซ้ำ',en:'Check carrier · do not resubmit'})
 const carrierChecking=ref<string>()
 async function reconcileCarrier(o:Order){
  const workspace=activeAccount.value?.id
@@ -378,6 +381,7 @@ const filteredOrders = computed(() => {
   return orders.value.filter((order) => {
     if(orderChannelFilter.value!=='all' && (order.origin==='pos'?'pos':order.customerPlatform||'unknown')!==orderChannelFilter.value)return false
     if(orderPageFilter.value!=='all'&&order.pageId!==orderPageFilter.value)return false
+    if(activeTab.value.startsWith('carrier:')&&carrierStatusKey(order)!==activeTab.value.slice(8))return false
     if(activeTab.value==='prepare' && (!canPrepare(order)||order.shipmentDraft))return false
     if(activeTab.value==='drafts' && (!canPrepare(order)||!order.shipmentDraft))return false
     if (activeTab.value==='awaitingCOD' && (!order.isCod || settled(order) || order.fulfillmentStatus!=='delivered' || order.paymentStatus==='refunded'))return false
@@ -820,10 +824,10 @@ async function saveStatusUpdate() {
           <small>{{payment(order)}}</small>
         </div>
         <div>
-          <span class="queue-stage" :data-state="order.fulfillmentStatus">{{statusNames[order.fulfillmentStatus]||order.fulfillmentStatus}}</span>
+          <span class="queue-stage" :data-state="order.fulfillmentStatus">{{visibleFulfillment(order)}}</span>
           <small v-if="supportsAutomaticShipping(order.deliveryCourier)&&order.deliveryTracking&&order.carrierSyncState!=='synced'">{{l({lo:'Tracking ຍັງບໍ່ໄດ້ກວດ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'})}}</small><small>{{order.deliveryTracking || (order.shipmentDraft && canPrepare(order) ? statusNames.drafts : order.deliveryCourier) || '—'}}</small>
           <small v-if="order.branchName">{{order.branchName}}</small>
-          <small v-if="order.carrierTrackingStatus">{{order.carrierTrackingStatus}}<template v-if="order.carrierTrackingCheckedAt"> · {{formatDate(order.carrierTrackingCheckedAt)}}</template></small>
+          <small v-if="order.carrierTrackingCheckedAt">{{formatDate(order.carrierTrackingCheckedAt)}}</small>
           <small v-if="order.orderNoticeState">{{l({lo:"ຢືນຢັນ Order",th:"ยืนยันออเดอร์",en:"Order confirmation"})}}: {{order.orderNoticeState}}</small>
           <small v-if="order.carrierBillNoticeState">{{l({lo:"ສົ່ງໃບຝາກ",th:"ส่งใบฝาก",en:"Bill message"})}}: {{order.carrierBillNoticeState}}</small>
           <small v-if="order.carrierSyncState">{{carrierStateLabel(order)}}<template v-if="order.carrierParcelId"> · {{order.carrierParcelId}}</template></small>
@@ -1150,7 +1154,7 @@ async function saveStatusUpdate() {
 
         <v-card-text class="receipt-body">
           <div class="detail-route">
-            <strong>{{statusNames[selectedOrder.fulfillmentStatus]}} · {{payment(selectedOrder)}}</strong>
+            <strong>{{visibleFulfillment(selectedOrder)}} · {{payment(selectedOrder)}}</strong>
             <span>{{selectedOrder.deliveryCourier}} {{selectedOrder.deliveryTracking}}</span>
             <span v-if="selectedOrder.shippingOriginBranchName || selectedOrder.shipmentDraft?.originBranchName">{{selectedOrder.shipmentDraft?.originBranchName || selectedOrder.shippingOriginBranchName}} → {{selectedOrder.branchName}}</span>
             <span v-if="selectedOrder.branchAddress">{{selectedOrder.branchAddress}}</span>
@@ -1158,7 +1162,7 @@ async function saveStatusUpdate() {
             <button v-if="can('pages:connect') && canPrepare(selectedOrder)" type="button" @click="prepare(selectedOrder)">{{selectedOrder.shipmentDraft?statusNames.drafts:prepareLabel}} · Anousith <v-icon icon="mdi-arrow-right" size="18"/></button>
           </div>
           <details class="order-source"><summary>{{l({lo:'ທີ່ມາ ແລະ ຂໍ້ມູນຮ້ານ',th:'ที่มาและร้านค้า',en:'Source and shop details'})}}</summary>
-          <p>{{ statusNames[selectedOrder.fulfillmentStatus] }} · {{ payment(selectedOrder) }} · {{ selectedOrder.warehouse?.name }}</p>
+          <p>{{ visibleFulfillment(selectedOrder) }} · {{ payment(selectedOrder) }} · {{ selectedOrder.warehouse?.name }}</p>
           <p>{{ selectedOrder.origin==='live_chat'?'Live Chat':selectedOrder.origin==='customer_checkout'?'Customer checkout':selectedOrder.origin==='manual'?'Manual':selectedOrder.origin==='pos'?'POS':'Unknown source' }} · <template v-if="selectedOrder.customerPlatform">{{platformLabel(selectedOrder.customerPlatform)}}</template><template v-if="selectedOrder.pageId"> · {{getPageName(selectedOrder.pageId)}} <small>({{selectedOrder.pageId}})</small></template></p>
           <p>{{selectedOrder.verifiedAd ? 'Ad '+selectedOrder.verifiedAd+' · '+(selectedOrder.adAccount || 'Unknown account') : 'Unattributed'}}</p>
           <p v-if="selectedOrder.branchId">{{selectedOrder.branchName}} · {{selectedOrder.branchAddress}}</p>
@@ -1275,8 +1279,10 @@ async function saveStatusUpdate() {
            <button type="button" :aria-pressed="editMode==='payment'" @click="editMode='payment'">{{l({lo:'ການເງິນ ແລະ COD',th:'ชำระเงินและ COD',en:'Payments and COD'})}}</button>
           </nav>
           <section v-show="editMode==='tracking'">
+          <p v-if="providerLocked&&shipmentOrder" class="text-caption" role="status">{{visibleFulfillment(shipmentOrder)}} · {{l({lo:'ລໍຂົນສົ່ງຢືນຢັນສະຖານະ. ກົດ Sync ເພື່ອກວດ.',th:'รอขนส่งยืนยันสถานะ กด Sync เพื่อตรวจ',en:'Carrier confirms status. Sync to check.'})}}</p>
           <v-select
             v-model="statusForm.fulfillmentStatus"
+            :disabled="providerLocked"
             :items="[
               { value: 'pending', label: l({ lo: 'ລໍຖ້າດຳເນີນການ (Pending)', th: 'รอดำเนินการ (Pending)', en: 'Pending' }) },
               { value: 'confirmed', label: l({ lo: 'ຢືນຢັນແລ້ວ / ຕຽມແພັກ (Confirmed)', th: 'ยืนยันแล้ว / เตรียมแพ็ค (Confirmed)', en: 'Confirmed' }) },
@@ -1284,7 +1290,7 @@ async function saveStatusUpdate() {
               { value: 'returned', label:'Returned' },
               { value: 'delivered', label: l({ lo: 'ຈັດສົ່ງສຳເລັດ (Delivered)', th: 'จัดส่งสำเร็จ (Delivered)', en: 'Delivered' }) },
               { value: 'cancelled', label: l({ lo: 'ຍົກເລີກອໍເດີ (Cancelled - ຄືນສະຕ໋ອກ)', th: 'ยกเลิกออเดอร์ (Cancelled - คืนสต็อก)', en: 'Cancelled (Auto Stock Restore)' }) },
-            ]"
+            ].filter(item=>!supportsAutomaticShipping(statusForm.deliveryCourier)||providerLocked||['pending','confirmed','cancelled'].includes(item.value))"
             item-title="label"
             item-value="value"
             :label="l({ lo: 'ສະຖານະການຈັດສົ່ງ', th: 'สถานะการจัดส่ง', en: 'Fulfillment Status' })"

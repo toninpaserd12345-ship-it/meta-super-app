@@ -10,6 +10,7 @@ import (
 	"errors"
 	"golang.org/x/sync/singleflight"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,10 +23,12 @@ import (
 var ErrShipmentConflict = errors.New("shipment conflict")
 
 type Anousith struct {
-	requests singleflight.Group
-	db       *gorm.DB
-	api      carrier.Client
-	vault    cipher.AEAD
+	requests     singleflight.Group
+	partialMu    sync.Mutex
+	partialCache map[string]partialInboxResult
+	db           *gorm.DB
+	api          carrier.Client
+	vault        cipher.AEAD
 }
 
 func NewAnousith(g *gorm.DB, secret string, api carrier.Client) *Anousith {
@@ -280,17 +283,11 @@ func (u *Anousith) SyncSelection(ctx context.Context, a, id, tracking string, br
 	if e != nil {
 		return out, e
 	}
-	var next string
-	switch status {
-	case "ORIGIN_BRANCH_RECEIVED_FORWARD", "TRANSIT_TO_DEST_BRANCH", "DEST_BRANCH_RECEIVED_FORWARD", "TRANSIT_TO_ORIGIN_BRANCH", "DEST_BRANCH_RECEIVED_BACKWARD":
-		next = "shipping"
-	case "COMPLETED":
-		next = "delivered"
-	case "ORIGIN_BRANCH_RECEIVED_BACKWARD":
-		next = "returned"
-	default:
+	next := carrierFulfillmentEvidence(status, false, original.CarrierTrackingStatus)
+	if next == "" {
 		return out, carrier.Missing
 	}
+
 	e = g.Transaction(func(tx *gorm.DB) error {
 		var current db.AnousithConnection
 		if tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("account_id=? AND revision=? AND ciphertext IS NOT NULL", a, c.Revision).First(&current).Error != nil {
