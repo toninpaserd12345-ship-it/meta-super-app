@@ -1,0 +1,73 @@
+name: Packdee release preflight
+on:
+  push:
+    branches: [packdee-owner-complete]
+    paths: ['.github/workflows/release-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Encrypted backup and rollback image preflight
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.DO_HOST }}
+          username: ${{ secrets.DO_USERNAME }}
+          key: ${{ secrets.DO_SSH_KEY }}
+          script: |
+            set -euo pipefail
+            umask 077
+            cd "$HOME/meta-super-app"
+            command -v openssl >/dev/null
+            command -v sha256sum >/dev/null
+            dir="$HOME/packdee-release-backups"
+            mkdir -p "$dir"; chmod 700 "$dir"
+            stamp=$(date -u +%Y%m%dT%H%M%SZ)
+            cert="$dir/release-3dfe6cd.crt"
+            cat > "$cert" <<'PACKDEE_PUBLIC_CERT'
+            -----BEGIN CERTIFICATE-----
+            MIIEFjCCAn6gAwIBAgIUS+xCyoxhFf+MisP6tyvdUiVyhKcwDQYJKoZIhvcNAQEL
+            BQAwKzEpMCcGA1UEAwwgUGFja2RlZSByZWxlYXNlIDNkZmU2Y2QgcmVjb3Zlcnkw
+            HhcNMjYxMjMwMjE0MjA4WhcNMzYxMjI3MjE0MjA4WjArMSkwJwYDVQQDDCBQYWNr
+            ZGVlIHJlbGVhc2UgM2RmZTZjZCByZWNvdmVyeTCCAaIwDQYJKoZIhvcNAQEBBQAD
+            ggGPADCCAYoCggGBAKsCOAB+v6td9PMz/vZbgKynmY4dTrdS+QwJgNi+ZFeFflS6
+            i0vEyyabi5CEcT2TcAIZNIuMLfDBJG0jj6Oh1GPClz82eVIE3/FeOBE/MLF0Y+/X
+            dHkNwq0VMBkjNmOi+TIgljme70ITCeY9SZASyDAc0MenpaXHxxYK+Vl5OaRe7IFh
+            IC8d47HIgfcgjeQMkyZjX95p8XUmaqGEJYt0F5I3nzOT+8yPU14zpoYl8HoUEYlv
+            i3obwUOrDPyx1BBkbTAsmFlQwoXz0A9doAsCPbWdx8+KxmZpaJn6S+L53kavoRBp
+            SnZKUjRcfkaGxKwXyi9Lu2H2QtpI5ReGerN+gexHJ9mR2Q9wtepypr1gK4pMqmDk
+            YAhqq6PJG9dU0aZfNj3UFV4k6AEh8/urYY/CjyHbba4tOTDUH3V9N5celkM9qNx3
+            ovtlDqZYjEciaLhWTz5ZNa98BQxZDWveVuXfsddLWCR7+P76MNbps/MO0zNNl4OL
+            Dp2Rt9imVbFvx/K/MwIDAQABozIwMDAdBgNVHQ4EFgQU2qOVZVoVPCrDNlaHWoqX
+            bx5QJ5cwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEAaArcOU+p
+            s0/4kqIQq5q63Vdi3xdnbKpieH/4yUMPFslNWSah1tAw3hllsOyz5A2ZJzYylap6
+            foglpjtFviHunJqP6hcx3KjPf2Dk1BN087cbQ7Ijl3FkUg3Jm+W2lFLo+lUz1K/E
+            a2r8Kz84NCFPpCrUcSiMON7JN4zBBoZyPkeeXe+7FAWPeytUl99biLS0xTn2Okk+
+            EdqHBPKZl+fAtQl9bjl4kBkVfgY4/l00Wt7pedghSUGBNUwDNRqlzDRwD0tEGyLc
+            53d7hU+LbkH3zKiYefN8b9IOUfpNni4bnP2t9nKJtfT9Oh03GCxqjok9BYrzSQOQ
+            +H18VzNo70zyXpbvaMXbqti101OwGsvMPWpL5uhXj19yIrF7bu0jPsqDYYILVhUf
+            aaN/dME98vcd+BSOOJ58CChIumcedIU/pIy7czN8PcqsE4UUKCRBm5LaYM181o8Q
+            aWMlwEKcYewNaPvYi7vhwcm9b/o6JmTpeYL4twNkn9WkRrIWXuBG2BKb
+            -----END CERTIFICATE-----
+            PACKDEE_PUBLIC_CERT
+            chmod 600 "$cert"
+            # Confirm currently running API and save its immutable local image for rollback.
+            cid=$(docker-compose -p meta-super-app -f docker-compose.prod.yml ps -q api)
+            test -n "$cid"
+            test "$(docker inspect -f '{{.State.Running}}' "$cid")" = true
+            image=$(docker inspect -f '{{.Image}}' "$cid")
+            docker tag "$image" packdee-rollback:pre-3dfe6cd
+            printf '%s\n' "$image" > "$dir/pre-3dfe6cd.image"
+            # Read-only, transaction-consistent PostgreSQL dump. Stream encrypted directly to disk.
+            out="$dir/pre-3dfe6cd-$stamp.dump.cms"
+            tmp="$out.partial"
+            trap 'rm -f "$tmp"' EXIT
+            docker-compose -p meta-super-app -f docker-compose.prod.yml exec -T postgres pg_dump -U postgres -d meta_super_app -Fc --no-owner --no-acl | openssl cms -encrypt -binary -aes-256-gcm -stream -outform DER -out "$tmp" "$cert"
+            test -s "$tmp"
+            openssl cms -cmsout -inform DER -in "$tmp" -noout
+            mv "$tmp" "$out"; chmod 600 "$out"
+            sha256sum "$out" > "$out.sha256"
+            sha256sum -c "$out.sha256"
+            test "$(docker image inspect -f '{{.Id}}' packdee-rollback:pre-3dfe6cd)" = "$image"
+            printf 'PRE-FLIGHT PASS: encrypted database backup %s; rollback image preserved. No services restarted.\n' "$(basename "$out")"
