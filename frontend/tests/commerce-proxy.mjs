@@ -15,11 +15,18 @@ const mock=createServer(async(req,res)=>{
     if(req.url==='/api/v1/anousith/requested?date=2030-12-31')return send([])
     if(req.url==='/api/v1/anousith/verification')return send({verified:true})
     if(req.url==='/api/v1/anousith/branches?refresh=1')return send({branches:[]})
+    if(req.url==='/api/v1/orders/'+token+'/status' && req.method==='PUT'){
+      let raw=''
+      for await(const chunk of req)raw+=chunk
+      const {shipmentDraft,branchId}=JSON.parse(raw)
+      return send({origin:shipmentDraft.originBranchId,destination:branchId})
+    }
     if(req.url==='/api/v1/anousith'){
+      if(req.method==='GET')return send({state:'connected'})
       let body=''
       for await(const chunk of req)body+=chunk
       const login=JSON.parse(body)
-      if(login.workspace==='local' && login.password==='synthetic-password')return send({state:'connected'})
+      if(login.workspace==='local' && login.username==='02000000000' && login.password==='synthetic-password')return send({state:'connected'})
       res.statusCode=400
       return send({})
     }
@@ -51,7 +58,10 @@ try{
     assert.equal((await call(path,undefined,'foreign')).status,403)
     assert.equal((await call(path)).status,200)
   }
-  const login={workspace:'local',username:'fixture',password:'synthetic-password'}
+  assert.equal((await (await call('/api/proxy/api/v1/anousith')).json()).state,'connected')
+  const draft=await fetch(origin+'/api/proxy/api/v1/orders/'+token+'/status',{method:'PUT',headers:{cookie:'app_session=test-session; active_account=local','content-type':'application/json','x-packdee-workspace':'local'},body:JSON.stringify({branchId:'2',shipmentDraft:{originBranchId:'1'}})})
+  assert.deepEqual(await draft.json(),{origin:'1',destination:'2'})
+  const login={workspace:'local',username:'02000000000',password:'synthetic-password'}
   assert.equal((await call('/api/proxy/api/v1/anousith',login,'foreign')).status,403)
   assert.deepEqual(await (await call('/api/proxy/api/v1/anousith',login)).json(),{state:'connected'})
   assert.equal((await (await call('/api/proxy/api/v1/orders/'+token+'/anousith',{workspace:'local',tracking:'FX001'})).json()).fulfillment,'delivered')

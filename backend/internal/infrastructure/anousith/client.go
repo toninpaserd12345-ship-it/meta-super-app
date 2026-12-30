@@ -41,7 +41,8 @@ func cooldown(header string, daily bool) error {
 		return &RateLimit{when}
 	}
 	if daily {
-		return &RateLimit{now.Add(24 * time.Hour)}
+		// Local suppression only. No provider reset time was supplied.
+		return &RateLimit{}
 	}
 	return &RateLimit{now.Add(time.Minute)}
 }
@@ -92,7 +93,8 @@ func (c Client) call(ctx context.Context, op, query, token string, variables map
 	}
 	if len(out.Errors) > 0 {
 		for _, issue := range out.Errors {
-			if strings.Contains(strings.ToLower(issue.Message+" "+issue.Extensions.Code), "resultlimittoday") {
+			reason := strings.ToLower(issue.Message + " " + issue.Extensions.Code)
+			if strings.Contains(reason, "resultlimittoday") || strings.Contains(reason, "block_user") {
 				return cooldown(res.Header.Get("Retry-After"), true)
 			}
 			if issue.Extensions.Code == "RATE_LIMITED" || issue.Extensions.Code == "TOO_MANY_REQUESTS" {
@@ -145,7 +147,7 @@ func (c Client) Track(ctx context.Context, merchant, token, tracking string) (st
 	for skip := 0; skip < 5000; {
 		var out struct {
 			ItemsFinalCustomers *struct {
-				Total int
+				Total *int
 				Data  []struct {
 					TrackingID, ItemStatus string
 					CustomerID             struct {
@@ -159,7 +161,7 @@ func (c Client) Track(ctx context.Context, merchant, token, tracking string) (st
 			return "", e
 		}
 		page := out.ItemsFinalCustomers
-		if page == nil {
+		if page == nil || page.Total == nil || *page.Total < 0 || page.Data == nil || len(page.Data) > 500 || (len(page.Data) == 0 && skip < *page.Total) {
 			return "", Unavailable
 		}
 		for _, row := range page.Data {
@@ -168,9 +170,9 @@ func (c Client) Track(ctx context.Context, merchant, token, tracking string) (st
 			}
 		}
 		skip += len(page.Data)
-		if len(page.Data) == 0 || skip >= page.Total {
-			break
+		if skip >= *page.Total {
+			return "", Missing
 		}
 	}
-	return "", Missing
+	return "", Unavailable
 }

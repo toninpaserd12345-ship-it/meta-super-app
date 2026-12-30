@@ -20,6 +20,7 @@ type Location struct {
 	Province   string `json:"province,omitempty"`
 }
 type Directory struct {
+	FetchedAt  time.Time  `json:"fetchedAt"`
 	Categories []Category `json:"categories"`
 	Village    *Village   `json:"village,omitempty"`
 
@@ -117,6 +118,7 @@ func (c Client) Directory(ctx context.Context, token string) (Directory, error) 
 	if e != nil {
 		return Directory{}, e
 	}
+	d.FetchedAt = time.Now().UTC()
 	return d, nil
 }
 
@@ -179,6 +181,9 @@ func (c Client) categories(ctx context.Context, token string) ([]Category, error
 			seen[id] = true
 		}
 		skip += len(page.Data)
+		if len(page.Data) > 0 && before == len(result) {
+			return nil, Unavailable
+		}
 		if page.Total != nil && skip >= *page.Total || page.Total == nil && len(page.Data) < 500 {
 			return result, nil
 		}
@@ -190,7 +195,7 @@ func (c Client) categories(ctx context.Context, token string) ([]Category, error
 }
 func (c Client) village(ctx context.Context, token string) (*Village, error) {
 	var r struct {
-		DeliveryRouteVillage struct {
+		DeliveryRouteVillage *struct {
 			Data []struct {
 				ID          json.Number `json:"_id"`
 				Price       *json.Number
@@ -201,6 +206,9 @@ func (c Client) village(ctx context.Context, token string) (*Village, error) {
 	e := c.call(ctx, "DeliveryRouteVillage", villageQuery, token, map[string]any{"where": map[string]any{"status_global": "GLOBAL", "status_route": "SEND_TO_DESTINATION", "isDeleted": 0}, "limit": 1}, &r)
 	if e != nil {
 		return nil, e
+	}
+	if r.DeliveryRouteVillage == nil || r.DeliveryRouteVillage.Data == nil {
+		return nil, Unavailable
 	}
 	if len(r.DeliveryRouteVillage.Data) == 0 {
 		return nil, nil

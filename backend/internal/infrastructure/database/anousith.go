@@ -22,8 +22,9 @@ type AnousithShipment struct {
 
 // Keep provider cooldowns independent from disconnect and credential rotation.
 type AnousithCooldown struct {
-	AccountID string `gorm:"type:uuid;primaryKey"`
-	RetryAt   time.Time
+	AccountID    string `gorm:"type:uuid;primaryKey"`
+	RetryAt      time.Time
+	LocalBackoff bool
 }
 
 // A revision change makes the previous merchant's directory unusable.

@@ -608,7 +608,7 @@ async function syncAnousith(){
     if (id===statusForm.orderId && workspace===activeAccount.value?.id){
       statusForm.fulfillmentStatus=result.fulfillment
       statusForm.deliveryTracking=tracking
-      carrierNotice.value='Saved · '+result.status
+      carrierNotice.value=(['TRANSIT_TO_ORIGIN_BRANCH','DEST_BRANCH_RECEIVED_BACKWARD'].includes(result.status)?'Return in transit · ':'Saved · ')+result.status
     }
     await refresh()
   }catch(e:any){

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 interface Area {id:string;name:string;code?:string;address?:string;provinceId?:string;province?:string;district?:string}
 interface Directory {
+  fetchedAt:string
   branches:Area[]
   provinces:Area[]
   categories:{id:string;title:string;packagePrice:number|null}[]
@@ -71,6 +72,7 @@ function toggle(){
    </div>
    <small v-if="error" role="alert">{{error}}</small>
    <template v-if="directory">
+    <small v-if="directory.fetchedAt">Directory · {{new Date(directory.fetchedAt).toLocaleString()}}</small>
     <v-autocomplete :model-value="province" :items="directory.provinces" item-title="name" item-value="id" :label="l({lo:'ແຂວງ',th:'จังหวัด',en:'Province'})" @update:model-value="setProvince" clearable hide-details variant="outlined" density="comfortable"/>
     <v-autocomplete v-if="districts.length" :model-value="district" :items="districts" :label="l({lo:'ເມືອງ',th:'อำเภอ',en:'District'})" @update:model-value="setDistrict" clearable hide-details variant="outlined" density="comfortable"/>
     <v-autocomplete :model-value="branch" :items="options" :label="l({lo:'ສາຂາ / ລະຫັດ',th:'สาขา / รหัส',en:'Branch / code'})" @update:model-value="branch=$event || ''" clearable hide-details variant="outlined" density="comfortable">

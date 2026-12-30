@@ -74,7 +74,9 @@ func (h *Handler) carrierAction(c fiber.Ctx) error {
 	var limited *carrier.RateLimit
 	switch {
 	case errors.As(e, &limited):
-		c.Set("Retry-After", strconv.Itoa(max(1, int(time.Until(limited.Until).Seconds())+1)))
+		if !limited.Until.IsZero() {
+			c.Set("Retry-After", strconv.Itoa(max(1, int(time.Until(limited.Until).Seconds())+1)))
+		}
 		return fail(c, 429, "carrier_limit", "Anousith rate limit. Try again later.")
 	case e == nil:
 		return c.JSON(response)

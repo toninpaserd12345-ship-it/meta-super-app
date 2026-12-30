@@ -3,11 +3,13 @@ definePageMeta({middleware:'auth'})
 const {activeAccount,can}=useAuth()
 const {l}=useLocale()
 const endpoint='/api/proxy/api/v1/anousith'
-type Connection={state:'disconnected'|'connected'|'reconnect';expires?:string}
+type Connection={maskedAccount?:string;state:'disconnected'|'connected'|'reconnect';expires?:string}
 const {data:saved}=await useApi<Connection>('/proxy/api/v1/anousith',{headers:{'X-Packdee-Workspace':activeAccount.value?.id || ''},retry:0})
 const connection=ref<Connection|undefined>(saved.value || undefined)
 const password=ref<HTMLInputElement>()
 const username=ref('')
+const reveal=ref(false)
+const toggleLabel=computed(()=>reveal.value?l({lo:'ເຊື່ອງລະຫັດຜ່ານ',th:'ซ่อนรหัสผ่าน',en:'Hide password'}):l({lo:'ສະແດງລະຫັດຜ່ານ',th:'แสดงรหัสผ่าน',en:'Show password'}))
 const verification=ref('')
 const day=ref(new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Vientiane',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()))
 const parcels=ref<{id:string;trackingId:string}[]>()
@@ -42,11 +44,17 @@ const expires=computed(()=>connection.value?.expires ? new Date(connection.value
 let timer:ReturnType<typeof setTimeout>|undefined
 async function request(method:'GET'|'POST'|'DELETE'){
   if(busy.value || !activeAccount.value) return
+  const phone=username.value.replace(/[ ()-]/g,'')
+  if(method==='POST' && (!/^\+?[0-9]{7,15}$/.test(phone) || !password.value?.value.trim())){
+    error.value=l({lo:'ກະລຸນາກວດເບີໂທ ແລະ ລະຫັດຜ່ານ',th:'กรุณาตรวจสอบเบอร์โทรและรหัสผ่าน',en:'Enter a phone number with 7–15 digits and your password.'})
+    return
+  }
+  reveal.value=false
   busy.value=true
   error.value=''
   try {
     const workspace=activeAccount.value.id
-    const body=method==='POST'?{workspace,username:username.value,password:password.value?.value}:undefined
+    const body=method==='POST'?{workspace,username:phone,password:password.value?.value}:undefined
     if(password.value)password.value.value=''
     const result=await $fetch<Connection>(endpoint,{method,body,headers:{'X-Packdee-Workspace':workspace},retry:0})
     if(workspace!==activeAccount.value?.id)return
@@ -55,7 +63,7 @@ async function request(method:'GET'|'POST'|'DELETE'){
     username.value=''
     scheduleExpiry()
   } catch(e:any){
-    error.value=e.statusCode===429?'Anousith has paused requests. Please wait before trying again.':e.statusCode===422?'Login failed. Check your merchant details.':e.statusCode===409?'A different merchant is connected. Disconnect it first.':e.statusCode===403?'Workspace access denied.':'Could not reach Anousith. Try again later.'
+    error.value=e.statusCode===429?'Anousith has paused requests. Please wait before trying again.':e.statusCode===422?'Login failed. Check the phone number and password.':e.statusCode===409?'A different merchant is connected. Disconnect it first.':e.statusCode===403?'Workspace access denied.':'Could not reach Anousith. Try again later.'
   } finally { busy.value=false;disconnecting.value=false }
 }
 function scheduleExpiry(){
@@ -70,6 +78,7 @@ onBeforeUnmount(()=>clearTimeout(timer))
   <header><v-icon icon="mdi-truck-outline" size="24"/><div><h2>Anousith Express</h2><p>{{ activeAccount?.name }}</p></div></header>
   <div v-if="connection" class="state" :class="{ready:connection.state==='connected'}" role="status">
    <strong>{{ connection.state==='connected'?l({lo:'ເຊື່ອມຕໍ່ແລ້ວ',th:'เชื่อมต่อแล้ว',en:'Connected'}):connection.state==='reconnect'?'Reconnect required':l({lo:'ຍັງບໍ່ເຊື່ອມຕໍ່',th:'ยังไม่ได้เชื่อมต่อ',en:'Disconnected'}) }}</strong>
+   <span v-if="connection.maskedAccount">Anousith · {{connection.maskedAccount}}</span>
    <span v-if="expires">Provider session expires {{ expires }}</span>
   </div>
   <p role="alert" v-if="error">{{ error }}</p>
@@ -84,14 +93,18 @@ onBeforeUnmount(()=>clearTimeout(timer))
     <p v-for="row in parcels" :key="row.id">#{{row.id}} · {{row.trackingId || 'Tracking pending'}}</p>
   </section>
   <form v-if="connection.state!=='connected'" method="post" @submit.prevent="request('POST')">
-   <label>{{ l({lo:'ຊື່ຜູ້ໃຊ້ ຫຼື ເບີໂທ',th:'ชื่อผู้ใช้หรือเบอร์โทร',en:'Merchant username or phone'}) }}
-    <input v-model.trim="username" autocomplete="username" maxlength="160" required>
+   <label for="merchant-phone">{{ l({lo:'ເບີໂທ Anousith',th:'เบอร์โทร Anousith',en:'Anousith phone number'}) }}
+    <input id="merchant-phone" v-model.trim="username" type="tel" inputmode="tel" autocomplete="username" maxlength="24" :disabled="busy" required>
    </label>
-   <label>{{ l({lo:'ລະຫັດຜ່ານ',th:'รหัสผ่าน',en:'Password'}) }}
-    <input ref="password" type="password" autocomplete="current-password" maxlength="512" required>
-   </label>
+   <div>
+    <label for="merchant-password">{{ l({lo:'ລະຫັດຜ່ານ',th:'รหัสผ่าน',en:'Password'}) }}</label>
+    <div class="secret">
+     <input id="merchant-password" ref="password" :type="reveal?'text':'password'" autocomplete="current-password" maxlength="512" :disabled="busy" required>
+     <button type="button" :aria-label="toggleLabel" aria-controls="merchant-password" :disabled="busy" @click="reveal=!reveal"><v-icon :icon="reveal?'mdi-eye-off-outline':'mdi-eye-outline'" aria-hidden="true"/></button>
+    </div>
+   </div>
    <p>{{ l({lo:'ເຂົ້າລະບົບຄັ້ງດຽວສຳລັບຮ້ານນີ້. ບໍ່ເກັບລະຫັດຜ່ານ.',th:'เข้าสู่ระบบครั้งเดียวสำหรับร้านนี้ ระบบไม่เก็บรหัสผ่าน',en:'Sign in once for this workspace. Your password is never stored.'}) }}</p>
-   <v-btn color="primary" type="submit" :loading="busy">{{ connection.state==='disconnected'?l({lo:'ເຊື່ອມຕໍ່ Anousith',th:'เชื่อมต่อ Anousith',en:'Connect Anousith'}):'Reconnect Anousith' }}</v-btn>
+   <v-btn color="primary" type="submit" :disabled="busy" :loading="busy">{{ connection.state==='disconnected'?l({lo:'ເຂົ້າລະບົບ Anousith',th:'เข้าสู่ระบบ Anousith',en:'Login to Anousith'}):'Reconnect Anousith' }}</v-btn>
   </form>
    <template v-if="connection.state!=='disconnected'">
     <v-btn v-if="!disconnecting" variant="text" :disabled="busy" @click="disconnecting=true">Disconnect</v-btn>
@@ -116,6 +129,10 @@ h2{font-size:20px;line-height:1.4}
 .state::before{content:"";height:8px;width:8px;border-radius:50%;background:currentColor}
 .state.ready{color:#107250}
 label{font-weight:600}
+.secret{position:relative}
+.secret input{padding-right:52px}
+.secret button{position:absolute;inset:0 0 0 auto;width:48px;min-height:44px;color:#2459a5}
+.secret button:focus-visible{outline:2px solid currentColor;border-radius:8px}
 input{display:block;margin-top:8px;width:100%;font-size:16px;font-weight:400;border:1px solid #cbd5e2;border-radius:8px;padding:10px 12px}
 input:focus-visible{outline:2px solid #2459a5;outline-offset:1px}
 p{font-size:14px;color:#52627b}

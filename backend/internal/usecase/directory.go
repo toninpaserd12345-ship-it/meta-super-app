@@ -23,6 +23,9 @@ func cachedDirectory(g *gorm.DB, a, revision string) (carrier.Directory, error) 
 		return d, err
 	}
 	err = json.Unmarshal(cache.Data, &d)
+	if d.FetchedAt.IsZero() {
+		d.FetchedAt = cache.Expires.Add(-directoryTTL)
+	}
 	return d, err
 }
 func (u *Anousith) Directory(ctx context.Context, a string, refresh bool) (carrier.Directory, error) {
@@ -133,6 +136,9 @@ func branchFields(tx *gorm.DB, a, courier, id, category string) (map[string]any,
 func (u *Anousith) Verified(ctx context.Context, a string) (bool, error) {
 	g := u.db.WithContext(ctx)
 	c, token, e := u.session(g, a)
+	if errors.Is(e, gorm.ErrRecordNotFound) {
+		e = carrier.Unauthorized
+	}
 	if e != nil {
 		return false, e
 	}
@@ -158,6 +164,9 @@ func (u *Anousith) Verified(ctx context.Context, a string) (bool, error) {
 func (u *Anousith) Requested(ctx context.Context, a string, date time.Time) ([]carrier.Parcel, error) {
 	g := u.db.WithContext(ctx)
 	c, token, e := u.session(g, a)
+	if errors.Is(e, gorm.ErrRecordNotFound) {
+		e = carrier.Unauthorized
+	}
 	if e != nil {
 		return nil, e
 	}

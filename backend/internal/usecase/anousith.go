@@ -45,8 +45,9 @@ func NewAnousith(g *gorm.DB, secret string, api carrier.Client) *Anousith {
 }
 
 type ConnectionStatus struct {
-	State   string     `json:"state"`
-	Expires *time.Time `json:"expires,omitempty"`
+	MaskedAccount string     `json:"maskedAccount,omitempty"`
+	State         string     `json:"state"`
+	Expires       *time.Time `json:"expires,omitempty"`
 }
 
 func identity(c db.AnousithConnection) []byte {
@@ -88,7 +89,10 @@ func (u *Anousith) session(g *gorm.DB, a string) (db.AnousithConnection, string,
 	return c, token, nil
 }
 func connected(c db.AnousithConnection) ConnectionStatus {
-	state := ConnectionStatus{State: "connected"}
+	state := ConnectionStatus{State: "connected", MaskedAccount: "••••"}
+	if len(c.Merchant) > 2 {
+		state.MaskedAccount += c.Merchant[len(c.Merchant)-2:]
+	}
 	if !c.ExpiresAt.IsZero() {
 		state.Expires = &c.ExpiresAt
 	}
@@ -116,6 +120,9 @@ func checkCooldown(g *gorm.DB, a string) error {
 		return e
 	}
 	if limit.AccountID != "" {
+		if limit.LocalBackoff {
+			return &carrier.RateLimit{}
+		}
 		return &carrier.RateLimit{Until: limit.RetryAt}
 	}
 	return nil
@@ -125,7 +132,12 @@ func saveCooldown(g *gorm.DB, a string, err error) error {
 	if !errors.As(err, &limit) {
 		return nil
 	}
-	return g.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "account_id"}}, DoUpdates: clause.Assignments(map[string]any{"retry_at": gorm.Expr("GREATEST(anousith_cooldowns.retry_at, excluded.retry_at)")})}).Create(&db.AnousithCooldown{AccountID: a, RetryAt: limit.Until}).Error
+	row := db.AnousithCooldown{AccountID: a, RetryAt: limit.Until, LocalBackoff: limit.Until.IsZero()}
+	// Suppress requests locally. Do not schedule a retry or promise a reset.
+	if row.LocalBackoff {
+		row.RetryAt = time.Now().Add(time.Hour)
+	}
+	return g.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "account_id"}}, DoUpdates: clause.AssignmentColumns([]string{"retry_at", "local_backoff"}), Where: clause.Where{Exprs: []clause.Expression{gorm.Expr("excluded.retry_at > anousith_cooldowns.retry_at")}}}).Create(&row).Error
 }
 func (u *Anousith) changeSession(ctx context.Context, a string, fn func(*gorm.DB) error) error {
 	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -137,8 +149,7 @@ func (u *Anousith) changeSession(ctx context.Context, a string, fn func(*gorm.DB
 }
 func (u *Anousith) Connect(ctx context.Context, a, user, password string) (ConnectionStatus, error) {
 	user = strings.TrimSpace(user)
-	password = strings.TrimSpace(password)
-	if user == "" || password == "" || len(user) > 160 || len(password) > 512 {
+	if user == "" || strings.TrimSpace(password) == "" || len(user) > 160 || len(password) > 512 {
 		return ConnectionStatus{}, carrier.Unauthorized
 	}
 	value, e, _ := u.requests.Do("login:"+a, func() (any, error) {

@@ -601,6 +601,13 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 					return errors.New("invalid parcel dimensions")
 				}
 			}
+			// Replaying the same normalized local draft must not change updated_at or require a directory refresh.
+			if saved := order.ShipmentDraft; saved != nil && branchID == order.BranchID && category == order.CarrierCategoryID && courier == order.DeliveryCourier {
+				d.OriginBranchName, d.OriginProvinceID, d.State = saved.OriginBranchName, saved.OriginProvinceID, "draft"
+				if d == *saved {
+					return nil
+				}
+			}
 			origin, e := branchFields(tx, accountID, courier, d.OriginBranchID, "")
 			if e != nil {
 				return e

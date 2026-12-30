@@ -38,22 +38,36 @@ func (f *fixtureCarrier) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("wrong endpoint")
 	}
 	var in struct {
+		Query         string
 		OperationName string
 		Variables     struct {
-			Where struct {
-				Username, Password     string
-				ID                     int    `json:"id_list"`
-				Start                  string `json:"createdDate_gte"`
-				End                    string `json:"createdDate_lt"`
-				ItemStatus, ProviderId string
-				Public, IsExtra        int
-				CustomerID             int
+			OrderBy string
+			Where   struct {
+				Global                                string `json:"status_global"`
+				Route                                 string `json:"status_route"`
+				Deleted                               *int   `json:"isDeleted"`
+				TrackingStart                         string `json:"originReceiveDate_gte"`
+				TrackingEnd                           string `json:"originReceiveDate_lt"`
+				MultipleItemStatus, SearchMultipleCOD []string
+				Username, Password                    string
+				ID                                    int    `json:"id_list"`
+				Start                                 string `json:"createdDate_gte"`
+				End                                   string `json:"createdDate_lt"`
+				ItemStatus, ProviderId                string
+				Public, IsExtra                       int
+				CustomerID                            int
 			}
 			Skip, Limit int
 		}
 	}
 	if e := json.NewDecoder(r.Body).Decode(&in); e != nil {
 		return nil, e
+	}
+	if r.Header.Get("Content-Type") != "application/json" || !strings.Contains(in.Query, " "+in.OperationName+"(") {
+		return nil, fmt.Errorf("invalid GraphQL request")
+	}
+	if in.OperationName != "CustomerLogin" && r.Header.Get("Authorization") != "synthetic-token" {
+		return nil, fmt.Errorf("invalid session")
 	}
 	body := ""
 	status := 200
@@ -90,6 +104,10 @@ func (f *fixtureCarrier) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		body = `{"data":{"itemCategory":{"total":1,"data":[{"_id":"46","title":"Test","icon":null,"packagePrice":8000}]}}}`
 	case "DeliveryRouteVillage":
+		w := in.Variables.Where
+		if w.Global != "GLOBAL" || w.Route != "SEND_TO_DESTINATION" || w.Deleted == nil || *w.Deleted != 0 || in.Variables.Limit != 1 {
+			return nil, fmt.Errorf("route")
+		}
 		body = `{"data":{"deliveryRouteVillage":{"total":1,"data":[{"_id":1,"price":8000}]}}}`
 	case "Customers":
 		if in.Variables.Where.ID != 771 || in.Variables.Limit != 1 {
@@ -107,7 +125,7 @@ func (f *fixtureCarrier) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 	case "CustomerLogin":
 		f.logins++
-		if in.Variables.Where.Username != "fixture" || in.Variables.Where.Password != "synthetic-password" || r.Header.Get("Authorization") != "" {
+		if in.Variables.Where.Username != "02000000000" || in.Variables.Where.Password != "synthetic-password" || r.Header.Get("Authorization") != "" {
 			return nil, fmt.Errorf("wrong login contract")
 		}
 		body = `{"data":{"customerLogin":{"accessToken":"synthetic-token","data":{"id_list":"771","isActive":true}}}}`
@@ -121,6 +139,12 @@ func (f *fixtureCarrier) RoundTrip(r *http.Request) (*http.Response, error) {
 			body = strings.ReplaceAll(body, "synthetic-token", "a.eyJleHAiOjF9.b")
 		}
 	case "itemsFinalCustomers":
+		w := in.Variables.Where
+		start, _ := time.Parse(time.DateOnly, w.TrackingStart)
+		end, _ := time.Parse(time.DateOnly, w.TrackingEnd)
+		if end.Sub(start) != 30*24*time.Hour || in.Variables.Limit != 500 || in.Variables.OrderBy != "originReceiveDate_DESC" || len(w.MultipleItemStatus) != 7 || strings.Join(w.SearchMultipleCOD, ",") != "0,1" || w.Deleted == nil || *w.Deleted != 0 {
+			return nil, fmt.Errorf("tracking filter")
+		}
 		if r.Header.Get("Authorization") != "synthetic-token" || in.Variables.Where.CustomerID != 771 {
 			return nil, fmt.Errorf("wrong tracking contract")
 		}
@@ -134,6 +158,8 @@ func (f *fixtureCarrier) RoundTrip(r *http.Request) (*http.Response, error) {
 			body = strings.ReplaceAll(body, "771", "772")
 		case "delivered":
 			body = strings.ReplaceAll(body, "TRANSIT_TO_DEST_BRANCH", "COMPLETED")
+		case "returning":
+			body = strings.ReplaceAll(body, "TRANSIT_TO_DEST_BRANCH", "TRANSIT_TO_ORIGIN_BRANCH")
 		case "returned":
 			body = strings.ReplaceAll(body, "TRANSIT_TO_DEST_BRANCH", "ORIGIN_BRANCH_RECEIVED_BACKWARD")
 		}
@@ -146,7 +172,10 @@ func (f *fixtureCarrier) RoundTrip(r *http.Request) (*http.Response, error) {
 		header.Set("Retry-After", "120")
 	}
 	if f.mode == "daily" {
-		body = `{"errors":[{"message":"ResultLimitToDay"}]}`
+		body = `{"errors":[{"message":"ResultLimitToDay","extensions":{"code":"BLOCK_USER"}}]}`
+	}
+	if f.mode == "blocked" {
+		body = `{"errors":[{"message":"BLOCK_USER"}]}`
 	}
 	if f.mode == "restricted" {
 		status = 403
@@ -191,16 +220,19 @@ func TestAnousithDB(t *testing.T) {
 	app.Post("/orders/:id/anousith", h.carrierAction)
 	call := func(account, method, path string, code int, want string) {
 		t.Helper()
-		body, _ := json.Marshal(map[string]string{"workspace": account, "username": "fixture", "password": "synthetic-password", "tracking": "FX001"})
+		body, _ := json.Marshal(map[string]string{"workspace": account, "username": "02000000000", "password": "synthetic-password", "tracking": "FX001"})
 		r := httptest.NewRequest(method, path, bytes.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("X-Account-ID", account)
 		res, e := app.Test(r)
 		check(e)
 		defer res.Body.Close()
+		if code == 429 && (fake.mode == "blocked" || fake.mode == "daily") && res.Header.Get("Retry-After") != "" {
+			t.Fatal("invented reset")
+		}
 		result, e := io.ReadAll(res.Body)
 		check(e)
-		if res.StatusCode != code || !strings.Contains(string(result), want) || bytes.Contains(result, []byte("synthetic-")) {
+		if res.StatusCode != code || !strings.Contains(string(result), want) || bytes.Contains(result, []byte("02000000000")) || bytes.Contains(result, []byte("771")) || bytes.Contains(result, []byte("synthetic-")) {
 			t.Fatalf("unexpected or unsafe response %d expected %d", res.StatusCode, code)
 		}
 	}
@@ -220,7 +252,7 @@ func TestAnousithDB(t *testing.T) {
 	for j := 0; j < 16; j++ {
 		instance := []*usecase.Anousith{svc, peer}[j%2]
 		go func() {
-			_, err := instance.Connect(context.Background(), a, "fixture", "synthetic-password")
+			_, err := instance.Connect(context.Background(), a, "02000000000", "synthetic-password")
 			results <- err
 		}()
 	}
@@ -239,7 +271,7 @@ func TestAnousithDB(t *testing.T) {
 	// Existing rows can have a stale, locally assigned expiry.
 	check(g.Model(&saved).Update("expires_at", time.Now().Add(-48*time.Hour)).Error)
 	h.anousith = newService()
-	call(a, "GET", "/account", 200, "connected")
+	call(a, "GET", "/account", 200, "••••71")
 	call(a, "POST", "/account", 200, "connected")
 	if fake.logins != initial+1 {
 		t.Fatal("unexpected login after restart")
@@ -257,6 +289,8 @@ func TestAnousithDB(t *testing.T) {
 	}
 	const dirURL = "/api/v1/anousith/branches"
 	call(b, "GET", dirURL, 422, "")
+	call(b, "GET", "/api/v1/anousith/verification", 422, "reconnect")
+	call(b, "GET", "/api/v1/anousith/requested?date=2030-12-31", 422, "reconnect")
 	call(a, "GET", dirURL, 200, "No state")
 	after := fake.calls
 	h.anousith = newService()
@@ -299,13 +333,30 @@ func TestAnousithDB(t *testing.T) {
 	saveDraft(b, "1", 400)
 	saveDraft(a, "missing", 400)
 	saveDraft(a, "1", 200)
+	firstDraft, firstErr := h.Orders.GetOrder(context.Background(), a, order.ID)
+	check(firstErr)
 	saveDraft(a, "1", 200)
 	loaded, e := h.Orders.GetOrder(context.Background(), a, order.ID)
 	check(e)
+	if !loaded.UpdatedAt.Equal(firstDraft.UpdatedAt) {
+		t.Fatal("draft replay changed order")
+	}
 	d := loaded.ShipmentDraft
 	if fake.calls != after || d == nil || d.State != "draft" || d.OriginBranchName != "Branch1" || d.OriginProvinceID != "1" || loaded.BranchProvinceID != "2" || loaded.BranchName != "Branch2" || loaded.CarrierReferencePrice == nil || *loaded.CarrierReferencePrice != 8000 || loaded.CODAmount != order.CODAmount || loaded.TotalAmount != order.TotalAmount || loaded.PaymentStatus != "unpaid" || loaded.FulfillmentStatus != "confirmed" || loaded.DeliveryTracking != "" {
 		t.Fatal("draft isolation")
 	}
+	fake.mode = "blocked"
+	call(a, "GET", dirURL+"?refresh=1", 429, "carrier_limit")
+	before = fake.calls
+	h.anousith = newService()
+	call(a, "GET", dirURL, 200, "fetchedAt")
+	call(a, "GET", dirURL+"?refresh=1", 429, "carrier_limit")
+	call(a, "GET", "/api/v1/anousith/requested?date=2030-12-31", 429, "carrier_limit")
+	call(a, "POST", "/account", 200, "connected")
+	if before != fake.calls {
+		t.Fatal("blocked workspace made requests")
+	}
+	check(g.Where("account_id=?", a).Delete(&db.AnousithCooldown{}).Error)
 	fake.mode = "foreign"
 	call(a, "POST", path, 404, "unverified")
 	fake.mode = "unavailable"
@@ -333,6 +384,8 @@ func TestAnousithDB(t *testing.T) {
 	call(a, "POST", path, 200, "shipping")
 	call(a, "POST", path, 200, "shipping")
 	call(a, "POST", "/orders/"+other.ID+"/anousith", 409, "conflict")
+	fake.mode = "returning"
+	call(a, "POST", path, 200, "TRANSIT_TO_ORIGIN_BRANCH")
 	fake.mode = "delivered"
 	call(a, "POST", path, 200, "delivered")
 	fake.mode = ""
