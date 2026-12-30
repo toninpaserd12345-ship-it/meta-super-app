@@ -535,6 +535,12 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 			return err
 		}
 
+		if order.CarrierSyncState != "" && (in.ShipmentDraft != nil || in.BranchID != nil && *in.BranchID != order.BranchID || in.CarrierCategoryID != nil && *in.CarrierCategoryID != order.CarrierCategoryID || in.DeliveryCourier != nil && *in.DeliveryCourier != order.DeliveryCourier || in.DeliveryTracking != nil && *in.DeliveryTracking != order.DeliveryTracking) {
+			return errors.New("carrier submission is recorded; reconcile before changing shipment")
+		}
+		if order.CarrierSyncState != "" && in.FulfillmentStatus != nil && *in.FulfillmentStatus == "cancelled" && order.FulfillmentStatus != "cancelled" {
+			return errors.New("cancel carrier parcel before cancelling order")
+		}
 		oldFulStatus := order.FulfillmentStatus
 		updates := map[string]any{"updated_at": time.Now()}
 
@@ -597,7 +603,7 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 				return errors.New("invalid domestic shipment draft")
 			}
 			for _, v := range []float64{d.WeightKg, d.WidthCM, d.LengthCM, d.HeightCM} {
-				if v <= 0 || v > 1000000 {
+				if v < 0 || v > 1000000 || category == "46" && v <= 0 {
 					return errors.New("invalid parcel dimensions")
 				}
 			}
@@ -701,7 +707,7 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 }
 
 func (u *Orders) DeleteOrder(ctx context.Context, accountID, id string) error {
-	result := u.db.WithContext(ctx).Where("id = ? AND account_id = ? AND request_key IS NULL", id, accountID).Delete(&database.OrderModel{})
+	result := u.db.WithContext(ctx).Where("id = ? AND account_id = ? AND request_key IS NULL AND COALESCE(carrier_sync_state, '') = ''", id, accountID).Delete(&database.OrderModel{})
 	if result.Error != nil {
 		return result.Error
 	}

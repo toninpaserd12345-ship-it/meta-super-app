@@ -4,7 +4,7 @@ const appRoutes = ['/', '/products', '/meta-pages', '/replies', '/auto-replies']
 const corePage = computed(() => appRoutes.some(path => path === '/' ? route.path === path : route.path === path || route.path.startsWith(path + '/')))
 </script>
 <template>
-  <div class="app-layout" :class="{ 'core-workspace': corePage, 'operator-workspace': ['/orders','/live-chat','/settings/anousith'].includes(route.path) }">
+  <div class="app-layout" :class="{ 'core-workspace': corePage, 'operator-workspace': ['/orders','/live-chat','/settings/anousith','/settings/shipping'].includes(route.path) }">
     <AppSidebar/>
     <main class="app-main">
       <div class="workspace-bar"><AppHeader/></div>

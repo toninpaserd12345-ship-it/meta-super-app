@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { supportsAutomaticShipping } from "~/utils/shipping-providers"
 import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import type { ItemsResponse, Order, Product, ReplySet, Warehouse } from '~/types/automation'
 import { normalizeMediaFile } from '~/composables/useMediaUpload'
@@ -81,6 +82,15 @@ const selectedStaffFilter = ref<'all' | 'mine' | 'unassigned'>('all')
 const cannedPhrasesDialog = ref(false)
 const quickOrderDialog = ref(false)
 const linkedOrder=ref<Order>()
+const shippingOrder=ref<Order>()
+async function shippingSaved(result?:{state:string;parcelId?:string;trackingId?:string}){
+ const order=shippingOrder.value,workspace=activeAccount.value?.id
+ shippingOrder.value=undefined
+ if(!order||!workspace||order.accountId!==workspace)return
+ if(result&&linkedOrder.value?.id===order.id)linkedOrder.value={...linkedOrder.value,carrierSyncState:result.state as Order['carrierSyncState'],carrierParcelId:result.parcelId,deliveryTracking:result.trackingId||''}
+ try{const current=await $fetch<Order>('/api/proxy/api/v1/orders/'+order.id,{retry:0,headers:{'X-Packdee-Workspace':workspace}})
+ if(activeAccount.value?.id===workspace&&activeSender.value===order.senderId)linkedOrder.value=current}catch{}
+}
 const orderError=ref('')
 const canOrder=computed(()=>can('pages:connect'))
 const quickOrderForm = reactive({
@@ -533,8 +543,8 @@ async function inviteCustomer(send:boolean){
   finally { preparing.value=false }
 }
 watch(()=>[quickOrderForm.warehouseId,quickOrderForm.productId],()=>{invitation.value=''})
-watch(activeSender, () => { quickOrderDialog.value = false; pancakeDrawerOpen.value=false })
-watch(()=>activeAccount.value?.id,()=>{linkedOrder.value=undefined; quickOrderDialog.value=false})
+watch(activeSender, () => { shippingOrder.value=undefined; quickOrderDialog.value = false; pancakeDrawerOpen.value=false })
+watch(()=>activeAccount.value?.id,()=>{linkedOrder.value=undefined; shippingOrder.value=undefined; quickOrderDialog.value=false})
 watch(quickOrderDialog, async (open, _, cleanup) => {
   if (!open || !activeSender.value) return
   let stale = false
@@ -791,6 +801,7 @@ const submitQuickOrder = async () => {
     const shippingFee = Number(quickOrderForm.shippingFee || 0)
     const currency = prod.currency || 'LAK'
     const senderId = activeSender.value
+    const workspace=activeAccount.value?.id
     const msgs = conversations.value[senderId]
     const lead = leads.value[senderId]
     const pages = [...new Set((msgs||[]).map(m=>m.page_id).filter(Boolean))]
@@ -838,8 +849,13 @@ const submitQuickOrder = async () => {
       }
     })
 
+    if(workspace!==activeAccount.value?.id||senderId!==activeSender.value)return
     linkedOrder.value=createdOrder
     quickOrderDialog.value = false
+    if(supportsAutomaticShipping(createdOrder.deliveryCourier)&&!createdOrder.deliveryTracking&&!createdOrder.carrierSyncState){
+      await nextTick()
+      shippingOrder.value=createdOrder
+    }
   } catch (err:any) {
     orderError.value=err.statusCode===400?'Check the current price, variant, customer and stock.':'Order unconfirmed. Retry with the same details.'
   } finally {
@@ -1877,6 +1893,7 @@ const formatTime = (ts: string) => {
       </v-card>
     </AppEditorDialog>
 
+    <ShipmentPreparation v-if="shippingOrder" :key="shippingOrder.id" :order="shippingOrder" @close="shippingOrder=undefined" @saved="shippingSaved"/>
     <v-dialog v-model="lightboxOpen" max-width="900" class="chat-media-lightbox">
       <v-card class="lightbox-card">
         <div class="lightbox-header">

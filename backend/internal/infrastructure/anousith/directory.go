@@ -298,32 +298,45 @@ func (c Client) village(ctx context.Context, token string) (*Village, error) {
 	item := r.DeliveryRouteVillage.Data[0]
 	return &Village{item.ID.String(), reference(item.Price), item.Description}, nil
 }
-func (c Client) Verified(ctx context.Context, token, merchant string) (bool, error) {
+
+// Verification and COD readiness use the same merchant-scoped request.
+// Bank details are never returned to the caller or persisted.
+func (c Client) merchantVerification(ctx context.Context, token, merchant string) (bool, bool, error) {
 	var out struct {
 		Customers struct {
 			Data []struct {
 				ID       json.Number `json:"id_list"`
 				IsVerify any
+				BankKIP  string `json:"Bank_KIP"`
 			}
 		}
 	}
 	if merchant == "" || token == "" {
-		return false, Unauthorized
+		return false, false, Unauthorized
 	}
 	e := c.call(ctx, "Customers", verificationQuery, token, lookupVariables{Where: map[string]any{"id_list": json.Number(merchant)}, Limit: 1}, &out)
 	if e != nil {
-		return false, e
+		return false, false, e
 	}
 	if len(out.Customers.Data) != 1 || out.Customers.Data[0].ID.String() != merchant {
-		return false, Unavailable
+		return false, false, Unavailable
 	}
-	switch out.Customers.Data[0].IsVerify {
+	customer := out.Customers.Data[0]
+	switch customer.IsVerify {
 	case true, "1", float64(1), "true", "PASS":
-		return true, nil
+		return true, strings.TrimSpace(customer.BankKIP) != "", nil
 	case false, "0", float64(0), "false", "NOT_RQUEST", "NOT_REQUEST":
-		return false, nil
+		return false, false, nil
 	}
-	return false, Unavailable
+	return false, false, Unavailable
+}
+func (c Client) Verified(ctx context.Context, token, merchant string) (bool, error) {
+	verified, _, e := c.merchantVerification(ctx, token, merchant)
+	return verified, e
+}
+func (c Client) CODReady(ctx context.Context, token, merchant string) (bool, error) {
+	verified, hasKIP, e := c.merchantVerification(ctx, token, merchant)
+	return verified && hasKIP, e
 }
 
 type Parcel struct {

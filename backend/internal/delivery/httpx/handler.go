@@ -25,6 +25,7 @@ import (
 
 type Handler struct {
 	anousith      *usecase.Anousith
+	bookings      usecase.ShipmentBookings
 	auth          *usecase.Auth
 	meta          *usecase.Meta
 	team          *usecase.Team
@@ -186,6 +187,7 @@ func (h *Handler) App() *fiber.App {
 	auth.Get("/api/v1/anousith", requireAccount(h.auth, "orders:read"), h.merchantHandler(h.merchantStatus))
 	auth.Post("/api/v1/anousith", requireAccount(h.auth, "settings:update"), h.merchantHandler(h.merchantLogin))
 	auth.Delete("/api/v1/anousith", requireAccount(h.auth, "settings:update"), h.merchantHandler(h.merchantDisconnect))
+	auth.Post("/api/v1/orders/:id/shipment/book", requireAccount(h.auth, "orders:update"), h.carrierHandler(h.merchantCreate, func() bool { return h.Orders != nil }))
 	auth.Post("/api/v1/orders/:id/anousith", requireAccount(h.auth, "orders:update"), h.merchantHandler(h.merchantTracking))
 	// Orders Management & Stock Deduction
 	auth.Get("/api/v1/orders", requireAccount(h.auth, domain.ClaimPagesRead), h.listOrders)

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { describeAnousithError } from "~/utils/anousith-error"
 interface Area {id:string;name:string;code?:string;address?:string;provinceId?:string;province?:string;district?:string}
 interface Directory {
   fetchedAt:string
@@ -17,6 +18,7 @@ const province=ref('')
 const district=ref('')
 const pending=ref(false)
 const error=ref('')
+const diagnostic=ref('')
 const open=ref(false)
 const selected=computed(()=>directory.value?.branches.find(x=>x.id===branch.value))
 const parcel=computed(()=>directory.value?.categories.find(x=>x.id===category.value))
@@ -40,22 +42,26 @@ function setDistrict(name:string|null){
 async function load(refresh=false){
   const workspace=activeAccount.value?.id
   if(!workspace||pending.value)return
-  pending.value=true;error.value=''
+  pending.value=true;error.value='';diagnostic.value=''
   try{
-    const data=await $fetch<Directory>('/api/anousith/branches',{headers:{'X-Packdee-Workspace':workspace},query:{refresh:refresh?1:0},retry:0})
+    const data=await $fetch<Directory>('/api/anousith/branches',{headers:{'X-Packdee-Workspace':workspace},query:{refresh:refresh?1:0},credentials:'same-origin',cache:'no-store',retry:0})
     if(workspace!==activeAccount.value?.id)return
+    if(!Array.isArray(data?.branches)||!Array.isArray(data?.provinces)||!Array.isArray(data?.categories))throw {statusCode:502,data:{code:'packdee_response'}}
     directory.value=data
     if(selected.value)province.value=data.provinces.some(p=>p.id===selected.value?.provinceId)?selected.value.provinceId || '':''
     district.value=''
     if((branch.value&&!selected.value)||(category.value&&!parcel.value))error.value='Saved option unavailable. Choose another or clear it.'
   }catch(e:any){
-    error.value=e.statusCode===422?'Connect Anousith in Settings.':e.statusCode===429?'Anousith rate limit. Try again later.':'Directory unavailable. Retry or enter the address manually.'
+    if(workspace!==activeAccount.value?.id)return
+    const problem=describeAnousithError(e)
+    error.value=l(problem.text)
+    diagnostic.value=problem.diagnostic
   }finally{pending.value=false}
 }
 watch(()=>activeAccount.value?.id,()=>{
   directory.value=undefined
   open.value=false
-  branch.value=category.value=province.value=district.value=error.value=''
+  branch.value=category.value=province.value=district.value=error.value=diagnostic.value=''
 })
 function toggle(){
   open.value=!open.value
@@ -71,10 +77,10 @@ function toggle(){
   <div v-if="open" class="fields">
    <div role="status" v-if="pending">{{l({lo:'ກຳລັງໂຫຼດສາຂາ…',th:'กำลังโหลดสาขา…',en:'Loading directory…'})}}</div>
    <div class="actions">
-    <button type="button" :disabled="pending" @click="load(true)"><v-icon icon="mdi-refresh" size="18"/> {{pending?'…':l({lo:'ໂຫຼດໃໝ່',th:'รีเฟรช',en:'Refresh'})}}</button>
+    <button type="button" :disabled="pending" @click="load(!!directory)"><v-icon icon="mdi-refresh" size="18"/> {{pending?'…':l({lo:'ໂຫຼດໃໝ່',th:'รีเฟรช',en:'Refresh'})}}</button>
     <button v-if="branch || category || province || district" type="button" @click="province='';district='';branch='';category='';error=''">{{l({lo:'ລ້າງ',th:'ล้าง',en:'Clear'})}}</button>
    </div>
-   <small v-if="error" role="alert">{{error}}</small>
+   <small v-if="error" role="alert">{{error}} <code v-if="diagnostic">{{diagnostic}}</code></small>
    <template v-if="directory">
     <small v-if="!options.length" role="status">{{l({lo:'ບໍ່ພົບສາຂາ ກະລຸນາປ່ຽນແຂວງ ຫຼື ເມືອງ',th:'ไม่พบสาขา ลองเปลี่ยนจังหวัดหรืออำเภอ',en:'No branches here. Change province or district.'})}}</small>
     <small v-if="directory.fetchedAt">Directory · {{new Date(directory.fetchedAt).toLocaleString()}}</small>

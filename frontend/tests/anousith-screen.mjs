@@ -66,13 +66,17 @@ try{
   assert.equal(writes,0)
  }
  mode='connected'
+ const hub=await fetch(base+'/settings/shipping',{headers,redirect:'manual'})
+ assert.equal(hub.status,200)
+ const hubHTML=(await hub.text()).split('<script type="application/json"')[0]
+ assert.ok(hubHTML.includes('href="/settings/anousith"') && hubHTML.includes('Anousith Express') && hubHTML.includes('HAL Logistics'))
  const queue=await fetch(base+'/orders',{headers,redirect:'manual'})
  assert.equal(queue.status,200)
  const rows=(await queue.text()).split('<script type="application/json"')[0]
  for(const name of ['carrier-connection','order-queue','prepare-shipment','edit-shipment-draft']){
   assert.ok(rows.includes('data-testid="'+name+'"'),name)
  }
- assert.ok(rows.includes('href="/settings/anousith"'))
+ assert.ok(rows.includes('href="/settings/shipping"'))
  assert.equal(writes,0)
  console.log('Orders SSR and shipment actions passed')
  for(const [scenario,expected] of [[200,200],[422,422],[429,429],[503,503],[404,503],...['login_session','login_transport','login_http','login_graphql','login_response','login_do-not-reflect'].map(k=>[k,503]),['html',503],['reset',503],['slow',504]]){

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { supportsAutomaticShipping } from "~/utils/shipping-providers"
+import { describeAnousithError } from "~/utils/anousith-error"
 import type { ItemsResponse, MetaPage, Order, OrderItem, Product, Warehouse } from '~/types/automation'
 
 definePageMeta({ middleware: 'auth' })
@@ -345,24 +347,33 @@ watch([()=>route.query.order,orders],([id,list])=>{
 },{immediate:true})
 
 const lanes=['all','prepare','drafts','shipping','awaitingCOD','returned'] as const
-const canPrepare=(o:Order)=>!o.deliveryTracking && (!o.deliveryCourier||o.deliveryCourier==='Anousith Express') && ['confirmed','pending'].includes(o.fulfillmentStatus)
+const canPrepare=(o:Order)=>!o.carrierSyncState && !o.deliveryTracking && supportsAutomaticShipping(o.deliveryCourier) && ['confirmed','pending'].includes(o.fulfillmentStatus)
 const needsCOD=(o:Order)=>o.isCod && !settled(o) && o.fulfillmentStatus==='delivered' && o.paymentStatus!=='refunded'
 const preparing=ref<Order>()
-const prepBranch=ref('')
-const prepCategory=ref('')
 const editMode=ref<'tracking'|'payment'>('tracking')
 const prepareLabel=computed(()=>l({lo:'ກຽມຝາກ',th:'เตรียมส่ง',en:'Prepare'}))
 function prepare(o:Order){
  if(!can('pages:connect')||!canPrepare(o))return
  receiptDialog.value=false
- prepBranch.value=o.branchId||''
- prepCategory.value=o.carrierCategoryId||''
  preparing.value=o
 }
-async function savedDraft(){
+const carrierStateLabel=(o:Order)=>o.carrierSyncState==='synced'?l({lo:'Sync ສຳເລັດ',th:'Sync สำเร็จ',en:'Synced'}):o.carrierSyncState==='accepted'?l({lo:'ສ້າງແລ້ວ · ລໍ Tracking',th:'สร้างแล้ว · รอเลขพัสดุ',en:'Created · awaiting tracking'}):l({lo:'ກວດກັບ Anousith · ຫ້າມສ້າງຊ້ຳ',th:'ตรวจสอบกับ Anousith · ห้ามสร้างซ้ำ',en:'Check carrier · do not resubmit'})
+const carrierChecking=ref<string>()
+async function reconcileCarrier(o:Order){
+ const workspace=activeAccount.value?.id
+ if(!workspace||carrierChecking.value||o.carrierSyncState!=='accepted')return
+ carrierChecking.value=o.id
+ try{
+  const result=await $fetch<{state:string;parcelId?:string;trackingId?:string}>('/api/shipping/'+o.id,{method:'POST',retry:0,credentials:'same-origin',headers:{'X-Packdee-Workspace':workspace},body:{workspace,confirm:true,checkOnly:true}})
+  if(workspace===activeAccount.value?.id)await savedDraft(result)
+ }catch{noticeType.value='error';notice.value=l({lo:'ກວດ Tracking ບໍ່ສຳເລັດ.',th:'ตรวจเลขพัสดุไม่สำเร็จ',en:'Tracking check failed.'})}
+ finally{carrierChecking.value=undefined}
+}
+async function savedDraft(result?:{state:string;parcelId?:string;trackingId?:string}){
  preparing.value=undefined
  noticeType.value='success'
- notice.value=l({lo:'ບັນທຶກຮ່າງແລ້ວ · ຍັງບໍ່ໄດ້ຈອງ',th:'บันทึกร่างแล้ว · ยังไม่ได้จอง',en:'Draft saved. Carrier booking still required.'})
+ notice.value=result?carrierStateLabel({carrierSyncState:result.state} as Order):l({lo:'ບັນທຶກຮ່າງແລ້ວ · ຍັງບໍ່ໄດ້ Sync',th:'บันทึกร่างแล้ว · ยังไม่ได้ Sync',en:'Draft saved. Not synced yet.'})
+ if(result){activeTab.value='all';if(['ambiguous','submitting'].includes(result.state))noticeType.value='error'}
  await refresh()
 }
 watch(()=>activeAccount.value?.id,()=>{preparing.value=undefined;statusDialog.value=false;receiptDialog.value=false})
@@ -551,6 +562,7 @@ async function submitCreateOrder() {
       en: `Order #${created.orderNumber} created! Stock deducted.`,
     })
     await refresh()
+    if(supportsAutomaticShipping(created.deliveryCourier) && canPrepare(created))prepare(created)
   } catch (err: any) {
     noticeType.value = 'error'
     notice.value = err?.data?.error || err?.message || l({
@@ -639,7 +651,8 @@ async function syncAnousith(){
     await refresh()
   }catch(e:any){
     if(e.statusCode===422)await checkCarrier()
-    carrierNotice.value=e.statusCode===429?'Anousith rate limit. Try again later.':e.statusCode===422?'Reconnect Anousith in Settings.':e.statusCode===404?'No verified bill in the last 30 days.':e.statusCode===409?'Check the existing shipment and merchant.':'Unable to verify tracking. Manual entry is available.'
+    const problem=describeAnousithError(e)
+    carrierNotice.value=(problem.status===404?'No verified bill in the last 30 days.':problem.status===409?'Check the existing shipment and merchant.':l(problem.text))+' · '+problem.diagnostic
   }finally{carrierBusy.value=false}
 }
 const shipmentOrder=ref<Order>()
@@ -709,7 +722,7 @@ async function saveStatusUpdate() {
         </v-btn>
       </AppPageHeader>
       <div class="order-links">
-        <NuxtLink v-if="can('settings:update')" data-testid="carrier-connection" to="/settings/anousith" :class="{connected:connection==='connected'}">
+        <NuxtLink v-if="can('settings:update')" data-testid="carrier-connection" to="/settings/shipping" :class="{connected:connection==='connected'}">
           <v-icon :icon="connection==='connected'?'mdi-check-circle-outline':'mdi-truck-outline'" size="18"/> {{connectionLabel}}
         </NuxtLink>
         <span v-else>{{connection==='connected'?'Anousith connected':'Anousith Express'}}</span>
@@ -755,9 +768,11 @@ async function saveStatusUpdate() {
           <span class="queue-stage" :data-state="order.fulfillmentStatus">{{statusNames[order.fulfillmentStatus]||order.fulfillmentStatus}}</span>
           <small>{{order.deliveryTracking || (order.shipmentDraft && canPrepare(order) ? statusNames.drafts : order.deliveryCourier) || '—'}}</small>
           <small v-if="order.branchName">{{order.branchName}}</small>
+          <small v-if="order.carrierSyncState">{{carrierStateLabel(order)}}<template v-if="order.carrierParcelId"> · {{order.carrierParcelId}}</template></small>
           <a v-if="order.labelUrl"  :href="order.labelUrl" target="_blank" rel="noopener noreferrer">Label</a>
         </div>
         <div class="queue-actions">
+          <button v-if="order.carrierSyncState==='accepted' && can('pages:connect')" type="button" :disabled="carrierChecking===order.id" @click="reconcileCarrier(order)">{{l({lo:'ກວດ Tracking',th:'ตรวจเลขพัสดุ',en:'Check tracking'})}}</button>
           <button v-if="can('pages:connect') && canPrepare(order) && !order.shipmentDraft" type="button" data-testid="prepare-shipment" @click="prepare(order)">{{prepareLabel}}</button>
           <button v-if="can('pages:connect')" type="button" @click="openStatusModal(order)">{{l({lo:'ອັບເດດ',th:'อัปเดต',en:'Update'})}}</button>
           <button type="button" data-testid="edit-shipment-draft" v-if="order.shipmentDraft && canPrepare(order) && can('pages:connect')" @click="prepare(order)">{{l({lo:'ແກ້ຮ່າງ',th:'แก้ไขร่าง',en:'Edit draft'})}}</button>
@@ -767,7 +782,7 @@ async function saveStatusUpdate() {
       </article>
     </section>
 
-    <ShipmentPreparation v-if="preparing" :key="preparing.id" :order="preparing" :saved="[preparing.branchName,preparing.carrierCategoryTitle].filter(Boolean).join(' · ')" v-model:branch="prepBranch" v-model:category="prepCategory" @close="preparing=undefined" @saved="savedDraft"/>
+    <ShipmentPreparation v-if="preparing" :key="preparing.id" :order="preparing" @close="preparing=undefined" @saved="savedDraft"/>
     <!-- Create Order Dialog -->
     <AppEditorDialog v-model="createDialog" max-width="680" scrollable>
       <v-card class="dialog-card">

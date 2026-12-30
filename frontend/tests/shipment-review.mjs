@@ -6,26 +6,26 @@ import { renderToString } from 'vue/server-renderer'
 import * as vue from 'vue'
 import ts from 'typescript'
 
-const filename='components/ShipmentPreparation.vue'
+const filename='components/AnousithShipmentPreparation.vue'
 const {descriptor}=parse(readFileSync(filename,'utf8'),{filename})
 const script=compileScript(descriptor,{id:'shipment'})
 const js=ts.transpileModule(script.content,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
 const calls=[],exports={},activeAccount=vue.ref({id:'shop'})
 const inject={exports,require:name=>name==='vue'?vue:{},useLocale:()=>({l:x=>x.en}),useAuth:()=>({activeAccount}),
-  $fetch:(path,opts)=>calls.push({path,...opts}),...Object.fromEntries(['ref','reactive','computed','nextTick'].map(k=>[k,vue[k]]))}
+  $fetch:async(path,opts)=>{calls.push({path,...opts});return {state:'accepted',parcelId:'fixture-id'}},...Object.fromEntries(['ref','reactive','computed','nextTick','onMounted'].map(k=>[k,vue[k]]))}
 new Function(...Object.keys(inject),js)(...Object.values(inject))
 const component=exports.default
-const order={id:'synthetic',customerName:'Fixture',customerPhone:'02000000000',items:[{productName:'Scarf'}],currency:'LAK',isCod:true,codAmount:10000}
+const order={id:'synthetic',customerName:'Fixture',customerPhone:'02000000000',items:[{productName:'Scarf'}],currency:'LAK',isCod:true,codAmount:10000,branchId:'to',carrierCategoryId:'46'}
 let vm,saved=0
 const app=vue.createSSRApp({...component,setup(props,ctx){vm=component.setup(props,ctx);return ()=>vue.h('div',vm.draft.recipient)}},
- {order,branch:'to',category:'cat',saved:'',onSaved:()=>saved++})
+ {order,onSaved:()=>saved++})
 assert.match(await renderToString(app),/Fixture/)
 assert.equal(vm.draft.parcelName,'Scarf')
 assert.equal(vm.draft.codAmount,10000)
 await vm.save()
 assert.ok(vm.error.value)
 assert.equal(vm.reviewing.value,false)
-Object.assign(vm.draft,{originBranchId:'from',lengthCm:10,widthCm:5,heightCm:4,weightKg:1})
+Object.assign(vm.draft,{originBranchId:'from',lengthCm:20,widthCm:10,heightCm:10,weightKg:1})
 await vm.save()
 assert.equal(vm.reviewing.value,true)
 assert.equal(calls.length,0)
@@ -44,4 +44,10 @@ assert.deepEqual(Object.keys(call.body).sort(),['branchId','carrierCategoryId','
 assert.equal(call.body.branchId,'to')
 assert.equal(call.body.shipmentDraft.originBranchId,'from')
 assert.equal(call.body.shipmentDraft.phone,'+8562000000000')
-console.log('PASS shipment prefill, validation, review, workspace change, single draft write')
+calls.length=0
+await vm.save(true)
+assert.equal(calls.length,2)
+assert.equal(calls[1].path,'/api/shipping/synthetic')
+assert.equal(calls[1].body.confirm,true)
+assert.equal(calls[1].retry,0)
+console.log('PASS carrier-specific shipment prefill, validation, review, tenant change, single draft write and explicit sync')

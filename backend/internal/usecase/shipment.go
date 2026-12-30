@@ -1,6 +1,7 @@
 package usecase
 
 import (
+	"context"
 	"errors"
 	"github.com/meta-super-app/backend/internal/infrastructure/database"
 	"net/url"
@@ -61,4 +62,32 @@ func (manualCarrier) Apply(order database.OrderModel, in UpdateOrderStatusInput,
 		return errors.New("invalid shipment")
 	}
 	return nil
+}
+
+// ShipmentBookingAdapter defines the external carrier booking contract.
+// Implementations own their provider sessions, payload and durable idempotency.
+type ShipmentBookingAdapter interface {
+	CreateShipment(context.Context, string, string) (CarrierCreateResult, error)
+	CheckShipment(context.Context, string, string) (CarrierCreateResult, error)
+}
+
+var ErrCarrierUnsupported = errors.New("carrier does not support automatic booking")
+
+type ShipmentBookings map[string]ShipmentBookingAdapter
+
+func (r ShipmentBookings) Book(ctx context.Context, order database.OrderModel, checkOnly bool) (CarrierCreateResult, error) {
+	adapter := r[strings.TrimSpace(order.DeliveryCourier)]
+	if adapter == nil {
+		return CarrierCreateResult{}, ErrCarrierUnsupported
+	}
+	if checkOnly {
+		return adapter.CheckShipment(ctx, order.AccountID, order.ID)
+	}
+	return adapter.CreateShipment(ctx, order.AccountID, order.ID)
+}
+
+type CarrierCreateResult struct {
+	State    string `json:"state"`
+	ParcelID string `json:"parcelId,omitempty"`
+	Tracking string `json:"trackingId,omitempty"`
 }

@@ -1,20 +1,22 @@
 <script setup lang="ts">
 const { t, l } = useLocale()
 const route = useRoute()
+const carrierFocus=computed(()=>route.path==='/settings/shipping'||route.path==='/settings/anousith')
 const isIndex = computed(() => route.path.replace(/\/$/, '') === '/settings')
 
 const links = computed(() => [
   { to: '/settings', icon: 'mdi-account-outline', label: l({lo:'ໂປຣໄຟລ໌',th:'โปรไฟล์',en:'Profile'}) },
   { to: '/settings/team', icon: 'mdi-account-multiple-outline', label: l({lo:'ສະມາຊິກທີມ',th:'สมาชิกทีม',en:'Team members'}) },
   { to: '/settings/notifications', icon: 'mdi-bell-outline', label: l({lo:'ການແຈ້ງເຕືອນ',th:'การแจ้งเตือน',en:'Notifications'}) },
-  { to: '/settings/anousith', icon: 'mdi-truck-outline', label: 'Shipping / Anousith Express' },
+  { to: '/settings/shipping', icon: 'mdi-truck-outline', label: l({lo:'ຂົນສົ່ງ',th:'ขนส่ง',en:'Shipping'}) },
   { to: '/settings/billing', icon: 'mdi-credit-card-outline', label: l({lo:'ການຊຳລະ ແລະແພັກເກດ',th:'การเรียกเก็บเงินและแพ็กเกจ',en:'Billing & plans'}) },
 ])
 definePageMeta({ middleware: 'auth' })
 </script>
 
 <template>
-  <div class="settings-page">
+  <NuxtPage v-if="carrierFocus"/>
+  <div v-else class="settings-page">
     <AppPageHeader :title="t('nav.settings')">
       <v-btn v-if="!isIndex" to="/settings" variant="text" prepend-icon="mdi-arrow-left">{{ t('common.back') }}</v-btn>
     </AppPageHeader>

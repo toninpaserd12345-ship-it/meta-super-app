@@ -30,6 +30,13 @@ const mock=createServer(async(req,res)=>{
       res.statusCode=400
       return send({})
     }
+    if(req.url==='/api/v1/orders/'+token+'/shipment/book' && req.method==='POST'){
+      let raw=''
+      for await(const chunk of req)raw+=chunk
+      const input=JSON.parse(raw)
+      if(input.workspace!=='local'||input.confirm!==true){res.statusCode=400;return send({})}
+      return send({state:input.checkOnly?'synced':'accepted',parcelId:'fixture-id',...(input.checkOnly?{trackingId:'FX123'}:{})})
+    }
     if(req.url==='/api/v1/orders/'+token+'/anousith')return send({status:'COMPLETED',fulfillment:'delivered'})
     if(req.url==='/api/v1/orders/bound/test')return send({productId:'synthetic'})
     if(req.url==='/api/v1/orders/profit')return send([{Spend:6}])
@@ -65,6 +72,10 @@ try{
   assert.equal((await call('/api/anousith/session',login,'foreign')).status,403)
   assert.deepEqual(await (await call('/api/anousith/session',login)).json(),{state:'connected'})
   assert.equal((await (await call('/api/anousith/tracking/'+token,{workspace:'local',tracking:'FX001'})).json()).fulfillment,'delivered')
+  assert.equal((await call('/api/shipping/'+token,{workspace:'local',confirm:true},'foreign')).status,403)
+  assert.equal((await call('/api/shipping/'+token,{workspace:'local',confirm:false})).status,400)
+  assert.equal((await (await call('/api/shipping/'+token,{workspace:'local',confirm:true})).json()).state,'accepted')
+  assert.equal((await (await call('/api/shipping/'+token,{workspace:'local',confirm:true,checkOnly:true})).json()).trackingId,'FX123')
   assert.equal((await call('/api/auth/account',{accountId:'foreign'})).status,403)
   assert.equal((await (await call('/api/proxy/api/v1/orders/bound/test')).json()).productId,'synthetic')
   assert.equal((await (await call('/api/proxy/api/v1/orders',{confirmed:true})).json()).confirmed,true)

@@ -12,16 +12,34 @@ import (
 	"time"
 )
 
-func (h *Handler) WithAnousith(service *usecase.Anousith) *Handler { h.anousith = service; return h }
+func (h *Handler) WithShipmentBooking(name string, service usecase.ShipmentBookingAdapter) *Handler {
+	if h.bookings == nil {
+		h.bookings = make(usecase.ShipmentBookings)
+	}
+	if service != nil {
+		h.bookings[name] = service
+	}
+	return h
+}
+func (h *Handler) WithAnousith(service *usecase.Anousith) *Handler {
+	h.anousith = service
+	if service != nil {
+		h.WithShipmentBooking("Anousith Express", service)
+	}
+	return h
+}
 
 type merchantOperation func(context.Context, fiber.Ctx, string) (any, error)
 
 var invalidCarrierRequest = errors.New("invalid shipping request")
 
 func (h *Handler) merchantHandler(run merchantOperation) fiber.Handler {
+	return h.carrierHandler(run, func() bool { return h.anousith != nil })
+}
+func (h *Handler) carrierHandler(run merchantOperation, enabled func() bool) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set("Cache-Control", "private, no-store")
-		if h.anousith == nil {
+		if !enabled() {
 			return c.SendStatus(503)
 		}
 		account, ok := c.Locals("accountID").(string)
@@ -40,7 +58,7 @@ func (h *Handler) merchantHandler(run merchantOperation) fiber.Handler {
 			if !limited.Until.IsZero() {
 				c.Set("Retry-After", strconv.Itoa(max(1, int(time.Until(limited.Until).Seconds())+1)))
 			}
-			return fail(c, 429, "carrier_limit", "Anousith rate limit. Try again later.")
+			return fail(c, 429, "carrier_limit", "Carrier rate limit. Try again later.")
 		case e == nil:
 			return c.JSON(response)
 		case errors.Is(e, carrier.Unauthorized):
@@ -49,6 +67,12 @@ func (h *Handler) merchantHandler(run merchantOperation) fiber.Handler {
 			return fail(c, 404, "unverified", "No matching merchant bill in the recent tracking window.")
 		case errors.Is(e, gorm.ErrRecordNotFound):
 			return c.SendStatus(404)
+		case errors.Is(e, usecase.ErrCarrierUnsupported):
+			return fail(c, 422, "carrier_unsupported", "This carrier requires manual booking.")
+		case errors.Is(e, usecase.ErrCarrierDraft):
+			return fail(c, 400, "shipment_draft", "Check the shipment draft, carrier category, dimensions and COD.")
+		case errors.Is(e, usecase.ErrCarrierCOD):
+			return fail(c, 422, "carrier_cod", "Verify the Anousith COD account.")
 		case errors.Is(e, usecase.ErrShipmentConflict):
 			return fail(c, 409, "conflict", "Check the linked merchant, tracking number and order status.")
 		case c.Method() == "POST" && c.Params("id") == "":
@@ -70,7 +94,7 @@ func (h *Handler) merchantHandler(run merchantOperation) fiber.Handler {
 			}
 			return fail(c, 503, code, "Login unavailable. Check workspace connection status before retrying.")
 		default:
-			return fail(c, 502, "unavailable", "Anousith unavailable. Existing shipment details were preserved.")
+			return fail(c, 502, "unavailable", "Carrier unavailable. Existing shipment details were preserved.")
 		}
 	}
 
@@ -120,4 +144,21 @@ func (h *Handler) merchantDirectory(ctx context.Context, c fiber.Ctx, a string) 
 func (h *Handler) merchantVerification(ctx context.Context, _ fiber.Ctx, a string) (any, error) {
 	verified, err := h.anousith.Verified(ctx, a)
 	return fiber.Map{"verified": verified}, err
+}
+
+func (h *Handler) merchantCreate(ctx context.Context, c fiber.Ctx, a string) (any, error) {
+	var input struct {
+		Workspace string
+		Confirm   bool
+		CheckOnly bool
+	}
+	id := c.Params("id")
+	if _, err := uuid.Parse(id); err != nil || len(c.Body()) > 1024 || c.Bind().JSON(&input) != nil || input.Workspace != a || !input.Confirm {
+		return nil, invalidCarrierRequest
+	}
+	order, err := h.Orders.GetOrder(ctx, a, id)
+	if err != nil {
+		return nil, err
+	}
+	return h.bookings.Book(ctx, *order, input.CheckOnly)
 }

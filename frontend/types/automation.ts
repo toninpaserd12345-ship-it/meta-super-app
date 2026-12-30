@@ -96,9 +96,13 @@ export interface ShipmentDraft {
 }
 
 export interface Order {
+  carrierSyncState?:'submitting'|'ambiguous'|'accepted'|'synced'
+  carrierParcelId?:string
+  carrierSubmittedAt?:string
   shipmentDraft?: ShipmentDraft
   branchId?:string
   branchName?:string
+  branchProvinceId?:string
   branchAddress?:string
   carrierCategoryId?:string
   carrierCategoryTitle?:string

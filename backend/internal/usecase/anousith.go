@@ -250,6 +250,9 @@ func (u *Anousith) SyncSelection(ctx context.Context, a, id, tracking string, br
 	if e := g.Where("account_id=? AND id=?", a, id).First(&original).Error; e != nil {
 		return out, e
 	}
+	if original.CarrierSyncState != "" && original.CarrierSyncState != "synced" {
+		return out, ErrShipmentConflict
+	}
 	if original.FulfillmentStatus == "cancelled" || original.DeliveryTracking != "" && original.DeliveryTracking != tracking {
 		return out, ErrShipmentConflict
 	}

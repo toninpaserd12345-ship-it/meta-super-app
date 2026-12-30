@@ -1,0 +1,218 @@
+package usecase
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	carrier "github.com/meta-super-app/backend/internal/infrastructure/anousith"
+	db "github.com/meta-super-app/backend/internal/infrastructure/database"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+)
+
+func testCarrierDirectory() carrier.Directory {
+	price := float64(15000)
+	return carrier.Directory{Branches: []carrier.Location{{ID: "11", ProvinceID: "1"}, {ID: "12", ProvinceID: "2"}}, Categories: []carrier.Category{{ID: "46", Title: "Custom"}, {ID: "50", Title: "Document", PackagePrice: &price}}}
+}
+func testCarrierOrder(a string) db.OrderModel {
+	return db.OrderModel{ID: uuid.NewString(), AccountID: a, WarehouseID: uuid.NewString(), OrderNumber: uuid.NewString(), Currency: "LAK", FulfillmentStatus: "confirmed", DeliveryCourier: "Anousith Express", BranchID: "12", CarrierCategoryID: "46", ShipmentDraft: &db.ShipmentDraft{OriginBranchID: "11", ParcelName: "Test fixture", Recipient: "Fixture recipient", Phone: "+8562012345678", WidthCM: 10, HeightCM: 10, LengthCM: 20, WeightKg: 1}}
+}
+func TestBuildCarrierItem(t *testing.T) {
+	o := testCarrierOrder(uuid.NewString())
+	d := testCarrierDirectory()
+	item, e := buildCarrierItem(o, "123", d)
+	if e != nil || item.Width != 40 || item.Weight != 1 || item.PackagePrice != 8000 || item.ReceiverPhone != "12345678" || item.OriginProvinceID != "1" || item.DestProvinceID != "2" || item.IsCOD != "0" {
+		t.Fatalf("custom payload: %+v %v", item, e)
+	}
+	o.CarrierCategoryID = "50"
+	o.ShipmentDraft.FeePaid = true
+	o.ShipmentDraft.COD = true
+	o.ShipmentDraft.CODAmount = 18000
+	o.IsCOD = true
+	o.CODAmount = 18000
+	item, e = buildCarrierItem(o, "123", d)
+	if e != nil || item.Width != 0 || item.Weight != 0 || item.IsExtraItem != 1 || item.IsCOD != "1" || item.PackagePrice != 15000 || item.ItemValueKIP != 18000 || item.ChargeOnShop != 1 {
+		t.Fatalf("fixed payload: %+v %v", item, e)
+	}
+	o.ShipmentDraft.CODAmount = 18100
+	if _, e = buildCarrierItem(o, "123", d); !errors.Is(e, ErrCarrierDraft) {
+		t.Fatal("COD mismatch accepted")
+	}
+	o.ShipmentDraft.CODAmount = 18000
+	o.BranchID = "forged"
+	if _, e = buildCarrierItem(o, "123", d); !errors.Is(e, ErrCarrierDraft) {
+		t.Fatal("foreign branch accepted")
+	}
+}
+
+type createFixture struct {
+	creates  atomic.Int32
+	fail     atomic.Bool
+	tracking atomic.Bool
+}
+
+func (f *createFixture) RoundTrip(r *http.Request) (*http.Response, error) {
+	var in struct {
+		OperationName, Query string
+		Variables            struct{ Data carrier.ItemInput }
+	}
+	if e := json.NewDecoder(r.Body).Decode(&in); e != nil {
+		return nil, e
+	}
+	body := ""
+	switch in.OperationName {
+	case "CustomerLogin":
+		body = `{"data":{"customerLogin":{"accessToken":"fixture-token","data":{"id_list":"123"}}}}`
+	case "Customers":
+		body = `{"data":{"customers":{"data":[{"id_list":"123","isVerify":"PASS","Bank_KIP":""}]}}}`
+	case "CreateItemV2":
+		f.creates.Add(1)
+		if r.URL.String() != "https://pro.api.anousith.express/graphql" || r.Header.Get("Authorization") != "fixture-token" || r.Header.Get("Referer") != "https://app.anousith.express/" || !strings.Contains(in.Query, "createItemV2(data: $data)") || in.Variables.Data.CustomerID != "123" || in.Variables.Data.ItemStatus != "REQUESTED" {
+			return nil, errors.New("invalid contract")
+		}
+		if f.fail.Load() {
+			return nil, errors.New("network failure after write")
+		}
+		body = `{"data":{"createItemV2":{"_id":"parcel-123"}}}`
+	case "ItemsFinalCustomers":
+		body = `{"data":{"itemsFinalCustomers":{"total":0,"data":[]}}}`
+		if f.tracking.Load() {
+			body = `{"data":{"itemsFinalCustomers":{"total":2,"data":[{"_id":"unrelated","trackingId":"WRONG"},{"_id":"parcel-123","trackingId":"TRACK123"}]}}}`
+		}
+	default:
+		return nil, errors.New("unexpected Go operation")
+	}
+	return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+func TestCarrierCreateDB(t *testing.T) {
+	sock := os.Getenv("PACKDEE_TEST_SOCKET")
+	if sock == "" {
+		t.Skip("disposable PostgreSQL required")
+	}
+	g, e := gorm.Open(postgres.Open("host="+sock+" dbname=postgres sslmode=disable"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = g.AutoMigrate(&db.OrderModel{}, &db.AnousithConnection{}, &db.AnousithDirectory{}, &db.AnousithCooldown{}, &db.AnousithShipment{}); e != nil {
+		t.Fatal(e)
+	}
+	ctx := context.Background()
+	a := uuid.NewString()
+	fake := &createFixture{}
+	svc := NewAnousith(g, strings.Repeat("k", 32), carrier.Client{Transport: fake})
+	if _, e = svc.Connect(ctx, a, "fixture", "fixture"); e != nil {
+		t.Fatal(e)
+	}
+	var c db.AnousithConnection
+	if e = g.Where("account_id=?", a).First(&c).Error; e != nil {
+		t.Fatal(e)
+	}
+	raw, _ := json.Marshal(testCarrierDirectory())
+	if e = g.Create(&db.AnousithDirectory{AccountID: a, Revision: c.Revision, Data: raw, Expires: time.Now().Add(time.Hour)}).Error; e != nil {
+		t.Fatal(e)
+	}
+	o := testCarrierOrder(a)
+	cod := testCarrierOrder(a)
+	cod.IsCOD = true
+	cod.CODAmount = 18000
+	cod.ShipmentDraft.COD = true
+	cod.ShipmentDraft.CODAmount = 18000
+	if e = g.Create(&cod).Error; e != nil {
+		t.Fatal(e)
+	}
+	if _, e = svc.CreateShipment(ctx, a, cod.ID); !errors.Is(e, ErrCarrierCOD) || fake.creates.Load() != 0 {
+		t.Fatal("COD without verified KIP account must not be submitted", e)
+	}
+	if e = g.Create(&o).Error; e != nil {
+		t.Fatal(e)
+	}
+	if _, e = svc.CreateShipment(ctx, uuid.NewString(), o.ID); !errors.Is(e, gorm.ErrRecordNotFound) {
+		t.Fatal("tenant isolation", e)
+	}
+	if _, e = svc.CheckShipment(ctx, a, o.ID); !errors.Is(e, ErrShipmentConflict) || fake.creates.Load() != 0 {
+		t.Fatal("check-only submitted a new shipment")
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, e := svc.CreateShipment(ctx, a, o.ID); e != nil {
+				t.Error(e)
+			}
+		}()
+	}
+	wg.Wait()
+	if fake.creates.Load() != 1 {
+		t.Fatalf("duplicate writes: %d", fake.creates.Load())
+	}
+	got, e := svc.CreateShipment(ctx, a, o.ID)
+	if e != nil || got.State != "accepted" || got.ParcelID != "parcel-123" || got.Tracking != "" {
+		t.Fatalf("accepted: %+v %v", got, e)
+	}
+	fake.tracking.Store(true)
+	got, e = svc.CreateShipment(ctx, a, o.ID)
+	if e != nil || got.State != "synced" || got.Tracking != "TRACK123" {
+		t.Fatalf("reconcile: %+v %v", got, e)
+	}
+	if fake.creates.Load() != 1 {
+		t.Fatal("reconcile re-created parcel")
+	}
+	var stored db.OrderModel
+	if e = g.Where("id=?", o.ID).First(&stored).Error; e != nil || stored.FulfillmentStatus != "confirmed" || stored.DeliveryTracking != "TRACK123" {
+		t.Fatalf("order tracking/state mismatch: %v", e)
+	}
+	o2 := testCarrierOrder(a)
+	if e = g.Create(&o2).Error; e != nil {
+		t.Fatal(e)
+	}
+	fake.fail.Store(true)
+	got, e = svc.CreateShipment(ctx, a, o2.ID)
+	if e != nil || got.State != "ambiguous" {
+		t.Fatalf("ambiguous: %+v %v", got, e)
+	}
+	got, e = svc.CreateShipment(ctx, a, o2.ID)
+	if e != nil || got.State != "ambiguous" || fake.creates.Load() != 2 {
+		t.Fatal("ambiguous shipment was retried", got, e)
+	}
+}
+
+type dummyBooking struct{ creates, checks int }
+
+func (d *dummyBooking) CreateShipment(_ context.Context, a, id string) (CarrierCreateResult, error) {
+	d.creates++
+	return CarrierCreateResult{State: "accepted", ParcelID: id}, nil
+}
+func (d *dummyBooking) CheckShipment(_ context.Context, a, id string) (CarrierCreateResult, error) {
+	d.checks++
+	return CarrierCreateResult{State: "synced", Tracking: "fixture"}, nil
+}
+func TestShipmentRegistry(t *testing.T) {
+	a, b := &dummyBooking{}, &dummyBooking{}
+	registry := ShipmentBookings{"Anousith Express": a, "Future Carrier": b}
+	o := testCarrierOrder(uuid.NewString())
+	o.DeliveryCourier = "Future Carrier"
+	if _, e := registry.Book(context.Background(), o, false); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := registry.Book(context.Background(), o, true); e != nil {
+		t.Fatal(e)
+	}
+	if a.creates != 0 || a.checks != 0 || b.creates != 1 || b.checks != 1 {
+		t.Fatal("carrier routing incorrect")
+	}
+	o.DeliveryCourier = "Manual"
+	if _, e := registry.Book(context.Background(), o, false); !errors.Is(e, ErrCarrierUnsupported) {
+		t.Fatal("manual carrier must not be auto booked")
+	}
+}
