@@ -19,3 +19,14 @@ assert.equal(singleNativeChatLink('https://example.invalid/a https://example.inv
 assert.equal(singleNativeChatLink('https://user:secret@example.invalid'),undefined)
 assert.equal(singleNativeChatLink('x'.repeat(650)+' https://example.invalid'),undefined)
 console.log('PASS explicit single native CTA link validation')
+
+const composer={}
+new Function('exports',ts.transpile(readFileSync(new URL('../utils/chat-composer.ts',import.meta.url),'utf8'),{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}))(composer)
+assert.equal(composer.canSubmitComposer({key:'Enter'}),true)
+assert.equal(composer.canSubmitComposer({key:'Enter',isComposing:true}),false)
+assert.equal(composer.canSubmitComposer({key:'Enter',keyCode:229}),false)
+assert.equal(composer.canSubmitComposer({key:'Enter',shiftKey:true}),false)
+assert.equal(composer.shouldClearComposerDraft('old','old',false),true)
+assert.equal(composer.shouldClearComposerDraft('new draft','old',false),false)
+assert.equal(composer.shouldClearComposerDraft('draft','draft',true),false)
+console.log('PASS composer IME and in-flight draft protection')

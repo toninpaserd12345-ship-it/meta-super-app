@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {isInbound,isOutgoing,normalizeChatTime,mergeChatSeq,unreadCount,latestInboundSeq,type ReadCursor} from '~/utils/chat-unread'
 import {splitChatLinks,singleNativeChatLink} from '~/utils/chat-links'
+import {canSubmitComposer,shouldClearComposerDraft} from '~/utils/chat-composer'
 import {businessDateKey,formatBusinessTime} from '~/utils/business-time'
 import {checkoutErrorCode} from '~/utils/pos-recovery'
 import {clearRejectedManual} from '~/utils/manual-order-recovery'
@@ -58,6 +59,24 @@ const leads = ref<Record<string, Lead>>({})
 const conversations = ref<Record<string, ChatMessage[]>>({})
 const activeSender = ref<string | null>(null)
 const inputMessage = ref('')
+const composerInput = ref<HTMLInputElement|null>(null)
+// Call focus synchronously from the actual tap event. Deferring to nextTick
+// or an async send can lose iOS Safari's user-activation for the keyboard.
+function focusComposer() {
+  const input=composerInput.value
+  if(!input||!import.meta.client||document.activeElement===input)return
+  try{input.focus({preventScroll:true})}catch{input.focus()}
+}
+function sendComposerMessage(){
+  if(import.meta.client&&window.innerWidth<=640&&!sending.value&&inputMessage.value.trim())focusComposer()
+  void sendReply()
+}
+function onComposerEnter(event:KeyboardEvent){
+  if(!canSubmitComposer(event))return
+  event.preventDefault()
+  void sendReply()
+}
+
 const evtSource = ref<EventSource | null>(null)
 const sending = ref(false)
 const loadError = ref('')
@@ -1131,9 +1150,12 @@ const sendReply = async (explicitCode?: string, explicitReplySetId?: string) => 
   if (!msgToSend || !activeSender.value || sending.value) return
 
   const senderId=activeSender.value
+  const workspace=activeAccount.value?.id
+  const originalDraft=inputMessage.value
   const channel=activeSenderSummary.value
   const pageId=channel?.pageId
-  if(!pageId||!channel?.senderId||channel.platform==='unknown')return
+  if(!workspace||!pageId||!channel?.senderId||channel.platform==='unknown')return
+  const sameScope=()=>workspace===activeAccount.value?.id&&senderId===activeSender.value
 
   sending.value = true
   loadError.value = ''
@@ -1141,6 +1163,8 @@ const sendReply = async (explicitCode?: string, explicitReplySetId?: string) => 
   try {
     const res = await $fetch<{ status: string; reply_set_sent?: boolean; reply_set_name?: string; items_count?: number }>('/api/proxy/api/v1/chat/send', {
       method: 'POST',
+      retry:0,
+      headers:{'X-Packdee-Workspace':workspace},
       body: {
         page_id: pageId,
         recipient_id: channel.senderId,
@@ -1148,7 +1172,8 @@ const sendReply = async (explicitCode?: string, explicitReplySetId?: string) => 
         reply_set_id: explicitReplySetId || ''
       },
     })
-    inputMessage.value = ''
+    if(!sameScope())return
+    if(shouldClearComposerDraft(inputMessage.value,originalDraft,explicitCode!==undefined))inputMessage.value=''
     if (res.reply_set_sent) {
       sendSuccessNotice.value = l({
         lo: ` ສົ່ງຊຸດຂໍ້ຄວາມ “${res.reply_set_name}” (${res.items_count} ລາຍການ) ແລ້ວ!`,
@@ -1160,6 +1185,7 @@ const sendReply = async (explicitCode?: string, explicitReplySetId?: string) => 
     await fetchHistoryAndLeads(true)
     scrollToBottom()
   } catch (error: any) {
+    if(!sameScope())return
     const apiError = error?.data?.error
     const detail = error?.data?.detail
       || (typeof apiError === 'string' ? apiError : apiError?.message)
@@ -1779,18 +1805,24 @@ const formatTime = (ts: string) => {
             <span class="quick-btn-text">{{ l({ lo: 'ໄຟລ໌', th: 'ไฟล์', en: 'Attach' }) }}</span>
           </button>
           <input
+            ref="composerInput"
             v-model="inputMessage"
-            @keyup.enter="sendReply()"
+            @keydown.enter="onComposerEnter"
+            @click="focusComposer"
+            @touchend.passive="focusComposer"
             type="text"
+            inputmode="text"
+            enterkeyhint="send"
+            autocomplete="off"
+            autocapitalize="sentences"
             :aria-label="l({ lo: 'ພິມຂໍ້ຄວາມຕອບກັບ', th: 'พิมพ์ข้อความตอบกลับ', en: 'Type a message to reply' })"
             :placeholder="l({
               lo: 'ພິມຂໍ້ຄວາມ',
               th: 'พิมพ์ข้อความ',
               en: 'Message'
             })"
-            :disabled="sending"
           />
-          <button class="message-send-btn" type="button" :aria-label="l({lo:'ສົ່ງຂໍ້ຄວາມ',th:'ส่งข้อความ',en:'Send message'})" :disabled="sending||!inputMessage.trim()" @click="sendReply()">
+          <button class="message-send-btn" type="button" :aria-label="l({lo:'ສົ່ງຂໍ້ຄວາມ',th:'ส่งข้อความ',en:'Send message'})" :disabled="sending||!inputMessage.trim()" @mousedown.prevent @click="sendComposerMessage">
             <v-progress-circular v-if="sending" indeterminate size="18" width="2"/>
             <v-icon v-else icon="mdi-send"/>
           </button>
@@ -4071,7 +4103,7 @@ const formatTime = (ts: string) => {
   .chat-link-button{border:0;background:#fff;border-radius:10px;color:#1256ad;text-align:center}
   .chat-input-wrapper{border:0;background:#fff}
   .chat-main .chat-input{padding:2px 7px;gap:5px}
-  .chat-main .chat-input input{border:0;background:#f0f2f5;border-radius:22px;padding-inline:12px}
+  .chat-main .chat-input input{border:0;background:#f0f2f5;border-radius:22px;padding-inline:12px;pointer-events:auto;touch-action:manipulation;-webkit-user-select:text;user-select:text;position:relative;z-index:1;color:var(--color-text);caret-color:var(--color-primary)}
   .chat-main .chat-input .mobile-tools-trigger{background:transparent;color:var(--color-primary)}
   .chat-main .chat-input .message-send-btn{background:transparent;color:var(--color-primary)}
   .mobile-business-actions{display:flex;gap:7px;overflow-x:auto;scrollbar-width:none;padding:3px 9px 4px;white-space:nowrap;background:white}
