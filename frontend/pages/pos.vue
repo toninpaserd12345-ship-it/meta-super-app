@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { ItemsResponse, Product, ProductVariant, Warehouse, Order } from '~/types/automation'
+import {posRecoveryKey,restorePOS,clearRejectedPOS,type PendingPOS} from '~/utils/pos-recovery'
 definePageMeta({middleware:'auth'})
-const {can,activeAccount}=useAuth()
+const {can,activeAccount,user}=useAuth()
 const {l}=useLocale()
 if(!can('orders:create'))throw createError({statusCode:403,statusMessage:'POS permission required'})
 const [{data:productData,pending:productsLoading,error:productsError,refresh:refreshProducts},{data:warehouseData,error:warehouseError,refresh:refreshWarehouses}]=await Promise.all([
@@ -39,11 +40,34 @@ const received=ref<number|null>(null)
 const transferReference=ref('')
 const total=computed(()=>round(subtotal.value-Number(discount.value||0)))
 const customer=ref('');const phone=ref('');const error=ref('');const busy=ref(false);const complete=ref<Order>()
-const pendingRequest=ref<Record<string,unknown>>()
+const pendingRequest=shallowRef<PendingPOS>()
+const scope=computed(()=>({workspace:activeAccount.value?.id||'',actor:user.value?.id==null?'':String(user.value.id)}))
+const recoveryReady=ref(false)
+const recoveryError=ref(false)
+function restorePending(){
+ recoveryReady.value=false;recoveryError.value=false;pendingRequest.value=undefined
+ const {workspace,actor}=scope.value
+ if(!workspace||!actor||!import.meta.client)return
+ try{pendingRequest.value=restorePOS(sessionStorage.getItem(posRecoveryKey(workspace,actor)),workspace,actor)??undefined;recoveryReady.value=true}
+ catch{recoveryError.value=true}
+}
+function persistPending(p:PendingPOS){
+ try{sessionStorage.setItem(posRecoveryKey(p.workspace,p.actor),JSON.stringify(p));pendingRequest.value=p;return true}catch{return false}
+}
+function clearPending(p:PendingPOS){
+ try{sessionStorage.removeItem(posRecoveryKey(p.workspace,p.actor))}catch{}
+ if(scope.value.workspace===p.workspace&&scope.value.actor===p.actor)pendingRequest.value=undefined
+}
+const pendingSummary=computed(()=>{
+ const b=pendingRequest.value?.body
+ if(!b)return ''
+ const items=b.items as Line[]
+ return items.reduce((n,i)=>n+i.quantity,0)+' · '+money(round(items.reduce((n,i)=>n+i.quantity*i.unitPrice,0)-Number(b.discount||0)),String(b.currency||'LAK'))
+})
 const screen=ref<'catalog'|'cart'>('catalog')
 const brokenImages=ref<string[]>([])
 const money=(n:number,c=currency.value)=>new Intl.NumberFormat(undefined,{maximumFractionDigits:2}).format(n)+' '+c
-const locked=computed(()=>busy.value||!!pendingRequest.value)
+const locked=computed(()=>busy.value||!recoveryReady.value||!!pendingRequest.value)
 async function loadStock(){
  const epoch=++stockEpoch,location=warehouse.value,workspace=activeAccount.value?.id
  stockChecked.value=false
@@ -52,9 +76,9 @@ async function loadStock(){
 }
 function retryCatalog(){return Promise.all([refreshProducts(),refreshWarehouses(),loadStock()])}
 watch(warehouse,()=>{if(import.meta.client)void loadStock()})
-watch(()=>activeAccount.value?.id,()=>{lines.value=[];selection.value=undefined;complete.value=undefined;warehouse.value='';pendingRequest.value=undefined;transferReference.value='';error.value='';screen.value='catalog'})
+watch(()=>[scope.value.workspace,scope.value.actor],()=>{lines.value=[];selection.value=undefined;complete.value=undefined;warehouse.value='';transferReference.value='';error.value='';customer.value='';phone.value='';received.value=null;discount.value=0;screen.value='catalog';restorePending()},{flush:'sync'})
 watch(warehouses,w=>{if(!w.some(x=>x.id===warehouse.value))warehouse.value=w.find(x=>x.isDefault)?.id||w[0]?.id||''})
-onMounted(()=>{void loadStock()})
+onMounted(()=>{restorePending();void loadStock()})
 function variantAvailable(p:Product,v:ProductVariant){
  return stock.available({productId:p.id,color:v.color,size:v.size})??0
 }
@@ -107,23 +131,32 @@ function status(p:Product){
  return l({lo:'ມີ '+balances.value[p.id]+' ອັນ',th:'มี '+balances.value[p.id]+' ชิ้น',en:balances.value[p.id]+' available'})
 }
 async function checkout(){
- if(busy.value||(!valid.value&&!pendingRequest.value))return
+ if(busy.value||!recoveryReady.value||(!valid.value&&!pendingRequest.value))return
+ const {workspace,actor}=scope.value
+ if(!workspace||!actor||!can('orders:create'))return
+ const sameScope=()=>scope.value.workspace===workspace&&scope.value.actor===actor
+ const wasPending=!!pendingRequest.value
  busy.value=true;error.value=''
- const workspace=activeAccount.value?.id
+ let request=pendingRequest.value
  try{
-  if(!pendingRequest.value){
+  if(!request){
     await loadStock()
-    if(workspace!==activeAccount.value?.id||!valid.value)throw new Error(l({lo:'Stock ປ່ຽນແປງ. ກວດບິນຄືນ.',th:'สต็อกเปลี่ยน กรุณาตรวจบิล',en:'Stock changed. Review the cart.'}))
-    pendingRequest.value={pos:true,requestKey:crypto.randomUUID(),confirmed:true,warehouseId:warehouse.value,customerName:customer.value.trim()||'Walk-in',customerPhone:phone.value.trim(),currency:currency.value,discount:Number(discount.value),shippingFee:0,paymentMethod:payment.value,paymentStatus:'paid',fulfillmentStatus:'delivered',deliveryCourier:'Store Pickup',...(payment.value==='cash'?{cashReceived:received.value}:{paymentReference:transferReference.value.trim()}),items:lines.value.map(({key,...i})=>i)}
+    if(!sameScope()||!valid.value)throw new Error(l({lo:'Stock ປ່ຽນແປງ. ກວດບິນຄືນ.',th:'สต็อกเปลี่ยน กรุณาตรวจบิล',en:'Stock changed. Review the cart.'}))
+    request={workspace,actor,body:{pos:true,requestKey:crypto.randomUUID(),confirmed:true,warehouseId:warehouse.value,customerName:customer.value.trim()||'Walk-in',customerPhone:phone.value.trim(),currency:currency.value,discount:Number(discount.value),shippingFee:0,paymentMethod:payment.value,paymentStatus:'paid',fulfillmentStatus:'delivered',deliveryCourier:'Store Pickup',...(payment.value==='cash'?{cashReceived:received.value}:{paymentReference:transferReference.value.trim()}),items:lines.value.map(({key,...i})=>i)}}
+    if(!persistPending(request)){error.value=l({lo:'ເກັບລະຫັດບິນບໍ່ໄດ້. ຍັງບໍ່ອອກບິນ.',th:'ไม่สามารถเก็บรหัสบิล ยังไม่ได้ออกบิล',en:'Unable to save receipt retry key. No sale submitted.'});return}
   }
-  const order=await $fetch<Order>('/api/proxy/api/v1/orders',{method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace||''},body:pendingRequest.value})
-  if(workspace!==activeAccount.value?.id)return
-  complete.value=order;lines.value=[];pendingRequest.value=undefined;discount.value=0;received.value=null;transferReference.value='';customer.value='';phone.value='';screen.value='catalog'
-  clearApiCache('/proxy/api/v1/products');await Promise.all([refreshProducts(),loadStock()])
+  if(request.workspace!==workspace||request.actor!==actor||!sameScope())return
+  const order=await $fetch<Order>('/api/proxy/api/v1/orders',{method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace},body:request.body})
+  if(!order?.id||!order?.orderNumber)throw new Error('Receipt response incomplete')
+  clearPending(request)
+  if(!sameScope())return
+  complete.value=order;lines.value=[];discount.value=0;received.value=null;transferReference.value='';customer.value='';phone.value='';screen.value='catalog'
+  try{clearApiCache('/proxy/api/v1/products');await Promise.all([refreshProducts(),loadStock()])}catch{if(sameScope())stockChecked.value=false}
  }catch(e:any){
+   if(!sameScope())return
    const http=e?.statusCode||e?.response?.status
-   if(http===400||http===403||http===422)pendingRequest.value=undefined
-   error.value=pendingRequest.value?l({lo:'ຍັງບໍ່ຢືນຢັນຜົນ. ກົດລອງບິນເດີມອີກຄັ້ງ (ບໍ່ຊ້ຳບິນ).',th:'ยังไม่ยืนยันผล กดลองบิลเดิมอีกครั้ง (ไม่สร้างซ้ำ)',en:'Result unconfirmed. Retry the same receipt, without duplication.'}):e?.data?.message||e?.statusMessage||e?.message||'Checkout failed'
+   if(request&&clearRejectedPOS(http,wasPending))clearPending(request)
+   error.value=pendingRequest.value?l({lo:'ຍັງບໍ່ຢືນຢັນຜົນ. ກົດລອງບິນເດີມ ຢ່າຮັບເງິນຊ້ຳ.',th:'ยังไม่ยืนยันผล กดลองบิลเดิม อย่ารับเงินซ้ำ',en:'Result unconfirmed. Retry the same receipt; do not collect payment again.'}):e?.data?.message||e?.statusMessage||e?.message||'Checkout failed'
  }finally{busy.value=false}
 }
 </script>
@@ -133,6 +166,8 @@ async function checkout(){
    <div><h1>{{l({lo:'ຂາຍໜ້າຮ້ານ',th:'ขายหน้าร้าน',en:'Point of sale'})}}</h1><p>{{l({lo:'ເລືອກສິນຄ້າ ແລະ ອອກບິນ',th:'เลือกสินค้าและออกบิล',en:'Select products and issue a receipt'})}}</p></div>
    <NuxtLink class="history" :to="{path:'/orders',query:{origin:'pos'}}"><v-icon icon="mdi-receipt-text-outline" size="20"/>{{l({lo:'ປະຫວັດບິນ',th:'ประวัติบิล',en:'Receipts'})}}</NuxtLink>
   </header>
+  <div v-if="recoveryError" class="notice" role="alert">{{l({lo:'ອ່ານບິນຄ້າງບໍ່ໄດ້. ກວດປະຫວັດບິນກ່ອນ.',th:'อ่านบิลค้างไม่ได้ ตรวจประวัติบิลก่อน',en:'Unable to read pending receipt. Check receipt history before selling.'})}} <button @click="restorePending">{{l({lo:'ໂຫຼດຄືນ',th:'โหลดใหม่',en:'Reload'})}}</button></div>
+  <div v-if="pendingRequest" class="notice" role="alert"><strong>{{l({lo:'ມີບິນທີ່ຍັງບໍ່ຢືນຢັນ',th:'มีบิลที่ยังไม่ยืนยัน',en:'Unconfirmed receipt'})}}</strong> · {{pendingSummary}}<p>{{error||l({lo:'ລອງບິນເດີມກ່ອນຂາຍໃໝ່. ຢ່າຮັບເງິນຊ້ຳ.',th:'ลองบิลเดิมก่อนขายใหม่ อย่ารับเงินซ้ำ',en:'Resolve the same receipt before a new sale. Do not collect payment again.'})}}</p><button :disabled="busy" @click="checkout">{{busy?l({lo:'ກຳລັງກວດ...',th:'กำลังตรวจ...',en:'Checking…'}):l({lo:'ກວດບິນເດີມອີກຄັ້ງ',th:'ลองบิลเดิมอีกครั้ง',en:'Retry same receipt'})}}</button></div>
   <div class="location"><v-icon icon="mdi-warehouse" size="20"/><label for="pos-warehouse">{{l({lo:'ສາງ / ສາຂາ',th:'คลัง / สาขา',en:'Stock location'})}}</label><select id="pos-warehouse" v-model="warehouse" :disabled="locked"><option value="">—</option><option v-for="w in warehouses" :key="w.id" :value="w.id">{{w.name}}</option></select></div>
   <div v-if="warehouseError||!warehouse" class="notice" role="status">{{l({lo:'ເລືອກສາງທີ່ໃຊ້ຂາຍກ່ອນ',th:'เลือกคลังที่ใช้ขายก่อน',en:'Select an active stock location first'})}} <NuxtLink to="/warehouses">{{l({lo:'ຈັດການສາງ',th:'จัดการคลัง',en:'Manage locations'})}}</NuxtLink></div>
   <div v-if="complete" class="success" role="status"><v-icon icon="mdi-check-circle-outline" size="22"/><div><strong>{{l({lo:'ອອກບິນສຳເລັດ',th:'ออกบิลสำเร็จ',en:'Sale complete'})}}</strong><small>{{complete.orderNumber}} · {{money(complete.totalAmount,complete.currency)}}</small></div><NuxtLink :to="{path:'/orders',query:{order:complete.id}}">{{l({lo:'ເບິ່ງບິນ',th:'ดูบิล',en:'Receipt'})}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink></div>
@@ -176,8 +211,8 @@ async function checkout(){
      <p v-else class="hint">{{l({lo:'ຢືນຢັນຫຼັງເຫັນເງິນເຂົ້າແລ້ວ',th:'ยืนยันหลังตรวจสอบเงินเข้าแล้ว',en:'Confirm only after payment is received.'})}}</p>
      <details><summary>{{l({lo:'ຂໍ້ມູນລູກຄ້າ (ບໍ່ບັງຄັບ)',th:'ข้อมูลลูกค้า (ไม่บังคับ)',en:'Customer (optional)'})}}</summary><label for="pos-name">{{l({lo:'ຊື່',th:'ชื่อ',en:'Name'})}}</label><input id="pos-name" v-model="customer" :disabled="locked"/><label for="pos-phone">{{l({lo:'ເບີໂທ',th:'เบอร์โทร',en:'Phone'})}}</label><input id="pos-phone" v-model="phone" type="tel" :disabled="locked"/></details>
     </div>
-    <p v-if="error" class="notice" role="alert">{{error}}</p>
-    <label v-if="lines.length && payment==='transfer'" class="transfer-reference">{{l({lo:'ເລກອ້າງອີງເງິນໂອນທີ່ຮັບແລ້ວ',th:'เลขอ้างอิงเงินโอนที่ได้รับแล้ว',en:'Received bank transfer reference'})}}<input v-model="transferReference" type="text" maxlength="120" :disabled="locked" required></label><button v-if="lines.length||pendingRequest" class="checkout" :disabled="busy||(!valid&&!pendingRequest)" @click="checkout"><v-icon icon="mdi-check-circle-outline" size="20"/>{{busy?l({lo:'ກຳລັງອອກບິນ...',th:'กำลังออกบิล...',en:'Issuing receipt…'}):pendingRequest?l({lo:'ກວດບິນເດີມອີກຄັ້ງ',th:'ลองบิลเดิมอีกครั้ง',en:'Retry same receipt'}):l({lo:'ຢືນຢັນຮັບເງິນ ແລະ ອອກບິນ',th:'ยืนยันรับเงินและออกบิล',en:'Confirm payment & issue receipt'})}}</button>
+    <p v-if="error&&!pendingRequest" class="notice" role="alert">{{error}}</p>
+    <label v-if="lines.length && payment==='transfer'" class="transfer-reference">{{l({lo:'ເລກອ້າງອີງເງິນໂອນທີ່ຮັບແລ້ວ',th:'เลขอ้างอิงเงินโอนที่ได้รับแล้ว',en:'Received bank transfer reference'})}}<input v-model="transferReference" type="text" maxlength="120" :disabled="locked" required></label><button v-if="lines.length&&!pendingRequest" class="checkout" :disabled="locked||!valid" @click="checkout"><v-icon icon="mdi-check-circle-outline" size="20"/>{{busy?l({lo:'ກຳລັງອອກບິນ...',th:'กำลังออกบิล...',en:'Issuing receipt…'}):pendingRequest?l({lo:'ກວດບິນເດີມອີກຄັ້ງ',th:'ลองบิลเดิมอีกครั้ง',en:'Retry same receipt'}):l({lo:'ຢືນຢັນຮັບເງິນ ແລະ ອອກບິນ',th:'ยืนยันรับเงินและออกบิล',en:'Confirm payment & issue receipt'})}}</button>
    </section>
   </div>
   <div v-if="screen==='catalog'&&count" class="mobile-cartbar"><div><small>{{count}} {{l({lo:'ອັນ',th:'ชิ้น',en:'items'})}}</small><strong>{{money(total)}}</strong></div><button @click="screen='cart'"><v-icon icon="mdi-cart-outline" size="20"/>{{l({lo:'ເບິ່ງບິນ',th:'ดูตะกร้า',en:'View cart'})}} <v-icon icon="mdi-chevron-right" size="20"/></button></div>
