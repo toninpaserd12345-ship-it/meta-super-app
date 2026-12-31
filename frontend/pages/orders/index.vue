@@ -867,19 +867,19 @@ async function saveStatusUpdate() {
 </script>
 
 <template>
-  <div class="orders-page">
-    <AppPageHeader :title="l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})">
-        <v-btn v-if="can('orders:create')" :disabled="!manualRecoveryReady||!!pendingManualOrder||creating" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openCreateOrder">
+  <div class="orders-page" :class="{'bills-view':billView==='bills'}">
+    <AppPageHeader :title="billView==='bills'?l({lo:'ບິນທັງໝົດ',th:'บิลทั้งหมด',en:'All bills'}):l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})">
+        <v-btn v-if="billView!=='bills'&&can('orders:create')" :disabled="!manualRecoveryReady||!!pendingManualOrder||creating" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openCreateOrder">
           {{ l({ lo: 'ສ້າງອໍເດີໃໝ່', th: 'สร้างออเดอร์ใหม่', en: 'New Order' }) }}
         </v-btn>
       </AppPageHeader>
       <div class="order-links">
         <NuxtLink v-if="can('settings:update')" to="/orders/carrier-inbox"><v-icon icon="mdi-package-variant-closed" size="18"/> {{l({lo:'ບິນຂົນສົ່ງ',th:'บิลขนส่ง',en:'Carrier bills'})}}</NuxtLink>
         <NuxtLink to="/orders/returns"><v-icon icon="mdi-package-variant" size="18"/> {{l({lo:'ຮັບສິນຄ້າຄືນ',th:'รับสินค้าคืน',en:'Returns'})}}</NuxtLink>
-        <NuxtLink v-if="can('settings:update')" data-testid="carrier-connection" :to="{path:'/settings/shipping',query:{from:'orders'}}" :class="{connected:connection==='connected'}">
+        <NuxtLink v-if="can('settings:update')&&(billView!=='bills'||connection!=='connected')" data-testid="carrier-connection" :to="{path:'/settings/shipping',query:{from:'orders'}}" :class="{connected:connection==='connected'}">
           <v-icon :icon="connection==='connected'?'mdi-check-circle-outline':'mdi-truck-outline'" size="18"/> {{connectionLabel}}
         </NuxtLink>
-        <span v-else>{{connection==='connected'?'Anousith connected':'Anousith Express'}}</span>
+        <span v-else-if="billView!=='bills'">{{connection==='connected'?'Anousith connected':'Anousith Express'}}</span>
 
       </div>
 
@@ -2580,6 +2580,7 @@ async function saveStatusUpdate() {
 
 @media(max-width:650px){.queue-column-head{display:none}}
 .receipt-paper-head{display:flex;justify-content:space-between;gap:10px;align-items:baseline;font-size:14px;padding-bottom:12px;border-bottom:1px dashed var(--color-border)}.receipt-paper-head strong{font-size:17px}.receipt-paper-head span{color:var(--color-text-secondary);font-size:12px}.receipt-paper-route{display:grid;grid-template-columns:1fr 20px 1fr;text-align:center;align-items:center;gap:8px;padding:12px 0;border-bottom:1px dashed var(--color-border)}.receipt-paper-route>div,.receipt-paper-people>div{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}.receipt-paper-route small,.receipt-paper-people small{font-size:12px;color:var(--color-text-secondary)}.receipt-paper-route strong,.receipt-paper-people strong{font-size:14px}.receipt-paper-people{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px 0;border-bottom:1px dashed var(--color-border)}.receipt-paper-people>div+div{border-left:1px solid var(--color-border);padding-left:12px}.receipt-paper-address{font-size:13px;padding:8px 0;color:var(--color-text-secondary)}.receipt-paper-status{display:grid;gap:4px;padding:12px 0;border-top:1px dashed var(--color-border)}.receipt-paper-status span{font-size:13px;color:var(--color-text-secondary)}.receipt-body .receipt-evidence,.receipt-body .receipt-calculations,.receipt-body .receipt-items-list{background:transparent;border-radius:0;box-shadow:none;border:0;border-top:1px dashed var(--color-border);padding:10px 0;margin:8px 0}.receipt-body .order-source{margin:4px 0;border-block:0;border-top:1px dashed var(--color-border)}
+.bills-view .order-links{margin-block:4px 8px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}.bills-view .order-links>a{flex:0 0 auto;min-height:32px;padding-block:4px}
 </style>
 
 <style>
@@ -2595,4 +2596,5 @@ async function saveStatusUpdate() {
  .pos-print-line small{display:block}
 }
 .receipt-paper-head{display:flex;justify-content:space-between;gap:10px;align-items:baseline;font-size:14px;padding-bottom:12px;border-bottom:1px dashed var(--color-border)}.receipt-paper-head strong{font-size:17px}.receipt-paper-head span{color:var(--color-text-secondary);font-size:12px}.receipt-paper-route{display:grid;grid-template-columns:1fr 20px 1fr;text-align:center;align-items:center;gap:8px;padding:12px 0;border-bottom:1px dashed var(--color-border)}.receipt-paper-route>div,.receipt-paper-people>div{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}.receipt-paper-route small,.receipt-paper-people small{font-size:12px;color:var(--color-text-secondary)}.receipt-paper-route strong,.receipt-paper-people strong{font-size:14px}.receipt-paper-people{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px 0;border-bottom:1px dashed var(--color-border)}.receipt-paper-people>div+div{border-left:1px solid var(--color-border);padding-left:12px}.receipt-paper-address{font-size:13px;padding:8px 0;color:var(--color-text-secondary)}.receipt-paper-status{display:grid;gap:4px;padding:12px 0;border-top:1px dashed var(--color-border)}.receipt-paper-status span{font-size:13px;color:var(--color-text-secondary)}.receipt-body .receipt-evidence,.receipt-body .receipt-calculations,.receipt-body .receipt-items-list{background:transparent;border-radius:0;box-shadow:none;border:0;border-top:1px dashed var(--color-border);padding:10px 0;margin:8px 0}.receipt-body .order-source{margin:4px 0;border-block:0;border-top:1px dashed var(--color-border)}
+.bills-view .order-links{margin-block:4px 8px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}.bills-view .order-links>a{flex:0 0 auto;min-height:32px;padding-block:4px}
 </style>
