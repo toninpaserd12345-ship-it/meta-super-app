@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {openParcelLabels,validCarrierTracking,type ParcelLabel} from '~/utils/parcel-label'
+import {openParcelLabels,closeParcelLabels,validCarrierTracking,type ParcelLabel} from '~/utils/parcel-label'
 import { businessDateKey, formatBusinessDateTime } from "~/utils/business-time"
 import {describeAnousithError} from "~/utils/anousith-error"
 import {carrierAdoptionKey,restoreCarrierAdoption,freshAdoptionRejected,type PendingCarrierAdoption} from '~/utils/carrier-adoption-recovery'
@@ -102,9 +102,10 @@ function printParcels(parcels:Parcel[]){
  labelError.value=''
  const labels:ParcelLabel[]=parcels.filter(canPrintParcel).map(p=>({code:p.trackingId,codeKind:'carrier',carrier:'Anousith Express',recipient:p.receiverName,phone:p.receiverPhone,destination:p.destBranchId?.branch_name||'',sender:activeAccount.value?.name||'',origin:p.originBranchId?.branch_name||'',contents:p.itemName,cod:cod(p),reference:p.linkedOrderNumber}))
  try{if(openParcelLabels(labels))return}catch{}
- labelError.value=l({lo:'ເປີດໜ້າພິມບໍ່ໄດ້. ອະນຸຍາດ Pop-ups.',th:'เปิดหน้าพิมพ์ไม่ได้ อนุญาตป๊อปอัป',en:'Unable to open print preview. Allow pop-ups.'})
+ labelError.value=l({lo:'ເປີດໜ້າພິມບໍ່ໄດ້. ກວດຂໍ້ມູນແລ້ວລອງໃໝ່.',th:'เปิดหน้าพิมพ์ไม่ได้ ตรวจข้อมูลแล้วลองใหม่',en:'Unable to open print preview. Check data and retry.'})
 }
-watch([from,through,()=>activeAccount.value?.id,search,scope,billType,parcelState,lane,page],()=>{labelSelection.value=[];labelError.value=''})
+watch([from,through,()=>activeAccount.value?.id,search,scope,billType,parcelState,lane,page],()=>{labelSelection.value=[];labelError.value='';closeParcelLabels()})
+onBeforeUnmount(closeParcelLabels)
 const valid=computed(()=>!!from.value&&!!through.value&&through.value<=today&&Date.parse(through.value)>=Date.parse(from.value)&&(Date.parse(through.value)-Date.parse(from.value))/86400000<=30)
 const money=(value:number|null|undefined,cur='LAK')=>value==null?'—':Number(value).toLocaleString('en-US')+' '+cur
 function cod(p:Parcel){

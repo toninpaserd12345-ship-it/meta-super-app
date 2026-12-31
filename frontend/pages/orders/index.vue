@@ -3,7 +3,7 @@ import { formatBusinessDateTime, formatBusinessTime } from "~/utils/business-tim
 import {checkoutErrorCode} from "~/utils/pos-recovery"
 import {manualRecoveryKey,restoreManualOrder,clearRejectedManual,type PendingManualOrder} from "~/utils/manual-order-recovery"
 import { validOrderPhone } from "~/utils/order-phone"
-import { barcodeSvg, openParcelLabels, validCarrierTracking, type ParcelLabel } from '~/utils/parcel-label'
+import { barcodeSvg, openParcelLabels, closeParcelLabels, validCarrierTracking, type ParcelLabel } from '~/utils/parcel-label'
 import { orderReceiptEvidence } from "~/utils/order-receipt-evidence"
 import { platformLabel } from "~/utils/chat-channel"
 import { supportsAutomaticShipping, shippingChoices } from "~/utils/shipping-providers"
@@ -271,7 +271,7 @@ function orderLabel(order: Order, useCurrentSender=false): ParcelLabel {
 function printLabels(labels: ParcelLabel[], paper:'thermal'|'a4'='thermal') {
   try { if(openParcelLabels(labels,paper))return } catch {}
   noticeType.value='error'
-  notice.value=l({lo:'ເປີດໜ້າພິມບໍ່ໄດ້. ກວດ Tracking ແລະອະນຸຍາດ Pop-ups.',th:'เปิดหน้าพิมพ์ไม่ได้ ตรวจ Tracking และอนุญาตป๊อปอัป',en:'Unable to open print preview. Check tracking and allow pop-ups.'})
+  notice.value=l({lo:'ເປີດໜ້າພິມບໍ່ໄດ້. ກວດ Tracking ແລ້ວລອງໃໝ່.',th:'เปิดหน้าพิมพ์ไม่ได้ ตรวจ Tracking แล้วลองใหม่',en:'Unable to open print preview. Check tracking and retry.'})
 }
 function openWaybill(order: Order) {
   if(order.origin==='pos'){openReceipt(order);void printSalesReceipt();return}
@@ -285,7 +285,8 @@ function triggerPrint() {
   if(waybillOrder.value)printLabels([orderLabel(waybillOrder.value,true)],waybillPrintSize.value)
 }
 const labelSelection=ref<string[]>([])
-watch(()=>activeAccount.value?.id,()=>{labelSelection.value=[];waybillDialog.value=false;waybillOrder.value=null})
+watch(()=>activeAccount.value?.id,()=>{labelSelection.value=[];waybillDialog.value=false;waybillOrder.value=null;closeParcelLabels()})
+onBeforeUnmount(closeParcelLabels)
 function extractDestination(address?:string){return address?.split(',')[0]||'—'}
 
 // Status Update Modal
