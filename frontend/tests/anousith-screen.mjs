@@ -3,7 +3,7 @@ import {createServer} from 'node:http'
 import {spawn} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
 import assert from 'node:assert/strict'
-let mode='disconnected',reads=0,writes=0
+let mode='disconnected',reads=0,writes=0,newReplyReads=0
 const mock=createServer(async(req,res)=>{
  res.setHeader('content-type','application/json')
  const send=(code,data={})=>{res.statusCode=code;res.end(JSON.stringify(data))}
@@ -43,6 +43,7 @@ const mock=createServer(async(req,res)=>{
   id:'order'+index,orderNumber:'Q-'+index,customerName:'Synthetic '+index,items:[],currency:'LAK',totalAmount:12000,
   fulfillmentStatus:'confirmed',paymentStatus:'unpaid',deliveryCourier:'Anousith Express',shipmentDraft:draft?{recipient:'Synthetic 1'}:undefined
  }))})
+ if(req.method==='GET'&&req.url==='/api/v1/replies/new'){newReplyReads++;return send(404)}
  if(req.method==='GET'&&['/api/v1/replies','/api/v1/team'].includes(req.url))return send(200,[])
  if(req.method==='GET'&&req.url.startsWith('/api/v1/'))return send(200,{items:[]})
  send(404)
@@ -111,6 +112,17 @@ try{
    assert.doesNotMatch(await chat.text(),/Cannot access .* before initialization/)
  }
  console.log('PASS chat deep-link SSR')
+ const newReply=await fetch(base+'/replies/new',{headers,redirect:'manual'})
+ assert.equal(newReply.status,200)
+ const newHTML=(await newReply.text()).split('<script type="application/json"')[0]
+ assert.ok(newHTML.includes('data-testid="reply-editor"') && newHTML.includes('data-mode="new"') && newHTML.includes('id="reply-item-1"'), 'one-page blank text composer')
+ assert.equal(newReplyReads,0,'never fetch /api/v1/replies/new')
+ assert.equal(writes,0)
+ mode='staff'
+ assert.equal((await fetch(base+'/replies/new',{headers,redirect:'manual'})).status,403)
+ mode='connected'
+ console.log('PASS new reply editor SSR, no empty record fetch or write, staff denied')
+
  // Ads navigation is rendered only with loopback data, never with live Meta.
  for (const path of ['/ads','/ads-intelligence','/ads-battle','/ads-playbook']) {
    const screen=await fetch(base+path,{headers,redirect:'manual'})

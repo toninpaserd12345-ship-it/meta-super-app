@@ -7,7 +7,7 @@ const piece=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexO
 const items=ref([{id:'persisted-1',editorKey:'original',type:'text',content:'hello',orderIndex:0,isEnabled:true},{id:'persisted-2',editorKey:'other',type:'image',content:'https://fixture.invalid/p.png',orderIndex:1,isEnabled:true}])
 const replySet=ref({id:'set',name:'QA',items:items.value.map(i=>({...i}))})
 const name=ref('QA'),canEdit=ref(true),saving=ref(false),uploadingIndex=ref(-1),recordingIndex=ref(-1),requestingMic=ref(false),libraryOpen=ref(false),libraryKind=ref(),libraryTarget=ref('')
-const scope={items,replySet,name,canEdit,saving,uploadingIndex,recordingIndex,requestingMic,libraryOpen,libraryKind,libraryTarget,editorDisposed:false,computed,tr:(_lo,_th,en)=>en,keyForEditor:(()=>{let n=0;return()=> 'new-'+(++n)})()}
+const scope={isNew:false,createdSetId:ref(''),items,replySet,name,canEdit,saving,uploadingIndex,recordingIndex,requestingMic,libraryOpen,libraryKind,libraryTarget,editorDisposed:false,computed,tr:(_lo,_th,en)=>en,keyForEditor:(()=>{let n=0;return()=> 'new-'+(++n)})()}
 const js=ts.transpile((piece('const validMediaUrl','function acceptFor')+piece('function openReplyLibrary','function triggerNativeUpload')).replaceAll('import.meta.client','false'),{target:ts.ScriptTarget.ES2022})
 const f=Function(...Object.keys(scope),js+';return {moveItem,duplicateItem,addItem,removeItem,insertVariable,canSave,cleanItems,changed,validMediaUrl,openReplyLibrary,chooseReplyMedia}')(...Object.values(scope))
 assert.equal(f.changed.value,false)
@@ -21,3 +21,26 @@ assert.equal(f.validMediaUrl('https://user:pass@example.invalid/p.png'),false)
 assert.equal(f.validMediaUrl('https://example.invalid/p.png'),true)
 items.value[1].isEnabled=true;f.openReplyLibrary(1);assert.equal(libraryKind.value,'image');assert.throws(()=>f.chooseReplyMedia({id:'other',kind:'audio',url:'https://example.invalid/a.mp3'}));f.chooseReplyMedia({id:'fixture',kind:'image',url:'https://example.invalid/reused.png'});assert.equal(items.value[1].content,'https://example.invalid/reused.png');libraryOpen.value=false;
 console.log('PASS reply editor identity, duplicate, ordered payload, dirty state, upload/role locks and HTTPS validation')
+
+const newItems=ref([{editorKey:'blank',type:'text',content:'',orderIndex:0,isEnabled:true}])
+const createID=ref(''),newName=ref(''),newSaving=ref(false)
+const requests=[],routes=[]
+let failCreate=true
+const newScope={...scope,isNew:true,createdSetId:createID,items:newItems,name:newName,replySet:ref(null),saving:newSaving,
+ canEdit:ref(true),uploadingIndex:ref(-1),recordingIndex:ref(-1),requestingMic:ref(false),libraryOpen:ref(false),
+ editorAccountId:'fixture-shop',notice:ref(''),noticeType:ref(''),errorMessage:e=>String(e),clearApiCache:()=>{},
+ router:{replace:async path=>routes.push(path)},refresh:async()=>{throw Error('new create must not use old refresh')},
+ $fetch:async(path,options)=>{requests.push({path,options});if(failCreate)throw Error('fixture failure');return {id:'new-set',items:options.body.items}},
+}
+const createJs=ts.transpile((piece('const validMediaUrl','function acceptFor')+piece('async function saveChanges','onBeforeRouteLeave')).replaceAll('import.meta.client','false'),{target:ts.ScriptTarget.ES2022})
+const create=Function(...Object.keys(newScope),createJs+';return {addItem,canSave,saveChanges,changed}')(...Object.values(newScope))
+assert.equal(create.changed.value,false)
+create.addItem('image');assert.equal(newItems.value.length,1);assert.equal(newItems.value[0].type,'image')
+newItems.value[0].content='https://fixture.invalid/image.png';newName.value='One screen'
+create.addItem('text');newItems.value[1].content='Second'
+assert.equal(create.canSave.value,true)
+await create.saveChanges();assert.equal(newItems.value.length,2);assert.equal(createID.value,'');assert.equal(routes.length,0)
+failCreate=false;await create.saveChanges();assert.equal(createID.value,'new-set');assert.deepEqual(routes,['/replies/new-set'])
+assert.equal(requests.length,2);for(const request of requests){assert.equal(request.path,'/api/proxy/api/v1/replies');assert.equal(request.options.method,'POST');assert.equal(request.options.retry,0);assert.equal(request.options.headers['X-Packdee-Workspace'],'fixture-shop');assert.deepEqual(request.options.body.items.map(x=>x.type),['image','text'])}
+await create.saveChanges();assert.equal(requests.length,2)
+console.log('PASS single-page create validates all content, one POST, retains failed draft, avoids duplicate after success')

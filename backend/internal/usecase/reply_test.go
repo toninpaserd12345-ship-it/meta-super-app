@@ -124,3 +124,31 @@ func TestReplySetUpdateItemsNormalizesVoiceAndVideo(t *testing.T) {
 		t.Fatalf("types not normalized properly: %v, %v, %v", fetched[0].Type, fetched[1].Type, fetched[2].Type)
 	}
 }
+
+func TestCreateReplyWithItemsValidationAndCompatibility(t *testing.T) {
+	ctx := context.Background()
+	repo := repository.NewMemory("")
+	svc := usecase.NewReply(repo)
+	invalid := [][]domain.ReplyItem{
+		{},
+		{{Type: "text", Content: "", IsEnabled: true}},
+		{{Type: "image", Content: "https://", IsEnabled: true}},
+		{{Type: "text", Content: "disabled", IsEnabled: false}},
+		{{Type: "unknown", Content: "valid", IsEnabled: true}},
+	}
+	for _, items := range invalid {
+		if _, err := svc.CreateSetWithItems(ctx, "a", "u", "user", "", "Invalid", items); !errors.Is(err, usecase.ErrInvalidReplyItems) {
+			t.Fatalf("invalid items accepted: %v", err)
+		}
+	}
+	if sets, _ := svc.GetSets(ctx, "a"); len(sets) != 0 {
+		t.Fatal("invalid draft created a set")
+	}
+	set, err := svc.CreateSetWithItems(ctx, "a", "u", "user", "", "Valid", []domain.ReplyItem{{Type: "text", Content: "Hello", IsEnabled: true}, {Type: "video", Content: "https://fixture.invalid/v.mp4", IsEnabled: false}})
+	if err != nil || len(set.Items) != 2 || set.Items[0].ID == "" || set.Items[1].IsEnabled {
+		t.Fatalf("created items invalid %v, %#v", err, set)
+	}
+	if _, err = svc.CreateSet(ctx, "a", "u", "user", "", "Legacy"); err != nil {
+		t.Fatalf("legacy create: %v", err)
+	}
+}

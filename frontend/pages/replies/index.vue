@@ -11,10 +11,7 @@ if (!can('pages:read')) throw createError({ statusCode: 403, statusMessage: 'You
 const { data: setData, pending, error, refresh } = await useApi<ReplySet[]>('/proxy/api/v1/replies')
 const sets = computed(() => setData.value || [])
 
-const createDialog = ref(false)
 const deleteDialog = ref(false)
-const newSetName = ref('')
-const creating = ref(false)
 const deleting = ref(false)
 const setToDelete = ref<ReplySet | null>(null)
 const notice = ref('')
@@ -39,9 +36,8 @@ async function copyTriggerCode(name: string) {
   notice.value = locale.value === 'lo' ? `ຄັດລອກລະຫັດ #${name} ສຳເລັດ! ພ້ອມນຳໄປພິມໃນແຊັດ.` : `คัดลอกรหัส #${name} สำเร็จ! พร้อมนำไปพิมพ์ในแชท.`
 }
 
-function openCreateDialog() {
-  newSetName.value = ''
-  createDialog.value = true
+function openCreateDialog(){
+  if(can('pages:connect'))void router.push('/replies/new')
 }
 
 function itemStats(items: ReplyItem[]) {
@@ -57,27 +53,6 @@ function errorMessage(error: unknown, fallback: string) {
   return (typeof upstream === 'string' ? upstream : upstream?.message) || value.data?.message || value.statusMessage || fallback
 }
 
-async function createSet() {
-  const name = newSetName.value.trim()
-  if (!name || creating.value || !can('pages:connect')) return
-  creating.value = true
-  notice.value = ''
-  try {
-    const created = await $fetch<ReplySet>('/api/proxy/api/v1/replies', {
-      method: 'POST',
-      body: { name },
-    })
-    clearApiCache('/proxy/api/v1/replies')
-    createDialog.value = false
-    newSetName.value = ''
-    await router.push(`/replies/${created.id}`)
-  } catch (error) {
-    noticeType.value = 'error'
-    notice.value = errorMessage(error, 'Unable to create the Reply Set.')
-  } finally {
-    creating.value = false
-  }
-}
 
 function requestDelete(set: ReplySet) {
   setToDelete.value = set
@@ -157,20 +132,7 @@ async function deleteSet() {
     <v-btn v-else variant="outlined" @click="search=''; sourceFilter='all'">{{ locale==='lo'?'ລ້າງການຄົ້ນຫາ':'Clear search' }}</v-btn>
   </section>
 
-  <AppEditorDialog v-model="createDialog" max-width="500">
-    <v-card class="dialog-card">
-      <v-card-title>{{l({lo:'ສ້າງຊຸດຂໍ້ຄວາມ',th:'สร้างชุดข้อความ',en:'Create reply set'})}}</v-card-title>
-      <v-card-text>
-        <v-alert v-if="notice && noticeType === 'error'" type="error" variant="tonal" class="mb-3">{{ notice }}</v-alert>
-        <v-text-field v-model="newSetName"  :label="l({lo:'ຊື່ຊຸດຂໍ້ຄວາມ',th:'ชื่อชุดข้อความ',en:'Set name'})" :placeholder="l({lo:'ຕົວຢ່າງ: ລາຄາສິນຄ້າ',th:'ตัวอย่าง: ราคาสินค้า',en:'e.g. Product prices'})" variant="outlined" maxlength="120" counter @keyup.enter="createSet"/>
-        <p class="dialog-hint">{{l({lo:'ຊື່ຊຸດນີ້ອາດໃຊ້ເປັນຄຳສັ່ງຕອບກັບ. ໃຊ້ຊື່ທີ່ຈື່ງ່າຍ ແລະບໍ່ຊ້ຳກັນ.',th:'ชื่อชุดนี้อาจใช้เป็นคำสั่งตอบกลับ ตั้งชื่อที่จำง่ายและไม่ซ้ำ',en:'This name can trigger replies. Choose a distinct, memorable name.'})}}</p>
-      </v-card-text>
-      <v-card-actions>
-        <v-btn variant="text" @click="createDialog=false">{{l({lo:'ຍົກເລີກ',th:'ยกเลิก',en:'Cancel'})}}</v-btn><v-spacer/>
-        <v-btn color="primary" :loading="creating" :disabled="!newSetName.trim()" @click="createSet">{{l({lo:'ສ້າງແລະແກ້ໄຂ',th:'สร้างและแก้ไข',en:'Create and edit'})}}</v-btn>
-      </v-card-actions>
-    </v-card>
-  </AppEditorDialog>
+
 
   <v-dialog class="core-dialog" v-model="deleteDialog" max-width="430">
     <v-card class="dialog-card">

@@ -24,9 +24,28 @@ func (r *GormRepository) CreateSet(ctx context.Context, set *domain.ReplySet) er
 		Name:      set.Name,
 	}
 
-	if err := r.db.WithContext(ctx).Create(&model).Error; err != nil {
+	// Set and sequence are committed together. Map inserts explicitly preserve
+	// false IsEnabled values despite the database column's default true.
+	items := append([]domain.ReplyItem(nil), set.Items...)
+	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&model).Error; err != nil {
+			return err
+		}
+		if len(items) == 0 {
+			return nil
+		}
+		rows := make([]map[string]any, len(items))
+		for i := range items {
+			items[i].ID = uuid.NewString()
+			items[i].ReplySetID = id
+			items[i].OrderIndex = i
+			rows[i] = map[string]any{"id": items[i].ID, "reply_set_id": id, "type": items[i].Type, "content": items[i].Content, "order_index": i, "is_enabled": items[i].IsEnabled}
+		}
+		return tx.Model(&database.ReplyItemModel{}).Create(&rows).Error
+	}); err != nil {
 		return err
 	}
+	set.Items = items
 
 	set.CreatedAt = model.CreatedAt
 	set.UpdatedAt = model.UpdatedAt

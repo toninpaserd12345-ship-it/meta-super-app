@@ -22,6 +22,11 @@ func (r *MemoryRepository) CreateSet(ctx context.Context, set *domain.ReplySet) 
 
 	now := time.Now()
 	set.CreatedAt, set.UpdatedAt = now, now
+	for i := range set.Items {
+		set.Items[i].ID = uuid.NewString()
+		set.Items[i].ReplySetID = id
+		set.Items[i].OrderIndex = i
+	}
 	r.replySets[id] = cloneReplySet(*set)
 	return nil
 }

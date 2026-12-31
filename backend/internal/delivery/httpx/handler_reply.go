@@ -10,8 +10,9 @@ import (
 
 // Request bodies
 type createReplySetRequest struct {
-	Code string `json:"code"`
-	Name string `json:"name"`
+	Code  string                    `json:"code"`
+	Name  string                    `json:"name"`
+	Items *[]updateReplyItemRequest `json:"items,omitempty"`
 }
 
 type updateReplyItemRequest struct {
@@ -61,8 +62,17 @@ func (h *Handler) CreateReplySet(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid request body"})
 	}
 
-	set, err := h.Reply.CreateSet(c.Context(), accountID, creatorID, source, req.Code, req.Name)
+	var set *domain.ReplySet
+	var err error
+	if req.Items != nil {
+		set, err = h.Reply.CreateSetWithItems(c.Context(), accountID, creatorID, source, req.Code, req.Name, toReplyItems(*req.Items))
+	} else {
+		set, err = h.Reply.CreateSet(c.Context(), accountID, creatorID, source, req.Code, req.Name)
+	}
 	if err != nil {
+		if errors.Is(err, usecase.ErrInvalidReplyItems) {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		}
 		if errors.Is(err, usecase.ErrInvalidReplySetCode) || errors.Is(err, usecase.ErrReplySetCodeExists) || errors.Is(err, usecase.ErrReplySetNameExists) {
 			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
 		}
@@ -124,19 +134,7 @@ func (h *Handler) UpdateReplyItems(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid request body"})
 	}
 
-	items := make([]domain.ReplyItem, len(req.Items))
-	for index, item := range req.Items {
-		enabled := true
-		if item.IsEnabled != nil {
-			enabled = *item.IsEnabled
-		}
-		items[index] = domain.ReplyItem{
-			Type:       item.Type,
-			Content:    item.Content,
-			OrderIndex: item.OrderIndex,
-			IsEnabled:  enabled,
-		}
-	}
+	items := toReplyItems(req.Items)
 	hasEnabledItem := false
 	for _, item := range items {
 		if item.IsEnabled {
@@ -164,4 +162,21 @@ func (h *Handler) UpdateReplyItems(c fiber.Ctx) error {
 	}
 
 	return c.SendStatus(fiber.StatusOK)
+}
+
+func toReplyItems(request []updateReplyItemRequest) []domain.ReplyItem {
+	items := make([]domain.ReplyItem, len(request))
+	for index, item := range request {
+		enabled := true
+		if item.IsEnabled != nil {
+			enabled = *item.IsEnabled
+		}
+		items[index] = domain.ReplyItem{
+			Type:       item.Type,
+			Content:    item.Content,
+			OrderIndex: item.OrderIndex,
+			IsEnabled:  enabled,
+		}
+	}
+	return items
 }
