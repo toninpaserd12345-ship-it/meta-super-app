@@ -2015,63 +2015,12 @@ onMounted(async () => {
 </script>
 
 <template>
-  <!-- Shared Ads Suite Navigation -->
-  <nav class="app-sub-nav" aria-label="Ads suite navigation">
-    <NuxtLink to="/ads" class="app-sub-nav-item active">
-      <v-icon icon="mdi-bullhorn-outline" size="18" />
-      <span>{{ l({ lo: '1. Ads Manager (ນຳສົ່ງ & ຄ່າແອດ)', th: '1. Ads Manager (นำส่ง & ค่าแอด)', en: '1. Ads Manager' }) }}</span>
-    </NuxtLink>
-    <NuxtLink to="/ads-intelligence" class="app-sub-nav-item">
-      <v-icon icon="mdi-chart-timeline-variant-shimmer" size="18" />
-      <span>{{ l({ lo: '2. Ads Intelligence (ກຳໄລ, Real CPA & SOP)', th: '2. Ads Intelligence (กำไร, Real CPA & SOP)', en: '2. Ads Intelligence' }) }}</span>
-    </NuxtLink>
-    <NuxtLink to="/ads-battle" class="app-sub-nav-item">
-      <v-icon icon="mdi-scale-balance" size="18" />
-      <span>{{ l({ lo: '3. Ads Battle (ປຽບທຽບ A/B & ຜູ້ຊື້)', th: '3. Ads Battle (เปรียบเทียบ A/B & ผู้ซื้อ)', en: '3. Ads Battle' }) }}</span>
-    </NuxtLink>
-  </nav>
+  <AppAdsNav/>
 
   <!-- Modern Page Head -->
   <AppPageHeader :title="l({ lo: 'ຈັດການໂຄສະນາ (Ads Manager)', th: 'จัดการโฆษณา (Ads Manager)', en: 'Meta Ads Manager' })" :subtitle="l({ lo: 'ຕິດຕາມຜົນງານການນຳສົ່ງ, CTR, Impressions, Frequency, ປະສິດທິພາບແອດ ແລະ ຄວບຄຸມສະຖານະ.', th: 'ติดตามผลการนำส่ง CTR, Impressions, Frequency, ประสิทธิภาพแอด และควบคุมสถานะ', en: 'Track ad delivery, CTR, impressions, frequency, creative metrics, and toggle campaign status.' })">
-      <!-- Live Tour & Guide -->
-      <v-btn
-        color="primary"
-        variant="tonal"
-        prepend-icon="mdi-crosshairs-gps"
-        class="font-weight-bold"
-        @click="startLiveTour"
-      >
-        {{ l({ lo: ' ພາທົວ (Tour)', th: ' พาทัวร์ (Tour)', en: ' Live Tour' }) }}
-      </v-btn>
-
-      <v-btn
-        variant="outlined"
-        prepend-icon="mdi-book-open-page-variant-outline"
-        @click="guideModalOpen = true; guideStep = 1"
-      >
-        {{ l({ lo: ' ຄູ່ມື (Guide)', th: ' คู่มือ (Guide)', en: ' Guide' }) }}
-      </v-btn>
-
-      <!-- Auto-Pilot Toggle & Modal Trigger Button -->
-      <v-btn
-        :color="autoPilotConfig.enabled ? 'success' : undefined"
-        :variant="autoPilotConfig.enabled ? 'flat' : 'outlined'"
-        :prepend-icon="autoPilotConfig.enabled ? 'mdi-robot' : 'mdi-robot-off-outline'"
-        class="autopilot-head-btn font-weight-bold"
-        @click="autoPilotModalOpen = true"
-      >
-        <span>{{ autoPilotConfig.enabled ? l({ lo: 'Auto-Pilot: ON', th: 'Auto-Pilot: เปิด', en: 'Auto-Pilot: ON' }) : l({ lo: 'Auto-Pilot: OFF', th: 'Auto-Pilot: ปิด', en: 'Auto-Pilot: OFF' }) }}</span>
-        <span v-if="autoPilotConfig.enabled" class="autopilot-dot-pulse" />
-      </v-btn>
-
       <v-btn v-if="actionCandidates.length > 0" color="warning" variant="tonal" prepend-icon="mdi-shield-check-outline" @click="openActionPlan">
         {{ l({ lo: `ກວດແຜນປັບ Ads (${actionCandidates.length})`, th: `ตรวจแผนปรับ Ads (${actionCandidates.length})`, en: `Review plan (${actionCandidates.length})` }) }}
-      </v-btn>
-      <v-btn variant="outlined" prepend-icon="mdi-tune-variant" @click="openStrategyModal">
-        {{ l({ lo: 'ຍຸດທະສາດ (Strategy)', th: 'ยุทธศาสตร์ (Strategy)', en: 'Strategy' }) }}
-      </v-btn>
-      <v-btn color="primary" variant="flat" prepend-icon="mdi-refresh" :loading="loadingReport" :disabled="!adAccountId" @click="loadPerformance">
-        {{ l({ lo: 'ອັບເດດ', th: 'อัปเดต', en: 'Refresh' }) }}
       </v-btn>
     </AppPageHeader>
 
@@ -2080,73 +2029,6 @@ onMounted(async () => {
     <template #append><v-btn size="small" variant="outlined" to="/meta-pages">{{ l({ lo: 'ກວດສິດ Meta', th: 'ตรวจสิทธิ์ Meta', en: 'Check Meta access' }) }}</v-btn></template>
   </v-alert>
   <v-alert v-if="success" type="success" variant="tonal" class="mb-4" closable @click:close="success = ''">{{ success }}</v-alert>
-
-  <!-- Dual-System Mode Banner -->
-  <section class="system-mode-banner" id="tour-mode-banner" :class="{ 'autopilot-active': autoPilotConfig.enabled, 'tour-spotlight-active': isLiveTourActive && liveTourStep === 4 }">
-    <div class="mode-badge-wrap">
-      <span class="mode-pill" :class="autoPilotConfig.enabled ? 'autopilot' : 'manual'">
-        <v-icon :icon="autoPilotConfig.enabled ? 'mdi-robot' : 'mdi-hand-back-right-outline'" size="18" />
-        {{ autoPilotConfig.enabled
-          ? l({ lo: 'ໂໝດ 2: Auto-Pilot (ບັອດອັດຕະໂນມັດ)', th: 'โหมด 2: Auto-Pilot (บอทอัตโนมัติ)', en: 'Mode 2: Auto-Pilot (Active)' })
-          : l({ lo: 'ໂໝດ 1: Manual Approval (ກວດສອບ & ກົດເອງ)', th: 'โหมด 1: Manual Approval (ควบคุมเอง)', en: 'Mode 1: Manual Approval (Human)' })
-        }}
-      </span>
-      <div class="mode-desc">
-        <strong v-if="autoPilotConfig.enabled" class="mode-title-text text-success font-weight-bold">
-          {{ l({ lo: ' ບັອດກຳລັງເຝົ້າແອດ: Auto-Scale ແອດຂາຍດີ (+20%), Lock Cooldown 24h ບໍ່ໃຫ້ຫຼຸດ Learning Phase, ແລະ Auto-Stop ແອດຂາດທຶນ', th: ' บอทกำลังเฝ้าแอด: Auto-Scale แอดขายดี (+20%), ล็อก Cooldown 24h ไม่ให้หลุด Learning Phase, และ Auto-Stop แอดขาดทุน', en: ' Bot is watching ads: Auto-scaling winners (+20%), locking 24h cooldown to protect learning phase, and auto-pausing losers' }) }}
-        </strong>
-        <strong v-else class="mode-title-text font-weight-bold">
-          {{ l({ lo: ' ໂໝດຄວບຄຸມດ້ວຍຕົນເອງ: ທ່ານສາມາດກົດປຸ່ມ Scale ຫຼື ອະນຸມັດແຜນປິດ Ads ຕາມຄວາມພໍໃຈ (ລະບົບຈະບໍ່ປັບປ່ຽນຫຍັງເອງ)', th: ' โหมดควบคุมด้วยตนเอง: คุณสามารถกดปุ่ม Scale หรืออนุมัติแผนหยุด Ads ตามความต้องการ (ระบบจะไม่ปรับอะไรเอง)', en: ' Manual mode: You review and approve budget scaling or ad pausing manually (no automatic changes)' }) }}
-        </strong>
-        <div class="mode-rules-summary">
-          <template v-if="autoPilotConfig.enabled">
-            <span class="rule-chip"><v-icon icon="mdi-rocket-launch-outline" size="12" /> Scale: ຊື້ >= {{ autoPilotConfig.scaleMinPurchases }}, CPA <= {{ autoPilotConfig.scaleMaxCPA ? money(autoPilotConfig.scaleMaxCPA) : (targetCost ? money(targetCost) : 'ເປົ້າໝາຍ') }}, Freq <= {{ autoPilotConfig.scaleMaxFrequency }} (+{{ autoPilotConfig.scalePercent }}%)</span>
-            <span class="rule-chip"><v-icon icon="mdi-pause-circle-outline" size="12" /> Stop-Loss: Spend >= {{ autoPilotConfig.stopMinSpend ? money(autoPilotConfig.stopMinSpend) : money(currencyOffset === 1 ? 50000 : 5) }}, 0 ອໍເດີ, CTR < {{ autoPilotConfig.stopMaxCTR }}%</span>
-            <span class="rule-chip"><v-icon icon="mdi-shield-lock-outline" size="12" /> Cooldown: 24h Lock</span>
-          </template>
-          <template v-else>
-            <span class="rule-chip-muted">{{ l({ lo: 'ຄຳແນະນຳທັງໝົດຍັງສະແດງໃນຕາຕະລາງ, ແຕ່ຈະບໍ່ມີການປ່ຽນງົບ ຫຼື ສະຖານະໂດຍບໍ່ໄດ້ຮັບອະນຸມັດຈາກທ່ານ.', th: 'คำแนะนำทั้งหมดยังแสดงในตาราง แต่จะไม่เปลี่ยนงบหรือสถานะโดยไม่ได้รับอนุมัติจากคุณ', en: 'Recommendations remain visible, but no budgets or statuses will change without your explicit click.' }) }}</span>
-          </template>
-        </div>
-      </div>
-    </div>
-
-    <div class="mode-controls">
-      <div class="mode-switch-box">
-        <span class="mode-switch-label">{{ l({ lo: 'ສະວິດ Auto-Pilot:', th: 'สวิตช์ Auto-Pilot:', en: 'Auto-Pilot Switch:' }) }}</span>
-        <v-switch
-          v-model="autoPilotConfig.enabled"
-          color="success"
-          hide-details
-          density="compact"
-          class="mode-v-switch"
-          @update:model-value="toggleAutoPilotMaster"
-        />
-      </div>
-      <v-btn
-        v-if="autoPilotConfig.enabled"
-        size="small"
-        color="success"
-        variant="flat"
-        prepend-icon="mdi-flash"
-        :loading="runningAutoPilot"
-        class="font-weight-bold"
-        @click="runAutoPilot(true)"
-      >
-        {{ l({ lo: ' ປະມວນຜົນດຽວນີ້', th: ' ประมวลผลตอนนี้', en: ' Run Now' }) }}
-      </v-btn>
-      <v-btn
-        size="small"
-        variant="tonal"
-        color="primary"
-        prepend-icon="mdi-tune-vertical"
-        class="font-weight-bold"
-        @click="autoPilotModalOpen = true"
-      >
-        {{ l({ lo: 'ຕັ້ງຄ່າກົດ & Log', th: 'ตั้งค่ากฎ & Log', en: 'Rules & Logs' }) }}
-      </v-btn>
-    </div>
-  </section>
 
   <!-- Modern Standardized Command & Filter Bar -->
   <section class="app-filter-bar" id="tour-filter-bar" :class="{ 'tour-spotlight-active': isLiveTourActive && liveTourStep === 2 }" aria-label="Ads report filters">
@@ -2220,6 +2102,100 @@ onMounted(async () => {
     </div>
   </section>
 
+  <!-- Dual-System Mode Banner -->
+  <section class="system-mode-banner" id="tour-mode-banner" :class="{ 'autopilot-active': autoPilotConfig.enabled, 'tour-spotlight-active': isLiveTourActive && liveTourStep === 4 }">
+    <div class="mode-badge-wrap">
+      <span class="mode-pill" :class="autoPilotConfig.enabled ? 'autopilot' : 'manual'">
+        <v-icon :icon="autoPilotConfig.enabled ? 'mdi-robot' : 'mdi-hand-back-right-outline'" size="18" />
+        {{ autoPilotConfig.enabled
+          ? l({ lo: 'ໂໝດ 2: Auto-Pilot (ບັອດອັດຕະໂນມັດ)', th: 'โหมด 2: Auto-Pilot (บอทอัตโนมัติ)', en: 'Mode 2: Auto-Pilot (Active)' })
+          : l({ lo: 'ໂໝດ 1: Manual Approval (ກວດສອບ & ກົດເອງ)', th: 'โหมด 1: Manual Approval (ควบคุมเอง)', en: 'Mode 1: Manual Approval (Human)' })
+        }}
+      </span>
+      <div class="mode-desc">
+        <strong v-if="autoPilotConfig.enabled" class="mode-title-text text-success font-weight-bold">
+          {{ l({ lo: ' ບັອດກຳລັງເຝົ້າແອດ: Auto-Scale ແອດຂາຍດີ (+20%), Lock Cooldown 24h ບໍ່ໃຫ້ຫຼຸດ Learning Phase, ແລະ Auto-Stop ແອດຂາດທຶນ', th: ' บอทกำลังเฝ้าแอด: Auto-Scale แอดขายดี (+20%), ล็อก Cooldown 24h ไม่ให้หลุด Learning Phase, และ Auto-Stop แอดขาดทุน', en: ' Bot is watching ads: Auto-scaling winners (+20%), locking 24h cooldown to protect learning phase, and auto-pausing losers' }) }}
+        </strong>
+        <strong v-else class="mode-title-text font-weight-bold">
+          {{ l({ lo: ' ໂໝດຄວບຄຸມດ້ວຍຕົນເອງ: ທ່ານສາມາດກົດປຸ່ມ Scale ຫຼື ອະນຸມັດແຜນປິດ Ads ຕາມຄວາມພໍໃຈ (ລະບົບຈະບໍ່ປັບປ່ຽນຫຍັງເອງ)', th: ' โหมดควบคุมด้วยตนเอง: คุณสามารถกดปุ่ม Scale หรืออนุมัติแผนหยุด Ads ตามความต้องการ (ระบบจะไม่ปรับอะไรเอง)', en: ' Manual mode: You review and approve budget scaling or ad pausing manually (no automatic changes)' }) }}
+        </strong>
+        <div class="mode-rules-summary">
+          <template v-if="autoPilotConfig.enabled">
+            <span class="rule-chip"><v-icon icon="mdi-rocket-launch-outline" size="12" /> Scale: ຊື້ >= {{ autoPilotConfig.scaleMinPurchases }}, CPA <= {{ autoPilotConfig.scaleMaxCPA ? money(autoPilotConfig.scaleMaxCPA) : (targetCost ? money(targetCost) : 'ເປົ້າໝາຍ') }}, Freq <= {{ autoPilotConfig.scaleMaxFrequency }} (+{{ autoPilotConfig.scalePercent }}%)</span>
+            <span class="rule-chip"><v-icon icon="mdi-pause-circle-outline" size="12" /> Stop-Loss: Spend >= {{ autoPilotConfig.stopMinSpend ? money(autoPilotConfig.stopMinSpend) : money(currencyOffset === 1 ? 50000 : 5) }}, 0 ອໍເດີ, CTR < {{ autoPilotConfig.stopMaxCTR }}%</span>
+            <span class="rule-chip"><v-icon icon="mdi-shield-lock-outline" size="12" /> Cooldown: 24h Lock</span>
+          </template>
+          <template v-else>
+            <span class="rule-chip-muted">{{ l({ lo: 'ຄຳແນະນຳທັງໝົດຍັງສະແດງໃນຕາຕະລາງ, ແຕ່ຈະບໍ່ມີການປ່ຽນງົບ ຫຼື ສະຖານະໂດຍບໍ່ໄດ້ຮັບອະນຸມັດຈາກທ່ານ.', th: 'คำแนะนำทั้งหมดยังแสดงในตาราง แต่จะไม่เปลี่ยนงบหรือสถานะโดยไม่ได้รับอนุมัติจากคุณ', en: 'Recommendations remain visible, but no budgets or statuses will change without your explicit click.' }) }}</span>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <div class="mode-controls">
+      <div class="mode-switch-box">
+        <span class="mode-switch-label">{{ l({ lo: 'ສະວິດ Auto-Pilot:', th: 'สวิตช์ Auto-Pilot:', en: 'Auto-Pilot Switch:' }) }}</span>
+        <v-switch
+          v-model="autoPilotConfig.enabled"
+          color="success"
+          hide-details
+          density="compact"
+          class="mode-v-switch"
+          @update:model-value="toggleAutoPilotMaster"
+        />
+      </div>
+      <v-btn
+        v-if="autoPilotConfig.enabled"
+        size="small"
+        color="success"
+        variant="flat"
+        prepend-icon="mdi-flash"
+        :loading="runningAutoPilot"
+        class="font-weight-bold"
+        @click="runAutoPilot(true)"
+      >
+        {{ l({ lo: ' ປະມວນຜົນດຽວນີ້', th: ' ประมวลผลตอนนี้', en: ' Run Now' }) }}
+      </v-btn>
+      <v-btn
+        size="small"
+        variant="tonal"
+        color="primary"
+        prepend-icon="mdi-tune-vertical"
+        class="font-weight-bold"
+        @click="autoPilotModalOpen = true"
+      >
+        {{ l({ lo: 'ຕັ້ງຄ່າກົດ & Log', th: 'ตั้งค่ากฎ & Log', en: 'Rules & Logs' }) }}
+      </v-btn>
+    </div>
+  </section>
+
+  <details class="ads-secondary-tools">
+    <summary>{{l({lo:'ຍຸດທະສາດ ແລະວິທີໃຊ້',th:'ยุทธศาสตร์และวิธีใช้',en:'Strategy & help'})}}</summary>
+    <div class="ads-secondary-actions">
+      <v-btn variant="outlined" prepend-icon="mdi-tune-variant" @click="openStrategyModal">
+        {{ l({ lo: 'ຍຸດທະສາດ (Strategy)', th: 'ยุทธศาสตร์ (Strategy)', en: 'Strategy' }) }}
+      </v-btn>
+      <!-- Live Tour & Guide -->
+      <v-btn
+        color="primary"
+        variant="tonal"
+        prepend-icon="mdi-crosshairs-gps"
+        class="font-weight-bold"
+        @click="startLiveTour"
+      >
+        {{ l({ lo: ' ພາທົວ (Tour)', th: ' พาทัวร์ (Tour)', en: ' Live Tour' }) }}
+      </v-btn>
+
+      <v-btn
+        variant="outlined"
+        prepend-icon="mdi-book-open-page-variant-outline"
+        @click="guideModalOpen = true; guideStep = 1"
+      >
+        {{ l({ lo: ' ຄູ່ມື (Guide)', th: ' คู่มือ (Guide)', en: ' Guide' }) }}
+      </v-btn>
+
+    </div>
+  </details>
   <div v-if="loadingReport && !report" class="loading-grid" aria-live="polite"><v-skeleton-loader v-for="n in 6" :key="n" type="article" /></div>
 
   <template v-else-if="report">
@@ -5257,4 +5233,7 @@ onMounted(async () => {
   box-shadow: 0 2px 6px rgba(245, 158, 11, 0.2);
   flex-shrink: 0;
 }
+ .ads-secondary-tools{margin:0 0 16px;border:1px solid var(--color-border);border-radius:10px;padding:0 12px;background:var(--color-surface)}
+.ads-secondary-tools summary{min-height:44px;padding:12px 0;font-weight:600;cursor:pointer}.ads-secondary-actions{display:flex;flex-wrap:wrap;gap:8px;padding:0 0 12px}.ads-secondary-actions :deep(.v-btn){min-height:44px}
+@media(max-width:640px){.ads-secondary-actions :deep(.v-btn){flex:1 1 100%;width:100%}}
 </style>

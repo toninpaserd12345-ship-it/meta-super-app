@@ -1493,21 +1493,7 @@ onMounted(async () => {
 
 <template>
   <div class="ads-battle-page">
-    <!-- Shared Ads Suite Navigation -->
-    <nav class="app-sub-nav" aria-label="Ads suite navigation">
-      <NuxtLink to="/ads" class="app-sub-nav-item">
-        <v-icon icon="mdi-bullhorn-outline" size="18" />
-        <span>{{ l({ lo: '1. Ads Manager (ນຳສົ່ງ & ຄ່າແອດ)', th: '1. Ads Manager (นำส่ง & ค่าแอด)', en: '1. Ads Manager' }) }}</span>
-      </NuxtLink>
-      <NuxtLink to="/ads-intelligence" class="app-sub-nav-item">
-        <v-icon icon="mdi-chart-timeline-variant-shimmer" size="18" />
-        <span>{{ l({ lo: '2. Ads Intelligence (ກຳໄລ, Real CPA & SOP)', th: '2. Ads Intelligence (กำไร, Real CPA & SOP)', en: '2. Ads Intelligence' }) }}</span>
-      </NuxtLink>
-      <NuxtLink to="/ads-battle" class="app-sub-nav-item active">
-        <v-icon icon="mdi-scale-balance" size="18" />
-        <span>{{ l({ lo: '3. Ads Battle (ປຽບທຽບ A/B & ຜູ້ຊື້)', th: '3. Ads Battle (เปรียบเทียบ A/B & ผู้ซื้อ)', en: '3. Ads Battle' }) }}</span>
-      </NuxtLink>
-    </nav>
+    <AppAdsNav/>
 
     <!-- Top Header -->
     <AppPageHeader :title="l({lo:'ປຽບທຽບໂຄສະນາ',th:'เปรียบเทียบโฆษณา',en:'Ads Performance & Battle'})" :subtitle="l({ lo: 'ເບິ່ງຄວາມແຮງ, ກຳໄລ ແລະ ປິດແອດທີ່ກິນເງິນລ້າໆແບບງ່າຍດາຍ', th: 'ดูความแรง กำไร และปิดแอดที่กินเงินเปล่าอย่างง่ายดาย', en: 'Monitor momentum, profit, and pause money-wasting ads easily' })">
@@ -1527,16 +1513,124 @@ onMounted(async () => {
           </v-btn>
         </v-btn-toggle>
 
-        <NuxtLink to="/ads-playbook">
-          <v-btn variant="tonal" size="small" prepend-icon="mdi-book-open-page-variant" color="indigo">
-             {{ l({ lo: 'ຄູ່ມື SOP ປະຈຳວັນ', th: 'คู่มือ SOP ประจำวัน', en: 'Daily SOP' }) }}
-          </v-btn>
-        </NuxtLink>
+
       </AppPageHeader>
 
     <!-- Alerts -->
     <v-alert v-if="notice" type="warning" variant="tonal" class="mb-3" closable @click:close="notice = ''">{{ notice }}</v-alert>
     <v-alert v-if="success" type="success" variant="tonal" class="mb-3" closable @click:close="success = ''">{{ success }}</v-alert>
+
+    <!-- Clean Filter Bar -->
+    <section class="simple-controls-bar">
+      <!-- Upper Row: Context Controls -->
+      <div class="filter-primary-row">
+        <!-- Ad Account -->
+        <v-select
+          v-model="adAccountId"
+          :items="adAccounts.map(a => ({ ...a, label: a.name }))"
+          item-title="label"
+          item-value="id"
+          variant="outlined"
+          density="compact"
+          hide-details
+          class="filter-ctl account-ctl" :label="l({lo:'ບັນຊີ Ads',th:'บัญชี Ads',en:'Ad account'})"
+        />
+
+        <!-- Date Preset -->
+        <v-select
+          :model-value="datePreset"
+          :items="[
+            { title: ' ມື້ນີ້ (Today)', value: 'today' },
+            { title: ' ມື້ວານນີ້ (Yesterday)', value: 'yesterday' },
+            { title: '7 ມື້ຫຼ້າສຸດ', value: '7' },
+            { title: '30 ມື້ຫຼ້າສຸດ', value: '30' },
+          ]"
+          item-title="title"
+          item-value="value"
+          variant="outlined"
+          density="compact"
+          hide-details
+          class="filter-ctl date-ctl" :label="l({lo:'ຊ່ວງເວລາ',th:'ช่วงเวลา',en:'Period'})"
+          @update:model-value="setPreset"
+        />
+
+        <!-- Product Selector -->
+        <v-select
+          v-model="selectedProductId"
+          :items="productOptions"
+          item-title="title"
+          item-value="value"
+          variant="outlined"
+          density="compact"
+          hide-details
+          class="filter-ctl product-ctl" :label="l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Product'})"
+        />
+
+        <!-- Level Toggle -->
+        <v-btn-toggle v-model="level" mandatory color="primary" variant="outlined" density="compact" class="filter-level-toggle">
+          <v-btn value="ad" size="small">Ads</v-btn>
+          <v-btn value="adset" size="small">Set</v-btn>
+          <v-btn value="campaign" size="small">Camp</v-btn>
+        </v-btn-toggle>
+      </div>
+
+      <!-- Lower Row: Search and Status Action Tabs -->
+      <div class="filter-secondary-row">
+        <!-- Search Input -->
+        <v-text-field
+          v-model="search"
+          prepend-inner-icon="mdi-magnify"
+          :label="l({ lo: 'ຄົ້ນຫາຊື່ແອດ...', th: 'ค้นหาชื่อแอด...', en: 'Search ads...' })"
+          variant="outlined"
+          density="compact"
+          hide-details
+          clearable
+          class="filter-search-field"
+        />
+
+        <!-- Category Filter Tabs (Follows Product & Search!) -->
+        <div class="filter-right-tabs">
+          <button
+            type="button"
+            class="cat-tab"
+            :class="{ active: statusFilter === 'all' }"
+            @click="statusFilter = 'all'"
+          >
+            {{ l({ lo: 'ທັງໝົດ', th: 'ทั้งหมด', en: 'All' }) }} ({{ filteredBaseItems.length }})
+          </button>
+          <button
+            type="button"
+            class="cat-tab green"
+            :class="{ active: statusFilter === 'angels' }"
+            @click="statusFilter = 'angels'"
+          >
+             {{ l({ lo: 'Ads ນາງຟ້າ', th: 'แอดนางฟ้า', en: 'Angel' }) }} ({{ angelCount }})
+          </button>
+          <button
+            type="button"
+            class="cat-tab red"
+            :class="{ active: statusFilter === 'bad' }"
+            @click="statusFilter = 'bad'"
+          >
+             {{ l({ lo: 'ໝົດກຳລັງ', th: 'หมดกำลัง', en: 'Fatigued' }) }} ({{ badCount }})
+          </button>
+
+          <!-- 1-Click Pause All Bad Ads -->
+          <v-btn
+            v-if="statusFilter === 'bad' && badCount > 0"
+            color="error"
+            variant="flat"
+            size="small"
+            prepend-icon="mdi-pause-circle-outline"
+            :loading="bulkPausing"
+            class="ml-1 font-weight-bold"
+            @click="pauseAllBadAds"
+          >
+            {{ l({ lo: ' ປິດແອດທີ່ບໍ່ດີທັງໝົດ', th: ' ปิดแอดที่ไม่ดีทั้งหมด', en: 'Pause All Bad Ads' }) }}
+          </v-btn>
+        </div>
+      </div>
+    </section>
 
     <!-- ACRU HERO SECTION: 7-Day Performance Bar Chart + Vertical Financial KPI Column -->
     <section class="acru-hero-grid">
@@ -1686,118 +1780,6 @@ onMounted(async () => {
             <v-icon :icon="(activeKpiStats.overallCPA || 0) <= 5 ? 'mdi-check-circle-outline' : 'mdi-alert-circle-outline'" size="14" />
             {{ (activeKpiStats.overallCPA || 0) <= 5 ? 'ຢູ່ໃນເກນກຳໄລດີ' : 'ຄວນປັບກຸ່ມເປົ້າໝາຍ' }}
           </span>
-        </div>
-      </div>
-    </section>
-
-    <!-- Clean Filter Bar -->
-    <section class="simple-controls-bar">
-      <!-- Upper Row: Context Controls -->
-      <div class="filter-primary-row">
-        <!-- Ad Account -->
-        <v-select
-          v-model="adAccountId"
-          :items="adAccounts.map(a => ({ ...a, label: a.name }))"
-          item-title="label"
-          item-value="id"
-          variant="outlined"
-          density="compact"
-          hide-details
-          class="filter-ctl account-ctl"
-        />
-
-        <!-- Date Preset -->
-        <v-select
-          :model-value="datePreset"
-          :items="[
-            { title: ' ມື້ນີ້ (Today)', value: 'today' },
-            { title: ' ມື້ວານນີ້ (Yesterday)', value: 'yesterday' },
-            { title: '7 ມື້ຫຼ້າສຸດ', value: '7' },
-            { title: '30 ມື້ຫຼ້າສຸດ', value: '30' },
-          ]"
-          item-title="title"
-          item-value="value"
-          variant="outlined"
-          density="compact"
-          hide-details
-          class="filter-ctl date-ctl"
-          @update:model-value="setPreset"
-        />
-
-        <!-- Product Selector -->
-        <v-select
-          v-model="selectedProductId"
-          :items="productOptions"
-          item-title="title"
-          item-value="value"
-          variant="outlined"
-          density="compact"
-          hide-details
-          class="filter-ctl product-ctl"
-        />
-
-        <!-- Level Toggle -->
-        <v-btn-toggle v-model="level" mandatory color="primary" variant="outlined" density="compact" class="filter-level-toggle">
-          <v-btn value="ad" size="small">Ads</v-btn>
-          <v-btn value="adset" size="small">Set</v-btn>
-          <v-btn value="campaign" size="small">Camp</v-btn>
-        </v-btn-toggle>
-      </div>
-
-      <!-- Lower Row: Search and Status Action Tabs -->
-      <div class="filter-secondary-row">
-        <!-- Search Input -->
-        <v-text-field
-          v-model="search"
-          prepend-inner-icon="mdi-magnify"
-          :label="l({ lo: 'ຄົ້ນຫາຊື່ແອດ...', th: 'ค้นหาชื่อแอด...', en: 'Search ads...' })"
-          variant="outlined"
-          density="compact"
-          hide-details
-          clearable
-          class="filter-search-field"
-        />
-
-        <!-- Category Filter Tabs (Follows Product & Search!) -->
-        <div class="filter-right-tabs">
-          <button
-            type="button"
-            class="cat-tab"
-            :class="{ active: statusFilter === 'all' }"
-            @click="statusFilter = 'all'"
-          >
-            {{ l({ lo: 'ທັງໝົດ', th: 'ทั้งหมด', en: 'All' }) }} ({{ filteredBaseItems.length }})
-          </button>
-          <button
-            type="button"
-            class="cat-tab green"
-            :class="{ active: statusFilter === 'angels' }"
-            @click="statusFilter = 'angels'"
-          >
-             {{ l({ lo: 'Ads ນາງຟ້າ', th: 'แอดนางฟ้า', en: 'Angel' }) }} ({{ angelCount }})
-          </button>
-          <button
-            type="button"
-            class="cat-tab red"
-            :class="{ active: statusFilter === 'bad' }"
-            @click="statusFilter = 'bad'"
-          >
-             {{ l({ lo: 'ໝົດກຳລັງ', th: 'หมดกำลัง', en: 'Fatigued' }) }} ({{ badCount }})
-          </button>
-
-          <!-- 1-Click Pause All Bad Ads -->
-          <v-btn
-            v-if="statusFilter === 'bad' || badCount > 0"
-            color="error"
-            variant="flat"
-            size="small"
-            prepend-icon="mdi-pause-circle-outline"
-            :loading="bulkPausing"
-            class="ml-1 font-weight-bold"
-            @click="pauseAllBadAds"
-          >
-            {{ l({ lo: ' ປິດແອດທີ່ບໍ່ດີທັງໝົດ', th: ' ปิดแอดที่ไม่ดีทั้งหมด', en: 'Pause All Bad Ads' }) }}
-          </v-btn>
         </div>
       </div>
     </section>
@@ -5387,5 +5369,13 @@ onMounted(async () => {
     min-height: 44px;
     padding: 8px 16px;
   }
+}
+@media(max-width:640px){
+.simple-controls-bar{padding:12px;gap:10px;border-radius:12px}
+.filter-primary-row,.filter-secondary-row{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.filter-primary-row :deep(.v-input),.filter-secondary-row :deep(.v-input){min-width:0;width:100%;max-width:100%}
+.filter-right-tabs{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.filter-right-tabs :deep(.v-btn){max-width:100%;min-height:44px;white-space:normal}
+.cat-tab{min-height:44px}
 }
 </style>

@@ -110,6 +110,17 @@ try{
    assert.doesNotMatch(await chat.text(),/Cannot access .* before initialization/)
  }
  console.log('PASS chat deep-link SSR')
+ // Ads navigation is rendered only with loopback data, never with live Meta.
+ for (const path of ['/ads','/ads-intelligence','/ads-battle','/ads-playbook']) {
+   const screen=await fetch(base+path,{headers,redirect:'manual'})
+   assert.equal(screen.status,200,path+' SSR')
+   const markup=(await screen.text()).split('<script type="application/json"')[0]
+   for(const href of ['/ads','/ads-intelligence','/ads-battle','/ads-playbook'])assert.ok(markup.includes('href="'+href+'"'),path+' link '+href)
+   assert.match(markup,new RegExp('href="'+path+'"[^>]*aria-current="page"|aria-current="page"[^>]*href="'+path+'"'))
+ }
+ assert.equal(writes,0)
+ console.log('PASS Ads workspace navigation across all four isolated SSR routes')
+
 
  for(const [scenario,expected] of [[200,200],[422,422],[429,429],[503,503],[404,503],...['login_session','login_transport','login_http','login_graphql','login_response','login_do-not-reflect'].map(k=>[k,503]),['html',503],['reset',503],['slow',504]]){
   mode=scenario

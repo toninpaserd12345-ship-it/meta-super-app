@@ -7,22 +7,13 @@ const activeTab = ref<'routine' | 'metrics' | 'decision' | 'ghost'>('routine')
 
 <template>
   <div class="ads-playbook-page">
+    <AppAdsNav/>
     <!-- Top Hero Header -->
     <AppPageHeader :title="l({lo:'ຄູ່ມືຈັດການໂຄສະນາ',th:'คู่มือจัดการโฆษณา',en:'Ads playbook'})" :subtitle="l({
             lo: 'ຂັ້ນຕອນການເຮັດວຽກໃນ 1 ມື້ຂອງຄົນຍິງແອດ, ວິທີອ່ານຕົວເລກ, ກົດການຕັດສິນໃຈ Kill/Hold/Scale ແລະ ວິທີກັ່ນຕອງທັກຜີ',
             th: 'ขั้นตอนการทำงานใน 1 วันของคนยิงแอด, วิธีอ่านตัวเลข, กฎการตัดสินใจ Kill/Hold/Scale และวิธีกรองทักผี',
             en: 'Daily media buyer routine, metric diagnostics, Kill/Hold/Scale decision tree, and ghost lead protocol'
           })">
-        <NuxtLink to="/ads-battle">
-          <v-btn color="primary" variant="flat" prepend-icon="mdi-scale-balance" class="font-weight-bold">
-             ໄປໜ້າ Ads Battle
-          </v-btn>
-        </NuxtLink>
-        <NuxtLink to="/live-chat">
-          <v-btn variant="outlined" prepend-icon="mdi-chat-processing-outline">
-             ໄປໜ້າ Live Chat
-          </v-btn>
-        </NuxtLink>
       </AppPageHeader>
 
     <!-- Navigation Bar -->
