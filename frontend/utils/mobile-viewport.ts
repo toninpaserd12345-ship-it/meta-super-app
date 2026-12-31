@@ -11,3 +11,10 @@ export function conversationViewportHeight(layoutHeight:number,visualHeight:numb
   if(Math.abs(scale-1)>=0.02||!Number.isFinite(visualHeight)||visualHeight<=0)return Math.max(1,Math.floor(layoutHeight))
   return Math.max(1,Math.floor(Math.min(layoutHeight,visualHeight)))
 }
+
+/** A standalone iOS web app can pan the visual viewport without resizing
+ * the layout viewport. The fixed chat surface must track that visual top. */
+export function conversationViewportTop(offsetTop:number,scale:number){
+  if(Math.abs(scale-1)>=0.02||!Number.isFinite(offsetTop))return 0
+  return Math.max(0,Math.floor(offsetTop))
+}

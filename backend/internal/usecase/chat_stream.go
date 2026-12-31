@@ -211,3 +211,17 @@ func collapseNoticeEchoes(events []ChatEvent) []ChatEvent {
 	}
 	return result
 }
+
+type chatOutboundClaimRepository interface {
+	ClaimClientMessage(context.Context, string, string, string, string) (bool, error)
+}
+
+func (s *ChatStream) ClaimClientMessage(ctx context.Context, account, page, recipient, clientID string) (bool, error) {
+	if s == nil || account == "" || page == "" || recipient == "" || clientID == "" {
+		return false, errors.New("invalid message scope")
+	}
+	if r, ok := s.repo.(chatOutboundClaimRepository); ok {
+		return r.ClaimClientMessage(ctx, account, page, recipient, clientID)
+	}
+	return false, errors.New("message queue unavailable")
+}

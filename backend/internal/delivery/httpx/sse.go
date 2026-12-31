@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 	"github.com/meta-super-app/backend/internal/domain"
 	"github.com/meta-super-app/backend/internal/usecase"
 )
@@ -177,21 +178,25 @@ func (h *Handler) resolvePageID(ctx context.Context, accountID, recipientID stri
 
 func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 	var body struct {
-		PageID      string `json:"page_id"`
-		RecipientID string `json:"recipient_id"`
-		Message     string `json:"message"`
-		ReplySetID  string `json:"reply_set_id"`
-		MediaURL    string `json:"media_url"`
-		MediaType   string `json:"media_type"`
-		MediaID     string `json:"media_id"`
-		ButtonURL   string `json:"button_url"`
-		ButtonTitle string `json:"button_title"`
-		Platform    string `json:"platform"`
+		PageID          string `json:"page_id"`
+		RecipientID     string `json:"recipient_id"`
+		Message         string `json:"message"`
+		ReplySetID      string `json:"reply_set_id"`
+		MediaURL        string `json:"media_url"`
+		MediaType       string `json:"media_type"`
+		MediaID         string `json:"media_id"`
+		ButtonURL       string `json:"button_url"`
+		ButtonTitle     string `json:"button_title"`
+		Platform        string `json:"platform"`
+		ClientMessageID string `json:"client_message_id"`
 	}
 	if err := c.Bind().JSON(&body); err != nil {
 		return fail(c, fiber.StatusBadRequest, "invalid_request", err.Error())
 	}
 	accountID := c.Locals("accountID").(string)
+	if strings.TrimSpace(body.ClientMessageID) != "" && (body.ReplySetID != "" || body.MediaID != "" || body.MediaURL != "" || body.MediaType != "" || body.ButtonURL != "" || body.ButtonTitle != "") {
+		return fail(c, 400, "invalid_message_id", "A queued message must be plain text.")
+	}
 
 	if (body.ButtonURL != "" || body.ButtonTitle != "") && strings.TrimSpace(body.PageID) == "" {
 		return fail(c, 400, "page_required", "Select the exact Page or WhatsApp channel.")
@@ -235,7 +240,14 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 		body.MediaURL, body.MediaType = item.URL, item.Kind
 	}
 	// Check if admin entered a code matching a Reply Set or requested a specific set
-	matchedSet, matchedProd, resolveErr := h.resolveReplySet(c.Context(), accountID, body.ReplySetID, body.Message)
+	var matchedSet *domain.ReplySet
+	var matchedProd *domain.Product
+	var resolveErr error
+	if strings.TrimSpace(body.ClientMessageID) == "" {
+		matchedSet, matchedProd, resolveErr = h.resolveReplySet(c.Context(), accountID, body.ReplySetID, body.Message)
+	} else if body.ReplySetID != "" || body.MediaID != "" || body.MediaURL != "" || body.MediaType != "" || body.ButtonURL != "" || body.ButtonTitle != "" {
+		return fail(c, 400, "invalid_message_id", "A queued message must be plain text.")
+	}
 	if resolveErr != nil {
 		return fail(c, fiber.StatusBadRequest, "reply_set_not_found", resolveErr.Error())
 	}
@@ -356,22 +368,35 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 		return c.JSON(fiber.Map{"status": "success"})
 	}
 
+	if strings.TrimSpace(body.Message) == "" || strings.TrimSpace(body.RecipientID) == "" {
+		return fail(c, 400, "invalid_message", "Message and recipient are required.")
+	}
+	clientID := strings.TrimSpace(body.ClientMessageID)
+	if clientID != "" {
+		id, err := uuid.Parse(clientID)
+		if err != nil || id.String() != clientID {
+			return fail(c, 400, "invalid_message_id", "Invalid message identifier.")
+		}
+		if h.Stream == nil {
+			return fail(c, 503, "outbox_unavailable", "Message queue unavailable.")
+		}
+		claimed, err := h.Stream.ClaimClientMessage(c.Context(), accountID, body.PageID, body.RecipientID, clientID)
+		if err != nil {
+			return fail(c, 503, "outbox_unavailable", "Message queue unavailable.")
+		}
+		if !claimed {
+			return fail(c, 409, "message_already_attempted", "This message was already attempted. Check the chat before another send.")
+		}
+	}
 	if err := h.meta.SendMessage(c.Context(), accountID, body.PageID, body.RecipientID, body.Message); err != nil {
 		return fail(c, fiber.StatusInternalServerError, "send_failed", err.Error())
 	}
-
-	// Also broadcast the message back so it shows up in the UI immediately
-	if h.Stream != nil {
-		h.Stream.Broadcast(accountID, usecase.ChatEvent{
-			AccountID: accountID,
-			PageID:    body.PageID,
-			SenderID:  body.RecipientID,
-			Message:   body.Message,
-			Type:      "text",
-			Timestamp: fmt.Sprintf("%d", time.Now().UnixMilli()),
-			Platform:  "system",
-		})
+	event := usecase.ChatEvent{AccountID: accountID, PageID: body.PageID, SenderID: body.RecipientID, Message: body.Message, Type: "text", Timestamp: fmt.Sprintf("%d", time.Now().UnixMilli()), Platform: "system"}
+	if clientID != "" {
+		event.MID = "packdee-outbox:" + clientID
 	}
-
-	return c.JSON(fiber.Map{"status": "success"})
+	if h.Stream != nil {
+		h.Stream.Broadcast(accountID, event)
+	}
+	return c.JSON(fiber.Map{"status": "success", "message_event": event})
 }

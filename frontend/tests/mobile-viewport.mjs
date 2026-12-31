@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs'
 import ts from 'typescript'
 const exports={}
 new Function('exports',ts.transpile(readFileSync(new URL('../utils/mobile-viewport.ts',import.meta.url),'utf8'),{module:ts.ModuleKind.CommonJS}))(exports)
-const {keyboardViewport,conversationViewportHeight}=exports
+const {keyboardViewport,conversationViewportHeight,conversationViewportTop}=exports
 const normal={width:390,layoutHeight:844,normalHeight:844,visualHeight:844,offsetTop:0,scale:1,editing:false}
 assert.equal(keyboardViewport(normal).keyboard,false)
 assert.deepEqual(keyboardViewport({...normal,editing:true,visualHeight:470,offsetTop:38}),{keyboard:true,height:470,top:38})
@@ -20,7 +20,10 @@ assert.equal(conversationViewportHeight(844,470,1),470)
 assert.equal(conversationViewportHeight(470,470,1),470)
 assert.equal(conversationViewportHeight(844,400,2),844)
 assert.equal(conversationViewportHeight(844,0,1),844)
-console.log('PASS visual viewport survives transient iOS blur and respects zoom')
+assert.equal(conversationViewportTop(510,1),510)
+assert.equal(conversationViewportTop(-8,1),0)
+assert.equal(conversationViewportTop(510,2),0)
+console.log('PASS visual viewport survives transient iOS blur, pan and respects zoom')
 
 // Scoped Vue CSS must never compile a descendant selector into a root-only
 // selector: hiding the HTML element blurs the native iOS input immediately.

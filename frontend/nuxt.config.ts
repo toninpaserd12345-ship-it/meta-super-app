@@ -6,7 +6,7 @@ export default defineNuxtConfig({
   app: {
     head: {
       title: 'Packdee — E-Commerce & Ads Intelligence',
-      link: [{rel:'manifest',href:'/manifest.webmanifest?v=3'},{rel:'apple-touch-icon',sizes:'180x180',href:'/apple-touch-icon.png?v=3'},{rel:'icon',type:'image/svg+xml',href:'/icons/packdee.svg?v=3'},{rel:'icon',type:'image/png',sizes:'32x32',href:'/icons/packdee-32.png?v=3'}],
+      link: [{rel:'manifest',href:'/manifest.webmanifest?v=4'},{rel:'apple-touch-icon',sizes:'180x180',href:'/apple-touch-icon.png?v=4'},{rel:'icon',type:'image/svg+xml',href:'/icons/packdee.svg?v=4'},{rel:'icon',type:'image/png',sizes:'32x32',href:'/icons/packdee-32.png?v=4'}],
       meta: [
         { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content' },
         { name: 'description', content: 'Packdee - ລະບົບຈັດການຮ້ານຄ້າ, ອໍເດີ, ແຊັດ ແລະ ໂຄສະນາ ຄົບຈົບໃນບ່ອນດຽວ' },

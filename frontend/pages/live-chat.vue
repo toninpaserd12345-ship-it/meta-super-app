@@ -53,6 +53,7 @@ interface ChatMessage {
   timestamp: string
   platform: 'facebook' | 'whatsapp' | 'instagram' | 'system' | 'unknown'
   page_id: string
+  localState?:'pending'|'unknown'|'failed'
 }
 
 const leads = ref<Record<string, Lead>>({})
@@ -61,6 +62,52 @@ const activeSender = ref<string | null>(null)
 const inboxTab = ref<'messages'|'comments'>('messages')
 const inputMessage = ref('')
 const composerInput = ref<HTMLInputElement|null>(null)
+type PendingChat = ChatMessage & {workspace:string;actor:string;conversation:string;localState:'pending'|'unknown'|'failed'}
+const pendingOutbox=ref<PendingChat[]>([])
+let plainSendTail:Promise<void>=Promise.resolve()
+const exactReplyCode=(value:string)=>{
+  const clean=(x:string)=>x.trim().toLowerCase().replace(/^[/#!:]+/,'').trim()
+  const q=clean(value)
+  return !!q&&availableCodes.value.some(x=>clean(x.code)===q||clean(x.name)===q)
+}
+function submitComposer(){
+  const text=inputMessage.value.trim()
+  if(!text||sending.value)return
+  if(exactReplyCode(text)){void sendReply();return}
+  queuePlainMessage(text)
+}
+function queuePlainMessage(text:string){
+  const channel=activeSenderSummary.value,workspace=activeAccount.value?.id, actor=String(user.value?.id||''), conversation=activeSender.value
+  if(!workspace||!actor||!conversation||!channel?.pageId||!channel.senderId||channel.platform==='unknown'||!text.trim()||!import.meta.client)return
+  if(pendingOutbox.value.filter(x=>x.workspace===workspace&&x.actor===actor&&x.localState==='pending').length>=50){
+    loadError.value=l({lo:'ມີຂໍ້ຄວາມລໍສົ່ງຫຼາຍ ກະລຸນາລໍຖ້າ.',th:'มีข้อความรอส่งหลายรายการ กรุณารอสักครู่',en:'Too many queued messages. Please wait.'});return
+  }
+  const clientID=crypto.randomUUID(),mid='packdee-outbox:'+clientID
+  const pending:PendingChat={id:mid,mid,inbound:false,workspace,actor,conversation,page_id:channel.pageId,sender_id:channel.senderId,platform:'system',type:'text',timestamp:String(Date.now()),message:text,localState:'pending'}
+  pendingOutbox.value=[...pendingOutbox.value,pending]
+  inputMessage.value='';loadError.value='';sendSuccessNotice.value=''
+  scrollToBottom()
+  const setState=(state:'unknown'|'failed')=>{pendingOutbox.value=pendingOutbox.value.map(x=>x.mid===mid?{...x,localState:state}:x)}
+  plainSendTail=plainSendTail.catch(()=>{}).then(async()=>{
+    // Never cross a workspace or actor boundary if the operator switches before dispatch.
+    if(workspace!==activeAccount.value?.id||actor!==String(user.value?.id||'') ){setState('failed');return}
+    try{
+      const result=await $fetch<{status:string;message_event?:ChatMessage}>('/api/proxy/api/v1/chat/send',{
+        method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace},
+        body:{page_id:pending.page_id,recipient_id:pending.sender_id,message:text,client_message_id:clientID}
+      })
+      if(workspace!==activeAccount.value?.id||actor!==String(user.value?.id||'') ){setState('unknown');return}
+      const ack=result.message_event
+      if(result.status!=='success'||!ack||ack.mid!==mid||ack.page_id!==pending.page_id||ack.sender_id!==pending.sender_id){setState('unknown');return}
+      mergeMessages([ack])
+      pendingOutbox.value=pendingOutbox.value.filter(x=>x.mid!==mid)
+    }catch(error:any){
+      // Network/5xx/duplicate claim is ambiguous: never auto-resend a message.
+      const status=Number(error?.statusCode||error?.response?.status||0)
+      setState(status>=400&&status<500&&status!==409?'failed':'unknown')
+    }
+  })
+}
 // Call focus synchronously from the actual tap event. Deferring to nextTick
 // or an async send can lose iOS Safari's user-activation for the keyboard.
 function focusComposer() {
@@ -70,12 +117,12 @@ function focusComposer() {
 }
 function sendComposerMessage(){
   if(import.meta.client&&window.innerWidth<=640&&!sending.value&&inputMessage.value.trim())focusComposer()
-  void sendReply()
+  submitComposer()
 }
 function onComposerEnter(event:KeyboardEvent){
   if(!canSubmitComposer(event))return
   event.preventDefault()
-  void sendReply()
+  submitComposer()
 }
 
 const evtSource = ref<EventSource | null>(null)
@@ -429,10 +476,13 @@ watch(activeSender, () => {
 
 const activeChatMessages = computed(() => {
   if (!activeSender.value) return []
-  return conversations.value[activeSender.value] || []
+  const confirmed=conversations.value[activeSender.value]||[]
+  const mids=new Set(confirmed.map(x=>x.mid).filter(Boolean))
+  const pending=pendingOutbox.value.filter(x=>x.workspace===activeAccount.value?.id&&x.actor===String(user.value?.id||'')&&x.conversation===activeSender.value&&!mids.has(x.mid))
+  return [...confirmed,...pending].sort((a,b)=>normalizeChatTime(a.timestamp)-normalizeChatTime(b.timestamp))
 })
 const joinsMessage = (a?:ChatMessage,b?:ChatMessage) => {
-  if(!a||!b||isOutgoing(a)!==isOutgoing(b))return false
+  if(!a||!b||a.localState||b.localState||isOutgoing(a)!==isOutgoing(b))return false
   const at=normalizeChatTime(a.timestamp),bt=normalizeChatTime(b.timestamp)
   return !!at&&!!bt&&bt>=at&&bt-at<=300000
 }
@@ -1230,7 +1280,7 @@ async function sendSavedMedia(id:string){const channel=activeSenderSummary.value
 
 let reconnectTimeout: any = null
 
-const messageKey = (msg: ChatMessage) => msg.mid&&msg.inbound===true?JSON.stringify([msg.page_id,msg.sender_id,msg.platform,msg.mid]): `${msg.page_id}|${msg.sender_id}|${msg.platform}|${msg.timestamp}|${msg.type}|${msg.message}`
+const messageKey = (msg: ChatMessage) => msg.mid&&(msg.inbound===true||msg.mid.startsWith('packdee-outbox:'))?JSON.stringify([msg.page_id,msg.sender_id,msg.platform,msg.mid]): `${msg.page_id}|${msg.sender_id}|${msg.platform}|${msg.timestamp}|${msg.type}|${msg.message}`
 const mergeMessages = (items: ChatMessage[]) => {
   const viewport=messagesContainer.value
   const nearBottom=!viewport||viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight<100
@@ -1253,6 +1303,8 @@ const mergeMessages = (items: ChatMessage[]) => {
     })
   }
   conversations.value = next
+  const acknowledged=new Set(items.filter(x=>x.mid?.startsWith('packdee-outbox:')).map(x=>x.mid))
+  if(acknowledged.size)pendingOutbox.value=pendingOutbox.value.filter(x=>!acknowledged.has(x.mid))
   if(activeSender.value&&!allConversationsList.value.some(c=>c.key===activeSender.value)){
     const raw=activeSender.value
     const matches=allConversationsList.value.filter(c=>c.senderId===raw)
@@ -1702,6 +1754,10 @@ const formatTime = (ts: string) => {
               <span v-else class="chat-text-parts"><template v-for="(part,i) in splitChatLinks(msg.message)" :key="i"><a v-if="part.url" class="chat-link-button" :href="part.url" target="_blank" rel="noopener noreferrer" :title="part.text"><v-icon icon="mdi-link" size="16"/><span>{{l({lo:'ເປີດ Link',th:'เปิดลิงก์',en:'Open link'})}}<small>{{part.host}}</small></span><v-icon icon="mdi-open-in-new" size="16"/></a><span v-else>{{part.text}}</span></template></span>
             </div>
             <div class="bubble-time">{{ formatTime(msg.timestamp) }}</div>
+            <div v-if="msg.localState" class="outbox-state" :class="msg.localState" role="status">
+              <v-icon :icon="msg.localState==='pending'?'mdi-clock-outline':'mdi-alert-circle-outline'" size="13"/>
+              {{msg.localState==='pending'?l({lo:'ກຳລັງສົ່ງ',th:'กำลังส่ง',en:'Sending'}):msg.localState==='failed'?l({lo:'ສົ່ງບໍ່ໄດ້',th:'ส่งไม่ได้',en:'Not sent'}):l({lo:'ບໍ່ທັນຢືນຢັນ · ກວດກ່ອນສົ່ງໃໝ່',th:'ยังไม่ยืนยัน ตรวจสอบก่อนส่งอีกครั้ง',en:'Unconfirmed · check before sending again'})}}
+            </div>
           </div>
         </ClientOnly>
       </div>
@@ -2257,6 +2313,7 @@ const formatTime = (ts: string) => {
 
 <style scoped>
 .inbox-channel-tabs{display:flex;gap:6px;border-bottom:1px solid var(--color-border);margin:3px 0}.inbox-channel-tabs button{min-height:44px;padding:0 12px;font-weight:600;color:var(--color-text-secondary)}.inbox-channel-tabs button[aria-pressed=true]{color:#0866ff;border-bottom:2px solid #0866ff}
+.outbox-state{display:flex;align-items:center;gap:3px;justify-content:flex-end;font-size:11px;color:#677589;margin-top:2px;line-height:1.3}.outbox-state.unknown,.outbox-state.failed{color:#a6501b}
 .chat-text-parts{white-space:pre-wrap;overflow-wrap:anywhere}
 .chat-link-button{display:flex;align-items:center;gap:8px;max-width:100%;min-height:44px;padding:7px 10px;margin:6px 0;border-radius:8px;background:var(--color-surface);border:1px solid var(--color-border);color:var(--color-primary);font-weight:700;text-decoration:none}
 .chat-link-button>span{flex:1;min-width:0}.chat-link-button small{display:block;color:var(--color-text-muted);font-size:11px;font-weight:500;overflow-wrap:anywhere}

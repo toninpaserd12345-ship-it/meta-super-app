@@ -2,6 +2,8 @@ package repository
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"time"
 
 	"github.com/google/uuid"
@@ -131,4 +133,13 @@ func (r *GormChat) MarkRead(ctx context.Context, account, actor string, c usecas
 	e = r.db.WithContext(ctx).Where("account_id=? AND actor_id=? AND page_id=? AND sender_id=?", account, actor, c.PageID, c.SenderID).Take(&row).Error
 	c.SeqID = row.SeqID
 	return c, e
+}
+
+func (r *GormChat) ClaimClientMessage(ctx context.Context, account, page, recipient, clientID string) (bool, error) {
+	// Reuse the durable claim table without storing message contents or customer IDs.
+	// Account-wide client UUID also prevents reuse against another Page or recipient.
+	digest := sha256.Sum256([]byte("packdee-outbox:" + account + ":" + clientID))
+	row := database.MetaWebhookEventModel{Key: hex.EncodeToString(digest[:]), CreatedAt: time.Now()}
+	tx := r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+	return tx.RowsAffected == 1, tx.Error
 }

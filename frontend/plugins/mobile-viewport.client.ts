@@ -1,4 +1,4 @@
-import { keyboardViewport, conversationViewportHeight } from '~/utils/mobile-viewport'
+import { keyboardViewport, conversationViewportHeight, conversationViewportTop } from '~/utils/mobile-viewport'
 
 export default defineNuxtPlugin(() => {
   const root = document.documentElement
@@ -15,11 +15,12 @@ export default defineNuxtPlugin(() => {
     if(Math.abs(width-normalWidth)>60){normalWidth=width;normalHeight=window.innerHeight;wasKeyboardOpen=false}
     if(!editing&&!wasKeyboardOpen&&Math.abs(scale-1)<0.02)normalHeight=window.innerHeight
     else normalHeight=Math.max(normalHeight,window.innerHeight)
-    // Chat is a normal-flow flex surface rather than a fixed overlay. Track
-    // visual height on every resize, even if WebKit briefly drops focus.
+    // iOS can pan the visual viewport to the old composer position. Keep
+    // both the offset and its height, rather than sizing to height alone.
     root.style.setProperty('--packdee-visual-height',conversationViewportHeight(window.innerHeight,height,scale)+'px')
     const state=keyboardViewport({width,layoutHeight:window.innerHeight,normalHeight,visualHeight:height,offsetTop:viewport?.offsetTop||0,scale,editing,wasKeyboardOpen})
     root.classList.toggle('packdee-keyboard-open',state.keyboard)
+    root.style.setProperty('--packdee-chat-viewport-top',conversationViewportTop(viewport?.offsetTop||0,scale)+'px')
     if(state.height!==null){root.style.setProperty('--packdee-keyboard-height',state.height+'px');root.style.setProperty('--packdee-keyboard-top',state.top+'px')}
     else{root.style.removeProperty('--packdee-keyboard-height');root.style.removeProperty('--packdee-keyboard-top')}
   }
@@ -30,5 +31,5 @@ export default defineNuxtPlugin(() => {
   document.addEventListener('focusin',schedule)
   document.addEventListener('focusout',schedule)
   schedule()
-  if(import.meta.hot)import.meta.hot.dispose(()=>{if(frame)cancelAnimationFrame(frame);viewport?.removeEventListener('resize',schedule);viewport?.removeEventListener('scroll',schedule);window.removeEventListener('resize',schedule);document.removeEventListener('focusin',schedule);document.removeEventListener('focusout',schedule);root.classList.remove('packdee-keyboard-open');root.style.removeProperty('--packdee-keyboard-height');root.style.removeProperty('--packdee-keyboard-top');root.style.removeProperty('--packdee-visual-height')})
+  if(import.meta.hot)import.meta.hot.dispose(()=>{if(frame)cancelAnimationFrame(frame);viewport?.removeEventListener('resize',schedule);viewport?.removeEventListener('scroll',schedule);window.removeEventListener('resize',schedule);document.removeEventListener('focusin',schedule);document.removeEventListener('focusout',schedule);root.classList.remove('packdee-keyboard-open');root.style.removeProperty('--packdee-keyboard-height');root.style.removeProperty('--packdee-keyboard-top');root.style.removeProperty('--packdee-visual-height');root.style.removeProperty('--packdee-chat-viewport-top')})
 })
