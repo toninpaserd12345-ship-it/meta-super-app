@@ -42,3 +42,20 @@
 | Settings, onboarding, checkout and OAuth | Plain-language guidance, accessible form controls, clear next action | Shared shell and profile/media improvements; individual visual review pending |
 
 All 46 page files have been mechanically scanned. This does not imply all 46 were visually inspected or rebuilt, nor that every workflow passed production QA. Complete scoped acceptance before claiming a final UX release.
+
+## Production follow-up releases
+
+- cb4018c — https://2fc71c45.meta-super-app-frontend.pages.dev: verified canonical live chat shows 60 of 585 actual conversations; Show more → 120; search matches the user across the full data set. No document overflow at 390px. Low-stock attention visible in overview. Backend unchanged.
+- 0d6acf7 — https://1c97f9d7.meta-super-app-frontend.pages.dev: isolated full gate passed. Canonical mobile 360 screenshots verified new channels (11 total, 3 enabled, 8 not enabled), grouped settings, finance record/close tabs, COD pending/history tabs, warehouse list, procurement create view, Orders → Shipping return context. No mutation, no real financial record or carrier sync was submitted.
+- Confirmed source-level analysis: Leads mobile at 360px had body scrollWidth 389 despite document width 360, caused by long ad ID tags; the chat link was also passing senderId alone instead of the canonical Page + sender key. Follow-up adds compact lead list, scoped action checks, confirmation before real-sale status, and workflow ownership mapping. Synthetic lead tests PASS.
+
+## Visual smoke inventory (production, read-only)
+
+| Route group | Observed routes |
+| --- | --- |
+| Daily and commerce | Owner overview; Orders; POS; Products; Chat; Work center; Leads; Meta Pages; Auto Replies; Reply Sets |
+| Operations | Warehouse; Stock Transfer; Procurement; Stock Insights; Returns; Carrier Inbox; Shipping |
+| Financial/customer reports | Finance; COD; Customer list; Customer history; Customer insights; Staff; Carrier performance; Profit Statement; Ad profit |
+| Settings | Settings root; Team; Notifications; Billing |
+
+At 390px these primary views had no document overflow. At 360px the Leads body overflow was specifically identified and fixed in the next code batch (production recheck required). A read-only smoke proves page rendering/navigation, not safety or success of every form submission. Live provider/ads actions, payment records, personal customer messages and carrier bookings are not mutated in production QA. OAuth callbacks, public checkout and remaining full editors require separate isolated acceptance.

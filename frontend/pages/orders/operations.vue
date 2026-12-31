@@ -11,6 +11,8 @@ const groups=computed<{title:string;links:Link[]}[]>(()=>[
   {path:'/orders/owner-overview',icon:'mdi-view-dashboard-outline',label:t('ພາບລວມຮ້ານ','ภาพรวมร้าน','Owner overview'),subtitle:t('ເງິນ, Stock ແລະຄິວວຽກ','เงิน สต็อก งานค้าง','Cash, stock, work queue'),allowed:finance()},
   {path:'/orders',icon:'mdi-clipboard-list-outline',label:'Orders',subtitle:t('ຈັດການອໍເດີ','จัดการออเดอร์','Fulfillment'),allowed:true},
   {path:'/pos',icon:'mdi-cash-register',label:'POS',subtitle:t('ຂາຍໜ້າຮ້ານ','ขายหน้าร้าน','Counter sales'),allowed:can('orders:create')},
+  {path:'/live-chat',icon:'mdi-forum-outline',label:t('ກ່ອງຂໍ້ຄວາມ','กล่องข้อความ','Live chat'),subtitle:t('ຕອບແຊັດ ແລະຂຶ້ນອໍເດີ','ตอบแชทและสร้างออเดอร์','Reply and create orders'),allowed:can('pages:read')},
+  {path:'/leads',icon:'mdi-account-group-outline',label:t('ລູກຄ້າທີ່ສົນໃຈ','ลูกค้าที่สนใจ','Leads'),subtitle:t('ຕິດຕາມການຂາຍ','ติดตามการขาย','Sales follow-up'),allowed:can('customers:read')},
   {path:'/orders/customers',icon:'mdi-account-group-outline',label:t('ລູກຄ້າ','ลูกค้า','Customers'),subtitle:t('ຊື້ຊ້ຳ ແລະປະຫວັດ','ซื้อซ้ำและประวัติ','Repeat & history'),allowed:can('customers:read')},
   {path:'/orders/customer-insights',icon:'mdi-account-heart-outline',label:t('ວິເຄາະລູກຄ້າ','วิเคราะห์ลูกค้า','Customer insights'),subtitle:t('ຊື້ຊ້ຳ ແລະສິນຄ້າຊື້ຄູ່ກັນ','ซื้อซ้ำและซื้อคู่กัน','Repeat and basket pairs'),allowed:finance()&&can('customers:read')},
   {path:'/orders/customer-history',icon:'mdi-account-search-outline',label:t('ຄົ້ນຫາປະຫວັດເບີໂທ','ค้นประวัติเบอร์โทร','Phone history'),subtitle:t('Order ແລະບິນຂົນສົ່ງ','ออเดอร์และบิลขนส่ง','Orders & carrier bills'),allowed:true}
@@ -34,6 +36,12 @@ const groups=computed<{title:string;links:Link[]}[]>(()=>[
   {path:'/orders/profit-statement',icon:'mdi-file-chart-outline',label:t('ລາຍງານກຳໄລ','รายงานกำไร','Profit statement'),subtitle:t('ຍອດຂາຍ, ທຶນ, ຄ່າໃຊ້ຈ່າຍ','ยอดขาย ทุน ค่าใช้จ่าย','Sales, costs and expenses'),allowed:finance()},
   {path:'/orders/ad-profit',icon:'mdi-chart-line',label:t('ກຳໄລ Ads','กำไร Ads','Ad contribution'),subtitle:t('Account, Campaign, Product','Account, Campaign, Product','Account, campaign, product'),allowed:finance()},
   {path:'/orders/staff-performance',icon:'mdi-account-clock-outline',label:t('ຜົນງານທີມ & Audit','ผลงานทีมและ Audit','Staff & audit'),subtitle:t('ຄ່າຄອມ ແລະປະຫວັດ','คอมและประวัติ','Commission and history'),allowed:can('analytics:read')&&can('users:read')}
+ ]},
+ {title:t('ຊ່ອງທາງ & ຕັ້ງຄ່າ','ช่องทางและตั้งค่า','Channels & settings'),links:[
+  {path:'/meta-pages',icon:'mdi-web',label:t('ຊ່ອງທາງການຂາຍ','ช่องทางการขาย','Sales channels'),subtitle:'Facebook · WhatsApp',allowed:can('pages:read')},
+  {path:'/replies',icon:'mdi-message-text-outline',label:t('ຊຸດຂໍ້ຄວາມ','ชุดข้อความ','Reply sets'),subtitle:t('ຂໍ້ຄວາມທີ່ໃຊ້ຄືນ','ข้อความใช้ซ้ำ','Reusable replies'),allowed:can('pages:read')},
+  {path:'/auto-replies',icon:'mdi-lightning-bolt-outline',label:t('ຕອບອັດຕະໂນມັດ','ตอบอัตโนมัติ','Automated replies'),subtitle:t('ກົດການຕອບ','กฎการตอบ','Reply rules'),allowed:can('pages:read')},
+  {path:'/settings',icon:'mdi-cog-outline',label:t('ຕັ້ງຄ່າ','ตั้งค่า','Settings'),subtitle:t('ບັນຊີ, ທີມ, ແຈ້ງເຕືອນ','บัญชี ทีม แจ้งเตือน','Account, team, notifications'),allowed:true}
  ]}
 ].map(g=>({...g,links:g.links.filter(x=>x.allowed&&(!search.value.trim()||[g.title,x.label,x.subtitle].join(" ").toLowerCase().includes(search.value.trim().toLowerCase())))})).filter(g=>g.links.length))
 </script>
@@ -42,7 +50,7 @@ const groups=computed<{title:string;links:Link[]}[]>(()=>[
  <AppListControls v-model:search="search" :search-label="t('ຄົ້ນຫາວຽກ ຫຼືໜ້າຈັດການ','ค้นหางานหรือหน้าจัดการ','Find a task or page')"/>
  <p v-if="!groups.length" role="status">{{t('ບໍ່ພົບວຽກທີ່ຄົ້ນຫາ','ไม่พบงานที่ค้นหา','No matching tasks')}} <button class="clear-task" @click="search=''">{{t('ລ້າງ','ล้าง','Clear')}}</button></p>
  <div class="groups"><section v-for="group in groups" :key="group.title" class="group"><h2>{{group.title}}</h2><NuxtLink v-for="item in group.links" :key="item.path" :to="item.path" class="item"><v-icon :icon="item.icon" size="22"/><span><strong>{{item.label}}</strong><small>{{item.subtitle}}</small></span><v-icon icon="mdi-chevron-right" size="18"/></NuxtLink></section></div>
- <details v-if="can('analytics:read')&&!search" class="summary-expander"><summary>{{t('ເບິ່ງຂໍ້ມູນກຳໄລ','ดูข้อมูลกำไร','View profit summary')}}</summary><ProfitSummary/></details>
+
  </section>
 </template>
 <style scoped>

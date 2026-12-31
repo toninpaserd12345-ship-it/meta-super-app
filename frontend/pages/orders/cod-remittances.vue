@@ -65,6 +65,7 @@ onMounted(()=>void load())
 <template>
  <section class="ledger">
   <AppPageHeader :title="l({lo:'ກວດຮັບເງິນ COD',th:'กระทบยอด COD',en:'COD remittances'})"><v-btn variant="text" prepend-icon="mdi-arrow-left" to="/orders">{{l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})}}</v-btn></AppPageHeader>
+  <AppFinanceNav/>
   <AppWorkflowTabs v-model="view" :items="views" :label="l({lo:'COD',th:'COD',en:'COD'})" :disabled="saving"/>
   <div v-if="loaded" class="cod-summary"><div><small>{{l({lo:'ສົ່ງສຳເລັດ · ລໍຮັບເງິນ',th:'ส่งสำเร็จ · รอรับเงิน',en:'Delivered · outstanding'})}}</small><strong>{{money(grossOutstanding)}}</strong><small>{{eligible.length}} {{l({lo:'ອໍເດີ',th:'ออเดอร์',en:'orders'})}}</small></div><div><small>{{l({lo:'ບັນທຶກຮັບເງິນແລ້ວ',th:'บันทึกรับเงินแล้ว',en:'Recorded receipts'})}}</small><strong>{{money(batches.reduce((sum,b)=>sum+b.netLak,0))}}</strong><small>{{batches.length}} {{l({lo:'ບິນສະຫຼຸບ',th:'บิลสรุป',en:'batches'})}}</small></div></div>
   <v-skeleton-loader v-if="busy&&!loaded" type="article" aria-busy="true"/>

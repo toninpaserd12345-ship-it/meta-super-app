@@ -663,9 +663,7 @@ function goToProductAds(productId: string) {
 <template>
   <div class="products-page">
     <AppPageHeader :title="l({ lo: 'ສິນຄ້າ', th: 'สินค้า', en: 'Products' })" :subtitle="l({ lo: 'ລາຄາ, SKU ແລະ Stock ຂອງຮ້ານ', th: 'ราคา SKU และสต็อกของร้าน', en: 'Prices, SKUs and stock.' })">
-        <v-btn variant="text" prepend-icon="mdi-lightning-bolt-outline" to="/auto-replies">
-          {{ l({ lo: 'ຈັດການ Automation', th: 'จัดการ Automation', en: 'Automations' }) }}
-        </v-btn>
+
         <v-btn color="primary" variant="flat" prepend-icon="mdi-plus" :disabled="!can('pages:connect')" @click="openCreate">
           {{ l({ lo: 'ເພີ່ມສິນຄ້າ', th: 'เพิ่มสินค้า', en: 'Add product' }) }}
         </v-btn>

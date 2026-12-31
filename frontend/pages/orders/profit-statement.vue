@@ -66,12 +66,8 @@ onMounted(load)
     <AppPageHeader title="ລາຍງານຜົນປະກອບການ">
       <v-btn to="/orders" variant="text" prepend-icon="mdi-arrow-left">ອໍເດີ</v-btn>
     </AppPageHeader>
-    <form class="panel fields" @submit.prevent="load">
-      <label>ຈາກວັນທີ<input v-model="from" type="date" :max="through || today" required></label>
-      <label>ເຖິງວັນທີ<input v-model="through" type="date" :min="from" :max="today" required></label>
-      <label>ສະກຸນເງິນ<select v-model="currency"><option>LAK</option><option>THB</option><option>USD</option></select></label>
-      <v-btn type="submit" color="primary" :loading="loading">ເບິ່ງລາຍງານ</v-btn>
-    </form>
+  <AppFinanceNav :from="from" :through="through" :currency="currency"/>
+    <AppReportPeriod v-model:from="from" v-model:through="through" v-model:currency="currency" :today="today" :busy="loading" @apply="load"/>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="statement">
       <section class="panel">

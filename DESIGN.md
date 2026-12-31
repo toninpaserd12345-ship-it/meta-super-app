@@ -181,3 +181,22 @@ Users can return to completed steps without losing input. Disabled “Continue�
 - Design tokens in `frontend/assets/tokens.css` and Vuetify theme in `frontend/config/theme.ts` own the neutral palette, contrast and typography. No page-level competing brand palette.
 
 - App icon: Packdee’s parcel-shaped monogram, solid Meta blue ground with white geometric strokes. Exact vector source at `frontend/public/icons/packdee.svg`; opaque maskable PNGs, Apple touch icon and browser favicon use the same visual.
+
+
+## 11. Workflow ownership (function placement)
+
+One canonical home for every action. Contextual links are permitted where a user needs the next step; they must navigate to or invoke the same scoped function rather than duplicate state.
+
+| User job | Primary home | Where to continue |
+|---|---|---|
+| Decide what to do | Owner overview | Relevant task queue or actual evidence report |
+| Reply and follow up | Chat / Leads | Create a draft order, retain exact Page + sender; confirm a real purchase before recording status |
+| Sell in store | POS | Filtered receipt history; inventory availability comes from Stock |
+| Manage sale lifecycle | Orders | Carrier bills/returns; finance evidence stays in Finance |
+| Manage items and stock | Products / Warehouses | SKU stock, transfer, purchases and supplier work |
+| Receive, reconcile and close money | Finance | Cash flow, COD ledger, operating contribution, ad contribution; same selected period |
+| Configure sales channel | Channels | Reply sets and automation rules |
+| Configure users and connections | Settings | Team, warehouse access, notifications, shipping, billing |
+| Find any permitted function | Work center | Searchable directory of the canonical routes (not a duplicate report) |
+
+Historical route prefixes do not dictate navigation ownership. Finance, customer, and inventory reports highlight the correct section; linked date ranges carry forward. All mobile filters remain inline; keep high-frequency actions visible and move rare/technical controls behind explicit disclosure.

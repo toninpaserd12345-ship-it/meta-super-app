@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { alertIncomingMessage } from '~/utils/chat-sound'
-import { ref, computed, reactive, watchEffect, onMounted, onUnmounted } from 'vue'
+import { conversationKey } from '~/utils/chat-channel'
+import { ref, computed, reactive, watchEffect, watch, onMounted, onUnmounted } from 'vue'
 import type { ItemsResponse, Product } from '~/types/automation'
 
 definePageMeta({ middleware: 'auth' })
@@ -19,6 +20,7 @@ interface Lead {
   sourceId: string
   productId?: string
   name?: string
+  phone?: string
   status: string
   assignedUserId: string
   alertRead: boolean
@@ -120,14 +122,20 @@ const [
   { data: productData },
   { data: config, refresh: refreshConfig },
   { data: capiHealth, refresh: refreshCAPIHealth },
+  { data: channelData },
 ] = await Promise.all([
   useApi<{ items: Lead[] }>('/proxy/api/v1/leads'),
   useApi<ItemsResponse<Product>>('/proxy/api/v1/products'),
-  useApi<any>('/proxy/api/v1/leads/settings'),
-  useApi<CAPIHealth>('/proxy/api/v1/leads/capi/health'),
+  useApi<any>('/proxy/api/v1/leads/settings',{immediate:can('settings:read')}),
+  useApi<CAPIHealth>('/proxy/api/v1/leads/capi/health',{immediate:can('settings:read')}),
+  useApi<ItemsResponse<{id:string;name:string}>>('/proxy/api/v1/meta/pages?source=saved',{immediate:can('pages:read')}),
 ])
 
 const leads = computed(() => data.value?.items || [])
+const channelNames=computed(()=>new Map((channelData.value?.items||[]).map(page=>[page.id,page.name])))
+const channelName=(id:string)=>channelNames.value.get(id)||('Page · '+id.slice(-6))
+const capiDetails=ref(false)
+const purchaseConfirmation=ref<Lead|null>(null)
 const productById = computed(() => new Map((productData.value?.items || []).map(product => [product.id, product])))
 
 const settings = reactive({
@@ -142,6 +150,7 @@ const settings = reactive({
 const steps = ref<Step[]>([])
 const saving = ref(false)
 const notice = ref('')
+const noticeType=ref<'success'|'error'>('success')
 const copiedId = ref<string | null>(null)
 const settingsDialog = ref(false)
 const updatingStatusId = ref<string | null>(null)
@@ -150,6 +159,9 @@ const updatingStatusId = ref<string | null>(null)
 const searchQuery = ref('')
 const selectedStatus = ref('all')
 const selectedSource = ref('all')
+const leadLimit=ref(60)
+watch([searchQuery,selectedStatus,selectedSource],()=>{leadLimit.value=60})
+watch(()=>activeAccount.value?.id,()=>{purchaseConfirmation.value=null;settingsDialog.value=false;leadLimit.value=60})
 
 const filteredLeads = computed(() => {
   let list = leads.value
@@ -165,12 +177,14 @@ const filteredLeads = computed(() => {
       (l.senderId && l.senderId.toLowerCase().includes(q)) ||
       (l.name && l.name.toLowerCase().includes(q)) ||
       (l.sourceId && l.sourceId.toLowerCase().includes(q)) ||
-      (l.pageId && l.pageId.toLowerCase().includes(q))
+      (l.pageId && (l.pageId+' '+channelName(l.pageId)).toLowerCase().includes(q)) ||
+      (l.phone && l.phone.toLowerCase().includes(q))
     )
   }
   return list
 })
 
+const shownLeads=computed(()=>filteredLeads.value.slice(0,leadLimit.value))
 const statusCounts = computed(() => {
   const counts: Record<string, number> = { all: leads.value.length }
   for (const opt of STATUS_OPTIONS) counts[opt.key] = 0
@@ -203,6 +217,8 @@ function addStep() {
 }
 
 async function saveSettings() {
+  if(!can('settings:update')||saving.value)return
+  noticeType.value='success'
   saving.value = true
   notice.value = ''
   try {
@@ -215,49 +231,48 @@ async function saveSettings() {
     await refreshConfig()
     await refreshCAPIHealth()
     setTimeout(() => { notice.value = '' }, 4000)
-  } finally {
+  } catch { noticeType.value='error';notice.value=l({lo:'ບັນທຶກການຕັ້ງຄ່າບໍ່ສຳເລັດ',th:'บันทึกการตั้งค่าไม่สำเร็จ',en:'Could not save settings.'}) } finally {
     saving.value = false
   }
 }
 
 async function markLeadRead(lead: Lead) {
-  if (lead.alertRead) return
-  await $fetch(`/api/proxy/api/v1/leads/${lead.id}/read`, { method: 'PATCH' })
-  await refresh()
+  const workspace=activeAccount.value?.id
+  if(lead.alertRead||!can('customers:update')||!workspace||lead.accountId!==workspace)return
+  try{
+    await $fetch('/api/proxy/api/v1/leads/'+encodeURIComponent(lead.id)+'/read',{method:'PATCH',headers:{'X-Packdee-Workspace':workspace},retry:0})
+    if(workspace===activeAccount.value?.id)await refresh()
+  }catch{noticeType.value='error';notice.value=l({lo:'ກວດສະຖານະອ່ານບໍ່ສຳເລັດ',th:'อัปเดตสถานะอ่านไม่สำเร็จ',en:'Could not mark as read.'})}
 }
-
-async function updateLeadStatus(senderId: string, newStatus: string) {
-  updatingStatusId.value = senderId
-  try {
-    await $fetch(`/api/proxy/api/v1/leads/${senderId}/status`, {
-      method: 'PUT',
-      body: { status: newStatus },
-    })
-    const target = leads.value.find(l => l.senderId === senderId)
-    if (target) target.status = newStatus
-    const info = getStatusInfo(newStatus)
-    notice.value = l({
-      lo: `ປ່ຽນສະຖານະລູກຄ້າ ${senderId.slice(-4)} ເປັນ “${l(info.label)}” ສຳເລັດ`,
-      th: `เปลี่ยนสถานะลูกค้า ${senderId.slice(-4)} เป็น “${l(info.label)}” สำเร็จ`,
-      en: `Lead ${senderId.slice(-4)} updated to “${l(info.label)}”`,
-    })
-    setTimeout(() => { notice.value = '' }, 4000)
+function requestLeadStatus(lead:Lead,newStatus:string){
+  if(!can('customers:update')||!lead.pageId||updatingStatusId.value)return
+  if(newStatus==='purchased'&&lead.status!=='purchased'){purchaseConfirmation.value=lead;return}
+  void updateLeadStatus(lead,newStatus)
+}
+async function updateLeadStatus(lead:Lead,newStatus:string){
+  const workspace=activeAccount.value?.id
+  if(!workspace||lead.accountId!==workspace||!lead.pageId||!lead.senderId||!can('customers:update')||updatingStatusId.value)return
+  updatingStatusId.value=lead.id
+  noticeType.value='success'
+  try{
+    await $fetch('/api/proxy/api/v1/leads/'+encodeURIComponent(lead.senderId)+'/status',{method:'PUT',query:{pageId:lead.pageId},headers:{'X-Packdee-Workspace':workspace},body:{status:newStatus},retry:0})
+    if(workspace!==activeAccount.value?.id)return
+    purchaseConfirmation.value=null
+    notice.value=l({lo:'ອັບເດດສະຖານະສຳເລັດ',th:'อัปเดตสถานะสำเร็จ',en:'Lead status updated.'})
     await refresh()
-  } catch {
-    notice.value = l({ lo: 'ອັບເດດສະຖານະບໍ່ສຳເລັດ', th: 'อัปเดตสถานะไม่สำเร็จ', en: 'Failed to update status' })
-  } finally {
-    updatingStatusId.value = null
-  }
+  }catch{
+    noticeType.value='error';notice.value=l({lo:'ອັບເດດສະຖານະບໍ່ສຳເລັດ',th:'อัปเดตสถานะไม่สำเร็จ',en:'Failed to update status.'})
+  }finally{updatingStatusId.value=null}
 }
-
 function copySenderId(senderId: string) {
   navigator.clipboard.writeText(senderId)
   copiedId.value = senderId
   setTimeout(() => { copiedId.value = null }, 2000)
 }
 
-function openLiveChat(senderId: string) {
-  router.push(`/live-chat?senderId=${senderId}`)
+function openLiveChat(lead:Lead) {
+  if(!lead.pageId||!lead.senderId||!can('pages:read'))return
+  void router.push({path:'/live-chat',query:{c:conversationKey(lead.pageId,lead.senderId)}})
 }
 
 let evtSource: EventSource | null = null
@@ -268,7 +283,8 @@ onMounted(() => {
     try {
       const parsed = JSON.parse(e.data)
       if(streamWorkspace===activeAccount.value?.id&&streamWorkspace)alertIncomingMessage(streamWorkspace,parsed)
-      if (parsed.type === 'lead_alert') {
+      if (parsed.type === 'lead_alert'&&streamWorkspace===activeAccount.value?.id) {
+        noticeType.value='success'
         notice.value = l({ lo: ' ມີ Lead ໃໝ່ເຂົ້າມາທັນທີ!', th: ' มี Lead ใหม่เข้ามาทันที!', en: ' New lead incoming!' })
         void refresh()
       }
@@ -284,68 +300,26 @@ onUnmounted(() => {
 <template>
   <div class="leads-page">
     <!-- Header Hero Banner -->
-    <AppPageHeader :title="l({ lo: 'ຈັດການລູກຄ້າ & Leads', th: 'จัดการลูกค้า & Leads', en: 'Lead & Customer Management' })" :subtitle="l({ lo: 'ຕິດຕາມລູກຄ້າທຸກຊ່ອງທາງ, ປິດການຂາຍ, ແບ່ງງານໃນທີມ ແລະ ສົ່ງ Meta Conversions API (CAPI) ໃນບ່ອນດຽວ', th: 'ติดตามลูกค้าทุกช่องทาง ปิดการขาย มอบหมายทีม และส่ง Meta Conversions API (CAPI) ครบจบในที่เดียว', en: 'Track customers, close deals, assign team members and report Meta Conversions API in one place.' })">
-        <v-btn prepend-icon="mdi-chat-processing-outline" color="primary" variant="flat" to="/live-chat">
+    <AppPageHeader :title="l({ lo: 'ລູກຄ້າທີ່ສົນໃຈ', th: 'ลูกค้าที่สนใจ', en: 'Leads' })" :subtitle="l({ lo: 'ຕິດຕາມແຊັດ ແລະສະຖານະການຂາຍ', th: 'ติดตามแชทและสถานะการขาย', en: 'Follow conversations and sales status.' })">
+        <v-btn v-if="can('pages:read')" prepend-icon="mdi-forum-outline" color="primary" variant="flat" to="/live-chat">
           {{ l({ lo: 'ໄປທີ່ Live Chat', th: 'ไปที่ Live Chat', en: 'Open Live Chat' }) }}
         </v-btn>
-        <v-btn prepend-icon="mdi-cog-outline" variant="outlined" @click="settingsDialog = true">
-          {{ l({ lo: 'ຕັ້ງຄ່າ Automation / CAPI', th: 'ตั้งค่า Automation / CAPI', en: 'Settings & CAPI' }) }}
+        <v-btn v-if="can('settings:update')" icon="mdi-cog-outline" :aria-label="l({lo:'ຕັ້ງຄ່າ Lead',th:'ตั้งค่า Lead',en:'Lead settings'})" variant="text" @click="settingsDialog = true">
+
         </v-btn>
         <v-btn icon="mdi-refresh" variant="text" :loading="pending" @click="refresh()" :title="l({lo:'ໂຫຼດໃໝ່',th:'รีเฟรช',en:'Refresh'})"/>
       </AppPageHeader>
 
-    <v-alert v-if="notice" type="success" variant="tonal" closable class="mb-4" @click:close="notice = ''">
+    <v-alert v-if="notice" :type="noticeType" variant="tonal" closable class="mb-4" @click:close="notice = ''">
       {{ notice }}
     </v-alert>
 
-    <section v-if="capiHealth" class="capi-health" :class="capiHealth.state">
-      <div class="capi-health-icon"><v-icon :icon="capiHealth.state==='healthy'?'mdi-check-decagram-outline':capiHealth.state==='failing'?'mdi-alert-octagon-outline':'mdi-access-point-network'" /></div>
-      <div class="capi-health-copy"><small>META CONVERSIONS API · 7 DAYS</small><strong>{{ l(capiHealth.state==='healthy'?{lo:'CAPI ເຮັດວຽກປົກກະຕິ',th:'CAPI ทำงานปกติ',en:'CAPI is healthy'}:capiHealth.state==='disabled'?{lo:'CAPI ຍັງບໍ່ເປີດ',th:'CAPI ยังไม่เปิด',en:'CAPI is disabled'}:capiHealth.state==='setup_required'?{lo:'CAPI ຕ້ອງຕັ້ງຄ່າ',th:'ต้องตั้งค่า CAPI',en:'CAPI setup required'}:capiHealth.state==='no_events'?{lo:'ຕັ້ງຄ່າແລ້ວ—ຍັງບໍ່ມີ Event',th:'ตั้งค่าแล้ว—ยังไม่มี Event',en:'Configured—no events yet'}:{lo:'CAPI ຕ້ອງກວດສອບ',th:'CAPI ต้องตรวจสอบ',en:'CAPI needs attention'}) }}</strong><span v-if="capiHealth.lastError">{{ capiHealth.lastError }}</span><span v-else>{{ l({lo:'ຕິດຕາມ Lead/Purchase event ທີ່ສົ່ງໃຫ້ Meta.',th:'ติดตาม Lead/Purchase event ที่ส่งให้ Meta',en:'Monitor Lead and Purchase events sent to Meta.'}) }}</span></div>
-      <div class="capi-health-metrics"><div><small>{{ l({lo:'ສົ່ງສຳເລັດ',th:'ส่งสำเร็จ',en:'Sent'}) }}</small><strong>{{ capiHealth.sent }}</strong></div><div><small>{{ l({lo:'ບໍ່ສຳເລັດ',th:'ล้มเหลว',en:'Failed'}) }}</small><strong>{{ capiHealth.failed }}</strong></div><div><small>Success</small><strong>{{ capiHealth.successRate==null?'—':`${capiHealth.successRate.toFixed(1)}%` }}</strong></div></div>
-      <v-btn size="small" variant="outlined" @click="settingsDialog=true">{{ l({lo:'ຕັ້ງຄ່າ',th:'ตั้งค่า',en:'Configure'}) }}</v-btn>
+    <section v-if="!pending&&!error" class="lead-summary" aria-label="Lead status">
+      <button v-for="opt in [{key:'all',label:{lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'}}, ...STATUS_OPTIONS]" :key="opt.key" type="button" :aria-pressed="selectedStatus===opt.key" @click="selectedStatus=opt.key"><small>{{l(opt.label)}}</small><strong>{{statusCounts[opt.key]||0}}</strong></button>
     </section>
-
-    <!-- KPI Metric Cards Grid -->
-    <section class="kpi-grid">
-      <div class="kpi-card" @click="selectedStatus = 'all'">
-        <div class="kpi-icon all"><v-icon icon="mdi-account-group" size="24"/></div>
-        <div class="kpi-content">
-          <small>{{ l({ lo: 'Leads ທັງໝົດ', th: 'Leads ทั้งหมด', en: 'Total Leads' }) }}</small>
-          <strong>{{ statusCounts.all || 0 }}</strong>
-        </div>
-      </div>
-
-      <div class="kpi-card" @click="selectedStatus = 'new'">
-        <div class="kpi-icon new"><v-icon icon="mdi-account-plus" size="24"/></div>
-        <div class="kpi-content">
-          <small>{{ l({ lo: 'ລູກຄ້າໃໝ່', th: 'ลูกค้าใหม่', en: 'New Leads' }) }}</small>
-          <strong class="count-new">{{ statusCounts.new || 0 }}</strong>
-        </div>
-      </div>
-
-      <div class="kpi-card" @click="selectedStatus = 'in_progress'">
-        <div class="kpi-icon in_progress"><v-icon icon="mdi-chat-processing-outline" size="24"/></div>
-        <div class="kpi-content">
-          <small>{{ l({ lo: 'ກຳລັງລົມ', th: 'กำลังคุย', en: 'Chatting' }) }}</small>
-          <strong class="count-progress">{{ statusCounts.in_progress || 0 }}</strong>
-        </div>
-      </div>
-
-      <div class="kpi-card" @click="selectedStatus = 'pending_payment'">
-        <div class="kpi-icon pending_payment"><v-icon icon="mdi-clock-outline" size="24"/></div>
-        <div class="kpi-content">
-          <small>{{ l({ lo: 'ລໍຖ້າໂອນ', th: 'รอโอนเงิน', en: 'Pending Payment' }) }}</small>
-          <strong class="count-pending">{{ statusCounts.pending_payment || 0 }}</strong>
-        </div>
-      </div>
-
-      <div class="kpi-card highlight-purchased" @click="selectedStatus = 'purchased'">
-        <div class="kpi-icon purchased"><v-icon icon="mdi-check-circle" size="24"/></div>
-        <div class="kpi-content">
-          <small>{{ l({ lo: 'ປິດການຂາຍແລ້ວ (CAPI)', th: 'ปิดการขายแล้ว (CAPI)', en: 'Purchased (CAPI)' }) }}</small>
-          <strong class="count-purchased">{{ statusCounts.purchased || 0 }}</strong>
-        </div>
-      </div>
+    <section v-if="capiHealth" class="lead-capi">
+      <button class="capi-toggle" type="button" :aria-expanded="capiDetails" @click="capiDetails=!capiDetails"><v-icon icon="mdi-access-point-network" size="22"/><span>{{l({lo:'ສະຖານະ CAPI',th:'สถานะ CAPI',en:'CAPI status'})}} · {{ capiHealth.state==='healthy'?l({lo:'ປົກກະຕິ',th:'ปกติ',en:'Healthy'}):capiHealth.state==='disabled'?l({lo:'ຍັງບໍ່ເປີດ',th:'ยังไม่เปิด',en:'Disabled'}):l({lo:'ຕ້ອງກວດສອບ',th:'ต้องตรวจสอบ',en:'Needs review'}) }}</span><v-icon :icon="capiDetails?'mdi-chevron-up':'mdi-chevron-down'" size="18"/></button>
+      <div v-show="capiDetails" class="capi-expanded"><AppRecordFacts :items="[{label:l({lo:'ສົ່ງສຳເລັດ',th:'ส่งสำเร็จ',en:'Sent'}),value:capiHealth.sent},{label:l({lo:'ບໍ່ສຳເລັດ',th:'ล้มเหลว',en:'Failed'}),value:capiHealth.failed},{label:'Success',value:capiHealth.successRate==null?'—':capiHealth.successRate.toFixed(1)+'%'}]"/><p v-if="capiHealth.lastError" class="capi-note">{{capiHealth.lastError}}</p><v-btn v-if="can('settings:update')" variant="outlined" @click="settingsDialog=true">{{l({lo:'ຕັ້ງຄ່າ CAPI',th:'ตั้งค่า CAPI',en:'Configure CAPI'})}}</v-btn></div>
     </section>
 
     <!-- Main Content Panel -->
@@ -363,7 +337,7 @@ onUnmounted(() => {
 
       <div v-else-if="filteredLeads.length" class="lead-cards-list">
         <article 
-          v-for="lead in filteredLeads" 
+          v-for="lead in shownLeads"
           :key="lead.id" 
           class="lead-card"
           :class="{ unread: !lead.alertRead }"
@@ -392,8 +366,8 @@ onUnmounted(() => {
               </div>
 
               <div class="lead-tags-row">
-                <span class="meta-pill page"><v-icon icon="mdi-flag" size="12"/> {{ lead.pageId }}</span>
-                <span v-if="lead.sourceId" class="meta-pill ad"><v-icon icon="mdi-bullhorn" size="12"/> Ad: {{ lead.sourceId }}</span>
+                <span class="meta-pill page"><v-icon icon="mdi-flag" size="12"/> {{ channelName(lead.pageId) }}</span>
+                <span v-if="lead.sourceId" class="meta-pill ad" :title="lead.sourceId"><v-icon icon="mdi-bullhorn" size="12"/> Ad: {{ lead.sourceId }}</span>
                 <span v-if="lead.productId && productById.get(lead.productId)" class="meta-pill product"><v-icon icon="mdi-package-variant-closed" size="12"/> {{ productById.get(lead.productId)?.name }} · {{ productById.get(lead.productId)?.price }}</span>
                 <span class="meta-pill time"><v-icon icon="mdi-calendar-clock" size="12"/> {{ new Date(lead.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) }}</span>
               </div>
@@ -414,7 +388,7 @@ onUnmounted(() => {
                     backgroundColor: getStatusInfo(lead.status).bg,
                     borderColor: getStatusInfo(lead.status).border
                   }"
-                  :disabled="updatingStatusId === lead.senderId"
+                  :disabled="!can('customers:update')||updatingStatusId===lead.id||!lead.pageId"
                 >
                   <v-icon :icon="getStatusInfo(lead.status).icon" size="15" class="mr-1"/>
                   <span>{{ l(getStatusInfo(lead.status).label) }}</span>
@@ -428,7 +402,7 @@ onUnmounted(() => {
                   :key="opt.key"
                   class="status-menu-item"
                   :class="{ active: (lead.status || 'new') === opt.key }"
-                  @click="updateLeadStatus(lead.senderId, opt.key)"
+                  @click="requestLeadStatus(lead,opt.key)"
                 >
                   <template #prepend>
                     <span class="menu-dot" :style="{ backgroundColor: opt.color }"></span>
@@ -448,7 +422,7 @@ onUnmounted(() => {
               v-if="(lead.status || 'new') !== 'purchased'" 
               type="button"
               class="quick-buy-btn"
-              @click="updateLeadStatus(lead.senderId, 'purchased')"
+              @click="requestLeadStatus(lead,'purchased')" :disabled="!can('customers:update')||!lead.pageId||!!updatingStatusId"
               :title="l({lo:'ປິດການຂາຍທັນທີ (ສົ່ງ Meta CAPI)',th:'ปิดการขายทันที (ส่ง Meta CAPI)',en:'Mark Purchased (Meta CAPI)'})"
             >
               <v-icon icon="mdi-lightning-bolt" size="14" class="mr-1"/>
@@ -463,7 +437,7 @@ onUnmounted(() => {
             <button 
               type="button" 
               class="open-chat-btn"
-              @click="openLiveChat(lead.senderId)"
+              @click="openLiveChat(lead)" :disabled="!can('pages:read')||!lead.pageId"
               :title="l({lo:'ເປີດແຊັດສົນທະນາກັບລູກຄ້າ',th:'เปิดแชทสนทนากับลูกค้า',en:'Open Chat with Lead'})"
             >
               <v-icon icon="mdi-message-text-outline" size="16"/>
@@ -471,6 +445,7 @@ onUnmounted(() => {
             </button>
           </div>
         </article>
+        <v-btn v-if="shownLeads.length<filteredLeads.length" block variant="text" @click="leadLimit+=60">{{l({lo:'ເບິ່ງເພີ່ມ',th:'ดูเพิ่มเติม',en:'Show more'})}} · {{shownLeads.length}} / {{filteredLeads.length}}</v-btn>
       </div>
 
       <div v-else class="empty-leads">
@@ -483,6 +458,9 @@ onUnmounted(() => {
       </div>
     </section>
 
+    <v-dialog :model-value="!!purchaseConfirmation" max-width="440" :persistent="!!updatingStatusId" @update:model-value="open=>{if(!open)purchaseConfirmation=null}">
+      <v-card v-if="purchaseConfirmation"><v-card-title>{{l({lo:'ຢືນຢັນການຂາຍ',th:'ยืนยันการขาย',en:'Confirm purchase'})}}</v-card-title><v-card-text><p>{{purchaseConfirmation.name||l({lo:'ລູກຄ້າ',th:'ลูกค้า',en:'Customer'})}} · {{channelName(purchaseConfirmation.pageId)}}</p><p>{{l({lo:'ໃຊ້ສະເພາະການຂາຍທີ່ເກີດຂຶ້ນຈິງ. ສະຖານະນີ້ອາດສົ່ງ Purchase Event ຫາ Meta.',th:'ใช้เฉพาะการขายที่เกิดขึ้นจริง สถานะนี้อาจส่ง Purchase Event ไป Meta',en:'Confirm only a real sale. This status may send a Purchase Event to Meta.'})}}</p></v-card-text><v-card-actions><v-btn variant="text" :disabled="!!updatingStatusId" @click="purchaseConfirmation=null">{{l({lo:'ຍົກເລີກ',th:'ยกเลิก',en:'Cancel'})}}</v-btn><v-btn color="primary" :loading="!!updatingStatusId" :disabled="!can('customers:update')" @click="updateLeadStatus(purchaseConfirmation,'purchased')">{{l({lo:'ຢືນຢັນ',th:'ยืนยัน',en:'Confirm'})}}</v-btn></v-card-actions></v-card>
+    </v-dialog>
     <!-- Automation & CAPI Settings Dialog -->
     <v-dialog v-model="settingsDialog" max-width="640">
       <v-card class="settings-dialog-card">
@@ -582,7 +560,7 @@ onUnmounted(() => {
         </v-card-text>
         <v-card-actions class="dialog-actions">
           <v-btn variant="text" @click="settingsDialog = false">{{ l({lo:'ຍົກເລີກ',th:'ยกเลิก',en:'Cancel'}) }}</v-btn>
-          <v-btn color="primary" :loading="saving" @click="saveSettings">{{ l({lo:'ບັນທຶກການຕັ້ງຄ່າ',th:'บันทึกการตั้งค่า',en:'Save Settings'}) }}</v-btn>
+          <v-btn color="primary" :disabled="!can('settings:update')" :loading="saving" @click="saveSettings">{{ l({lo:'ບັນທຶກການຕັ້ງຄ່າ',th:'บันทึกการตั้งค่า',en:'Save Settings'}) }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -1108,4 +1086,10 @@ onUnmounted(() => {
     height: 40px;
   }
 }
+.lead-summary{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border:1px solid var(--color-border-subtle);border-radius:12px;background:var(--color-surface);padding:0;overflow:hidden}
+.lead-summary button{min-height:64px;min-width:0;display:grid;align-content:start;gap:3px;padding:12px 10px;border:0;border-inline-end:1px solid var(--color-border-subtle);background:transparent;text-align:left;color:var(--color-text);cursor:pointer}.lead-summary button small{font-size:12px;overflow-wrap:anywhere;color:var(--color-text-secondary)}.lead-summary button strong{font-size:20px;font-variant-numeric:tabular-nums}.lead-summary button[aria-pressed=true]{background:var(--color-primary-softer)}.lead-summary button[aria-pressed=true] strong{color:var(--color-primary)}
+.lead-capi{background:var(--color-surface);border:1px solid var(--color-border-subtle);border-radius:12px;padding:0 12px;min-width:0}
+.capi-toggle{display:grid;grid-template-columns:22px minmax(0,1fr) 18px;align-items:center;gap:8px;min-height:50px;background:none;border:0;color:var(--color-text);text-align:left;width:100%;cursor:pointer;font-size:13px}.capi-expanded{padding:8px 0 12px;display:grid;gap:10px}.capi-note{font-size:12px;overflow-wrap:anywhere;color:var(--color-text-secondary)}
+.lead-info,.lead-main-col,.lead-tags-row{min-width:0;max-width:100%}.meta-pill{max-width:100%;min-width:0;overflow:hidden;overflow-wrap:anywhere;white-space:normal}.meta-pill .v-icon{flex:none}.lead-status-btn,.quick-buy-btn,.open-chat-btn{min-height:44px}.lead-card{min-width:0}
+@media(max-width:640px){.lead-summary{grid-template-columns:repeat(3,minmax(0,1fr))}.lead-summary button{min-height:60px;border-bottom:1px solid var(--color-border-subtle)}.lead-summary button:nth-child(3){border-inline-end:0}.lead-summary button:nth-child(n+4){border-bottom:0}.leads-main-panel{min-width:0}.lead-tags-row .meta-pill{display:inline-flex;max-width:100%;overflow-wrap:anywhere}}
 </style>

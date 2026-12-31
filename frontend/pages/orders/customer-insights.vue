@@ -90,11 +90,7 @@ function orderStatus(status: string) {
       <v-btn to="/orders" variant="text" prepend-icon="mdi-arrow-left">{{ t('common.back') }}</v-btn>
     </AppPageHeader>
 
-    <form class="insight-date" @submit.prevent="load">
-      <label>{{ tr('ແຕ່ວັນທີ', 'ตั้งแต่', 'From') }}<input v-model="from" type="date" required :max="through" :disabled="pending"/></label>
-      <label>{{ tr('ຮອດວັນທີ', 'ถึง', 'Through') }}<input v-model="through" type="date" required :min="from" :max="today" :disabled="pending"/></label>
-      <v-btn type="submit" color="primary" :loading="pending">{{ tr('ເບິ່ງລາຍງານ', 'ดูรายงาน', 'View report') }}</v-btn>
-    </form>
+    <AppReportPeriod v-model:from="from" v-model:through="through" :today="today" :busy="pending" @apply="load"/>
     <v-alert v-if="problem" type="error" variant="tonal" role="alert">{{ problem }}</v-alert>
     <v-skeleton-loader v-if="pending && !report" type="article"/>
 

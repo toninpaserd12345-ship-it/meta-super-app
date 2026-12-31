@@ -181,7 +181,7 @@ async function deleteWarehouse() {
     <nav class="location-shortcuts" :aria-label="l({lo:'ຈັດການ Stock',th:'จัดการสต็อก',en:'Stock operations'})">
       <NuxtLink v-if="can('pages:read')" to="/products"><v-icon icon="mdi-package-variant-closed" size="20"/>{{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Products'})}}</NuxtLink>
       <NuxtLink v-if="can('pages:connect')" to="/orders/stock-transfer"><v-icon icon="mdi-swap-horizontal" size="20"/>{{l({lo:'ໂອນ Stock',th:'โอนสต็อก',en:'Transfer stock'})}}</NuxtLink>
-      <NuxtLink v-if="can('orders:read')" to="/orders"><v-icon icon="mdi-receipt-text-outline" size="20"/>{{l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})}}</NuxtLink>
+      <NuxtLink v-if="can('settings:update')" to="/orders/procurement"><v-icon icon="mdi-cart-arrow-down" size="20"/>{{l({lo:'ຈັດຊື້',th:'จัดซื้อ',en:'Purchasing'})}}</NuxtLink>
     </nav>
 
     <!-- Alert Notices -->

@@ -818,13 +818,11 @@ async function saveStatusUpdate() {
 <template>
   <div class="orders-page">
     <AppPageHeader :title="l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})">
-        <v-btn v-if="can('orders:create')" variant="outlined" prepend-icon="mdi-cash-register" to="/pos">POS</v-btn>
         <v-btn v-if="can('orders:create')" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openCreateOrder">
           {{ l({ lo: 'ສ້າງອໍເດີໃໝ່', th: 'สร้างออเดอร์ใหม่', en: 'New Order' }) }}
         </v-btn>
       </AppPageHeader>
       <div class="order-links">
-        <NuxtLink to="/orders/operations"><v-icon icon="mdi-view-grid-outline" size="18"/> {{l({lo:'ວຽກທັງໝົດ',th:'งานทั้งหมด',en:'Operations'})}}</NuxtLink>
         <NuxtLink v-if="can('settings:update')" to="/orders/carrier-inbox"><v-icon icon="mdi-package-variant-closed" size="18"/> {{l({lo:'ບິນຂົນສົ່ງ',th:'บิลขนส่ง',en:'Carrier bills'})}}</NuxtLink>
         <NuxtLink to="/orders/returns"><v-icon icon="mdi-package-variant" size="18"/> {{l({lo:'ຮັບສິນຄ້າຄືນ',th:'รับสินค้าคืน',en:'Returns'})}}</NuxtLink>
         <NuxtLink v-if="can('settings:update')" data-testid="carrier-connection" :to="{path:'/settings/shipping',query:{from:'orders'}}" :class="{connected:connection==='connected'}">

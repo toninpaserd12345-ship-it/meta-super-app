@@ -18,7 +18,10 @@ interface Report {
   unperiodizedSpendRows: number; otherCurrencyOrders: number; uncoveredAccounts: string[]; observedAccounts?: {adAccount:string;lastObservedAt:string}[]
 }
 const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10)
-const through = ref(today), from = ref(today.slice(0, 8) + '01'), currency = ref('LAK')
+const route=useRoute()
+const dateParam=(value:unknown,fallback:string)=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&value<=today?value:fallback
+const through=ref(dateParam(route.query.through,today)),from=ref(dateParam(route.query.from,today.slice(0,8)+'01')),currency=ref(typeof route.query.currency==='string'&&['LAK','THB','USD'].includes(route.query.currency)?route.query.currency:'LAK')
+if(from.value>through.value)from.value=through.value
 const report = shallowRef<Report>()
 const busy = ref(false), error = ref('')
 const adAccount = ref(''), campaign = ref(''), adSet = ref('')
@@ -89,12 +92,8 @@ onMounted(load)
     <AppPageHeader title="ຜົນອໍເດີຈາກໂຄສະນາ">
       <v-btn variant="text" prepend-icon="mdi-arrow-left" to="/orders">ອໍເດີ</v-btn>
     </AppPageHeader>
-    <form class="filters panel" @submit.prevent="load">
-      <label>ຈາກວັນທີ<input v-model="from" type="date" :max="through || today" required></label>
-      <label>ເຖິງວັນທີ<input v-model="through" type="date" :min="from" :max="today" required></label>
-      <label>ສະກຸນເງິນ<select v-model="currency"><option>LAK</option><option>THB</option><option>USD</option></select></label>
-      <v-btn type="submit" color="primary" :loading="busy">ເບິ່ງລາຍງານ</v-btn>
-    </form>
+  <AppFinanceNav :from="from" :through="through" :currency="currency"/>
+    <AppReportPeriod v-model:from="from" v-model:through="through" v-model:currency="currency" :today="today" :busy="busy" @apply="load"/>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="report">
       <div class="panel">

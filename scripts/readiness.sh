@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Repeatable release gate, using only newly-created localhost fixtures.
 # Usage: bash scripts/readiness.sh [quick|full]
+# Successful disposable outputs are removed by default. PACKDEE_KEEP_QA_BUILD=1 retains the exact artifact for deployment; remove it after release verification.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MODE="${1:-quick}"
 [[ "$MODE" == quick || "$MODE" == full ]] || { echo 'Usage: readiness.sh [quick|full]';exit 2; }
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/packdee-readiness.XXXXXX")"
 PG_STARTED=0
-cleanup(){ if [[ "$PG_STARTED" == 1 ]]; then "$PG_BIN/pg_ctl" -D "$WORK/db" -m fast -w stop >/dev/null 2>&1 || true; fi; }
+cleanup(){ local result=$?; if [[ "$PG_STARTED" == 1 ]]; then "$PG_BIN/pg_ctl" -D "$WORK/db" -m fast -w stop >/dev/null 2>&1 || true; fi; if [[ "$result" == 0 && "${PACKDEE_KEEP_QA_BUILD:-0}" != 1 ]]; then rm -rf -- "$WORK"; fi; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 echo "Packdee source: $(git -C "$ROOT" rev-parse --short HEAD)"
@@ -32,7 +33,7 @@ PG_STARTED=1
 mkdir "$WORK/frontend"
 rsync -a --exclude='.env*' --exclude='node_modules' --exclude='.nuxt' --exclude='.output' --exclude='dist' --exclude='.git' "$ROOT/frontend/" "$WORK/frontend/"
 ln -s "$ROOT/frontend/node_modules" "$WORK/frontend/node_modules"
-(cd "$WORK/frontend";step frontend-typecheck npm run typecheck;step frontend-proxy node tests/commerce-proxy.mjs;step sku-cart node tests/cart-stock.mjs;step stock-reservation node tests/stock-reservation.mjs;step manual-order node tests/manual-order.mjs;step auto-reply node tests/auto-reply-flow.mjs;step shipment-review node tests/shipment-review.mjs;step mobile-viewport node tests/mobile-viewport.mjs;step chat-sound node tests/chat-sound.mjs;step order-push-sw node tests/order-push-sw.mjs;step chat-media node tests/chat-media.mjs
+(cd "$WORK/frontend";step frontend-typecheck npm run typecheck;step frontend-proxy node tests/commerce-proxy.mjs;step sku-cart node tests/cart-stock.mjs;step stock-reservation node tests/stock-reservation.mjs;step manual-order node tests/manual-order.mjs;step auto-reply node tests/auto-reply-flow.mjs;step shipment-review node tests/shipment-review.mjs;step mobile-viewport node tests/mobile-viewport.mjs;step chat-sound node tests/chat-sound.mjs;step order-push-sw node tests/order-push-sw.mjs;step chat-media node tests/chat-media.mjs;step navigation node tests/navigation.mjs;step inbox-read node tests/inbox-read.mjs;step lead-workflow node tests/lead-workflow.mjs
 if [[ "$MODE" == full ]];then
   step node-build env NITRO_PRESET=node-server npm run build
   step facebook-session node tests/facebook-session.mjs
