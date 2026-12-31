@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import {isInbound,unreadCount,latestInboundSeq,type ReadCursor} from '~/utils/chat-unread'
+import {isInbound,isOutgoing,normalizeChatTime,mergeChatSeq,unreadCount,latestInboundSeq,type ReadCursor} from '~/utils/chat-unread'
+import {businessDateKey,formatBusinessTime} from '~/utils/business-time'
+import {checkoutErrorCode} from '~/utils/pos-recovery'
+import {clearRejectedManual} from '~/utils/manual-order-recovery'
+import {chatOrderKey,restoreChatOrder,type PendingChatOrder} from '~/utils/chat-order-recovery'
 import { alertIncomingMessage } from '~/utils/chat-sound'
 import { conversationKey, platformLabel } from "~/utils/chat-channel"
 import { validOrderPhone } from "~/utils/order-phone"
@@ -599,7 +603,40 @@ watch(()=>quickOrderForm.deliveryCourier,courier=>{
 })
 const boundId = ref('')
 let requestKey = ''
-const pendingQuickOrder=ref<Record<string,unknown>>()
+const pendingQuickOrder=ref<PendingChatOrder>()
+const quickRecoveryReady=ref(false)
+const quickRecoveryError=ref(false)
+const quickRecoveryNotice=ref('')
+const recoveredOrder=ref<Order>()
+const quickScope=computed(()=>({workspace:activeAccount.value?.id||'',actor:user.value?.id==null?'':String(user.value.id)}))
+function restorePendingQuick(){
+ quickRecoveryReady.value=false;quickRecoveryError.value=false;pendingQuickOrder.value=undefined;recoveredOrder.value=undefined;quickRecoveryNotice.value=''
+ const {workspace,actor}=quickScope.value
+ if(!workspace||!actor||!canOrder.value||!import.meta.client)return
+ try{pendingQuickOrder.value=restoreChatOrder(sessionStorage.getItem(chatOrderKey(workspace,actor)),workspace,actor)??undefined;quickRecoveryReady.value=true}catch{quickRecoveryError.value=true}
+}
+function persistQuick(p:PendingChatOrder){
+ try{sessionStorage.setItem(chatOrderKey(p.workspace,p.actor),JSON.stringify(p));pendingQuickOrder.value=p;return true}catch{return false}
+}
+function clearQuick(p:PendingChatOrder){
+ try{sessionStorage.removeItem(chatOrderKey(p.workspace,p.actor))}catch{}
+ if(quickScope.value.workspace===p.workspace&&quickScope.value.actor===p.actor)pendingQuickOrder.value=undefined
+}
+watch(()=>[quickScope.value.workspace,quickScope.value.actor],restorePendingQuick)
+async function closeQuickReservation(){
+ const p=pendingQuickOrder.value
+ if(!p||submittingOrder.value||!p.payload.reservationId||!canOrder.value||p.workspace!==quickScope.value.workspace||p.actor!==quickScope.value.actor)return
+ submittingOrder.value=true
+ try{
+  if(!p.reservationClosed){
+   await $fetch('/api/proxy/api/v1/stock-reservations/'+encodeURIComponent(String(p.payload.reservationId)),{method:'DELETE',retry:0,headers:{'X-Packdee-Workspace':p.workspace}})
+   if(p.workspace!==quickScope.value.workspace||p.actor!==quickScope.value.actor)return
+   if(!persistQuick({...p,reservationClosed:true}))throw Error('Unable to save reservation closure')
+  }
+ }catch{quickRecoveryNotice.value=l({lo:'ປິດການຈອງຍັງບໍ່ແນ່ນອນ. ຢ່າຂຶ້ນບິນຊ້ຳ.',th:'ยังไม่ยืนยันการปิดจอง อย่าสร้างบิลซ้ำ',en:'Reservation closure unconfirmed. Do not create a duplicate.'});return}
+ finally{submittingOrder.value=false}
+ await submitQuickOrder()
+}
 const quickStep=ref<1|2>(1)
 const sendConfirmation=ref(true)
 const quickStepTitle=ref<HTMLElement>()
@@ -642,7 +679,7 @@ async function inviteCustomer(send:boolean){
 }
 watch(()=>[quickOrderForm.warehouseId,quickOrderForm.productId,extraItems.value.length],()=>{invitation.value=''})
 watch(activeSender, () => { shippingOrder.value=undefined; quickOrderDialog.value = false; pancakeDrawerOpen.value=false })
-watch(()=>activeAccount.value?.id,()=>{pendingQuickOrder.value=undefined;linkedOrder.value=undefined;shippingOrder.value=undefined;quickOrderDialog.value=false;leads.value={};conversations.value={};activeSender.value=null;inboxPhase.value='loading';inboxProblem.value=false;conversationLimit.value=60;historyRefreshAt=0;historyTask=undefined;evtSource.value?.close();if(import.meta.client){connectLiveChat();void fetchHistoryAndLeads()}})
+watch(()=>activeAccount.value?.id,()=>{linkedOrder.value=undefined;shippingOrder.value=undefined;quickOrderDialog.value=false;leads.value={};conversations.value={};activeSender.value=null;inboxPhase.value='loading';inboxProblem.value=false;conversationLimit.value=60;historyRefreshAt=0;historyTask=undefined;evtSource.value?.close();if(import.meta.client){connectLiveChat();void fetchHistoryAndLeads()}})
 watch(quickOrderDialog, async (open, _, cleanup) => {
   if (!open || !activeSender.value || pendingQuickOrder.value) return
   let stale = false
@@ -763,14 +800,7 @@ const selectedPageFilter=ref('all')
 const chatFiltersOpen=ref(false)
 const chatFilterCount=computed(()=>[selectedStaffFilter.value,selectedChannelFilter.value,selectedPageFilter.value].filter(v=>v!=='all').length)
 
-const parseTimestamp = (ts: string | number | undefined): number => {
-  if (!ts) return 0
-  if (ts === 'now') return Date.now()
-  const n = Number(ts)
-  if (!isNaN(n) && n > 0) return n
-  const d = new Date(ts).getTime()
-  return isNaN(d) ? 0 : d
-}
+const parseTimestamp=normalizeChatTime
 
 interface ConversationSummary {
   key:string
@@ -899,7 +929,7 @@ function inboxPreview(item:ConversationSummary){
  const m=item.lastMessage
  if(!m)return l({lo:'ຍັງບໍ່ມີຂໍ້ຄວາມ',th:'ยังไม่มีข้อความ',en:'No messages'})
  const media:Record<string,string>={image:l({lo:'ຮູບພາບ',th:'รูปภาพ',en:'Photo'}),video:l({lo:'ວິດີໂອ',th:'วิดีโอ',en:'Video'}),audio:l({lo:'ຂໍ້ຄວາມສຽງ',th:'ข้อความเสียง',en:'Voice message'}),file:l({lo:'ໄຟລ໌',th:'ไฟล์',en:'File'})}
- return (m.inbound===false||m.platform==='system'?l({lo:'ຮ້ານ: ',th:'ร้าน: ',en:'You: '}):'')+(media[m.type]||m.message||'…')
+ return (isOutgoing(m)?l({lo:'ຮ້ານ: ',th:'ร้าน: ',en:'You: '}):'')+(media[m.type]||m.message||'…')
 }
 const activeSenderSummary = computed(() => {
   if (!activeSender.value) return null
@@ -935,36 +965,27 @@ const formatPancakeTime = (ts: string | number | undefined) => {
   if (ts === 'now') return l({ lo: 'ດຽວນີ້', th: 'ตอนนี้', en: 'Now' })
   const time = parseTimestamp(ts)
   if (!time) return ''
-  const date = new Date(time)
-  const now = new Date()
-
-  const isToday = date.toDateString() === now.toDateString()
-  if (isToday) {
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
-  }
-
-  const yesterday = new Date(now)
-  yesterday.setDate(yesterday.getDate() - 1)
-  if (date.toDateString() === yesterday.toDateString()) {
-    return l({ lo: 'ມື້ວານ', th: 'เมื่อวาน', en: 'Yesterday' })
-  }
-
-  const day = String(date.getDate()).padStart(2, '0')
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  return `${day}/${month}`
+  const day=businessDateKey(time)
+  if(day===businessDateKey())return formatBusinessTime(time)
+  if(day===businessDateKey(Date.now()-86400000))return l({lo:'ມື້ວານ',th:'เมื่อวาน',en:'Yesterday'})
+  return day?day.slice(8,10)+'/'+day.slice(5,7):''
 }
 
 const submittingOrder = ref(false)
 const submitQuickOrder = async () => {
-  if (!activeSender.value || submittingOrder.value) return
-  if(!pendingQuickOrder.value&&quickOrderIssue.value){orderError.value=quickOrderIssue.value;return}
-  submittingOrder.value=true
-  const workspace=activeAccount.value?.id
-  const key=activeSender.value
+  if(submittingOrder.value||!quickRecoveryReady.value||!canOrder.value||(!activeSender.value&&!pendingQuickOrder.value))return
+  const {workspace,actor}=quickScope.value
+  let request=pendingQuickOrder.value
+  const wasPending=!!request
+  const key=request?.conversation||activeSender.value||''
+  const sameScope=()=>workspace===quickScope.value.workspace&&actor===quickScope.value.actor
+  if(!workspace||!actor||!key||request&&(request.workspace!==workspace||request.actor!==actor))return
+  if(!request&&quickOrderIssue.value){orderError.value=quickOrderIssue.value;return}
+  submittingOrder.value=true;quickRecoveryNotice.value='';recoveredOrder.value=undefined
   try {
-    if(!pendingQuickOrder.value){
+    if(!request){
       if(quickOrderForm.reservationId){if(Date.parse(quickOrderForm.reservationExpiresAt)<=Date.now()){orderError.value=l({lo:"ການຈອງໝົດເວລາ. ກົດແກ້ສິນຄ້າເພື່ອຈອງໃໝ່.",th:"การจองหมดเวลา กลับไปแก้สินค้าเพื่อจองใหม่",en:"Draft expired. Edit items to reserve again."});return}}else await quickStock.refresh(quickIds.value,quickWarehouse.value)
-      if(workspace!==activeAccount.value?.id||key!==activeSender.value)return
+      if(!sameScope()||key!==activeSender.value)return
       if(quickOrderIssue.value){orderError.value=quickOrderIssue.value;return}
       const prod=products.value.find(p=>p.id===quickOrderForm.productId)
       if(!prod)return
@@ -975,7 +996,8 @@ const submitQuickOrder = async () => {
       if(!workspace||!senderId||!pageId||channel?.platform==='unknown'||channel?.platform==='system'||lead&&lead.pageId!==pageId){orderError.value='Select a conversation with one verified channel.';return}
       const defaultWh=warehouses.value.find((w:Warehouse)=>w.isDefault)||warehouses.value[0]
       const whId=quickOrderForm.warehouseId||defaultWh?.id||''
-      pendingQuickOrder.value={
+      if(conversationKey(pageId,senderId)!==key){orderError.value='Conversation changed. Reopen the original chat.';return}
+      const payload={
        senderId,leadId:lead?.id||undefined,pageId,warehouseId:whId,requestKey,confirmed:true,reservationId:quickOrderForm.reservationId||undefined,
        autoSendConfirmation:sendConfirmation.value && (channel.platform==='facebook'||channel.platform==='whatsapp'),
        customerName:recipient.name.trim(),customerPhone:recipient.phone.trim(),customerAddress:quickDeliveryAddress.value,
@@ -989,29 +1011,44 @@ const submitQuickOrder = async () => {
        deliveryCourier:quickOrderForm.deliveryCourier,deliveryTracking:supportsAutomaticShipping(quickOrderForm.deliveryCourier)?'':quickOrderForm.deliveryTracking||'',notes:quickOrderForm.notes,
        items:cartItems.value.map(({line,product,price})=>({productId:line.productId,productCode:product?.code,productName:product?.name,productImage:product?.imageUrl,color:line.color||'',size:line.size||'',quantity:line.quantity,unitPrice:price}))
       }
+      request={workspace,actor,conversation:key,payload}
+      if(!persistQuick(request)){orderError.value=l({lo:'ເກັບລະຫັດອໍເດີບໍ່ໄດ້. ຍັງບໍ່ສ້າງບິນ.',th:'เก็บรหัสออเดอร์ไม่ได้ ยังไม่ได้สร้างบิล',en:'Unable to retain request key. No order submitted.'});return}
+      quickDraft.forget()
+      quickOrderDialog.value=false
     }
+    if(!request||!sameScope())return
     // A lost response may have committed and reduced stock. Replay the
     // identical request before checking stock again; backend idempotency wins.
-    const createdOrder=await $fetch<Order>('/api/proxy/api/v1/orders',{method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace||''},body:pendingQuickOrder.value})
-    if(workspace!==activeAccount.value?.id||key!==activeSender.value)return
+    const createdOrder=await $fetch<Order>('/api/proxy/api/v1/orders',{method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace||''},body:request.payload})
+    if(!createdOrder?.id||!createdOrder.orderNumber||createdOrder.pageId!==request.payload.pageId||createdOrder.senderId!==request.payload.senderId)throw Error('Order response does not match original conversation')
+    clearQuick(request)
+    if(!sameScope())return
+    recoveredOrder.value=createdOrder;quickRecoveryNotice.value=l({lo:'ຢືນຢັນອໍເດີແລ້ວ',th:'ยืนยันออเดอร์แล้ว',en:'Order confirmed'})
+    if(key!==activeSender.value)return
     if(createdOrder.warehouse){const wh=warehouses.value.find((w:Warehouse)=>w.id===createdOrder.warehouseId);if(wh)Object.assign(wh,createdOrder.warehouse)}
-    const remembered=pendingQuickOrder.value?.rememberDestination
+    const remembered=request.payload.rememberDestination
     if(remembered&&createdOrder.leadId&&createdOrder.branchId){
       const c=activeSenderSummary.value
       const existing=leads.value[key]
       if(c)leads.value[key]={...existing,id:createdOrder.leadId,accountId:workspace||'',pageId:c.pageId,senderId:c.senderId,sourceType:existing?.sourceType||'message',sourceId:existing?.sourceId||'',status:'purchased',name:createdOrder.customerName,phone:createdOrder.customerPhone,address:createdOrder.customerAddress,defaultAnousithBranchId:createdOrder.branchId,defaultAnousithBranchName:createdOrder.branchName}
     }
-    pendingQuickOrder.value=undefined;orderError.value=''
-    if(quickOrderForm.reservationId){quickDraft.forget();quickOrderForm.reservationId='';quickOrderForm.reservationExpiresAt=''}
+    orderError.value=''
+    quickOrderForm.reservationId='';quickOrderForm.reservationExpiresAt=''
     linkedOrder.value=createdOrder;quickOrderDialog.value=false
     if(supportsAutomaticShipping(createdOrder.deliveryCourier)&&!createdOrder.deliveryTracking&&!createdOrder.carrierSyncState){
-      await nextTick();shippingOrder.value=createdOrder
+      await nextTick();if(sameScope()&&key===activeSender.value)shippingOrder.value=createdOrder
     }
   }catch(err:any){
-    if(workspace!==activeAccount.value?.id||key!==activeSender.value)return
+    if(!sameScope())return
     const status=err?.statusCode||err?.response?.status
-    if(status===400||status===403||status===422){pendingQuickOrder.value=undefined;orderError.value=l({lo:'ກວດ Stock, ລາຄາ, SKU ແລະຂໍ້ມູນລູກຄ້າ',th:'ตรวจสต็อก ราคา SKU และข้อมูลลูกค้า',en:'Check stock, price, SKU and customer details.'})}
-    else orderError.value=l({lo:'ຍັງບໍ່ຢືນຢັນຜົນ. ລອງອໍເດີເດີມຄືນ (ບໍ່ຊ້ຳບິນ).',th:'ยังไม่ยืนยันผล ลองออเดอร์เดิมอีกครั้ง (ไม่สร้างซ้ำ)',en:'Order result unconfirmed. Retry the same order without duplication.'})
+    if(request&&clearRejectedManual(status,checkoutErrorCode(err),wasPending,!!request.reservationClosed)){
+      clearQuick(request)
+      if(!request.reservationClosed&&request.payload.reservationId){
+        try{await $fetch('/api/proxy/api/v1/stock-reservations/'+encodeURIComponent(String(request.payload.reservationId)),{method:'DELETE',retry:0,headers:{'X-Packdee-Workspace':workspace}})}catch{}
+      }
+      if(!sameScope())return
+      quickRecoveryNotice.value=request.reservationClosed?l({lo:'ກວດແລ້ວ: ຍັງບໍ່ມີບິນ. ສ້າງໃໝ່ໄດ້.',th:'ตรวจแล้ว ยังไม่มีบิล สร้างใหม่ได้',en:'Verified: no order was created. Start again.'}):l({lo:'ອໍເດີບໍ່ຜ່ານ. ກວດສິນຄ້າແລ້ວສ້າງໃໝ່.',th:'ออเดอร์ไม่ผ่าน ตรวจสินค้าแล้วสร้างใหม่',en:'Order rejected. Review and start again.'})
+    }else quickRecoveryNotice.value=l({lo:'ຍັງບໍ່ຢືນຢັນຜົນ. ລອງອໍເດີເດີມຄືນ (ບໍ່ຊ້ຳບິນ).',th:'ยังไม่ยืนยันผล ลองออเดอร์เดิมอีกครั้ง (ไม่สร้างซ้ำ)',en:'Order result unconfirmed. Retry the same order without duplication.'})
   }finally{submittingOrder.value=false}
 }
 
@@ -1023,15 +1060,6 @@ const sendReply = async (explicitCode?: string, explicitReplySetId?: string) => 
   const channel=activeSenderSummary.value
   const pageId=channel?.pageId
   if(!pageId||!channel?.senderId||channel.platform==='unknown')return
-
-  // Optimistically bump timestamp for instant top ranking!
-  if (conversations.value[senderId]?.length) {
-    const lastMsg = conversations.value[senderId][conversations.value[senderId].length - 1]
-    if (lastMsg) lastMsg.timestamp = String(Date.now())
-  }
-  if (leads.value[senderId]) {
-    leads.value[senderId].updatedAt = new Date().toISOString()
-  }
 
   sending.value = true
   loadError.value = ''
@@ -1112,14 +1140,14 @@ const mergeMessages = (items: ChatMessage[]) => {
     const key=messageKey(item),prior=byKey.get(key)
     // An SSE echo can arrive before or after the durable history record.
     // Never erase a persisted sequence with an unpersisted event.
-    byKey.set(key,{...prior,...item,id:key,seq_id:Math.max(prior?.seq_id||0,item.seq_id||0)||undefined})
+    byKey.set(key,{...prior,...item,id:key,seq_id:mergeChatSeq(prior?.seq_id,item.seq_id)})
   }
   const next: Record<string, ChatMessage[]> = {}
   for (const item of byKey.values()) if(item.page_id&&item.sender_id)(next[conversationKey(item.page_id,item.sender_id)] ||= []).push(item)
   for (const list of Object.values(next)) {
     list.sort((a,b) => {
-      const timeA = a.timestamp === 'now' ? Date.now() : (Number(a.timestamp) || new Date(a.timestamp).getTime() || 0)
-      const timeB = b.timestamp === 'now' ? Date.now() : (Number(b.timestamp) || new Date(b.timestamp).getTime() || 0)
+      const timeA=parseTimestamp(a.timestamp)
+      const timeB=parseTimestamp(b.timestamp)
       return timeA - timeB
     })
   }
@@ -1222,6 +1250,7 @@ const connectLiveChat = () => {
 onMounted(() => {
   isMounted.value = true
   if (import.meta.server) return
+  restorePendingQuick()
   if (route.query.c && typeof route.query.c === 'string') {
     activeSender.value = String(route.query.c);readTarget.value=activeSender.value
   }
@@ -1244,13 +1273,22 @@ onUnmounted(() => {
 const formatTime = (ts: string) => {
   if (!isMounted.value) return ''
   if (ts === 'now') return l({lo:'ດຽວນີ້',th:'เมื่อสักครู่',en:'Just now'})
-  const d = new Date(Number(ts))
-  if (isNaN(d.getTime())) return ts
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const time=parseTimestamp(ts)
+  return time?formatBusinessTime(time):''
 }
 </script>
 
 <template>
+  <div class="chat-page" :class="{'has-recovery':pendingQuickOrder||quickRecoveryNotice||quickRecoveryError}">
+    <div v-if="pendingQuickOrder||quickRecoveryNotice||quickRecoveryError" class="quick-recovery" role="status">
+      <template v-if="pendingQuickOrder">
+        <strong>{{l({lo:'ອໍເດີ Chat ຍັງບໍ່ຢືນຢັນ',th:'ออเดอร์แชทยังไม่ยืนยัน',en:'Unconfirmed chat order'})}} · {{channelLabel(String(pendingQuickOrder.payload.pageId))}} · {{pendingQuickOrder.payload.customerName}}</strong>
+        <p>{{quickRecoveryNotice||l({lo:'ກວດບິນເດີມກ່ອນສ້າງໃໝ່ ຢ່າເກັບເງິນຊ້ຳ.',th:'ตรวจบิลเดิมก่อนสร้างใหม่ อย่าเก็บเงินซ้ำ',en:'Resolve the original order before creating another. Do not collect twice.'})}}</p>
+        <div class="quick-recovery-actions"><button type="button" :disabled="submittingOrder" @click="submitQuickOrder">{{l({lo:'ກວດອໍເດີເດີມ',th:'ตรวจออเดอร์เดิม',en:'Retry same order'})}}</button><button v-if="pendingQuickOrder.payload.reservationId&&!pendingQuickOrder.reservationClosed" type="button" :disabled="submittingOrder" @click="closeQuickReservation">{{l({lo:'ປິດການຈອງ ແລະກວດ',th:'ปิดการจองและตรวจ',en:'Close reservation & verify'})}}</button></div>
+      </template>
+      <template v-else-if="quickRecoveryError"><strong>{{l({lo:'ອ່ານອໍເດີຄ້າງບໍ່ໄດ້',th:'อ่านออเดอร์ค้างไม่ได้',en:'Pending order state unavailable'})}}</strong><button @click="restorePendingQuick">{{l({lo:'ໂຫຼດຄືນ',th:'โหลดใหม่',en:'Reload'})}}</button></template>
+      <template v-else><span>{{quickRecoveryNotice}}</span> <NuxtLink v-if="recoveredOrder" :to="{path:'/orders',query:{order:recoveredOrder.id}}">{{recoveredOrder.orderNumber}}</NuxtLink><button type="button" @click="quickRecoveryNotice='';recoveredOrder=undefined" aria-label="Dismiss">×</button></template>
+    </div>
   <div class="chat-layout" :class="{ 'mobile-in-chat': activeSender }">
     <div class="chat-sidebar" :class="{ 'mobile-hidden': activeSender }">
       <div class="sidebar-header">
@@ -1447,7 +1485,7 @@ const formatTime = (ts: string) => {
           <!-- Quick Order Button -->
           <button
             type="button"
-            v-if="canOrder" class="action-btn-order"
+            v-if="canOrder" class="action-btn-order" :disabled="!quickRecoveryReady||!!pendingQuickOrder||submittingOrder"
             @click="quickOrderDialog = true"
             :title="l({lo:'ສ້າງອໍເດີດ່ວນ (Order)',th:'สร้างออเดอร์ด่วน (Order)',en:'Quick Order'})"
           >
@@ -1483,7 +1521,7 @@ const formatTime = (ts: string) => {
             v-for="msg in activeChatMessages"
             :key="msg.id"
             class="message-bubble"
-            :class="msg.inbound===false||msg.platform==='system'?'outgoing':'incoming'"
+            :class="isOutgoing(msg)?'outgoing':'incoming'"
           >
             <div class="bubble-content">
               <div v-if="msg.type === 'image' && msg.message" class="chat-media-wrapper">
@@ -2059,9 +2097,18 @@ const formatTime = (ts: string) => {
       </v-card>
     </v-dialog>
   </div>
+  </div>
 </template>
 
 <style scoped>
+.chat-page{min-width:0}
+.quick-recovery{padding:10px 12px;margin-bottom:10px;border:1px solid #ead3a4;background:#fff8e9;border-radius:12px;color:var(--color-text);font-size:13px;overflow-wrap:anywhere}
+.quick-recovery p{margin:4px 0}
+.quick-recovery button{min-height:44px;background:transparent;font-weight:650;color:var(--color-primary);padding:0 9px}
+.quick-recovery-actions{display:flex;flex-wrap:wrap;gap:6px}
+.quick-recovery-actions button:first-child{background:#0866ff;color:white;border-radius:8px}
+.chat-page.has-recovery .chat-layout{height:calc(100dvh - 295px);max-height:calc(100dvh - 295px);min-height:260px}
+
 .inbox-read-filters{display:flex;gap:6px;padding:2px 0}
 .inbox-read-filters button{min-height:44px;padding:0 14px;border:1px solid var(--color-border);border-radius:22px;background:var(--color-surface);color:var(--color-text);font-weight:600}
 .inbox-read-filters button[aria-pressed=true]{background:#e7f0ff;border-color:#b9d1f5;color:#174d9b}
