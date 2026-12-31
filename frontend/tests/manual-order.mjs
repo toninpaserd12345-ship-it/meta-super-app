@@ -49,7 +49,7 @@ console.log('PASS: manual order retry preserves payload and does not recheck ded
 // Exercise the actual external carrier adoption recovery functions with lost
 // response, refresh and exact payload replay. No carrier API or real writes.
 const carrierSource=readFileSync(new URL('../pages/orders/carrier-inbox.vue',import.meta.url),'utf8')
-const carrierCode=carrierSource.slice(carrierSource.indexOf('function adoptIdentity()'),carrierSource.indexOf("let adoptRequest = ''"))+'\n'+carrierSource.slice(carrierSource.indexOf('async function saveAdopt()'),carrierSource.indexOf('onMounted(()=>{restoreAdoption();void load()})'))
+const carrierCode=carrierSource.slice(carrierSource.indexOf('function adoptIdentity()'),carrierSource.indexOf("let adoptRequest = ''"))+'\n'+carrierSource.slice(carrierSource.indexOf('async function saveAdopt()'),carrierSource.indexOf('const billRoute=useRoute()'))
 const cm={}
 new Function('exports',ts.transpile(readFileSync(new URL('../utils/carrier-adoption-recovery.ts',import.meta.url),'utf8'),{module:ts.ModuleKind.CommonJS}))(cm)
 const {carrierAdoptionKey,restoreCarrierAdoption,freshAdoptionRejected}=cm
