@@ -78,6 +78,15 @@ async function loginWithEmail() {
 
 <template>
   <main class="signin-shell">
+    <svg class="signin-backdrop" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+      <path d="M0 0H866C757 79 685 187 659 302C626 453 685 603 564 727C447 845 245 858 0 818Z" fill="#E6F1FF"/>
+      <path d="M0 0H475C365 74 276 166 243 276C210 385 229 500 153 582C108 631 52 653 0 657Z" fill="#DCEBFF"/>
+      <path d="M-88 695C187 754 369 579 417 438S508 149 802 90" fill="none" stroke="#C7DFFF" stroke-width="2"/>
+      <path d="M-82 744C203 800 421 634 470 465S597 206 900 148" fill="none" stroke="#B7D6FF" stroke-width="2" stroke-dasharray="6 12" stroke-linecap="round"/>
+      <circle cx="470" cy="465" r="7" fill="#B4D4FB"/>
+      <circle cx="802" cy="90" r="6" fill="#BCD9FC"/>
+      <path d="M1157 900V816C1157 743 1196 705 1269 705H1440" fill="none" stroke="#DCEBFF" stroke-width="44" stroke-linecap="round"/>
+    </svg>
     <header class="signin-top">
       <div class="signin-brand"><img src="/icons/packdee.svg" width="40" height="40" alt=""/><strong>Packdee</strong></div>
       <label class="signin-language">
@@ -94,9 +103,9 @@ async function loginWithEmail() {
         <h2 id="signin-intro-title">{{ l({lo:'ທຸກວຽກຂອງຮ້ານ ຢູ່ບ່ອນດຽວ.',th:'ทุกงานของร้าน อยู่ในที่เดียว',en:'Your shop. One workspace.'}) }}</h2>
         <p>{{ l({lo:'ຈັດການການຂາຍຕັ້ງແຕ່ແຊັດຈົນຮອດຂົນສົ່ງ.',th:'จัดการการขายตั้งแต่แชทจนถึงขนส่ง',en:'Manage your sales from the first conversation to delivery.'}) }}</p>
         <ul class="signin-workflow">
-          <li><v-icon icon="mdi-forum-outline" size="24"/><span>{{l({lo:'ຕອບລູກຄ້າ',th:'ตอบลูกค้า',en:'Reply to customers'})}}</span></li>
-          <li><v-icon icon="mdi-receipt-text-outline" size="24"/><span>{{l({lo:'ສ້າງອໍເດີ ແລະຈັດການສິນຄ້າ',th:'สร้างออเดอร์และจัดการสินค้า',en:'Create orders and manage stock'})}}</span></li>
-          <li><v-icon icon="mdi-truck-outline" size="24"/><span>{{l({lo:'ຕິດຕາມພັດສະດຸ',th:'ติดตามพัสดุ',en:'Track shipments'})}}</span></li>
+          <li><span class="signin-step-icon"><v-icon icon="mdi-forum-outline" size="24"/></span><span>{{l({lo:'ຕອບລູກຄ້າ',th:'ตอบลูกค้า',en:'Reply to customers'})}}</span></li>
+          <li><span class="signin-step-icon"><v-icon icon="mdi-receipt-text-outline" size="24"/></span><span>{{l({lo:'ສ້າງອໍເດີ ແລະຈັດການສິນຄ້າ',th:'สร้างออเดอร์และจัดการสินค้า',en:'Create orders and manage stock'})}}</span></li>
+          <li><span class="signin-step-icon"><v-icon icon="mdi-truck-outline" size="24"/></span><span>{{l({lo:'ຕິດຕາມພັດສະດຸ',th:'ติดตามพัสดุ',en:'Track shipments'})}}</span></li>
         </ul>
       </aside>
       <section class="signin-panel" aria-labelledby="signin-title">
@@ -122,22 +131,28 @@ async function loginWithEmail() {
 </template>
 
 <style scoped>
-.signin-shell { min-height:100dvh; display:flex; flex-direction:column; background:var(--color-surface); padding:0 max(24px,calc((100vw - 1120px)/2)); }
+.signin-shell { min-height:100dvh; display:flex; flex-direction:column; position:relative; isolation:isolate; overflow:hidden; background:#F4F8FD; padding:0 max(24px,calc((100vw - 1120px)/2)); }
+.signin-backdrop { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:-1; }
 .signin-top { min-height:82px; display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .signin-brand { display:flex; align-items:center; gap:10px; font-size:21px; font-weight:700; }
 .signin-brand img { border-radius:10px; flex:none; }
 .signin-language { display:flex; align-items:center; gap:6px; color:var(--color-text-secondary); position:relative; }
 .signin-language select { appearance:none; min-height:44px; padding:0 24px 0 4px; border:0; background:transparent; color:var(--color-text); cursor:pointer; font-size:14px; }
 .signin-language > .v-icon:last-child { position:absolute; right:0; pointer-events:none; }
-.signin-content { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,440px); align-items:center; gap:clamp(36px,7vw,100px); flex:1; padding:48px 0; }
-.signin-intro { max-width:560px; padding:40px; border-radius:16px; background:var(--color-primary-softer); color:var(--color-text); }
-.signin-intro h2 { font-size:2rem; font-weight:700; margin:0 0 14px; line-height:1.5; }
-.signin-intro p { margin:0; font-size:16px; color:var(--color-text-secondary); }
-.signin-workflow { list-style:none; margin:30px 0 0; padding:0; }
-.signin-workflow li { display:flex; align-items:center; gap:14px; min-height:58px; font-size:15px; font-weight:600; }
-.signin-workflow li + li { border-top:1px solid var(--color-primary-border); }
-.signin-workflow .v-icon { flex:none; color:var(--color-primary); }
-.signin-panel { width:100%; padding:0; }
+.signin-content { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,460px); align-items:center; gap:clamp(36px,6vw,96px); flex:1; padding:32px 0 44px; }
+.signin-intro { max-width:580px; color:var(--color-text); padding:24px 0; }
+.signin-intro h2 { font-size:clamp(2rem,3.5vw,2.85rem); font-weight:750; letter-spacing:-.025em; margin:0 0 14px; line-height:1.42; text-wrap:balance; }
+.signin-intro p { margin:0; max-width:42ch; font-size:16px; color:#405873; line-height:1.7; }
+.signin-workflow { list-style:none; margin:34px 0 0; padding:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+.signin-workflow li { position:relative; display:flex; align-items:flex-start; flex-direction:column; gap:12px; min-width:0; padding:0 14px 0 0; font-size:14px; font-weight:650; line-height:1.55; color:#263C57; }
+.signin-workflow li:not(:last-child)::after { content:''; position:absolute; height:2px; border-radius:2px; background:#ADCFF9; left:60px; right:-4px; top:27px; transform-origin:left; animation:signin-connect .65s cubic-bezier(.16,1,.3,1) both; }
+.signin-workflow li:nth-child(2)::after { animation-delay:.12s; }
+.signin-step-icon { display:grid; place-items:center; width:56px; height:56px; flex:none; border-radius:15px; background:#fff; color:var(--color-primary); box-shadow:0 9px 22px -10px rgba(31,83,150,.30); }
+@keyframes signin-connect { from { transform:scaleX(.1);opacity:.4; } to { transform:scaleX(1);opacity:1; } }
+@media(prefers-reduced-motion:reduce) { .signin-workflow li::after { animation:none!important; } }
+.signin-panel { width:100%; padding:36px; border-radius:16px; background:var(--color-surface); box-shadow:0 22px 60px -30px rgba(31,65,110,.38); }
+.signin-panel ::selection { background:#D7E8FF; }
+.signin-panel input { caret-color:var(--color-primary); }
 .signin-panel h1 { margin:0 0 6px; font-size:1.75rem; font-weight:700; }
 .signin-subtitle { margin:0 0 28px; color:var(--color-text-secondary); font-size:15px; }
 .signin-form { display:flex; flex-direction:column; gap:0; }
@@ -156,6 +171,6 @@ async function loginWithEmail() {
 .signin-separator:before,.signin-separator:after { content:''; flex:1; height:1px; background:var(--color-border-subtle); }
 .signin-foot { padding:20px 0 max(24px,env(safe-area-inset-bottom)); text-align:center; font-size:12px; color:var(--color-text-secondary); }
 .signin-error { display:flex; align-items:flex-start; gap:9px; padding:12px; margin-bottom:20px; border:1px solid var(--color-error-border); border-radius:10px; color:var(--color-error); background:var(--color-error-soft); font-size:14px; }
-@media(max-width:820px) { .signin-content { grid-template-columns:minmax(0,440px); justify-content:center; align-content:center; padding:32px 0 48px; } .signin-intro { display:none; } }
-@media(max-width:480px) { .signin-shell { padding:0 20px; } .signin-top { min-height:68px; padding-top:env(safe-area-inset-top); } .signin-content { align-content:start; padding:48px 0 28px; } .signin-panel h1 { font-size:1.5rem; } .signin-subtitle { margin-bottom:24px; } }
+@media(max-width:820px) { .signin-content { grid-template-columns:minmax(0,460px); justify-content:center; align-content:center; padding:30px 0 44px; } .signin-intro { display:none; } .signin-backdrop { width:120%; left:-10%; } }
+@media(max-width:480px) { .signin-shell { padding:0 16px; } .signin-top { min-height:76px; padding:env(safe-area-inset-top) 4px 0; } .signin-content { align-content:start; padding:26px 0 20px; } .signin-panel { padding:26px 20px; } .signin-panel h1 { font-size:1.5rem; } .signin-subtitle { margin-bottom:24px; } .signin-foot { padding:14px 0 max(18px,env(safe-area-inset-bottom)); } .signin-backdrop { width:200%; left:-65%; } }
 </style>
