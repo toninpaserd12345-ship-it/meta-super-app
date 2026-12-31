@@ -1,173 +1,223 @@
 <script setup lang="ts">
+import { assignableRoles, canManageMember, roleRank, teamRoles } from '~/utils/team-roles'
+import type { AccountRole, Permission } from '~/types/auth'
 definePageMeta({ middleware: 'auth' })
-const fetchApi = (url: string, options?: any) => $fetch(url, options)
+type TeamMember = { role: AccountRole; claims: Permission[]; user: { id: string; name: string; email: string } }
+const fetchApi = (url: string, options?: any) => $fetch(url, { ...options, headers: { 'X-Packdee-Workspace': activeAccount.value?.id || '' }, retry: 0 })
 const { user, can, activeAccount } = useAuth()
 const mayManageWarehouse = computed(() => ['owner', 'admin'].some(role => role === user.value?.accounts?.find(member => member.account.id === activeAccount.value?.id)?.role) && can('users:update'))
 const { l } = useLocale()
+const actorRole = computed(() => user.value?.accounts?.find(m => m.account.id === activeAccount.value?.id)?.role)
+const choices = computed(() => assignableRoles(actorRole.value))
+const canInvite = computed(() => activeAccount.value?.id === currentWorkspace && can('users:invite') && choices.value.length > 0)
+const canChange = (m: TeamMember) => !loadError.value && activeAccount.value?.id === currentWorkspace && can('users:update') && canManageMember(actorRole.value, user.value?.id, m)
+const canRemove = (m: TeamMember) => !loadError.value && activeAccount.value?.id === currentWorkspace && can('users:remove') && canManageMember(actorRole.value, user.value?.id, m)
+const roleNames: Record<AccountRole, {lo:string;th:string;en:string}> = {
+  owner:{lo:'ເຈົ້າຂອງ',th:'เจ้าของ',en:'Owner'},
+  admin:{lo:'ຜູ້ບໍລິຫານ',th:'ผู้ดูแล',en:'Admin'},
+  manager:{lo:'ຜູ້ຈັດການ',th:'ผู้จัดการ',en:'Manager'},
+  member:{lo:'ພະນັກງານ / Cashier',th:'พนักงาน / Cashier',en:'Employee / Cashier'},
+  viewer:{lo:'ຜູ້ເບິ່ງ',th:'ผู้ดูข้อมูล',en:'Viewer'}
+}
+const roleHelp: Record<AccountRole, {lo:string;th:string;en:string}> = {
+  owner:{lo:'ສິດເຕັມຂອງ Workspace',th:'สิทธิ์เต็มในเวิร์กสเปซ',en:'Full workspace access'},
+  admin:{lo:'ຈັດການທີມ, ຂາຍ, ລາຍງານ ແລະຕັ້ງຄ່າ',th:'จัดการทีม การขาย รายงานและการตั้งค่า',en:'Manage team, sales, reports and settings'},
+  manager:{lo:'ຈັດການເພຈ, ລູກຄ້າ, ອໍເດີ ແລະລາຍງານ',th:'จัดการเพจ ลูกค้า ออเดอร์และรายงาน',en:'Manage pages, customers, orders and reports'},
+  member:{lo:'ເບິ່ງລູກຄ້າ, ສ້າງ ແລະແກ້ອໍເດີ',th:'ดูลูกค้า สร้างและแก้ไขออเดอร์',en:'View customers, create and update orders'},
+  viewer:{lo:'ເບິ່ງຂໍ້ມູນ ແລະລາຍງານ',th:'ดูข้อมูลและรายงาน',en:'View data and reports'}
+}
+const roleName=(role:AccountRole)=>roleNames[role] ? l(roleNames[role]) : role
+const roleDescription=(role:AccountRole)=>roleHelp[role] ? l(roleHelp[role]) : ''
+const currentWorkspace = activeAccount.value?.id
+let loadEpoch=0
+const search = ref('')
+const editTarget = ref<TeamMember|null>(null)
+const editRole = ref<AccountRole>('member')
+const actionError = ref('')
+const changed = ref('')
+const sortedMembers = computed(()=>[...members.value].filter(m=>[m.user.name,m.user.email,roleName(m.role)].some(v=>v?.toLowerCase().includes(search.value.trim().toLowerCase()))).sort((a,b)=>roleRank(b.role)-roleRank(a.role)))
+const isMine = (m:TeamMember) => String(m.user.id) === String(user.value?.id)
+const roleEditValid = computed(()=>!!editTarget.value && canChange(editTarget.value) && choices.value.includes(editRole.value) && editRole.value !== editTarget.value.role && !updatingMember.value && activeAccount.value?.id === currentWorkspace)
+function openEdit(member:TeamMember) {
+  if(!canChange(member) || updatingMember.value) return
+  editTarget.value=member; editRole.value=member.role; actionError.value=''; changed.value=''
+}
+function openInvite(){
+  if(!canInvite.value || updatingMember.value) return
+  inviteForm.value.role=choices.value.includes('member')?'member':choices.value[choices.value.length-1]!
+  inviteError.value=''; inviteModal.value=true
+}
 
-const members = ref<any[]>([])
+const members = ref<TeamMember[]>([])
 const loading = ref(true)
 const loadError = ref('')
 const updatingMember = ref('')
 
 const inviteModal = ref(false)
-const inviteForm = ref({ email: '', name: '', role: 'member' })
+const inviteForm = ref({ email: '', name: '', role: 'member' as AccountRole })
 const inviteError = ref('')
 const inviteLoading = ref(false)
 const inviteResult = ref<any>(null)
 
 const loadMembers = async () => {
+  if(!can('users:read') || !activeAccount.value?.id || activeAccount.value.id!==currentWorkspace) { members.value=[]; loading.value=false; return }
+  const epoch=++loadEpoch
+  const workspace=activeAccount.value.id
   loading.value = true
   loadError.value = ''
   try {
-    members.value = await fetchApi('/api/proxy/api/v1/team') as any[]
+    const result = await fetchApi('/api/proxy/api/v1/team') as TeamMember[]
+    if(epoch===loadEpoch && workspace===activeAccount.value?.id) members.value = (result || []).filter(m => !!m.user)
   } catch (err: any) {
-    loadError.value = err?.data?.message || err?.statusMessage || err?.message || l({lo:'ບໍ່ສາມາດໂຫຼດສະມາຊິກທີມໄດ້',th:'ไม่สามารถโหลดสมาชิกทีมได้',en:'Team members could not be loaded.'})
+    if(epoch===loadEpoch && workspace===activeAccount.value?.id) loadError.value = err?.data?.message || err?.statusMessage || l({lo:'ບໍ່ສາມາດໂຫຼດສະມາຊິກທີມໄດ້',th:'ไม่สามารถโหลดสมาชิกทีมได้',en:'Team members could not be loaded.'})
   } finally {
-    loading.value = false
+    if(epoch===loadEpoch) loading.value = false
   }
 }
-
-const updateRole = async (member: any, role: string) => {
-  if (!role || role === member.role) return
-  const previous = member.role
-  member.role = role
+const updateRole = async () => {
+  const member=editTarget.value
+  if (!member || !roleEditValid.value) return
+  const workspace = activeAccount.value?.id
   updatingMember.value = member.user.id
+  actionError.value=''
   try {
-    await fetchApi(`/api/proxy/api/v1/team/${member.user.id}`, { method: 'PUT', body: { role } })
+    await fetchApi(`/api/proxy/api/v1/team/${encodeURIComponent(member.user.id)}`, { method: 'PUT', body: { role:editRole.value } })
+    if(workspace!==activeAccount.value?.id)return
+    editTarget.value=null
+    changed.value=l({lo:'ປ່ຽນ Role ສຳເລັດ',th:'เปลี่ยนบทบาทสำเร็จ',en:'Role updated.'})
+    await loadMembers()
   } catch (err: any) {
-    member.role = previous
-    loadError.value = err?.data?.message || err?.statusMessage || err?.message || l({lo:'ບໍ່ສາມາດອັບເດດບົດບາດໄດ້',th:'ไม่สามารถอัปเดตบทบาทสมาชิกได้',en:'The member role could not be updated.'})
+    if(workspace===activeAccount.value?.id)actionError.value = err?.data?.message || err?.statusMessage || l({lo:'ບໍ່ສາມາດປ່ຽນ Role ໄດ້',th:'ไม่สามารถเปลี่ยนบทบาทได้',en:'The member role could not be updated.'})
   } finally {
-    updatingMember.value = ''
+    if(workspace===activeAccount.value?.id)updatingMember.value = ''
   }
 }
-
 const submitInvite = async () => {
+  if(inviteLoading.value || !canInvite.value || !choices.value.includes(inviteForm.value.role) || !inviteForm.value.name.trim() || !inviteForm.value.email.trim() || activeAccount.value?.id!==currentWorkspace)return
+  const workspace=activeAccount.value?.id
   inviteLoading.value = true
   inviteError.value = ''
   try {
     const res = await fetchApi('/api/proxy/api/v1/team/invite', {
       method: 'POST',
-      body: inviteForm.value
+      body: { ...inviteForm.value, name: inviteForm.value.name.trim(), email: inviteForm.value.email.trim() }
     })
+    if(workspace!==activeAccount.value?.id)return
     inviteResult.value = res
     await loadMembers()
   } catch (err: any) {
-    inviteError.value = err.message || 'Failed to invite user'
+    if(workspace===activeAccount.value?.id)inviteError.value = err?.data?.message || err?.statusMessage || l({lo:'ເຊີນສະມາຊິກບໍ່ສຳເລັດ',th:'เชิญสมาชิกไม่สำเร็จ',en:'Failed to invite user'})
   } finally {
-    inviteLoading.value = false
+    if(workspace===activeAccount.value?.id)inviteLoading.value = false
   }
 }
 
 const closeInviteModal = () => {
+  if(inviteLoading.value)return
   inviteModal.value = false
   inviteResult.value = null
   inviteForm.value = { email: '', name: '', role: 'member' }
 }
 
-const removeMember = async (id: string) => {
-  if (id === user.value?.id) {
-    alert(l({lo:'ທ່ານບໍ່ສາມາດລຶບຕົນເອງອອກຈາກ Workspace ໄດ້',th:'คุณไม่สามารถลบตัวเองออกจากเวิร์กสเปซได้',en:'You cannot remove yourself from the workspace.'}))
-    return
-  }
-  const target = members.value.find(m => m.user?.id === id)
-  if (target?.role === 'owner') {
-    alert(l({lo:'ບໍ່ສາມາດລຶບ Owner ໄດ້',th:'ไม่สามารถลบเจ้าของ (Owner) ได้',en:'Cannot remove the workspace owner.'}))
-    return
-  }
-  if (!confirm(l({lo:'ຢືນຢັນການລຶບສະມາຊິກນີ້?',th:'ยืนยันการลบสมาชิกคนนี้?',en:'Are you sure you want to remove this member?'}))) return
+const removeMember = async (member: TeamMember) => {
+  if (!canRemove(member) || updatingMember.value || activeAccount.value?.id!==currentWorkspace) return
+  if (!confirm(l({lo:'ຢືນຢັນເອົາສະມາຊິກອອກ: ',th:'ยืนยันนำสมาชิกออก: ',en:'Remove member: '}) + member.user.name + '?')) return
+  const workspace=activeAccount.value?.id
+  updatingMember.value=member.user.id
+  actionError.value=''
   try {
-    await fetchApi(`/api/proxy/api/v1/team/${id}`, { method: 'DELETE' })
-    await loadMembers()
+    await fetchApi(`/api/proxy/api/v1/team/${encodeURIComponent(member.user.id)}`, { method: 'DELETE' })
+    if(workspace===activeAccount.value?.id)await loadMembers()
   } catch (err: any) {
-    alert(err?.data?.message || err.message || 'Failed to remove member')
+    if(workspace===activeAccount.value?.id)actionError.value=err?.data?.message || err?.statusMessage || l({lo:'ເອົາສະມາຊິກອອກບໍ່ສຳເລັດ',th:'นำสมาชิกออกไม่สำเร็จ',en:'Failed to remove member'})
+  } finally {
+    if(workspace===activeAccount.value?.id)updatingMember.value=''
   }
 }
 
-onMounted(() => {
-  loadMembers()
-})
+watch(()=>activeAccount.value?.id,()=>{loadEpoch++;members.value=[];editTarget.value=null;inviteModal.value=false;inviteResult.value=null;loading.value=false},{flush:'sync'})
+onMounted(loadMembers)
 </script>
 
 <template>
   <div class="settings-section">
     <div class="header-row">
       <div>
-        <v-btn v-if="mayManageWarehouse" to="/settings/warehouse-access" variant="text" prepend-icon="mdi-warehouse">{{ l({lo:'ສິດເຂົ້າເຖິງສາງ',th:'สิทธิ์เข้าถึงคลัง',en:'Warehouse access'}) }}</v-btn>
         <h2>{{ l({lo:'ສະມາຊິກທີມ',th:'สมาชิกทีม',en:'Team Members'}) }}</h2>
         <p class="subtitle">{{ l({lo:'ຈັດການຜູ້ທີ່ເຂົ້າໃຊ້ Workspace ໄດ້',th:'จัดการผู้ที่สามารถเข้าถึงพื้นที่ทำงาน',en:'Manage who has access to your workspace.'}) }}</p>
       </div>
-      <button class="btn-primary" :disabled="!can('users:invite')" @click="inviteModal = true">
+      <button v-if="canInvite" class="btn-primary" :disabled="!!updatingMember" @click="openInvite">
         <v-icon icon="mdi-account-plus-outline" /> {{ l({lo:'ເຊີນສະມາຊິກ',th:'เชิญสมาชิก',en:'Invite Member'}) }}
       </button>
     </div>
     
-    <div v-if="loading" class="loading">{{ l({lo:'ກຳລັງໂຫຼດສະມາຊິກ...',th:'กำลังโหลดสมาชิก...',en:'Loading members...'}) }}</div>
-    <v-alert v-else-if="loadError" type="error" variant="tonal" closable class="mb-4" @click:close="loadError=''">
-      {{ loadError }} <button class="inline-action" @click="loadMembers">{{ l({lo:'ລອງໃໝ່',th:'ลองอีกครั้ง',en:'Retry'}) }}</button>
-    </v-alert>
-    
-    <div v-else class="members-table">
-      <table>
-        <thead>
-          <tr>
-            <th>{{ l({lo:'ຊື່',th:'ชื่อ',en:'Name'}) }}</th>
-            <th>{{ l({lo:'ອີເມວ',th:'อีเมล',en:'Email'}) }}</th>
-            <th>{{ l({lo:'ບົດບາດ',th:'บทบาท',en:'Role'}) }}</th>
-            <th>{{ l({lo:'ການຈັດການ',th:'การจัดการ',en:'Actions'}) }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="member in members" :key="member.user.id">
-            <td>{{ member.user.name }}</td>
-            <td>{{ member.user.email }}</td>
-            <td>
-              <select 
-                class="role-select" 
-                :value="member.role" 
-                :aria-label="l({ lo: 'ປ່ຽນບົດບາດ', th: 'เปลี่ยนบทบาท', en: 'Change Role' })"
-                :disabled="!can('users:update') || updatingMember===member.user.id || member.role==='owner'" 
-                @change="updateRole(member, ($event.target as HTMLSelectElement).value)"
-              >
-                <option v-if="member.role==='owner'" value="owner" disabled>{{ l({lo:'ເຈົ້າຂອງຮ້ານ (Owner)',th:'เจ้าของ (Owner)',en:'Owner'}) }}</option>
-                <option value="admin">Admin</option>
-                <option value="manager">Manager</option>
-                <option value="member">Employee / Cashier</option>
-                <option value="viewer">Viewer</option>
-              </select>
-            </td>
-            <td>
-              <button 
-                class="btn-icon text-danger" 
-                :disabled="!can('users:remove') || member.user.id === user?.id || member.role === 'owner'" 
-                @click="removeMember(member.user.id)" 
-                :title="member.role === 'owner' ? l({lo:'ບໍ່ສາມາດລຶບ Owner ໄດ້',th:'ไม่สามารถลบ Owner ได้',en:'Cannot remove owner'}) : member.user.id === user?.id ? l({lo:'ບໍ່ສາມາດລຶບຕົນເອງໄດ້',th:'ไม่สามารถลบตัวเองได้',en:'Cannot remove yourself'}) : l({lo:'ລຶບສະມາຊິກ',th:'ลบสมาชิก',en:'Remove member'})"
-              >
-                <v-icon icon="mdi-delete-outline" />
-              </button>
-            </td>
-          </tr>
-          <tr v-if="members.length === 0">
-            <td colspan="4" class="empty-state">{{ l({lo:'ບໍ່ພົບສະມາຊິກ',th:'ไม่พบสมาชิก',en:'No members found'}) }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <p v-if="!can('users:read')" class="empty-state" role="status">{{ l({lo:'Role ຂອງທ່ານບໍ່ສາມາດເບິ່ງທີມໄດ້',th:'บทบาทของคุณไม่มีสิทธิ์ดูทีม',en:'Your role cannot view the team.'}) }}</p>
+    <template v-else>
+      <NuxtLink v-if="mayManageWarehouse" class="warehouse-link" to="/settings/warehouse-access">
+        <v-icon icon="mdi-warehouse" size="22"/><span>{{ l({lo:'ສິດເຂົ້າເຖິງສາງ',th:'สิทธิ์เข้าถึงคลัง',en:'Warehouse access'}) }}</span><v-icon icon="mdi-chevron-right" size="18"/>
+      </NuxtLink>
+      <details class="role-guide">
+        <summary>{{ l({lo:'Role ແຕ່ລະປະເພດເຮັດຫຍັງໄດ້?',th:'แต่ละบทบาททำอะไรได้บ้าง?',en:'What can each role do?'}) }}</summary>
+        <p class="subtitle">{{ l({lo:'ສິດເລີ່ມຕົ້ນ; ການຈຳກັດສາງຍັງມີຜົນ.',th:'สิทธิ์เริ่มต้น; ข้อจำกัดคลังยังมีผล',en:'Default permissions; warehouse restrictions still apply.'}) }}</p>
+        <dl><div v-for="role in teamRoles" :key="role"><dt>{{ roleName(role) }}</dt><dd>{{ roleDescription(role) }}</dd></div></dl>
+      </details>
+      <label class="search-row">
+        <v-icon icon="mdi-magnify" size="20"/>
+        <input v-model="search" :placeholder="l({lo:'ຄົ້ນຫາຊື່, Email',th:'ค้นหาชื่อ อีเมล',en:'Search name, email'})" :aria-label="l({lo:'ຄົ້ນຫາສະມາຊິກ',th:'ค้นหาสมาชิก',en:'Search members'})"/>
+      </label>
+      <p v-if="changed" role="status" class="success-note">{{ changed }}</p>
+      <p v-if="actionError && !editTarget" role="alert" class="error-msg">{{actionError}}</p>
+      <div v-if="loading" class="loading" role="status">{{ l({lo:'ກຳລັງໂຫຼດສະມາຊິກ...',th:'กำลังโหลดสมาชิก...',en:'Loading members...'}) }}</div>
+      <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">
+        {{ loadError }} <button class="inline-action" @click="loadMembers">{{ l({lo:'ລອງໃໝ່',th:'ลองอีกครั้ง',en:'Retry'}) }}</button>
+      </v-alert>
+      <div v-if="!loading" class="member-list">
+        <p class="list-count">{{ sortedMembers.length }} / {{ members.length }} {{ l({lo:'ສະມາຊິກ',th:'สมาชิก',en:'members'}) }}</p>
+        <article v-for="member in sortedMembers" :key="member.user.id" class="member-row">
+          <div class="member-avatar">{{ (member.user.name || member.user.email || '?').charAt(0).toUpperCase() }}</div>
+          <div class="member-identity">
+            <strong>{{ member.user.name }} <small v-if="isMine(member)">· {{ l({lo:'ທ່ານ',th:'คุณ',en:'You'}) }}</small></strong>
+            <span>{{ member.user.email }}</span>
+            <span class="role-tag">{{ roleName(member.role) }}</span>
+          </div>
+          <div class="member-actions" v-if="canChange(member) || canRemove(member)">
+            <button v-if="canChange(member)" class="btn-secondary" :disabled="!!updatingMember" @click="openEdit(member)">{{ l({lo:'ປ່ຽນ Role',th:'เปลี่ยนบทบาท',en:'Change role'}) }}</button>
+            <button v-if="canRemove(member)" class="remove-button" :disabled="!!updatingMember" @click="removeMember(member)" :aria-label="l({lo:'ເອົາສະມາຊິກອອກ',th:'นำสมาชิกออก',en:'Remove member'})" :title="l({lo:'ເອົາສະມາຊິກອອກ',th:'นำสมาชิกออก',en:'Remove member'})"><v-icon icon="mdi-delete-outline" size="20"/></button>
+          </div>
+        </article>
+        <p v-if="!sortedMembers.length && !loadError" class="empty-state">{{ l({lo:'ບໍ່ພົບສະມາຊິກ',th:'ไม่พบสมาชิก',en:'No members found'}) }}</p>
+      </div>
+    </template>
+
+    <v-dialog :model-value="!!editTarget" :persistent="!!updatingMember" aria-labelledby="team-role-title" max-width="440" @update:model-value="v=>{if(!v&&!updatingMember)editTarget=null}">
+      <v-card v-if="editTarget" class="role-dialog pa-5">
+        <h3 id="team-role-title">{{ l({lo:'ປ່ຽນ Role',th:'เปลี่ยนบทบาท',en:'Change role'}) }}</h3>
+        <p class="subtitle">{{ editTarget.user.name }} · {{ roleName(editTarget.role) }}</p>
+        <form @submit.prevent="updateRole" class="invite-form">
+          <label class="form-group">{{ l({lo:'Role ໃໝ່',th:'บทบาทใหม่',en:'New role'}) }}
+            <select v-model="editRole" :disabled="!!updatingMember"><option v-for="role in choices" :key="role" :value="role">{{ roleName(role) }}</option></select>
+          </label>
+          <p class="role-explanation">{{ roleDescription(editRole) }}</p>
+          <p class="subtitle">{{ l({lo:'ເມື່ອຢືນຢັນ ສິດຈະປ່ຽນເປັນຄ່າເລີ່ມຕົ້ນຂອງ Role ໃໝ່.',th:'เมื่อยืนยัน สิทธิ์จะเปลี่ยนเป็นค่าเริ่มต้นของบทบาทใหม่',en:'Confirmation resets permissions to the new role defaults.'}) }}</p>
+          <p v-if="actionError" role="alert" class="error-msg">{{ actionError }}</p>
+          <div class="modal-actions"><button type="button" class="btn-secondary" :disabled="!!updatingMember" @click="editTarget=null">{{ l({lo:'ຍົກເລີກ',th:'ยกเลิก',en:'Cancel'}) }}</button><button type="submit" class="btn-primary" :disabled="!roleEditValid">{{ l({lo:'ຢືນຢັນ',th:'ยืนยัน',en:'Confirm'}) }}</button></div>
+        </form>
+      </v-card>
+    </v-dialog>
 
     <!-- Invite Modal -->
-    <div v-if="inviteModal" class="modal-overlay" @click.self="closeInviteModal">
-      <div class="modal-content">
-        <h3>{{ l({lo:'ເຊີນສະມາຊິກທີມ',th:'เชิญสมาชิกทีม',en:'Invite Team Member'}) }}</h3>
+    <v-dialog :model-value="inviteModal" :persistent="inviteLoading" aria-labelledby="team-invite-title" max-width="440" @update:model-value="v=>{if(!v)closeInviteModal()}">
+      <v-card class="modal-content">
+        <h3 id="team-invite-title">{{ l({lo:'ເຊີນສະມາຊິກທີມ',th:'เชิญสมาชิกทีม',en:'Invite Team Member'}) }}</h3>
         
         <div v-if="inviteResult" class="success-box">
           <v-icon icon="mdi-check-circle" color="green" />
           <p>{{ l({lo:'ເຊີນຜູ້ໃຊ້ສຳເລັດ!',th:'เชิญผู้ใช้สำเร็จ!',en:'User successfully invited!'}) }}</p>
           <div v-if="inviteResult.password" class="password-box">
-            <small>This user is new. Please share this temporary password with them:</small>
+            <small>{{ l({lo:'ລະຫັດຊົ່ວຄາວຂອງ User ໃໝ່. ສົ່ງໃຫ້ສະເພາະຜູ້ນີ້.',th:'รหัสชั่วคราวของผู้ใช้ใหม่ ส่งให้เฉพาะผู้ใช้นี้',en:'New user temporary password. Share only with this user.'}) }}</small>
             <strong>{{ inviteResult.password }}</strong>
           </div>
-          <button class="btn-primary full-width" @click="closeInviteModal" style="margin-top: 16px;">Done</button>
+          <button class="btn-primary full-width" @click="closeInviteModal" style="margin-top: 16px;">{{ l({lo:'ສຳເລັດ',th:'เสร็จ',en:'Done'}) }}</button>
         </div>
 
         <form v-else @submit.prevent="submitInvite" class="invite-form">
@@ -210,138 +260,62 @@ onMounted(() => {
               :class="{ 'input-error': !!inviteError }"
               :aria-invalid="!!inviteError"
             >
-              <option value="admin">Admin</option>
-              <option value="manager">Manager</option>
-              <option value="member">Employee / Cashier</option>
-                <option value="viewer">Viewer</option>
+              <option v-for="role in choices" :key="role" :value="role">{{ roleName(role) }}</option>
             </select>
+            <p class="role-explanation">{{ roleDescription(inviteForm.role) }}</p>
           </div>
           
           <div class="modal-actions">
             <button type="button" class="btn-secondary" @click="closeInviteModal">{{ l({lo:'ຍົກເລີກ',th:'ยกเลิก',en:'Cancel'}) }}</button>
-            <button type="submit" class="btn-primary" :disabled="inviteLoading">
+            <button type="submit" class="btn-primary" :disabled="inviteLoading || !canInvite || !choices.includes(inviteForm.role) || !inviteForm.name.trim() || !inviteForm.email.trim()">
               {{ inviteLoading ? l({lo:'ກຳລັງເຊີນ...',th:'กำลังเชิญ...',en:'Inviting...'}) : l({lo:'ສົ່ງຄຳເຊີນ',th:'ส่งคำเชิญ',en:'Send Invite'}) }}
             </button>
           </div>
         </form>
-      </div>
-    </div>
+      </v-card>
+    </v-dialog>
   </div>
 </template>
 
 <style scoped>
-.settings-section h2 {
-  font-size: 20px;
-  font-weight: 700;
-  margin-bottom: 4px;
-}
-.subtitle {
-  color: var(--color-text-secondary);
-  font-size: 14px;
-}
-.header-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 24px;
-}
-
-.members-table table {
-  width: 100%;
-  border-collapse: collapse;
-}
-.members-table th {
-  text-align: left;
-  padding: 12px 16px;
-  background: var(--color-background);
-  color: var(--color-text-secondary);
-  font-weight: 600;
-  font-size: 13px;
-  border-bottom: 1px solid var(--color-border);
-}
-.members-table td {
-  padding: 16px;
-  border-bottom: 1px solid var(--color-border);
-  font-size: 14px;
-}
-.badge {
-  padding: 4px 10px;
-  border-radius: 20px;
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: capitalize;
-}
-.badge.admin { background: var(--color-error-soft); color: var(--color-error); }
-.badge.manager { background: var(--color-primary-soft); color: var(--color-primary); }
-.badge.member { background: var(--color-success-soft); color: var(--color-success); }
-
-.text-danger { color: var(--color-error); }
-.role-select{min-height:40px;padding:6px 10px;border:1px solid var(--color-border);border-radius:9px;color:var(--color-text);background:var(--color-surface)}
-.inline-action{margin-left:8px;border:0;color:var(--color-primary);background:none;font-weight:700;cursor:pointer}
-
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0,0,0,0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 100;
-}
-.modal-content {
-  background: var(--color-surface);
-  width: 100%;
-  max-width: 480px;
-  border-radius: 16px;
-  padding: 32px;
-  box-shadow: 0 10px 30px rgba(0,0,0,0.2);
-}
-.modal-content h3 {
-  margin-bottom: 24px;
-}
-.invite-form {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.form-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.form-group label {
-  font-size: 13px;
-  font-weight: 600;
-}
-.form-group input, .form-group select {
-  padding: 10px 12px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: var(--color-background);
-  color: var(--color-text);
-}
-.modal-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-  margin-top: 16px;
-}
-.success-box {
-  text-align: center;
-  padding: 24px 0;
-}
-.password-box {
-  margin-top: 16px;
-  padding: 16px;
-  background: var(--color-background);
-  border-radius: 8px;
-  border: 1px dashed var(--color-primary);
-}
-.password-box strong {
-  display: block;
-  font-size: 20px;
-  font-family: monospace;
-  margin-top: 8px;
-  letter-spacing: 0.04em;
-}
+.settings-section{min-width:0}
+.settings-section h2{font-size:20px;line-height:1.4;margin:0 0 4px;font-weight:700}
+.subtitle,.list-count{font-size:13px;color:var(--color-text-secondary);margin:0}
+.header-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.header-row .btn-primary{display:inline-flex;gap:6px;align-items:center}
+.warehouse-link{display:flex;align-items:center;gap:10px;min-height:48px;color:var(--color-primary);text-decoration:none;border-block:1px solid var(--color-border-subtle);margin-bottom:12px}
+.warehouse-link span{flex:1}
+.role-guide{border-bottom:1px solid var(--color-border-subtle);margin-bottom:14px}
+.role-guide summary{min-height:44px;padding:12px 0;font-weight:600;font-size:14px;cursor:pointer;color:var(--color-primary)}
+.role-guide dl{margin:10px 0}
+.role-guide dl div{padding:8px 0;display:grid;gap:2px;border-top:1px solid var(--color-border-subtle)}
+.role-guide dt{font-size:13px;font-weight:650}
+.role-guide dd{font-size:13px;color:var(--color-text-secondary)}
+.search-row{display:flex;gap:8px;align-items:center;border:1px solid var(--color-border);border-radius:9px;padding:0 12px;min-height:48px;margin-bottom:12px}
+.search-row input{min-width:0;flex:1;height:46px;outline:none;color:var(--color-text)}
+.search-row:focus-within{outline:2px solid var(--color-primary)}
+.member-row{display:flex;align-items:center;gap:12px;padding:14px 0;border-bottom:1px solid var(--color-border-subtle);min-width:0;flex-wrap:wrap}
+.member-avatar{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:var(--color-primary-soft);color:var(--color-primary);font-weight:700;flex:none}
+.member-identity{display:grid;gap:2px;flex:1;min-width:0;overflow-wrap:anywhere}
+.member-identity strong{font-size:14px;color:var(--color-text)}
+.member-identity span,.member-identity small{font-size:12px;color:var(--color-text-secondary)}
+.member-identity .role-tag{justify-self:start;background:var(--color-primary-softer);color:var(--color-primary);border-radius:6px;padding:3px 8px;margin-top:4px}
+.member-actions{display:flex;align-items:center;gap:8px}
+.remove-button{display:grid;place-items:center;width:44px;height:44px;color:var(--color-error);border:1px solid var(--color-border);border-radius:8px}
+.btn-primary,.btn-secondary{min-height:44px}
+.inline-action{color:var(--color-primary);padding:6px;min-height:44px}
+.empty-state,.loading{padding:16px 0;color:var(--color-text-secondary)}
+.success-note{font-size:13px;color:var(--color-success);margin:10px 0}
+.error-msg{font-size:13px;color:var(--color-error);overflow-wrap:anywhere}
+.modal-content{background:var(--color-surface);width:100%;max-width:440px;max-height:calc(100dvh - 32px);overflow:auto;border-radius:16px;padding:20px;box-shadow:0 10px 30px rgba(0,0,0,.14)}
+.modal-content h3,.role-dialog h3{font-size:18px;margin-bottom:12px}
+.invite-form{display:flex;flex-direction:column;gap:14px}
+.form-group{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600}
+.form-group input,.form-group select{padding:10px 12px;min-height:48px;border:1px solid var(--color-border);border-radius:8px;background:var(--color-surface);color:var(--color-text);width:100%;font-weight:400}
+.modal-actions{display:flex;justify-content:flex-end;gap:10px}
+.role-explanation{color:var(--color-text-secondary);font-size:13px;font-weight:400;margin:0}
+.success-box{text-align:center;padding:16px 0}
+.password-box{margin-top:16px;padding:12px;background:var(--color-background);border-radius:8px;border:1px dashed var(--color-primary)}
+.password-box strong{display:block;font-size:20px;font-family:monospace;margin-top:8px;overflow-wrap:anywhere}
+@media(max-width:480px){.header-row .btn-primary{width:100%;justify-content:center}.member-actions{width:100%;padding-left:52px}.member-actions .btn-secondary{flex:1}.modal-actions>*{flex:1}.search-row input{font-size:16px}}
 </style>
