@@ -110,6 +110,36 @@ let historyTask:{workspace:string;promise:Promise<void>}|undefined
 let historyRefreshAt=0
 let pollTimer: ReturnType<typeof setInterval> | null = null
 const messagesContainer = ref<HTMLElement | null>(null)
+// Preserve the reading position when the keyboard or composer changes size.
+let messageViewportObserver: ResizeObserver | undefined
+let messageViewportHeight = 0
+let pinLatest = true
+let resizeFrame = 0
+const syncMessageViewport = () => {
+  const el = messagesContainer.value
+  if (!el) return
+  const height = el.clientHeight
+  if (height !== messageViewportHeight && pinLatest) el.scrollTop = el.scrollHeight
+  messageViewportHeight = height
+}
+const onMessageScroll = () => {
+  const el = messagesContainer.value
+  if (el && el.clientHeight === messageViewportHeight) pinLatest = el.scrollHeight - el.scrollTop - el.clientHeight <= 100
+  scheduleRead()
+}
+const onMessageViewportResize = () => {
+  if (!import.meta.client) return
+  cancelAnimationFrame(resizeFrame)
+  resizeFrame = requestAnimationFrame(syncMessageViewport)
+}
+watch(messagesContainer, (el) => {
+  messageViewportObserver?.disconnect()
+  messageViewportHeight = el?.clientHeight || 0
+  pinLatest = true
+  if (!el || !import.meta.client || typeof ResizeObserver === 'undefined') return
+  messageViewportObserver = new ResizeObserver(syncMessageViewport)
+  messageViewportObserver.observe(el)
+}, { flush: 'post' })
 
 // Reply Sets and Product Codes for Quick Auto-reply by Admin
 const [
@@ -363,6 +393,8 @@ const selectCode = (item: ReplyCodeItem, autoSend = false) => {
 const scrollToBottom = () => {
   nextTick(() => {
     if (messagesContainer.value) {
+      pinLatest = true
+      messageViewportHeight = messagesContainer.value.clientHeight
       messagesContainer.value.scrollTop = messagesContainer.value.scrollHeight
       void markVisibleRead()
     }
@@ -1285,6 +1317,7 @@ onMounted(() => {
     activeSender.value = String(route.query.c);readTarget.value=activeSender.value
   }
   window.addEventListener('focus',scheduleRead);document.addEventListener('visibilitychange',scheduleRead)
+  window.addEventListener('resize',onMessageViewportResize);window.visualViewport?.addEventListener('resize',onMessageViewportResize)
   connectLiveChat()
   void fetchHistoryAndLeads()
   pollTimer = setInterval(() => { if(!liveConnected.value||Date.now()-historyRefreshAt>=15000)void fetchHistoryAndLeads(true) }, 3000)
@@ -1292,6 +1325,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('focus',scheduleRead);document.removeEventListener('visibilitychange',scheduleRead)
+  window.removeEventListener('resize',onMessageViewportResize);window.visualViewport?.removeEventListener('resize',onMessageViewportResize)
+  messageViewportObserver?.disconnect();cancelAnimationFrame(resizeFrame)
   if (evtSource.value) {
     evtSource.value.close()
   }
@@ -1476,6 +1511,8 @@ const formatTime = (ts: string) => {
                 type="button"
                 v-bind="props"
                 class="current-status-btn"
+                :title="l(getStatusInfo(activeLeadStatus).label)"
+                :aria-label="l({lo:'ປ່ຽນສະຖານະ',th:'เปลี่ยนสถานะ',en:'Change status'}) + ': ' + l(getStatusInfo(activeLeadStatus).label)"
                 :style="{
                   color: getStatusInfo(activeLeadStatus).color,
                   backgroundColor: getStatusInfo(activeLeadStatus).bg,
@@ -1545,7 +1582,7 @@ const formatTime = (ts: string) => {
         <span>{{ statusNotice }}</span>
       </div>
 
-      <div class="chat-messages" ref="messagesContainer" @scroll.passive="scheduleRead">
+      <div class="chat-messages" ref="messagesContainer" @scroll.passive="onMessageScroll">
         <ClientOnly>
           <div
             v-for="msg in activeChatMessages"
@@ -1662,6 +1699,20 @@ const formatTime = (ts: string) => {
         </div>
         <div class="chat-input">
           <div v-if="loadError" class="chat-error">{{loadError}}</div>
+          <div class="mobile-composer-tools">
+            <v-menu location="top start" :offset="8">
+              <template #activator="{ props }">
+                <button type="button" v-bind="props" class="mobile-tools-trigger" :aria-label="l({lo:'ເພີ່ມຂໍ້ຄວາມ ຫຼື ໄຟລ໌',th:'เพิ่มข้อความหรือไฟล์',en:'Message and attachment tools'})">
+                  <v-icon icon="mdi-plus" size="24"/>
+                </button>
+              </template>
+              <v-list density="comfortable" min-width="210">
+                <v-list-item prepend-icon="mdi-lightning-bolt" :title="l({lo:'ຊຸດຂໍ້ຄວາມ / ໂຄ້ດ',th:'ชุดข้อความ / โค้ด',en:'Reply sets and codes'})" @click="replySetsDialog = true"/>
+                <v-list-item prepend-icon="mdi-chat-quote-outline" :title="l({lo:'ຕອບດ່ວນ',th:'ตอบด่วน',en:'Quick replies'})" @click="cannedPhrasesDialog = true"/>
+                <v-list-item prepend-icon="mdi-paperclip" :title="l({lo:'ໄຟລ໌ ແລະ ຮູບພາບ',th:'ไฟล์และรูปภาพ',en:'Files and images'})" :disabled="sending" @click="triggerMediaPick"/>
+              </v-list>
+            </v-menu>
+          </div>
           <button
             type="button"
             class="quick-reply-btn"
@@ -1696,13 +1747,13 @@ const formatTime = (ts: string) => {
             type="text"
             :aria-label="l({ lo: 'ພິມຂໍ້ຄວາມຕອບກັບ', th: 'พิมพ์ข้อความตอบกลับ', en: 'Type a message to reply' })"
             :placeholder="l({
-              lo: 'ພິມຂໍ້ຄວາມ ຫຼື ໂຄ້ດຊຸດຂໍ້ຄວາມ (#P01, ຊຸດ1)...',
-              th: 'พิมพ์ข้อความ หรือ โค้ดชุดข้อความ (#P01, ชุด1)...',
-              en: 'Write a message or code (#P01, Set1)...'
+              lo: 'ພິມຂໍ້ຄວາມ ຫຼື #ໂຄ້ດ',
+              th: 'พิมพ์ข้อความ หรือ #โค้ด',
+              en: 'Message or #code'
             })"
             :disabled="sending"
           />
-          <button :disabled="sending||!inputMessage.trim()" @click="sendReply()">
+          <button class="message-send-btn" type="button" :aria-label="l({lo:'ສົ່ງຂໍ້ຄວາມ',th:'ส่งข้อความ',en:'Send message'})" :disabled="sending||!inputMessage.trim()" @click="sendReply()">
             <v-progress-circular v-if="sending" indeterminate size="18" width="2"/>
             <v-icon v-else icon="mdi-send"/>
           </button>
@@ -2914,7 +2965,8 @@ const formatTime = (ts: string) => {
 .chat-error{position:absolute;left:16px;right:16px;bottom:calc(100% + 8px);padding:8px 12px;color:var(--color-error);background:var(--color-error-soft);border:1px solid color-mix(in srgb,var(--color-error) 30%,transparent);border-radius:9px;font-size:12px;z-index:10}
 
 .chat-input input {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
   height: 44px;
   border: 1px solid var(--color-border);
   border-radius: 22px;
@@ -3867,6 +3919,40 @@ const formatTime = (ts: string) => {
 .inbox-history-warning button,.conversation-more{min-height:44px;color:var(--color-primary);font-weight:600;border:0;background:transparent;cursor:pointer}
 .conversation-more{display:block;width:100%;border-top:1px solid var(--color-border-subtle);margin:0;padding:10px 14px;text-align:center;font-size:14px}
 .conversation-more:hover{background:var(--color-surface-soft)}
+/* The conversation is the workspace. Keep controls within one row on phones. */
+.mobile-composer-tools{display:none}
+.chat-main,.chat-messages{min-height:0;min-width:0}
+.chat-header,.chat-input-wrapper{flex-shrink:0;min-width:0}
+.chat-input .message-send-btn{flex:0 0 44px}
+@media(max-width:640px){
+  .chat-main .chat-header{flex-wrap:nowrap;gap:4px;padding:max(4px,env(safe-area-inset-top)) 8px 4px;min-height:54px}
+  .chat-header-info{flex:1 1 0;min-width:0;gap:4px}
+  .mobile-chat-back{margin-right:0;background:transparent;border-radius:50%}
+  .chat-header-user{flex:1 1 0}
+  .chat-header-user h3{font-size:14px;line-height:1.35}
+  .chat-header-sub{min-width:0;gap:4px;margin-top:1px;white-space:nowrap;overflow:hidden}
+  .platform-badge{font-size:10px;padding:0;background:transparent!important;text-transform:none;white-space:nowrap;flex-shrink:0}
+  .header-page-id{font-size:10px;min-width:0;overflow:hidden;display:block;text-overflow:ellipsis;white-space:nowrap}
+  .header-page-id .v-icon{display:none}
+  .chat-main .chat-header-actions{width:auto;flex:0 0 auto;gap:2px;flex-wrap:nowrap;justify-content:flex-end}
+  .chat-header-actions button{width:44px;min-width:44px;min-height:44px;padding:0;justify-content:center;border-radius:12px;gap:0}
+  .chat-header-actions button span:not(.v-icon),.chat-header-actions .current-status-btn .v-icon:last-child{display:none}
+  .chat-header-actions button .v-icon{font-size:20px!important;margin:0!important}
+  .chat-main .chat-messages{padding:10px 12px;gap:9px}
+  .chat-layout .quick-chips-bar,.chat-input .quick-reply-btn{display:none}
+  .mobile-composer-tools{display:block;flex:0 0 44px}
+  .chat-input .mobile-tools-trigger{border-radius:50%;background:var(--color-primary-softer);color:var(--color-primary);border:0}
+  .chat-main .chat-input{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:6px;padding:5px 8px}
+  .chat-input input{width:100%;min-width:0;padding:0 12px;font-size:16px;height:44px}
+  .chat-input-wrapper{padding-bottom:env(safe-area-inset-bottom,0px)}
+  .code-suggestions{padding:4px 8px;min-height:44px}
+  .suggestion-label{display:none}
+  .suggestion-chip{min-height:40px}
+  .native-link-preview{padding:4px 8px}
+  :global(html.packdee-keyboard-open) .chat-main .linked-order{display:none}
+  :global(html.packdee-keyboard-open) .chat-main .status-notice-bar{display:none}
+  :global(html.packdee-keyboard-open) .chat-main .chat-input-wrapper{padding-bottom:0}
+}
 </style>
 
 <style scoped>.quick-fields{border:0;padding:0;margin:0;min-width:0;display:contents}.inbox-filter-toggle {display:inline-flex;align-items:center;gap:5px;min-height:44px;min-width:44px;border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-text-secondary);border-radius:8px;padding:0 9px;cursor:pointer;font-size:13px}
