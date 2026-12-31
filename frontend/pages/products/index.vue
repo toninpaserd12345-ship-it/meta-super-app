@@ -65,6 +65,12 @@ const form = reactive<Product & { code?: string; salePrice: number | null; cost:
 })
 
 const variantsList = ref<ProductVariant[]>([])
+const variantStructureLocked = ref(false)
+const optionalNumber = (value: unknown) => String(value ?? '').trim() === '' ? null : Number(value)
+const validProductPrice = computed(() => {
+  const value = optionalNumber(form.salePrice)
+  return value !== null ? Number.isFinite(value) && value >= 0 : !!form.id && !!String(form.price ?? '').trim()
+})
 
 const deleteDialog = ref(false)
 const deleting = ref(false)
@@ -223,6 +229,7 @@ function openCreate() {
     variants: '',
   })
   variantsList.value = []
+  variantStructureLocked.value = false
   dialog.value = true
 }
 
@@ -256,61 +263,25 @@ function openEdit(product: Product) {
   } catch {
     variantsList.value = []
   }
+  variantStructureLocked.value = Number(product.quantity ?? 0) > 0 || variantsList.value.some(v => Number(v.quantity ?? 0) > 0)
   dialog.value = true
 }
 
 function generateVariants() {
-  const colors = (form.colors || '').split(',').map((s) => s.trim()).filter(Boolean)
-  const sizes = (form.sizes || '').split(',').map((s) => s.trim()).filter(Boolean)
-
-  if (colors.length === 0 && sizes.length === 0) return
-
-  const existingMap = new Map<string, ProductVariant>()
-  for (const v of variantsList.value) {
-    existingMap.set(`${v.color}___${v.size}`, v)
-  }
-
-  const nextList: ProductVariant[] = []
-  if (colors.length > 0 && sizes.length > 0) {
-    for (const c of colors) {
-      for (const s of sizes) {
-        const key = `${c}___${s}`
-        const old = existingMap.get(key)
-        nextList.push({
-          id: old?.id,
-          color: c,
-          size: s,
-          quantity: old ? old.quantity : 0,
-          sku: old?.sku || (form.code ? `${form.code}-${c}-${s}` : ''),
-          price: old?.price ?? (form.salePrice || undefined),
-        })
-      }
-    }
-  } else if (colors.length > 0) {
-    for (const c of colors) {
-      const key = `${c}___`
-      const old = existingMap.get(key)
-      nextList.push({
-        id: old?.id,
-        color: c,
-        size: '-',
-        quantity: old ? old.quantity : 0,
-        sku: old?.sku || (form.code ? `${form.code}-${c}` : ''),
-        price: old?.price ?? (form.salePrice || undefined),
-      })
-    }
-  } else if (sizes.length > 0) {
-    for (const s of sizes) {
-      const key = `___${s}`
-      const old = existingMap.get(key)
-      nextList.push({
-        id: old?.id,
-        color: '-',
-        size: s,
-        quantity: old ? old.quantity : 0,
-        sku: old?.sku || (form.code ? `${form.code}-${s}` : ''),
-        price: old?.price ?? (form.salePrice || undefined),
-      })
+  if (variantStructureLocked.value) return
+  const split = (value?: string) => [...new Set((value || '').split(',').map(s => s.trim()).filter(s => s && s !== '-'))]
+  const colors = split(form.colors)
+  const sizes = split(form.sizes)
+  if (!colors.length && !sizes.length) return
+  const key = (color: string, size: string) => JSON.stringify([color === '-' ? '' : String(color ?? '').trim(), size === '-' ? '' : String(size ?? '').trim()])
+  const existing = new Set(variantsList.value.map(v => key(v.color, v.size)))
+  const nextList = [...variantsList.value]
+  for (const color of colors.length ? colors : ['-']) {
+    for (const size of sizes.length ? sizes : ['-']) {
+      const k = key(color, size)
+      if (existing.has(k)) continue
+      nextList.push({ color, size, quantity: 0, sku: form.code ? [form.code, color, size].filter(x => x !== '-').join('-') : '', price: form.salePrice ?? undefined })
+      existing.add(k)
     }
   }
   variantsList.value = nextList
@@ -318,17 +289,19 @@ function generateVariants() {
 }
 
 function addCustomVariant() {
+  if (variantStructureLocked.value) return
   variantsList.value.push({
     color: '',
     size: '',
     quantity: 0,
     sku: '',
-    price: form.salePrice || undefined,
+    price: form.salePrice ?? undefined,
   })
   syncVariants()
 }
 
 function removeVariant(index: number) {
+  if (variantStructureLocked.value) return
   variantsList.value.splice(index, 1)
   syncVariants()
 }
@@ -406,7 +379,11 @@ async function uploadProductImage(event: Event) {
 }
 
 async function saveProduct() {
-  if (saving.value || uploading.value || !can('pages:connect') || !form.name.trim() || (form.salePrice == null && !form.price.trim())) return
+  if (saving.value || uploading.value || !can('pages:connect') || !form.name.trim() || !validProductPrice.value) return
+  const numeric = [form.salePrice,form.cost,form.packagingCost,form.shippingCostStore,form.targetProfit,form.weight,form.minStock].map(optionalNumber)
+  if (numeric.some(v => v !== null && (!Number.isFinite(v) || v < 0)) || (numeric[6] !== null && !Number.isInteger(numeric[6]))) {
+    noticeType.value='error';notice.value=l({lo:'ກວດລາຄາ, ຕົ້ນທຶນ ແລະຈຳນວນອີກຄັ້ງ',th:'ตรวจสอบราคา ต้นทุน และจำนวนอีกครั้ง',en:'Check prices, costs and quantities.'});return
+  }
   const dims=[form.packageLengthCm,form.packageWidthCm,form.packageHeightCm].map(x=>String(x??'').trim()===''?null:Number(x))
   if(dims.some(x=>x!==null) && !dims.every(x=>typeof x==='number'&&Number.isFinite(x)&&x>0&&x<=350)){
     noticeType.value='error';notice.value=l({lo:'ໃສ່ຂະໜາດຫໍ່ທັງ 3 ຄ່າ ຫຼືປະຫວ່າງໄວ້',th:'กรอกขนาดทั้งสามค่าหรือเว้นทั้งหมด',en:'Enter all three dimensions or leave all blank.'});return
@@ -421,12 +398,12 @@ async function saveProduct() {
         id: form.id || undefined,
         code: form.code?.trim() || undefined,
         name: form.name.trim(),
-        price: form.price.trim() || `${form.salePrice} ${form.currency}`,
-        salePrice: form.salePrice,
-        cost: form.cost,
-        packagingCost: form.packagingCost,
-        shippingCostStore: form.shippingCostStore,
-        targetProfit: form.targetProfit,
+        price: form.price.trim() || `${numeric[0]} ${form.currency}`,
+        salePrice: numeric[0],
+        cost: numeric[1],
+        packagingCost: numeric[2],
+        shippingCostStore: numeric[3],
+        targetProfit: numeric[4],
         quantity: form.quantity,
         currency: form.currency.trim().toUpperCase() || 'LAK',
         description: form.description.trim(),
@@ -434,9 +411,9 @@ async function saveProduct() {
         barcode: form.barcode?.trim() || undefined,
         category: form.category?.trim() || undefined,
         unit: form.unit?.trim() || undefined,
-        weight: form.weight,
+        weight: numeric[5],
         packageLengthCm:dims[0],packageWidthCm:dims[1],packageHeightCm:dims[2],
-        minStock: form.minStock,
+        minStock: numeric[6],
         status: form.status || 'active',
         galleryUrls: form.galleryUrls?.trim() || undefined,
         colors: form.colors?.trim() || undefined,
@@ -448,7 +425,7 @@ async function saveProduct() {
     noticeType.value = 'success'
     notice.value = form.id
       ? l({ lo: 'ອັບເດດສິນຄ້າແລ້ວ', th: 'อัปเดตสินค้าแล้ว', en: 'Product updated.' })
-      : l({ lo: 'ສ້າງສິນຄ້າແລ້ວ ແລະ ພ້ອມໃຊ້ກັບ Auto Reply', th: 'สร้างสินค้าแล้วและพร้อมใช้กับ Auto Reply', en: 'Product created and ready for Auto Replies.' })
+      : l({ lo: 'ສ້າງສິນຄ້າແລ້ວ · ເພີ່ມ Stock ເພື່ອຂາຍ', th: 'สร้างสินค้าแล้ว · เพิ่มสต็อกเพื่อขาย', en: 'Product created. Add stock before selling.' })
     clearApiCache('/proxy/api/v1/products')
     await refresh()
     if(wasNew&&saved.item)await openWarehouseStock(saved.item)
@@ -728,6 +705,101 @@ function goToProductAds(productId: string) {
         </v-card-title>
         <v-card-text class="form">
           <v-alert v-if="notice && noticeType === 'error'" type="error" variant="tonal" class="mb-3">{{ notice }}</v-alert>
+          <h3 class="editor-section-title">{{l({lo:'ຂໍ້ມູນຂາຍ',th:'ข้อมูลการขาย',en:'Selling details'})}}</h3>
+          <v-text-field v-model="form.name" :label="l({ lo: 'ຊື່ສິນຄ້າ *', th: 'ชื่อสินค้า *', en: 'Product name *' })" maxlength="120" counter class="mb-1"/>
+
+          <div class="fields-2col mb-2">
+            <v-text-field v-model="form.category" :label="l({ lo: 'ໝວດໝູ່ສິນຄ້າ', th: 'หมวดหมู่สินค้า', en: 'Category' })" placeholder="ເຄື່ອງສຳອາງ, ເສື້ອຜ້າ, ອາຫານເສີມ..." hide-details/>
+            <v-text-field v-model="form.unit" :label="l({ lo: 'ຫົວໜ່ວຍ', th: 'หน่วยนับ', en: 'Unit' })" placeholder="ຊິ້ນ, ກ່ອງ, ຊຸດ, ແກ້ວ..." hide-details/>
+          </div>
+
+          <div class="money-grid mb-2">
+            <v-text-field v-model.number="form.salePrice" type="number" min="0" :label="l({ lo: 'ລາຄາຂາຍ', th: 'ราคาขาย', en: 'Sale price' })" hide-details/>
+            <v-text-field v-model="form.currency" :label="l({ lo: 'ສະກຸນເງິນ', th: 'สกุลเงิน', en: 'Currency' })" maxlength="8" hide-details/>
+          </div>
+
+          <div class="money-grid mb-2">
+            <v-text-field v-model.number="form.cost" type="number" min="0" :label="l({ lo: 'ຕົ້ນທຶນຕໍ່ໜ່ວຍ', th: 'ต้นทุนต่อหน่วย', en: 'Cost per unit' })" hide-details/>
+            <div class="text-caption">{{l({lo:'Stock ລວມ',th:'สต็อกรวม',en:'Total stock'})}}: {{form.quantity??0}} · {{l({lo:'ປັບຢູ່ໜ້າ Stock',th:'ปรับในหน้า Stock',en:'Managed in Stock'})}}</div>
+          </div>
+
+          <!-- Variants Section (Colors & Sizes & Quantities) -->
+          <details class="editor-section variant-builder-box" :open="variantsList.length>0 || !!form.colors || !!form.sizes">
+            <summary>{{l({lo:'ສິນຄ້າມີຫຼາຍສີ / ໄຊສ໌',th:'สินค้ามีหลายสี / ไซส์',en:'Color and size variants'})}} <span v-if="variantsList.length">· {{variantsList.length}} SKU</span></summary>
+            <p v-if="variantStructureLocked" class="text-body-2 mb-3">{{l({lo:'ສິນຄ້າຍັງມີ Stock. ປັບລາຄາ SKU ໄດ້ ແຕ່ກ່ອນປ່ຽນສີ/ໄຊສ໌ ຕ້ອງກວດ Stock ກ່ອນ.',th:'สินค้ายังมีสต็อก แก้ราคา SKU ได้ แต่ตรวจสต็อกก่อนเปลี่ยนสีหรือไซส์',en:'This product has stock. You can edit SKU prices, but review inventory before changing colors or sizes.'})}}</p>
+            <div v-if="!variantStructureLocked" class="variant-builder-header mb-2">
+              <strong><v-icon icon="mdi-palette-swatch-outline" size="16" class="mr-1 text-primary"/>{{ l({ lo: 'ຮູບແບບສິນຄ້າ: ສີ (Colors) & ເບີ (Sizes)', th: 'รูปแบบสินค้า: สี & เบอร์/ไซส์', en: 'Product Variants (Color & Size)' }) }}</strong>
+              <p class="text-caption text-grey mb-0">{{ l({ lo: 'ໃສ່ຊື່ສີ ແລະ ເບີ ຂັ້ນດ້ວຍຈຸດຈຸລະພາກ (ເຊັ່ນ: ດຳ, ຂາວ, ແດງ ແລະ 38, 39, 40)', th: 'ใส่ชื่อสีและเบอร์ คั่นด้วยจุลภาค (เช่น ดำ, ขาว, แดง และ 38, 39, 40)', en: 'Enter colors and sizes separated by commas (e.g. Black, White and 38, 39, 40)' }) }}</p>
+            </div>
+
+            <div v-if="!variantStructureLocked" class="fields-2col mb-2">
+              <v-text-field
+                v-model="form.colors"
+                :label="l({ lo: 'ລາຍການສີ (Colors)', th: 'รายการสี', en: 'Colors list' })"
+                placeholder="ດຳ, ຂາວ, ແດງ, ຟ້າ..."
+                density="compact"
+                hide-details
+              />
+              <v-text-field
+                v-model="form.sizes"
+                :label="l({ lo: 'ລາຍການເບີ / ໄຊສ໌ (Sizes)', th: 'รายการเบอร์ / ไซส์', en: 'Sizes list' })"
+                placeholder="38, 39, 40, 41 ຫຼື S, M, L, XL..."
+                density="compact"
+                hide-details
+              />
+            </div>
+
+            <div v-if="!variantStructureLocked" class="variant-actions-bar mb-2">
+              <v-btn
+                size="small"
+                variant="tonal"
+                color="primary"
+                prepend-icon="mdi-auto-fix"
+                :disabled="!form.colors && !form.sizes"
+                @click="generateVariants"
+              >
+                {{ l({ lo: 'ເພີ່ມ SKU ຕາມສີ × ໄຊສ໌', th: 'เพิ่ม SKU ตามสี × ไซส์', en: 'Add color × size options' }) }}
+              </v-btn>
+              <v-btn
+                size="small"
+                variant="outlined"
+                prepend-icon="mdi-plus"
+                @click="addCustomVariant"
+              >
+                {{ l({ lo: '+ ເພີ່ມແຖວເອງ', th: '+ เพิ่มแถวเอง', en: '+ Add Row' }) }}
+              </v-btn>
+            </div>
+
+            <!-- Variant Matrix Table -->
+            <div v-if="variantsList.length" class="variant-matrix-table">
+              <div class="variant-table-header">
+                <span>{{ l({ lo: 'ສີ', th: 'สี', en: 'Color' }) }}</span>
+                <span>{{ l({ lo: 'ເບີ/ໄຊສ໌', th: 'เบอร์/ไซส์', en: 'Size' }) }}</span>
+                <span>{{ l({ lo: 'ລາຄາ SKU', th: 'ราคา SKU', en: 'SKU price' }) }}</span>
+                <span>SKU</span>
+                <span></span>
+              </div>
+              <div v-for="(v, idx) in variantsList" :key="idx" class="variant-table-row">
+                <input v-model="v.color" :disabled="variantStructureLocked" type="text" class="variant-input" :aria-label="l({ lo: 'ສີ', th: 'สี', en: 'Color' })" :placeholder="l({ lo: 'ສີ', th: 'สี', en: 'Color' })" @input="syncVariants"/>
+                <input v-model="v.size" :disabled="variantStructureLocked" type="text" class="variant-input" :aria-label="l({ lo: 'ເບີ', th: 'เบอร์', en: 'Size' })" :placeholder="l({ lo: 'ເບີ', th: 'เบอร์', en: 'Size' })" @input="syncVariants"/>
+                <input placeholder="Price" v-model.number="v.price" type="number" min="0" class="variant-input qty-box" :aria-label="l({lo:'ລາຄາ SKU',th:'ราคา SKU',en:'SKU price'})" @input="syncVariants"/>
+                <input v-model="v.sku" type="text" class="variant-input" aria-label="SKU" placeholder="SKU" @input="syncVariants"/>
+                <button v-if="!variantStructureLocked" type="button" class="btn-del-variant" @click="removeVariant(idx)" :title="l({ lo: 'ລຶບແຖວ', th: 'ลบแถว', en: 'Remove' })">
+                  <v-icon icon="mdi-trash-can-outline" size="14"/>
+                </button>
+              </div>
+              <div class="variant-table-footer">
+                <small class="text-grey">
+                  {{ l({ lo: 'ລວມສະຕ໋ອກທັງໝົດ:', th: 'รวมสต็อกทั้งหมด:', en: 'Total variant stock:' }) }}
+                  <strong>{{ variantsList.reduce((acc, it) => acc + (Number(it.quantity) || 0), 0) }}</strong>
+                  · {{l({lo:'ປັບຢູ່ໜ້າ Stock',th:'ปรับในหน้า Stock',en:'Managed in Stock'})}}
+                </small>
+              </div>
+            </div>
+          </details>
+
+          <details class="editor-section">
+            <summary>{{l({lo:'ຮູບພາບ ແລະລາຍລະອຽດ',th:'รูปภาพและรายละเอียด',en:'Images & description'})}}</summary>
           <div class="image-upload-wrapper mb-3">
             <div
               class="image-preview"
@@ -757,38 +829,29 @@ function goToProductAds(productId: string) {
           </div>
           <v-text-field v-model="form.imageUrl" :label="l({ lo: 'URL ຮູບພາບ', th: 'URL รูปภาพ', en: 'Image URL' })" placeholder="https://..." hide-details class="mb-2"/>
 
+          <v-textarea v-model="form.description" :label="l({ lo: 'ລາຍລະອຽດສິນຄ້າ', th: 'รายละเอียดสินค้า', en: 'Product details' })" rows="3" maxlength="1000" counter/>
+          </details>
+          <details class="editor-section">
+            <summary>{{l({lo:'ລະຫັດສິນຄ້າ / Barcode',th:'รหัสสินค้า / Barcode',en:'Product code / barcode'})}}</summary>
           <div class="fields-2col mb-2">
             <v-text-field v-model="form.code" :label="l({ lo: 'ລະຫັດສິນຄ້າ (Code)', th: 'รหัสสินค้า (Code)', en: 'Product Code' })" placeholder="P01" maxlength="50" hide-details/>
             <v-text-field v-model="form.barcode" :label="l({ lo: 'ບາໂຄ້ດ (Barcode)', th: 'บาร์โค้ด (Barcode)', en: 'Barcode' })" placeholder="885000000000" hide-details/>
           </div>
 
-          <v-text-field v-model="form.name" :label="l({ lo: 'ຊື່ສິນຄ້າ *', th: 'ชื่อสินค้า *', en: 'Product name *' })" autofocus maxlength="120" counter class="mb-1"/>
-
-          <div class="fields-2col mb-2">
-            <v-text-field v-model="form.category" :label="l({ lo: 'ໝວດໝູ່ສິນຄ້າ', th: 'หมวดหมู่สินค้า', en: 'Category' })" placeholder="ເຄື່ອງສຳອາງ, ເສື້ອຜ້າ, ອາຫານເສີມ..." hide-details/>
-            <v-text-field v-model="form.unit" :label="l({ lo: 'ຫົວໜ່ວຍ', th: 'หน่วยนับ', en: 'Unit' })" placeholder="ຊິ້ນ, ກ່ອງ, ຊຸດ, ແກ້ວ..." hide-details/>
-          </div>
-
-          <div class="money-grid mb-2">
-            <v-text-field v-model.number="form.salePrice" type="number" min="0" :label="l({ lo: 'ລາຄາຂາຍ', th: 'ราคาขาย', en: 'Sale price' })" hide-details/>
-            <v-text-field v-model="form.currency" :label="l({ lo: 'ສະກຸນເງິນ', th: 'สกุลเงิน', en: 'Currency' })" maxlength="8" hide-details/>
-          </div>
-
-          <div class="money-grid mb-2">
-            <v-text-field v-model.number="form.cost" type="number" min="0" :label="l({ lo: 'ຕົ້ນທຶນຕໍ່ໜ່ວຍ', th: 'ต้นทุนต่อหน่วย', en: 'Cost per unit' })" hide-details/>
-            <div class="text-caption">{{l({lo:'Stock ລວມ',th:'สต็อกรวม',en:'Total stock'})}}: {{form.quantity??0}} · {{l({lo:'ປັບຢູ່ໜ້າ Stock',th:'ปรับในหน้า Stock',en:'Managed in Stock'})}}</div>
-          </div>
-
-          <details class="mb-3"><summary>{{l({lo:'ຂໍ້ມູນເພີ່ມເຕີມ',th:'ข้อมูลเพิ่มเติม',en:'Additional details'})}}</summary>
+          </details>
+          <details class="editor-section"><summary>{{l({lo:'ຕົ້ນທຶນເພີ່ມ',th:'ต้นทุนเพิ่มเติม',en:'Additional costs'})}}</summary>
           <div class="fields-3col mb-2">
-            <v-text-field v-model.number="form.packagingCost" type="number" min="0" :label="l({ lo: 'ຄ່າແພັກ/ໜ່ວຍ', th: 'ค่าแพ็ค/หน่วย', en: 'Packaging cost' })" suffix="₭" hide-details/>
-            <v-text-field v-model.number="form.shippingCostStore" type="number" min="0" :label="l({ lo: 'ຄ່າສົ່ງຮ້ານອອກ/ໜ່ວຍ', th: 'ค่าส่งร้านออก', en: 'Store shipping subsidy' })" suffix="₭" hide-details/>
-            <v-text-field v-model.number="form.targetProfit" type="number" min="0" :label="l({ lo: 'ເປົ້າກຳໄລ/ໜ່ວຍ', th: 'เป้ากำไร/หน่วย', en: 'Target profit' })" suffix="₭" hide-details/>
+            <v-text-field v-model.number="form.packagingCost" type="number" min="0" :label="l({ lo: 'ຄ່າແພັກ/ໜ່ວຍ', th: 'ค่าแพ็ค/หน่วย', en: 'Packaging cost' })" :suffix="form.currency" hide-details/>
+            <v-text-field v-model.number="form.shippingCostStore" type="number" min="0" :label="l({ lo: 'ຄ່າສົ່ງຮ້ານອອກ/ໜ່ວຍ', th: 'ค่าส่งร้านออก', en: 'Store shipping subsidy' })" :suffix="form.currency" hide-details/>
+            <v-text-field v-model.number="form.targetProfit" type="number" min="0" :label="l({ lo: 'ເປົ້າກຳໄລ/ໜ່ວຍ', th: 'เป้ากำไร/หน่วย', en: 'Target profit' })" :suffix="form.currency" hide-details/>
           </div>
 
+          </details>
+          <details class="editor-section">
+            <summary>{{l({lo:'ຂະໜາດຫໍ່ສຳລັບຂົນສົ່ງ',th:'ขนาดแพ็กสำหรับขนส่ง',en:'Shipping presets'})}}</summary>
           <div class="fields-2col mb-2">
             <v-text-field v-model.number="form.weight" type="number" min="0" step="0.01" :label="l({ lo: 'ນ້ຳໜັກ (kg)', th: 'น้ำหนัก (kg)', en: 'Weight (kg)' })" hide-details/>
-            <v-text-field v-model.number="form.minStock" type="number" min="0" step="1" :label="l({ lo: 'ແຈ້ງເຕືອນສະຕ໋ອກຂັ້ນຕ່ຳ', th: 'แจ้งเตือนสต็อกขั้นต่ำ', en: 'Min Stock Alert' })" hide-details/>
+
           </div>
 
           <p class="text-caption">{{l({lo:'ຂະໜາດຫໍ່ສິນຄ້າ 1 ອັນ (cm) · ແກ້ໄດ້ຕອນຝາກ',th:'ขนาดแพ็คสินค้า 1 ชิ้น (cm) · ปรับตอนฝากได้',en:'Default packed size per item (cm) · editable at shipping'})}}</p>
@@ -797,6 +860,13 @@ function goToProductAds(productId: string) {
             <v-text-field v-model.number="form.packageWidthCm" type="number" min="0.01" step="0.1" :label="l({lo:'ກວ້າງ',th:'กว้าง',en:'Width'})" hide-details/>
             <v-text-field v-model.number="form.packageHeightCm" type="number" min="0.01" step="0.1" :label="l({lo:'ສູງ',th:'สูง',en:'Height'})" hide-details/>
           </div>
+          </details>
+          <details class="editor-section">
+            <summary>{{l({lo:'ຄ່າແຈ້ງເຕືອນ Stock',th:'แจ้งเตือนสต็อก',en:'Stock alert'})}}</summary>
+            <v-text-field v-model.number="form.minStock" type="number" min="0" step="1" :label="l({ lo: 'ແຈ້ງເຕືອນສະຕ໋ອກຂັ້ນຕ່ຳ', th: 'แจ้งเตือนสต็อกขั้นต่ำ', en: 'Min Stock Alert' })" hide-details/>
+          </details>
+          <details class="editor-section">
+            <summary>{{l({lo:'ລາຄາສະແດງໃນແຊັດ',th:'ราคาแสดงในแชท',en:'Chat display price'})}}</summary>
           <v-text-field
             v-model="form.price"
             :label="l({ lo: 'ລາຄາສຳລັບຂໍ້ຄວາມ (ບໍ່ບັງຄັບ)', th: 'ราคาที่แสดงในข้อความ (ไม่บังคับ)', en: 'Reply display price (optional)' })"
@@ -807,88 +877,14 @@ function goToProductAds(productId: string) {
           />
 
           </details>
-          <!-- Variants Section (Colors & Sizes & Quantities) -->
-          <div class="variant-builder-box mb-3">
-            <div class="variant-builder-header mb-2">
-              <strong><v-icon icon="mdi-palette-swatch-outline" size="16" class="mr-1 text-primary"/>{{ l({ lo: 'ຮູບແບບສິນຄ້າ: ສີ (Colors) & ເບີ (Sizes)', th: 'รูปแบบสินค้า: สี & เบอร์/ไซส์', en: 'Product Variants (Color & Size)' }) }}</strong>
-              <p class="text-caption text-grey mb-0">{{ l({ lo: 'ໃສ່ຊື່ສີ ແລະ ເບີ ຂັ້ນດ້ວຍຈຸດ (ເຊັ່ນ: ດຳ, ຂາວ, ແດງ ແລະ 38, 39, 40)', th: 'ใส่ชื่อสีและเบอร์ คั่นด้วยจุลภาค (เช่น ดำ, ขาว, แดง และ 38, 39, 40)', en: 'Enter colors and sizes separated by commas (e.g. Black, White and 38, 39, 40)' }) }}</p>
-            </div>
-
-            <div class="fields-2col mb-2">
-              <v-text-field
-                v-model="form.colors"
-                :label="l({ lo: 'ລາຍການສີ (Colors)', th: 'รายการสี', en: 'Colors list' })"
-                placeholder="ດຳ, ຂາວ, ແດງ, ຟ້າ..."
-                density="compact"
-                hide-details
-              />
-              <v-text-field
-                v-model="form.sizes"
-                :label="l({ lo: 'ລາຍການເບີ / ໄຊສ໌ (Sizes)', th: 'รายการเบอร์ / ไซส์', en: 'Sizes list' })"
-                placeholder="38, 39, 40, 41 ຫຼື S, M, L, XL..."
-                density="compact"
-                hide-details
-              />
-            </div>
-
-            <div class="variant-actions-bar mb-2">
-              <v-btn
-                size="small"
-                variant="tonal"
-                color="primary"
-                prepend-icon="mdi-auto-fix"
-                :disabled="!form.colors && !form.sizes"
-                @click="generateVariants"
-              >
-                {{ l({ lo: 'ສ້າງຕາຕະລາງ ສີ x ເບີ ອັດຕະໂນມັດ', th: 'สร้างตาราง สี x เบอร์ อัตโนมัติ', en: 'Generate Color x Size Table' }) }}
-              </v-btn>
-              <v-btn
-                size="small"
-                variant="outlined"
-                prepend-icon="mdi-plus"
-                @click="addCustomVariant"
-              >
-                {{ l({ lo: '+ ເພີ່ມແຖວເອງ', th: '+ เพิ่มแถวเอง', en: '+ Add Row' }) }}
-              </v-btn>
-            </div>
-
-            <!-- Variant Matrix Table -->
-            <div v-if="variantsList.length" class="variant-matrix-table">
-              <div class="variant-table-header">
-                <span>{{ l({ lo: 'ສີ', th: 'สี', en: 'Color' }) }}</span>
-                <span>{{ l({ lo: 'ເບີ/ໄຊສ໌', th: 'เบอร์/ไซส์', en: 'Size' }) }}</span>
-                <span>{{ l({ lo: 'ລາຄາ SKU', th: 'ราคา SKU', en: 'SKU price' }) }}</span>
-                <span>SKU</span>
-                <span></span>
-              </div>
-              <div v-for="(v, idx) in variantsList" :key="idx" class="variant-table-row">
-                <input v-model="v.color" type="text" class="variant-input" :aria-label="l({ lo: 'ສີ', th: 'สี', en: 'Color' })" :placeholder="l({ lo: 'ສີ', th: 'สี', en: 'Color' })" @input="syncVariants"/>
-                <input v-model="v.size" type="text" class="variant-input" :aria-label="l({ lo: 'ເບີ', th: 'เบอร์', en: 'Size' })" :placeholder="l({ lo: 'ເບີ', th: 'เบอร์', en: 'Size' })" @input="syncVariants"/>
-                <input placeholder="Price" v-model.number="v.price" type="number" min="0" class="variant-input qty-box" :aria-label="l({lo:'ລາຄາ SKU',th:'ราคา SKU',en:'SKU price'})" @input="syncVariants"/>
-                <input v-model="v.sku" type="text" class="variant-input" aria-label="SKU" placeholder="SKU" @input="syncVariants"/>
-                <button type="button" class="btn-del-variant" @click="removeVariant(idx)" :title="l({ lo: 'ລຶບແຖວ', th: 'ลบแถว', en: 'Remove' })">
-                  <v-icon icon="mdi-trash-can-outline" size="14"/>
-                </button>
-              </div>
-              <div class="variant-table-footer">
-                <small class="text-grey">
-                  {{ l({ lo: 'ລວມສະຕ໋ອກທັງໝົດ:', th: 'รวมสต็อกทั้งหมด:', en: 'Total variant stock:' }) }}
-                  <strong>{{ variantsList.reduce((acc, it) => acc + (Number(it.quantity) || 0), 0) }}</strong>
-                  · {{l({lo:'ປັບຢູ່ໜ້າ Stock',th:'ปรับในหน้า Stock',en:'Managed in Stock'})}}
-                </small>
-              </div>
-            </div>
-          </div>
-
-          <v-textarea v-model="form.description" :label="l({ lo: 'ລາຍລະອຽດສິນຄ້າ', th: 'รายละเอียดสินค้า', en: 'Product details' })" rows="3" maxlength="1000" counter/>
         </v-card-text>
-        <v-card-actions>
+        <v-card-actions class="product-editor-actions">
           <v-btn variant="text" @click="dialog = false">{{ l({ lo: 'ຍົກເລີກ', th: 'ยกเลิก', en: 'Cancel' }) }}</v-btn>
           <v-spacer/>
           <v-btn
             color="primary"
             :loading="saving"
-            :disabled="saving || uploading || !can('pages:connect') || !form.name.trim() || (form.salePrice == null && !form.price.trim())"
+            :disabled="saving || uploading || !can('pages:connect') || !form.name.trim() || !validProductPrice"
             @click="saveProduct"
           >
             {{ l({ lo: 'ບັນທຶກສິນຄ້າ', th: 'บันทึกสินค้า', en: 'Save product' }) }}
@@ -2344,4 +2340,14 @@ function goToProductAds(productId: string) {
   .variant-matrix-table{overflow:visible}
 }
 .catalog-result{margin:0 0 10px;color:var(--color-text-secondary);font-size:13px}
+/* Place required selling fields first and optional tasks in their own sections. */
+.editor-section-title{font-size:16px;font-weight:700;margin:0 0 12px;color:var(--color-text)}
+.editor-section{margin:12px 0;border:1px solid var(--color-border);border-radius:12px;background:var(--color-surface);padding:0 12px}
+.editor-section>summary{font-weight:650;min-height:48px;padding:14px 0;cursor:pointer;color:var(--color-text);overflow-wrap:anywhere}
+.editor-section[open]>summary{margin-bottom:12px;border-bottom:1px solid var(--color-border)}
+.editor-section>summary span{color:var(--color-text-secondary);font-size:12px}
+.product-editor-actions :deep(.v-btn){min-height:44px}
+.variant-actions-bar{flex-wrap:wrap}
+.variant-actions-bar :deep(.v-btn){min-height:44px}
+@media(max-width:640px){.editor-section .fields-3col{grid-template-columns:1fr}.variant-actions-bar :deep(.v-btn){width:100%}}
 </style>
