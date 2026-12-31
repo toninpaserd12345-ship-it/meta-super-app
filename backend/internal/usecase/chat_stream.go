@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,32 @@ type ChatEvent struct {
 	Type       string `json:"type"` // "text", "image", etc.
 	Timestamp  string `json:"timestamp"`
 	Platform   string `json:"platform"` // "facebook" or "whatsapp" or "system"
+}
+
+type ChatReadState struct {
+	PageID   string `json:"pageId"`
+	SenderID string `json:"senderId"`
+	SeqID    uint64 `json:"seqId"`
+}
+
+var ErrChatReadCursor = errors.New("invalid chat read cursor")
+
+type chatReadRepository interface {
+	ReadCursors(context.Context, string, string) ([]ChatReadState, error)
+	MarkRead(context.Context, string, string, ChatReadState) (ChatReadState, error)
+}
+
+func (s *ChatStream) ReadCursors(ctx context.Context, account, actor string) ([]ChatReadState, error) {
+	if r, ok := s.repo.(chatReadRepository); ok {
+		return r.ReadCursors(ctx, account, actor)
+	}
+	return nil, errors.New("chat read state unavailable")
+}
+func (s *ChatStream) MarkRead(ctx context.Context, account, actor string, cursor ChatReadState) (ChatReadState, error) {
+	if r, ok := s.repo.(chatReadRepository); ok {
+		return r.MarkRead(ctx, account, actor, cursor)
+	}
+	return ChatReadState{}, errors.New("chat read state unavailable")
 }
 
 type ChatRepository interface {

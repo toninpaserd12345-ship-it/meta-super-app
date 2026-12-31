@@ -108,7 +108,7 @@ func main() {
 			slog.Info("dedicated chat database connected successfully")
 			chatDB = cdb
 			if cfg.AutoMigrate {
-				if err := chatDB.AutoMigrate(&database.ChatMessageModel{}); err != nil {
+				if err := chatDB.AutoMigrate(&database.ChatMessageModel{}, &database.ChatReadCursor{}); err != nil {
 					slog.Warn("chat database automigrate failed", "error", err)
 				}
 			}

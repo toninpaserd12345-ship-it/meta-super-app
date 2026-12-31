@@ -19,6 +19,16 @@ type ChatMessageModel struct {
 	CreatedAt  time.Time `gorm:"index:idx_chat_acc_created,priority:2;index:idx_chat_thread,priority:3"`
 }
 
+// One durable read watermark per employee and exact conversation.
+type ChatReadCursor struct {
+	AccountID string    `gorm:"type:uuid;primaryKey" json:"-"`
+	ActorID   string    `gorm:"primaryKey;size:80" json:"-"`
+	PageID    string    `gorm:"primaryKey;size:50" json:"pageId"`
+	SenderID  string    `gorm:"primaryKey;size:50" json:"senderId"`
+	SeqID     uint64    `gorm:"not null" json:"seqId"`
+	UpdatedAt time.Time `json:"-"`
+}
+
 type CheckoutInvite struct {
 	CreatedBy                                                                   string
 	Token                                                                       string `gorm:"primaryKey;type:uuid"`

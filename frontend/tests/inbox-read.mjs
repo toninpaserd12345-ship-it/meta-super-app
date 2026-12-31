@@ -18,7 +18,7 @@ const $fetch=async (path,options)=>{
  if(mode==='wait')await waiting
  return {items:path.endsWith('/leads')?[{pageId:'p',senderId:'s',name:mode,updatedAt:1}]:[{id:mode}]}
 }
-const scope={activeAccount,leads,inboxPhase,inboxProblem,$fetch,mergeMessages:items=>{conversations.value=items},allConversationsList:computed(()=>conversations.value),conversationKey:(p,s)=>p+':'+s,parseTimestamp:Number}
+const scope={activeAccount,leads,inboxPhase,inboxProblem,$fetch,applyReadCursors:()=>{},scheduleRead:()=>{},mergeMessages:items=>{conversations.value=items},allConversationsList:computed(()=>conversations.value),conversationKey:(p,s)=>p+':'+s,parseTimestamp:Number}
 const fetchHistoryAndLeads=Function(...Object.keys(scope),code+';return fetchHistoryAndLeads')(...Object.values(scope))
 await Promise.all([fetchHistoryAndLeads(),fetchHistoryAndLeads()])
 assert.equal(calls,2)

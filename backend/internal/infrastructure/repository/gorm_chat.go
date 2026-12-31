@@ -102,3 +102,33 @@ func (r *GormChat) UnansweredCount(ctx context.Context, a string, start time.Tim
  ) recent WHERE inbound=true`, a, start).Scan(&n).Error
 	return n, e
 }
+
+func (r *GormChat) ReadCursors(ctx context.Context, account, actor string) ([]usecase.ChatReadState, error) {
+	if account == "" || actor == "" {
+		return nil, usecase.ErrChatReadCursor
+	}
+	out := []usecase.ChatReadState{}
+	e := r.db.WithContext(ctx).Model(&database.ChatReadCursor{}).Where("account_id=? AND actor_id=?", account, actor).Select("page_id,sender_id,seq_id").Scan(&out).Error
+	return out, e
+}
+func (r *GormChat) MarkRead(ctx context.Context, account, actor string, c usecase.ChatReadState) (usecase.ChatReadState, error) {
+	if account == "" || actor == "" || c.PageID == "" || c.SenderID == "" || c.SeqID == 0 || len(c.PageID) > 50 || len(c.SenderID) > 50 {
+		return c, usecase.ErrChatReadCursor
+	}
+	var n int64
+	e := r.db.WithContext(ctx).Model(&database.ChatMessageModel{}).Where("account_id=? AND page_id=? AND sender_id=? AND seq_id=? AND inbound=true AND platform IN ?", account, c.PageID, c.SenderID, c.SeqID, []string{"facebook", "instagram", "whatsapp"}).Count(&n).Error
+	if e != nil {
+		return c, e
+	}
+	if n != 1 {
+		return c, usecase.ErrChatReadCursor
+	}
+	row := database.ChatReadCursor{AccountID: account, ActorID: actor, PageID: c.PageID, SenderID: c.SenderID, SeqID: c.SeqID, UpdatedAt: time.Now()}
+	e = r.db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "account_id"}, {Name: "actor_id"}, {Name: "page_id"}, {Name: "sender_id"}}, DoUpdates: clause.Assignments(map[string]any{"seq_id": gorm.Expr("GREATEST(chat_read_cursors.seq_id, EXCLUDED.seq_id)"), "updated_at": time.Now()})}).Create(&row).Error
+	if e != nil {
+		return c, e
+	}
+	e = r.db.WithContext(ctx).Where("account_id=? AND actor_id=? AND page_id=? AND sender_id=?", account, actor, c.PageID, c.SenderID).Take(&row).Error
+	c.SeqID = row.SeqID
+	return c, e
+}

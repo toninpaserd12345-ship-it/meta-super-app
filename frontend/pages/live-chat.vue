@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {isInbound,unreadCount,latestInboundSeq,type ReadCursor} from '~/utils/chat-unread'
 import { alertIncomingMessage } from '~/utils/chat-sound'
 import { conversationKey, platformLabel } from "~/utils/chat-channel"
 import { validOrderPhone } from "~/utils/order-phone"
@@ -34,6 +35,9 @@ interface Lead {
 }
 interface ChatMessage {
   id: string
+  inbound?:boolean
+  seq_id?:number
+  mid?:string
   sender_id: string
   sender_name?: string
   sender_pic?: string
@@ -57,6 +61,46 @@ const liveConnected = ref(false)
 const inboxPhase=ref<'loading'|'ready'|'error'>('loading')
 const inboxProblem=ref(false)
 const conversationLimit=ref(60)
+const readCursors=ref<Record<string,number>>({})
+const readEvidenceReady=ref(false)
+const readWriteError=ref(false)
+const readFilter=ref<'all'|'unread'>('all')
+const readTarget=ref<string|null>(null)
+const reading=new Set<string>()
+const unreadByConversation=computed(()=>readEvidenceReady.value?Object.fromEntries(Object.entries(conversations.value).map(([key,list])=>[key,unreadCount(list,readCursors.value[key]||0)])):{})
+const unreadChats=computed(()=>Object.values(unreadByConversation.value).filter(n=>n>0).length)
+const unreadFor=(key:string)=>unreadByConversation.value[key]||0
+function applyReadCursors(rows:ReadCursor[]|null|undefined){
+ if(!Array.isArray(rows)){readEvidenceReady.value=false;return}
+ const next={...readCursors.value}
+ for(const r of rows){if(r.pageId&&r.senderId&&Number.isSafeInteger(r.seqId)&&r.seqId>0){const key=conversationKey(r.pageId,r.senderId);next[key]=Math.max(next[key]||0,r.seqId)}}
+ readCursors.value=next;readEvidenceReady.value=true
+}
+async function markVisibleRead(){
+ if(!import.meta.client||!readEvidenceReady.value||document.visibilityState!=='visible'||!document.hasFocus())return
+ const key=activeSender.value,workspace=activeAccount.value?.id,actor=user.value?.id
+ if(!key||key!==readTarget.value||!workspace||actor==null||!can('pages:read'))return
+ const viewport=messagesContainer.value
+ if(!viewport||viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight>120)return
+ const messages=conversations.value[key]||[]
+ const seqId=latestInboundSeq(messages)
+ const msg=messages.find(m=>m.seq_id===seqId&&isInbound(m))
+ if(!msg||!seqId||seqId<=(readCursors.value[key]||0))return
+ const ticket=JSON.stringify([workspace,actor,key])
+ if(reading.has(ticket))return
+ reading.add(ticket)
+ try{
+  const r=await $fetch<ReadCursor>('/api/proxy/api/v1/chat/read',{method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace},body:{pageId:msg.page_id,senderId:msg.sender_id,seqId}})
+  if(workspace!==activeAccount.value?.id||actor!==user.value?.id)return
+  if(r.pageId!==msg.page_id||r.senderId!==msg.sender_id||!Number.isSafeInteger(r.seqId)||r.seqId<seqId)throw Error('Unconfirmed read marker')
+  readCursors.value={...readCursors.value,[key]:Math.max(readCursors.value[key]||0,r.seqId)}
+  readWriteError.value=false
+ }catch{if(workspace===activeAccount.value?.id&&actor===user.value?.id)readWriteError.value=true}
+ finally{reading.delete(ticket)}
+}
+const scheduleRead=()=>nextTick(()=>{void markVisibleRead()})
+watch(()=>[activeAccount.value?.id,user.value?.id],()=>{readCursors.value={};readEvidenceReady.value=false;readWriteError.value=false;readTarget.value=null;readFilter.value='all'})
+
 let historyTask:{workspace:string;promise:Promise<void>}|undefined
 let historyRefreshAt=0
 let pollTimer: ReturnType<typeof setInterval> | null = null
@@ -278,6 +322,7 @@ const isMounted = ref(false)
 
 const selectConversation = (senderId: string) => {
   activeSender.value = senderId
+  readTarget.value=senderId;scrollToBottom();scheduleRead()
   if (typeof window !== 'undefined' && window.innerWidth <= 640) {
     void router.replace({ query: { ...route.query, c: senderId } })
   }
@@ -314,6 +359,7 @@ const scrollToBottom = () => {
   nextTick(() => {
     if (messagesContainer.value) {
       messagesContainer.value.scrollTop = messagesContainer.value.scrollHeight
+      void markVisibleRead()
     }
   })
 }
@@ -751,7 +797,7 @@ const allConversationsList = computed<ConversationSummary[]>(() => {
     const lastMsgTime = parseTimestamp(lastMsg?.timestamp)
     const leadUpdatedTime = parseTimestamp(lead?.updatedAt)
     const leadCreatedTime = parseTimestamp(lead?.createdAt)
-    const lastTime = Math.max(lastMsgTime, leadUpdatedTime, leadCreatedTime, 0)
+    const lastTime = lastMsgTime||Math.max(leadUpdatedTime,leadCreatedTime,0)
     const status = (lead?.status || 'new').toLowerCase()
     const senderName = getSenderName(msgs) || lead?.name || `${l({lo:'ລູກຄ້າ',th:'ลูกค้า',en:'Customer'})} · ${senderId.slice(-4)}`
     const senderPic = getSenderPic(msgs)
@@ -805,6 +851,7 @@ const pageFilterOptions=computed(()=>[...new Set(allConversationsList.value.filt
 watch(selectedChannelFilter,()=>{selectedPageFilter.value='all'})
 const filteredConversations = computed<ConversationSummary[]>(() => {
   let list = allConversationsList.value
+  if(readFilter.value==='unread'&&readEvidenceReady.value)list=list.filter(c=>unreadFor(c.key)>0)
   if(selectedChannelFilter.value!=='all')list=list.filter(c=>c.platform===selectedChannelFilter.value)
   if(selectedPageFilter.value!=='all')list=list.filter(c=>c.pageId===selectedPageFilter.value)
 
@@ -836,7 +883,7 @@ const filteredConversations = computed<ConversationSummary[]>(() => {
 })
 
 const shownConversations=computed(()=>filteredConversations.value.slice(0,conversationLimit.value))
-watch([searchQuery,selectedStatusFilter,selectedStaffFilter,selectedChannelFilter,selectedPageFilter],()=>{conversationLimit.value=60})
+watch([searchQuery,selectedStatusFilter,selectedStaffFilter,selectedChannelFilter,selectedPageFilter,readFilter],()=>{conversationLimit.value=60})
 const statusCounts = computed(() => {
   const counts: Record<string, number> = { all: allConversationsList.value.length }
   for (const opt of STATUS_OPTIONS) {
@@ -848,6 +895,12 @@ const statusCounts = computed(() => {
   return counts
 })
 
+function inboxPreview(item:ConversationSummary){
+ const m=item.lastMessage
+ if(!m)return l({lo:'ຍັງບໍ່ມີຂໍ້ຄວາມ',th:'ยังไม่มีข้อความ',en:'No messages'})
+ const media:Record<string,string>={image:l({lo:'ຮູບພາບ',th:'รูปภาพ',en:'Photo'}),video:l({lo:'ວິດີໂອ',th:'วิดีโอ',en:'Video'}),audio:l({lo:'ຂໍ້ຄວາມສຽງ',th:'ข้อความเสียง',en:'Voice message'}),file:l({lo:'ໄຟລ໌',th:'ไฟล์',en:'File'})}
+ return (m.inbound===false||m.platform==='system'?l({lo:'ຮ້ານ: ',th:'ร้าน: ',en:'You: '}):'')+(media[m.type]||m.message||'…')
+}
 const activeSenderSummary = computed(() => {
   if (!activeSender.value) return null
   return allConversationsList.value.find(c => c.key === activeSender.value) || null
@@ -1048,14 +1101,19 @@ async function sendSavedMedia(id:string){const channel=activeSenderSummary.value
 
 let reconnectTimeout: any = null
 
-const messageKey = (msg: ChatMessage) => `${msg.page_id}|${msg.sender_id}|${msg.platform}|${msg.timestamp}|${msg.type}|${msg.message}`
+const messageKey = (msg: ChatMessage) => msg.mid&&msg.inbound===true?JSON.stringify([msg.page_id,msg.sender_id,msg.platform,msg.mid]): `${msg.page_id}|${msg.sender_id}|${msg.platform}|${msg.timestamp}|${msg.type}|${msg.message}`
 const mergeMessages = (items: ChatMessage[]) => {
   const viewport=messagesContainer.value
   const nearBottom=!viewport||viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight<100
   const oldActive=activeSender.value
   const byKey = new Map<string, ChatMessage>()
   for (const list of Object.values(conversations.value)) for (const item of list) byKey.set(messageKey(item), item)
-  for (const item of items) byKey.set(messageKey(item), { ...item, id: messageKey(item) })
+  for(const item of items){
+    const key=messageKey(item),prior=byKey.get(key)
+    // An SSE echo can arrive before or after the durable history record.
+    // Never erase a persisted sequence with an unpersisted event.
+    byKey.set(key,{...prior,...item,id:key,seq_id:Math.max(prior?.seq_id||0,item.seq_id||0)||undefined})
+  }
   const next: Record<string, ChatMessage[]> = {}
   for (const item of byKey.values()) if(item.page_id&&item.sender_id)(next[conversationKey(item.page_id,item.sender_id)] ||= []).push(item)
   for (const list of Object.values(next)) {
@@ -1088,7 +1146,7 @@ const fetchHistoryAndLeads = async (_silent = false) => {
   ticket.promise=(async()=>{
     try{
       const [historyRes, leadsRes] = await Promise.allSettled([
-        $fetch<{items: ChatMessage[]}>('/api/proxy/api/v1/chat/history',{headers:{'X-Packdee-Workspace':workspace},retry:0}),
+        $fetch<{items: ChatMessage[];readCursors?:ReadCursor[]|null}>('/api/proxy/api/v1/chat/history',{headers:{'X-Packdee-Workspace':workspace},retry:0}),
         $fetch<{items: Lead[]}>('/api/proxy/api/v1/leads',{headers:{'X-Packdee-Workspace':workspace},retry:0})
       ])
       if(historyTask!==ticket||workspace!==activeAccount.value?.id)return
@@ -1100,7 +1158,7 @@ const fetchHistoryAndLeads = async (_silent = false) => {
         for(const lead of leadsRes.value.items){if(!lead.pageId||!lead.senderId)continue;const key=conversationKey(lead.pageId,lead.senderId);const old=fresh[key];if(!old||parseTimestamp(old.updatedAt)<parseTimestamp(lead.updatedAt))fresh[key]=lead}
         leads.value=fresh
       }
-      if(historyOK&&historyRes.status==='fulfilled')mergeMessages(historyRes.value.items)
+      if(historyOK&&historyRes.status==='fulfilled'){applyReadCursors(historyRes.value.readCursors);mergeMessages(historyRes.value.items);scheduleRead()}
       inboxProblem.value=!historyOK||!leadsOK
       inboxPhase.value=historyOK&&leadsOK?'ready':allConversationsList.value.length?'ready':'error'
     }finally{
@@ -1165,14 +1223,16 @@ onMounted(() => {
   isMounted.value = true
   if (import.meta.server) return
   if (route.query.c && typeof route.query.c === 'string') {
-    activeSender.value = String(route.query.c)
+    activeSender.value = String(route.query.c);readTarget.value=activeSender.value
   }
+  window.addEventListener('focus',scheduleRead);document.addEventListener('visibilitychange',scheduleRead)
   connectLiveChat()
   void fetchHistoryAndLeads()
   pollTimer = setInterval(() => { if(!liveConnected.value||Date.now()-historyRefreshAt>=15000)void fetchHistoryAndLeads(true) }, 3000)
 })
 
 onUnmounted(() => {
+  window.removeEventListener('focus',scheduleRead);document.removeEventListener('visibilitychange',scheduleRead)
   if (evtSource.value) {
     evtSource.value.close()
   }
@@ -1201,6 +1261,11 @@ const formatTime = (ts: string) => {
            :search-label="l({lo:'ຄົ້ນຫາແຊັດ',th:'ค้นหาแชท',en:'Search chats'})">
           <button type="button" class="inbox-filter-toggle" :aria-expanded="chatFiltersOpen" @click="chatFiltersOpen=!chatFiltersOpen"><v-icon icon="mdi-filter-variant" size="22"/><span>{{l({lo:'ກອງ',th:'กรอง',en:'Filter'})}}<template v-if="chatFilterCount"> ({{chatFilterCount}})</template></span></button>
         </AppListControls>
+        <div class="inbox-read-filters" role="group" :aria-label="l({lo:'ສະຖານະອ່ານ',th:'สถานะการอ่าน',en:'Read status'})">
+          <button type="button" :aria-pressed="readFilter==='all'" @click="readFilter='all'">{{l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'})}}</button>
+          <button type="button" :disabled="!readEvidenceReady" :aria-pressed="readFilter==='unread'" @click="readFilter='unread'">{{l({lo:'ຍັງບໍ່ອ່ານ',th:'ยังไม่ได้อ่าน',en:'Unread'})}} <span v-if="readEvidenceReady&&unreadChats" class="read-filter-count">{{unreadChats}}</span></button>
+        </div>
+        <p v-if="inboxPhase==='ready'&&(!readEvidenceReady||readWriteError)" class="read-evidence-warning" role="status">{{l({lo:'ຍັງກວດສະຖານະອ່ານບໍ່ໄດ້',th:'ยังตรวจสถานะการอ่านไม่ได้',en:'Read status could not be verified.'})}}</p>
         <!-- Pancake Status Filter Tabs -->
         <div class="status-filters">
           <button
@@ -1280,7 +1345,8 @@ const formatTime = (ts: string) => {
             class="conv-item" tabindex="0" role="button"
             :aria-current="activeSender===item.key?'true':undefined"
             @keydown.enter.prevent="selectConversation(item.key)" @keydown.space.prevent="selectConversation(item.key)"
-            :class="{ active: activeSender === item.key }"
+            :class="{ active: activeSender === item.key, 'is-unread': unreadFor(item.key)>0 }"
+            :aria-label="item.senderName+(readEvidenceReady&&unreadFor(item.key)?' · '+unreadFor(item.key)+' '+l({lo:'ຂໍ້ຄວາມໃໝ່',th:'ข้อความใหม่',en:'unread messages'}):'')"
             @click="selectConversation(item.key)"
           >
             <div class="conv-avatar">
@@ -1301,22 +1367,11 @@ const formatTime = (ts: string) => {
                 <span class="conv-time">{{ formatPancakeTime(item.lastTime) }}</span>
               </div>
               <div class="conv-mid-row">
-                <span
-                  class="status-pill-badge"
-                  :style="{
-                    color: getStatusInfo(item.status).color,
-                    backgroundColor: getStatusInfo(item.status).bg,
-                    borderColor: getStatusInfo(item.status).border
-                  }"
-                >
-                  <v-icon :icon="getStatusInfo(item.status).icon" size="14" class="mr-1"/>
-                  {{ l(getStatusInfo(item.status).label) }}
-                </span>
-                <span class="conv-preview" :title="item.lastMessage?.message || ''">
-                  {{ item.lastMessage?.message || (item.lastMessage?.type === 'image' ? (locale === 'lo' ? ' ຮູບພາບ' : ' รูปภาพ') : '...') }}
-                </span>
+                <span class="conv-preview" :title="inboxPreview(item)">{{inboxPreview(item)}}</span>
+                <span v-if="unreadFor(item.key)" class="conv-unread-count" :aria-label="String(unreadFor(item.key))">{{unreadFor(item.key)>99?'99+':unreadFor(item.key)}}</span>
               </div>
               <div class="conv-meta">
+                <span class="status-pill-badge" :style="{color:getStatusInfo(item.status).color,backgroundColor:getStatusInfo(item.status).bg,borderColor:getStatusInfo(item.status).border}">{{l(getStatusInfo(item.status).label)}}</span>
                 <span class="meta-tag page-tag" v-if="item.pageId"><v-icon icon="mdi-flag" size="10"/> {{ platformLabel(item.platform) }} · {{channelLabel(item.pageId)}}</span>
                 <span class="meta-tag ad-tag" v-if="item.lead?.sourceType === 'ad' && item.lead.sourceId"><v-icon icon="mdi-bullhorn" size="10"/> Ad: {{ item.lead.sourceId }}</span>
               </div>
@@ -1422,13 +1477,13 @@ const formatTime = (ts: string) => {
         <span>{{ statusNotice }}</span>
       </div>
 
-      <div class="chat-messages" ref="messagesContainer">
+      <div class="chat-messages" ref="messagesContainer" @scroll.passive="scheduleRead">
         <ClientOnly>
           <div
             v-for="msg in activeChatMessages"
             :key="msg.id"
             class="message-bubble"
-            :class="msg.platform === 'system' ? 'outgoing' : 'incoming'"
+            :class="msg.inbound===false||msg.platform==='system'?'outgoing':'incoming'"
           >
             <div class="bubble-content">
               <div v-if="msg.type === 'image' && msg.message" class="chat-media-wrapper">
@@ -2007,6 +2062,19 @@ const formatTime = (ts: string) => {
 </template>
 
 <style scoped>
+.inbox-read-filters{display:flex;gap:6px;padding:2px 0}
+.inbox-read-filters button{min-height:44px;padding:0 14px;border:1px solid var(--color-border);border-radius:22px;background:var(--color-surface);color:var(--color-text);font-weight:600}
+.inbox-read-filters button[aria-pressed=true]{background:#e7f0ff;border-color:#b9d1f5;color:#174d9b}
+.inbox-read-filters button:disabled{opacity:.5}
+.read-filter-count,.conv-unread-count{display:inline-flex;align-items:center;justify-content:center;min-width:21px;height:21px;padding:0 5px;border-radius:12px;background:#0866ff;color:white;font-size:11px;font-weight:750;flex-shrink:0}
+.read-evidence-warning{font-size:12px;color:#8a4b10;margin:0}
+.chat-layout .conv-item:not(.is-unread) .conv-name{font-weight:500}
+.chat-layout .conv-item.is-unread .conv-name,.chat-layout .conv-item.is-unread .conv-preview{font-weight:750;color:var(--color-text)}
+.chat-layout .conv-item.is-unread .conv-time{color:#0866ff;font-weight:700}
+.chat-layout .conv-preview{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-layout .conv-mid-row{display:flex;align-items:center;gap:8px}
+.chat-layout .conv-item.is-unread:not(.active){background:#f7faff}
+
 .chat-layout {
   display: flex;
   height: calc(100vh - 180px);
