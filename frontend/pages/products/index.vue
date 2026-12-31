@@ -2,10 +2,12 @@
 import type { AutomationFlow, ItemsResponse, Product, ProductVariant, Warehouse, WarehouseStock } from '~/types/automation'
 import { useProductAdStrategy, type ProductAdStrategy } from '~/composables/useProductAdStrategy'
 import { normalizeMediaFile } from '~/composables/useMediaUpload'
+import { stockAdjustmentStorageKey, restoreStockAdjustment, clearRejectedStockAdjustment, type PendingStockAdjustment } from '~/utils/stock-adjustment-retry'
 
 definePageMeta({ middleware: 'auth' })
 
-const { can, activeAccount } = useAuth()
+const { can, activeAccount, user } = useAuth()
+const route=useRoute()
 const { l } = useLocale()
 if (!can('pages:read')) throw createError({ statusCode: 403, statusMessage: 'You do not have permission to view Products.' })
 
@@ -21,7 +23,25 @@ const [
 
 const products = computed(() => data.value?.items || [])
 const automations = computed(() => automationData.value?.items || [])
-const warehouses = computed(() => warehouseData.value?.items || [])
+const warehouses = computed(() => (warehouseData.value?.items || []).filter(w=>w.isActive))
+const setupRequested=computed(()=>route.query.stock==='uncounted')
+const setupWarehouse=computed(()=>setupRequested.value&&typeof route.query.stockLocation==='string'?warehouses.value.find(w=>w.id===route.query.stockLocation):undefined)
+const setupLoading=ref(false),setupLoaded=ref(false),setupError=ref(false)
+const setupConfigured=shallowRef<string[]>([])
+let setupEpoch=0
+async function loadSetupStock(){
+ const w=setupWarehouse.value,workspace=activeAccount.value?.id,epoch=++setupEpoch
+ setupLoaded.value=false;setupError.value=false;setupConfigured.value=[]
+ if(!setupRequested.value)return
+ if(!w||!workspace){setupError.value=true;return}
+ setupLoading.value=true
+ try{const r=await $fetch<ItemsResponse<WarehouseStock>>('/api/proxy/api/v1/warehouses/'+encodeURIComponent(w.id)+'/stock',{headers:{'X-Packdee-Workspace':workspace},retry:0})
+ if(epoch===setupEpoch&&workspace===activeAccount.value?.id){setupConfigured.value=(r.items||[]).map(row=>row.productId);setupLoaded.value=true}}
+ catch{if(epoch===setupEpoch)setupError.value=true}
+ finally{if(epoch===setupEpoch)setupLoading.value=false}
+}
+watch([setupRequested,setupWarehouse],()=>{if(import.meta.client)void loadSetupStock()})
+const setupRemaining=computed(()=>setupLoaded.value?products.value.filter(p=>p.status==='active'&&!setupConfigured.value.includes(p.id)).length:0)
 
 const dialog = ref(false)
 const saving = ref(false)
@@ -85,7 +105,7 @@ const selectedProductForStock = ref<Product | null>(null)
 const currentProductStocks = ref<WarehouseStock[]>([])
 const stockForm = reactive<{
   warehouseId: string
-  quantity: number
+  quantity: number|null
   alertThreshold: number
 }>({
   warehouseId: '',
@@ -98,6 +118,16 @@ const stockNote=ref('')
 const stockSKU=ref('')
 const stockCounts=ref<Record<string,number|null>>({})
 const pendingAdjustment=ref<Record<string,unknown>>()
+const storedAdjustment=shallowRef<PendingStockAdjustment|null>(null)
+function readStoredAdjustment(){
+ const workspace=activeAccount.value?.id,actor=user.value?.id
+ if(!workspace||actor==null||!import.meta.client)return
+ try{storedAdjustment.value=restoreStockAdjustment(sessionStorage.getItem(stockAdjustmentStorageKey(workspace,String(actor))),workspace,String(actor))}catch{storedAdjustment.value=null}
+}
+function persistAdjustment(p:PendingStockAdjustment){try{sessionStorage.setItem(stockAdjustmentStorageKey(p.workspace,p.actor),JSON.stringify(p));storedAdjustment.value=p;return true}catch{return false}}
+function clearAdjustment(p:PendingStockAdjustment){try{sessionStorage.removeItem(stockAdjustmentStorageKey(p.workspace,p.actor))}catch{};storedAdjustment.value=null;pendingAdjustment.value=undefined;adjustmentKey=''}
+function resumeAdjustment(){const p=products.value.find(v=>v.id===storedAdjustment.value?.productId);if(p)void openWarehouseStock(p)}
+
 const adjustmentLocked=computed(()=>stockSaving.value||!!pendingAdjustment.value)
 const stockHistory=ref<{id:string;reason:string;sku?:string;delta:number;balance:number;note?:string;createdAt:string}[]>([])
 let adjustmentKey=''
@@ -108,13 +138,13 @@ const currentLocation=computed(()=>currentProductStocks.value.find(s=>s.warehous
 const allocation=computed<Record<string,number>>(()=>{try{const row=currentLocation.value;if(row?.skuStock)return JSON.parse(row.skuStock);if(row?.quantity&&currentProductStocks.value.filter(s=>s.quantity>0).length===1&&stockVariants.value.reduce((n,v)=>n+v.quantity,0)===row.quantity)return Object.fromEntries(stockVariants.value.map(v=>[skuKey(v),v.quantity]));return {}}catch{return {}}})
 function changeStockReason(reason:'received'|'damaged'|'count'){
  if(adjustmentLocked.value)return
- stockReason.value=reason;stockForm.quantity=0
+ stockReason.value=reason;stockForm.quantity=reason==='count'?null:0
  stockCounts.value=Object.fromEntries(stockVariants.value.map(v=>[skuKey(v),null]))
 }
 function resetStockAdjustment(){
  pendingAdjustment.value=undefined;adjustmentKey=''
- stockReason.value=stockVariants.value.length&&currentLocation.value?.quantity&&!Object.keys(allocation.value).length?'count':'received'
- stockNote.value='';stockSKU.value=stockVariants.value[0]?skuKey(stockVariants.value[0]):'';stockForm.quantity=0
+ stockReason.value=(setupRequested.value&&!currentLocation.value)||(stockVariants.value.length&&currentLocation.value?.quantity&&!Object.keys(allocation.value).length)?'count':'received'
+ stockNote.value='';stockSKU.value=stockVariants.value[0]?skuKey(stockVariants.value[0]):'';stockForm.quantity=stockReason.value==='count'?null:0
  stockCounts.value=Object.fromEntries(stockVariants.value.map(v=>[skuKey(v),null]))
 }
 const variantEntries=computed(()=>stockVariants.value.map(v=>({color:v.color,size:v.size,quantity:stockCounts.value[skuKey(v)]})))
@@ -135,7 +165,7 @@ function auditLines(raw?:string){
  try{const d=JSON.parse(raw||'{}');if(Array.isArray(d.lines))return d.lines.map((x:any)=>{let label='';try{label=JSON.parse(x.sku||'[]').filter(Boolean).join(' · ')}catch{};return {label:label||'SKU',before:x.before,after:x.after,delta:x.delta}})}catch{}
  return []
 }
-watch(()=>activeAccount.value?.id,()=>{stockLoadGeneration++;stockDialog.value=false;selectedProductForStock.value=null;currentProductStocks.value=[];pendingAdjustment.value=undefined;adjustmentKey=''})
+watch(()=>activeAccount.value?.id,()=>{stockLoadGeneration++;stockDialog.value=false;selectedProductForStock.value=null;currentProductStocks.value=[];pendingAdjustment.value=undefined;adjustmentKey='';storedAdjustment.value=null;readStoredAdjustment();void loadSetupStock()})
 async function refreshStockHistory(){
  const product=selectedProductForStock.value?.id,workspace=activeAccount.value?.id
  if(!product||!workspace)return
@@ -172,7 +202,7 @@ const copiedCodeId = ref<string | null>(null)
 
 const filteredProducts = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
-  const rows=products.value.filter(p=>productCategory.value==='all'||p.category===productCategory.value)
+  const rows=products.value.filter(p=>(!setupRequested.value||(setupLoaded.value&&p.status==='active'&&!setupConfigured.value.includes(p.id)))&&(productCategory.value==='all'||p.category===productCategory.value))
   if (!q) return rows
   return rows.filter((p) =>
     p.name.toLowerCase().includes(q) ||
@@ -438,27 +468,33 @@ async function saveProduct() {
 }
 
 // Warehouse Stocks modal functions
-async function openWarehouseStock(product: Product) {
+async function openWarehouseStock(product: Product, preferredWarehouse?:string) {
+  const waiting=storedAdjustment.value
+  if(waiting&&waiting.productId!==product.id){noticeType.value='error';notice.value=l({lo:'ກວດລາຍການ Stock ຄ້າງກ່ອນ',th:'ตรวจรายการสต็อกค้างก่อน',en:'Resolve the pending stock movement first.'});return}
   const generation=++stockLoadGeneration
   const workspace=activeAccount.value?.id||''
   selectedProductForStock.value = product
   stockDialog.value = true
+  notice.value = ''
   stockError.value = false
   stockHistory.value=[]
   currentProductStocks.value = []
   stockLoading.value = true
   try {
-    const res = await $fetch<ItemsResponse<WarehouseStock>>(`/api/proxy/api/v1/products/${product.id}/stock`,{headers:{'X-Packdee-Workspace':workspace}})
+    const res = await $fetch<ItemsResponse<WarehouseStock>>(`/api/proxy/api/v1/products/${product.id}/stock`,{retry:0,headers:{'X-Packdee-Workspace':workspace}})
     if(generation!==stockLoadGeneration||workspace!==activeAccount.value?.id)return
     currentProductStocks.value = res.items || []
-    const defaultWh = warehouses.value.find((w) => w.isDefault) || warehouses.value[0]
+    const defaultWh = warehouses.value.find(w=>w.id===(waiting?.body.warehouseId||preferredWarehouse||setupWarehouse.value?.id))||warehouses.value.find((w) => w.isDefault) || warehouses.value[0]
     stockForm.warehouseId = defaultWh ? defaultWh.id : ''
     const current = currentProductStocks.value.find((s) => s.warehouseId === stockForm.warehouseId)
     stockForm.quantity = current ? current.quantity : 0
     stockForm.alertThreshold = current ? current.alertThreshold : 5
-    resetStockAdjustment();await refreshStockHistory()
+    resetStockAdjustment()
+    if(waiting){pendingAdjustment.value=waiting.body;adjustmentKey=waiting.body.requestKey;stockReason.value=waiting.body.reason;stockNote.value=String(waiting.body.note||'');stockForm.quantity=typeof waiting.body.quantity==='number'?waiting.body.quantity:null;stockCounts.value=Object.fromEntries((Array.isArray(waiting.body.counts)?waiting.body.counts:[]).map((v:any)=>[skuKey(v),v.quantity]))}
+    await refreshStockHistory()
   } catch (err) {
     if(generation!==stockLoadGeneration)return
+    if(waiting){pendingAdjustment.value=waiting.body;adjustmentKey=waiting.body.requestKey}
     stockError.value = true
     noticeType.value = 'error'
     notice.value = errorMessage(err, l({ lo: 'ໂຫຼດສະຕ໋ອກສິນຄ້າບໍ່ສຳເລັດ', th: 'โหลดสต็อกสินค้าไม่สำเร็จ', en: 'Failed to load product stock.' }))
@@ -475,45 +511,56 @@ function onWarehouseSelectChanged() {
 }
 
 async function resolveStockAdjustment(){
- if(!pendingAdjustment.value)return
+ const waiting=storedAdjustment.value
+ if(!pendingAdjustment.value||!waiting||stockSaving.value)return
  await refreshStockHistory()
- if(stockHistory.value.some(m=>m.id===adjustmentKey)){
+ if(waiting!==storedAdjustment.value||waiting.workspace!==activeAccount.value?.id||waiting.actor!==String(user.value?.id))return
+ if(stockHistory.value.some(m=>m.id===waiting.body.requestKey)){
    const p=selectedProductForStock.value
-   pendingAdjustment.value=undefined;adjustmentKey=''
-   if(p){await refresh();await openWarehouseStock(products.value.find(x=>x.id===p.id)||p)}
+   const location=waiting.body.warehouseId
+   clearAdjustment(waiting)
+   if(p){await refresh();await openWarehouseStock(products.value.find(x=>x.id===p.id)||p,location)}
+   if(setupRequested.value)await loadSetupStock()
    noticeType.value='success';notice.value=l({lo:'ພົບລາຍການ Stock ທີ່ບັນທຶກແລ້ວ',th:'พบรายการสต็อกที่บันทึกแล้ว',en:'Stock movement confirmed'})
  }else{
    noticeType.value='error';notice.value=l({lo:'ຍັງບໍ່ພົບຜົນ ລອງລາຍການເດີມຄືນ',th:'ยังไม่พบผล ลองรายการเดิม',en:'Movement not confirmed; retry the same request'})
  }
 }
 async function saveWarehouseStock() {
-  if(!selectedProductForStock.value||!can('pages:connect')||!canAdjust.value)return
-  stockSaving.value=true
-  try {
-    const workspace=activeAccount.value?.id
-    const productId=selectedProductForStock.value.id
-    if(!pendingAdjustment.value){
-      adjustmentKey=crypto.randomUUID()
-      pendingAdjustment.value={requestKey:adjustmentKey,warehouseId:stockForm.warehouseId,reason:stockReason.value,note:stockNote.value.trim(),quantity:stockVariants.value.length?0:Number(stockForm.quantity),color:'',size:'',counts:stockVariants.value.length?variantEntries.value.filter(v=>stockReason.value==='count'||(v.quantity??0)>0).map(v=>({...v,quantity:Number(v.quantity)})):[]}
-    }
-    await $fetch('/api/proxy/api/v1/products/'+productId+'/stock/adjust',{method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace||''},body:pendingAdjustment.value})
-    if(workspace!==activeAccount.value?.id||selectedProductForStock.value?.id!==productId)return
-    noticeType.value = 'success'
-    notice.value = l({ lo: 'ອັບເດດສະຕ໋ອກສາງຮຽບຮ້ອຍແລ້ວ', th: 'อัปเดตสต็อกคลังเรียบร้อยแล้ว', en: 'Warehouse stock updated.' })
-    // Reload stocks
-    const res = await $fetch<ItemsResponse<WarehouseStock>>(`/api/proxy/api/v1/products/${selectedProductForStock.value.id}/stock`)
-    currentProductStocks.value = res.items || []
+  const workspace=activeAccount.value?.id,actor=user.value?.id,product=selectedProductForStock.value
+  if(!workspace||actor==null||!product||!can('pages:connect')||!canAdjust.value||stockSaving.value)return
+  const existing=!!storedAdjustment.value
+  const body=storedAdjustment.value?.body??{requestKey:crypto.randomUUID(),warehouseId:stockForm.warehouseId,reason:stockReason.value,note:stockNote.value.trim(),quantity:stockVariants.value.length?0:Number(stockForm.quantity),color:'',size:'',counts:stockVariants.value.length?variantEntries.value.filter(v=>stockReason.value==='count'||(v.quantity??0)>0).map(v=>({...v,quantity:Number(v.quantity)})):[]}
+  const waiting=storedAdjustment.value??{workspace,actor:String(actor),productId:product.id,body}
+  if(waiting.workspace!==workspace||waiting.actor!==String(actor)||waiting.productId!==product.id)return
+  if(!persistAdjustment(waiting)){noticeType.value='error';notice.value=l({lo:'ເກັບ Request Key ບໍ່ໄດ້. ຍັງບໍ່ສົ່ງລາຍການ.',th:'เก็บรหัสคำขอไม่ได้ ยังไม่ส่งรายการ',en:'Unable to retain retry key. No movement submitted.'});return}
+  adjustmentKey=body.requestKey;pendingAdjustment.value=body;stockSaving.value=true
+  try{
+    await $fetch('/api/proxy/api/v1/products/'+encodeURIComponent(product.id)+'/stock/adjust',{method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace},body})
+  }catch(e:any){
+    if(workspace!==activeAccount.value?.id||String(actor)!==String(user.value?.id))return
+    if(clearRejectedStockAdjustment(e?.statusCode||e?.response?.status,existing)){clearAdjustment(waiting);stockError.value=true}
+    noticeType.value='error';notice.value=storedAdjustment.value?l({lo:'ຍັງບໍ່ຢືນຢັນຜົນ ລອງລາຍການເດີມ',th:'ยังไม่ยืนยันผล ลองรายการเดิม',en:'Result unconfirmed. Retry the same movement.'}):errorMessage(e,l({lo:'ລາຍການບໍ່ຜ່ານ. ໂຫຼດ Stock ຄືນ.',th:'รายการไม่ผ่าน โหลดสต็อกใหม่',en:'Movement rejected. Reload stock.'}))
+    stockSaving.value=false;return
+  }
+  if(workspace!==activeAccount.value?.id||String(actor)!==String(user.value?.id))return
+  // POST succeeded. Clear the operation BEFORE reading anything else: a read
+  // failure must never turn a confirmed movement into a new write.
+  clearAdjustment(waiting)
+  stockSaving.value=false;stockLoading.value=true;stockError.value=true
+  noticeType.value='success';notice.value=l({lo:'ບັນທຶກ Stock ແລ້ວ; ກຳລັງໂຫຼດຍອດຄືນ',th:'บันทึกสต็อกแล้ว กำลังโหลดข้อมูลใหม่',en:'Stock movement saved. Refreshing balances.'})
+  try{
     clearApiCache('/proxy/api/v1/products')
     await refresh()
-    selectedProductForStock.value=products.value.find(p=>p.id===selectedProductForStock.value?.id)||selectedProductForStock.value
-    resetStockAdjustment();await refreshStockHistory()
-  } catch (err:any) {
-    const http=err?.statusCode||err?.response?.status
-    if(http===400||http===403||http===422){pendingAdjustment.value=undefined;adjustmentKey=''}
-    noticeType.value = 'error'
-    notice.value = pendingAdjustment.value?l({lo:'ຍັງບໍ່ຢືນຢັນຜົນ ກົດລອງລາຍການເດີມຄືນ',th:'ยังไม่ยืนยันผล ลองรายการเดิมอีกครั้ง',en:'Result unconfirmed. Retry the same movement.'}):errorMessage(err, l({ lo: 'ອັບເດດສະຕ໋ອກບໍ່ສຳເລັດ', th: 'อัปเดตสต็อกไม่สำเร็จ', en: 'Failed to update stock.' }))
-  } finally {
-    stockSaving.value = false
+    if(workspace!==activeAccount.value?.id||String(actor)!==String(user.value?.id))return
+    await openWarehouseStock(products.value.find(p=>p.id===product.id)||product,body.warehouseId)
+    if(setupRequested.value)await loadSetupStock()
+    if(stockError.value)throw new Error('Stock read failed')
+    noticeType.value='success';notice.value=l({lo:'ບັນທຶກ Stock ສຳເລັດ',th:'บันทึกสต็อกสำเร็จ',en:'Stock movement saved.'})
+  }catch{
+    if(workspace!==activeAccount.value?.id||String(actor)!==String(user.value?.id))return
+    stockError.value=true;stockLoading.value=false
+    noticeType.value='error';notice.value=l({lo:'Stock ບັນທຶກແລ້ວ ແຕ່ໂຫຼດຍອດບໍ່ໄດ້. ກົດ Reload ຢ່າບັນທຶກຊ້ຳ.',th:'บันทึกสต็อกแล้ว แต่โหลดไม่สำเร็จ กด Reload อย่าบันทึกซ้ำ',en:'Movement saved, but balance refresh failed. Reload; do not record again.'})
   }
 }
 
@@ -544,7 +591,7 @@ const unitProfit = (product: Product) =>
   product.salePrice != null && product.cost != null ? product.salePrice - product.cost : undefined
 
 onMounted(() => {
-  loadStrategies()
+  loadStrategies();readStoredAdjustment();void loadSetupStock()
 })
 
 function getProductAdCount(productId: string): number {
@@ -654,12 +701,15 @@ function goToProductAds(productId: string) {
       <button class="inline-action" @click="refresh()">{{ l({ lo: 'ລອງໃໝ່', th: 'ลองอีกครั้ง', en: 'Try again' }) }}</button>
     </v-alert>
 
+    <div v-if="storedAdjustment" class="stock-setup-banner" role="status"><div><strong>{{l({lo:'ມີລາຍການ Stock ລໍຢືນຢັນ',th:'มีรายการสต็อกรอยืนยัน',en:'Stock movement awaiting confirmation'})}}</strong><small>{{l({lo:'ລອງລາຍການເດີມ ຢ່າປັບຊ້ຳ',th:'ลองรายการเดิม อย่าปรับซ้ำ',en:'Resume the same movement, do not adjust twice.'})}}</small></div><v-btn color="primary" variant="text" @click="resumeAdjustment">{{l({lo:'ກວດລາຍການ',th:'ตรวจรายการ',en:'Resume'})}}</v-btn></div>
+    <div v-if="setupRequested" class="stock-setup-banner"><div><strong>{{l({lo:'ສິນຄ້າຍັງບໍ່ນັບ Stock',th:'สินค้ายังไม่ได้นับสต็อก',en:'Uncounted stock'})}}</strong><small>{{setupWarehouse?.name||'—'}} · {{setupLoaded?setupRemaining:'—'}}</small></div><NuxtLink to="/products">{{l({lo:'ທຸກສິນຄ້າ',th:'สินค้าทั้งหมด',en:'All products'})}}</NuxtLink></div>
+    <v-alert v-if="setupRequested&&setupError" type="error" variant="tonal">{{l({lo:'ກວດ Stock ຂອງສາງບໍ່ໄດ້',th:'ตรวจสต็อกคลังไม่ได้',en:'Could not verify location stock.'})}} <v-btn variant="text" @click="loadSetupStock">{{l({lo:'ລອງໃໝ່',th:'ลองใหม่',en:'Retry'})}}</v-btn></v-alert>
     <AppListControls v-model:search="searchQuery" v-model:filter="productCategory" :options="categoryOptions"
       :search-label="l({lo:'ຄົ້ນຫາສິນຄ້າ',th:'ค้นหาสินค้า',en:'Search products'})"/>
 
-    <p v-if="!pending&&!error" class="catalog-result" aria-live="polite">{{filteredProducts.length}} / {{products.length}} {{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'products'})}}</p>
+    <p v-if="!pending&&!error&&(!setupRequested||setupLoaded)" class="catalog-result" aria-live="polite">{{filteredProducts.length}} / {{products.length}} {{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'products'})}}</p>
     <!-- Product Grid -->
-    <section v-if="pending" class="product-grid">
+    <section v-if="pending||(setupRequested&&!setupLoaded&&!setupError)" class="product-grid">
       <v-skeleton-loader v-for="index in 3" :key="index" type="card"/>
     </section>
 
@@ -668,7 +718,7 @@ function goToProductAds(productId: string) {
         :image="product.imageUrl" icon="mdi-package-variant-closed"
         :subtitle="product.category || product.code"
         @open="openProductDetail(product)">
-        <v-btn v-if="can('pages:connect')" variant="text" size="small" prepend-icon="mdi-package-variant-closed" @click.stop="openWarehouseStock(product)">{{l({lo:'Stock',th:'สต็อก',en:'Stock'})}}</v-btn>
+        <v-btn v-if="can('pages:connect')" variant="text" size="small" prepend-icon="mdi-package-variant-closed" @click.stop="openWarehouseStock(product)">{{setupRequested?l({lo:'ນັບ Stock',th:'นับสต็อก',en:'Count stock'}):l({lo:'Stock',th:'สต็อก',en:'Stock'})}}</v-btn>
         <v-menu>
           <template #activator="{ props }"><v-btn v-bind="props" variant="text" icon="mdi-dots-vertical" aria-label="More"/></template>
           <v-list>
@@ -682,13 +732,14 @@ function goToProductAds(productId: string) {
         <template #facts>
           <AppRecordFacts :items="[
             { label: l({lo:'ລາຄາຂາຍ',th:'ราคาขาย',en:'Price'}), value: product.salePrice != null ? formatAmount(product.salePrice, product.currency) : product.price },
-            { label: l({lo:'ຄົງເຫຼືອ',th:'คงเหลือ',en:'Stock'}), value: product.quantity ?? '—' },
+            { label: l({lo:'ຄົງເຫຼືອ',th:'คงเหลือ',en:'Stock'}), value: setupRequested ? '—' : product.quantity ?? '—' },
           ]"/>
         </template>
       </AppRecordRow>
     </section>
 
-    <section v-else-if="!error" class="empty-state">
+    <section v-else-if="setupRequested&&setupLoaded&&!setupRemaining" class="empty-state"><h2>{{l({lo:'ນັບ Stock ຄົບແລ້ວ',th:'นับสต็อกครบแล้ว',en:'All active products counted'})}}</h2><NuxtLink to="/pos">{{l({lo:'ກັບ POS',th:'กลับ POS',en:'Back to POS'})}}</NuxtLink></section>
+    <section v-else-if="!error&&!setupError" class="empty-state">
       <div><v-icon icon="mdi-package-variant-plus" size="30"/></div>
       <h2 v-if="searchQuery||productCategory!=='all'">{{l({lo:'ບໍ່ພົບສິນຄ້າ',th:'ไม่พบสินค้า',en:'No matching products'})}}</h2><h2 v-else>{{ l({ lo: 'ເພີ່ມສິນຄ້າທຳອິດ', th: 'เพิ่มสินค้าชิ้นแรก', en: 'Add the first product' }) }}</h2>
       <p v-if="!searchQuery&&productCategory==='all'">{{ l({ lo: 'ສິນຄ້າຈະເກັບຊື່, ລາຄາ, ຮູບ ແລະ ລາຍລະອຽດທີ່ໃຊ້ໃນຊຸດຂໍ້ຄວາມ ແລະ ການຂຶ້ນອໍເດີ', th: 'สินค้าจะเก็บชื่อ ราคา รูปภาพ และรายละเอียดที่ใช้ในชุดข้อความและการสร้างออเดอร์', en: 'A product provides the name, price, image and details used in replies and orders.' }) }}</p>
@@ -911,7 +962,7 @@ function goToProductAds(productId: string) {
             <v-progress-circular indeterminate color="primary"/>
           </div>
 
-          <v-alert v-else-if="stockError" type="error" variant="tonal">Stock could not be loaded. <v-btn variant="text" @click="openWarehouseStock(selectedProductForStock)">Retry</v-btn></v-alert>
+          <v-alert v-else-if="stockError" type="error" variant="tonal">Stock could not be loaded. <v-btn variant="text" @click="openWarehouseStock(selectedProductForStock)">Reload</v-btn><v-btn v-if="pendingAdjustment" variant="text" @click="saveWarehouseStock">{{l({lo:'ລອງລາຍການເດີມ',th:'ลองรายการเดิม',en:'Retry same movement'})}}</v-btn></v-alert>
           <v-alert v-else-if="!warehouses.length" type="info" variant="tonal">No warehouse available.</v-alert>
           <div v-else class="warehouse-stocks-list mb-4">
             <div v-for="w in warehouses" :key="w.id" class="stock-location-item">
@@ -922,9 +973,9 @@ function goToProductAds(productId: string) {
               </div>
               <div class="location-qty">
                 <span class="stock-number">
-                  {{ (currentProductStocks.find((s) => s.warehouseId === w.id)?.quantity) ?? 0 }}
+                  {{ currentProductStocks.find(s=>s.warehouseId===w.id)?.quantity ?? '—' }}
                 </span>
-                <small class="text-muted">{{ selectedProductForStock.unit || 'ຊິ້ນ' }}</small>
+                <small class="text-muted">{{ currentProductStocks.some(s=>s.warehouseId===w.id) ? selectedProductForStock.unit || 'ຊິ້ນ' : l({lo:'ຍັງບໍ່ນັບ',th:'ยังไม่ได้นับ',en:'Not counted'}) }}</small>
               </div>
             </div>
           </div>
@@ -1072,7 +1123,7 @@ function goToProductAds(productId: string) {
                   {{ w.name }}
                 </span>
                 <strong>
-                  {{ (currentProductStocks.find((s) => s.warehouseId === w.id)?.quantity) ?? 0 }}
+                  {{ currentProductStocks.find(s=>s.warehouseId===w.id)?.quantity ?? '—' }}
                   {{ selectedProductForDetail.unit || 'ຊິ້ນ' }}
                 </strong>
               </div>
@@ -1501,6 +1552,7 @@ function goToProductAds(productId: string) {
 </template>
 
 <style scoped>
+.stock-setup-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 14px;margin-bottom:12px;border:1px solid var(--color-border-subtle);border-radius:10px;background:var(--color-surface);font-size:14px}.stock-setup-banner div{display:grid;gap:3px;min-width:0}.stock-setup-banner small{font-size:12px;color:var(--color-text-secondary)}.stock-setup-banner a{color:var(--color-primary);min-height:44px;display:flex;align-items:center;font-weight:650;text-decoration:none}
 .sku-stock-grid{margin:10px 0}.sku-stock-row{display:grid;grid-template-columns:minmax(0,1fr) 72px 100px;gap:8px;align-items:center;border-bottom:1px solid var(--color-border-subtle);padding:8px 0;font-size:13px}.sku-stock-row small{display:block;color:var(--color-text-muted)}.sku-stock-row input{min-width:0;min-height:44px;border:1px solid var(--color-border);border-radius:8px;text-align:center;font-size:16px;padding:6px;background:var(--color-surface);color:var(--color-text)}.stock-reasons{display:flex;gap:6px;margin:8px 0 14px;flex-wrap:wrap}.stock-reasons :deep(.v-btn){flex:1;min-height:44px;text-transform:none}.stock-location-item small{display:block}
 .products-page {
   padding-bottom: 40px;
