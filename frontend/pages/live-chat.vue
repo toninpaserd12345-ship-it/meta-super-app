@@ -3896,7 +3896,7 @@ const formatTime = (ts: string) => {
 .sale-fields :is(input,textarea,select){font-weight:400;background:#fff}
 .sale-fields :is(input,textarea,select):focus-visible{outline:2px solid #2459a5}
 @media(max-width:640px){
-.chat-layout:not(.mobile-in-chat){max-height:calc(100dvh - 148px - env(safe-area-inset-bottom));min-height:0}
+.chat-layout:not(.mobile-in-chat){max-height:calc(100dvh - var(--packdee-mobile-header-height) - var(--packdee-mobile-nav-height) - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));min-height:0}
 .chat-header{padding:max(8px,env(safe-area-inset-top)) 12px 8px}
 .chat-header-actions{width:100%;justify-content:space-between}
 .chat-header-info{max-width:100%}
@@ -3925,7 +3925,7 @@ const formatTime = (ts: string) => {
 .chat-header,.chat-input-wrapper{flex-shrink:0;min-width:0}
 .chat-input .message-send-btn{flex:0 0 44px}
 @media(max-width:640px){
-  .chat-main .chat-header{flex-wrap:nowrap;gap:4px;padding:max(4px,env(safe-area-inset-top)) 8px 4px;min-height:54px}
+  .chat-main .chat-header{flex-wrap:nowrap;gap:4px;padding:env(safe-area-inset-top) 8px 0;min-height:46px}
   .chat-header-info{flex:1 1 0;min-width:0;gap:4px}
   .mobile-chat-back{margin-right:0;background:transparent;border-radius:50%}
   .chat-header-user{flex:1 1 0}
@@ -3942,16 +3942,26 @@ const formatTime = (ts: string) => {
   .chat-layout .quick-chips-bar,.chat-input .quick-reply-btn{display:none}
   .mobile-composer-tools{display:block;flex:0 0 44px}
   .chat-input .mobile-tools-trigger{border-radius:50%;background:var(--color-primary-softer);color:var(--color-primary);border:0}
-  .chat-main .chat-input{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:6px;padding:5px 8px}
+  .chat-main .chat-input{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:6px;padding:2px 8px}
   .chat-input input{width:100%;min-width:0;padding:0 12px;font-size:16px;height:44px}
   .chat-input-wrapper{padding-bottom:env(safe-area-inset-bottom,0px)}
   .code-suggestions{padding:4px 8px;min-height:44px}
   .suggestion-label{display:none}
   .suggestion-chip{min-height:40px}
   .native-link-preview{padding:4px 8px}
-  :global(html.packdee-keyboard-open) .chat-main .linked-order{display:none}
-  :global(html.packdee-keyboard-open) .chat-main .status-notice-bar{display:none}
+  :global(html.packdee-keyboard-open) .chat-main :is(.linked-order,.status-notice-bar,.chat-header-actions,.chat-header-sub){display:none}
   :global(html.packdee-keyboard-open) .chat-main .chat-input-wrapper{padding-bottom:0}
+  :global(html.packdee-keyboard-open) .chat-main .chat-messages{padding:5px 10px;gap:5px}
+  :global(html.packdee-keyboard-open) .chat-main .bubble-content{padding:5px 10px}
+  :global(html.packdee-keyboard-open) .chat-main .bubble-time{margin-top:1px;font-size:11px}
+}
+/* Match the same compact reading mode in a short visual viewport, including landscape. */
+@media(max-width:640px) and (max-height:480px){
+  .chat-main :is(.linked-order,.status-notice-bar,.chat-header-actions,.chat-header-sub){display:none}
+  .chat-main .chat-input-wrapper{padding-bottom:0}
+  .chat-main .chat-messages{padding:5px 10px;gap:5px}
+  .chat-main .bubble-content{padding:5px 10px}
+  .chat-main .bubble-time{margin-top:1px;font-size:11px}
 }
 </style>
 

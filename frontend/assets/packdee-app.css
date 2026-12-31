@@ -1,3 +1,4 @@
+:root { --packdee-mobile-nav-height:50px; --packdee-mobile-header-height:48px; }
 .packdee-page-header {
   display: flex;
   flex-wrap: wrap;

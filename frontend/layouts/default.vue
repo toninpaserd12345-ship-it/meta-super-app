@@ -20,7 +20,7 @@ const corePage = computed(() => appRoutes.some(path => path === '/' ? route.path
 @media(max-width:640px){
 .app-main{margin-left:0}
 .workspace-bar{position:sticky;top:0;z-index:30;padding:env(safe-area-inset-top) 12px 0;background:var(--color-surface);border-bottom:1px solid var(--color-border-subtle)}
-.content-container{padding:16px 16px calc(92px + env(safe-area-inset-bottom))}
+.content-container{padding:16px 16px calc(var(--packdee-mobile-nav-height) + 16px + env(safe-area-inset-bottom))}
 .app-layout:has(.packdee-focus-editor) .workspace-bar{display:none}
 }
 .app-layout.operator-workspace{background:var(--color-background)}

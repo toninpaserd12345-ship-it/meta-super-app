@@ -540,7 +540,7 @@ textarea.error:focus {
 
   /* 5. Safe spacing above mobile bottom nav */
   .mobile-bottom-safe {
-    padding-bottom: calc(84px + env(safe-area-inset-bottom)) !important;
+    padding-bottom: calc(var(--packdee-mobile-nav-height) + 16px + env(safe-area-inset-bottom)) !important;
   }
 }
 
@@ -631,7 +631,7 @@ input:not([type='checkbox']):not([type='radio']),select,textarea{border:1px soli
   .core-workspace .content-container .connection-summary button { min-width: 0; }
   .core-workspace .content-container .steps { grid-template-columns: repeat(5,minmax(0,1fr)); overflow: visible; }
   .core-workspace .content-container .steps button { min-width: 0; }
-  .core-workspace .content-container .wizard-actions { bottom: calc(76px + env(safe-area-inset-bottom)); }
+  .core-workspace .content-container .wizard-actions { bottom: calc(var(--packdee-mobile-nav-height) + 8px + env(safe-area-inset-bottom)); }
   .core-workspace .content-container .target-toggle { display: flex !important; flex-wrap: wrap; height: auto; }
   .core-workspace .content-container .target-toggle .v-btn { flex: 1 1 100%; }
   .core-workspace .content-container .message-card { grid-template-columns: minmax(0,1fr); }

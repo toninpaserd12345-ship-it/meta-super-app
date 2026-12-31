@@ -52,5 +52,5 @@ async function changeAccount(event: Event) {
 .workspace-select .v-icon { position:absolute; inset-inline-end:8px; top:50%; transform:translateY(-50%); pointer-events:none; }
 .settings-link { margin-inline-start:auto; }
 .workspace-error { flex-basis:100%; margin:0 0 8px; color:var(--color-error); font-size:13px; }
-@media (max-width:640px) { .mobile-drawer-toggle { display:grid; } }
+@media (max-width:640px) { .app-header { min-height:var(--packdee-mobile-header-height); gap:4px; } .mobile-drawer-toggle { display:grid; } }
 </style>
