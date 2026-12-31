@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import {businessDateKey,formatBusinessDateTime} from '~/utils/business-time'
 import {carrierStatusLabels} from '~/utils/carrier-status'
-import {billSearch,unifiedBills,type CarrierBill,type CODBill,type BillRow} from '~/utils/unified-bills'
-import {openParcelLabels,closeParcelLabels,uniqueLabels,eligibleCarrierLabel,type ParcelLabel} from '~/utils/parcel-label'
+import {billSearch,unifiedBills,billStage,type BillStage,type CarrierBill,type CODBill,type BillRow} from '~/utils/unified-bills'
+import {openParcelLabels,closeParcelLabels,uniqueLabels,eligibleCarrierLabel,validCarrierTracking,type ParcelLabel} from '~/utils/parcel-label'
 import type {Order} from '~/types/automation'
+const BillLink=resolveComponent('NuxtLink')
 const props=defineProps<{orders:Order[];orderPending:boolean;orderError:boolean;orderStatus:(o:Order)=>string|undefined;paymentStatus:(o:Order)=>string|undefined;canPrintOrder:(o:Order)=>boolean;orderLabel:(o:Order)=>ParcelLabel}>()
 const emit=defineEmits<{openOrder:[order:Order];refreshOrders:[]}>()
 const {can,activeAccount}=useAuth(),{l}=useLocale()
@@ -13,7 +14,8 @@ const allowedCOD=computed(()=>can('analytics:read')&&can('settings:update'))
 const today=businessDateKey(),from=ref(today.slice(0,8)+'01'),through=ref(today)
 const appliedFrom=ref(from.value),appliedThrough=ref(through.value)
 const parcels=shallowRef<CarrierBill[]>([]),batches=shallowRef<CODBill[]>([]),carrierIssue=ref(false),codIssue=ref(false),partial=ref(false),busy=ref(false),loaded=ref(false),fetchedAt=ref('')
-const search=ref(''),kind=ref('all'),carrier=ref('all'),limit=ref(50)
+const search=ref(''),kind=ref('all'),carrier=ref('all'),stage=ref<BillStage>('all'),limit=ref(50),detail=ref<CarrierBill|null>(null)
+const stageOptions=computed(()=>[{value:'all',label:t('ທັງໝົດ','ทั้งหมด','All')},{value:'waiting',label:t('ລໍສາຂາຮັບ','รอสาขารับ','Awaiting branch')},{value:'accepted',label:t('ສາຂາຮັບແລ້ວ','สาขารับแล้ว','Accepted')},{value:'completed',label:t('ສົ່ງສຳເລັດ','ส่งสำเร็จ','Delivered')},{value:'returned',label:t('ຕີກັບ','ตีกลับ','Returns')} ] as {value:BillStage;label:string}[])
 let revision=0
 const dateValid=computed(()=>!!from.value&&!!through.value&&through.value<=today&&Date.parse(through.value)>=Date.parse(from.value)&&(Date.parse(through.value)-Date.parse(from.value))/86400000<=30)
 async function load(refresh=false){
@@ -34,13 +36,13 @@ async function load(refresh=false){
 onMounted(()=>void load())
 watch(()=>activeAccount.value?.id,()=>{revision++;busy.value=false;loaded.value=false;parcels.value=[];batches.value=[];void load()})
 onBeforeUnmount(()=>{revision++})
-watch([kind,search,carrier],()=>{limit.value=50})
+watch([kind,search,carrier,stage],()=>{limit.value=50})
 const inRange=(d:string)=>{const day=businessDateKey(d);return !!day&&day>=appliedFrom.value&&day<=appliedThrough.value}
 const scopedOrders=computed(()=>props.orders.filter(o=>o.accountId===activeAccount.value?.id))
 const rows=computed(()=>unifiedBills(props.orderError?[]:scopedOrders.value.filter(o=>inRange(o.createdAt)),allowedCarrier.value?parcels.value:[],allowedCOD.value?batches.value.filter(b=>inRange(b.transferredAt)):[]))
 const rowCarrier=(r:BillRow)=>r.kind==='order'?r.order.deliveryCourier||'':r.kind==='parcel'?'Anousith Express':r.batch.provider
 const carriers=computed(()=>[...new Set(rows.value.map(rowCarrier).filter(Boolean))].sort())
-const filtered=computed(()=>rows.value.filter(r=>(kind.value==='all'||kind.value===r.kind)&&(carrier.value==='all'||rowCarrier(r)===carrier.value)&&billSearch(r,search.value)))
+const filtered=computed(()=>rows.value.filter(r=>(kind.value==='all'||kind.value===r.kind)&&(carrier.value==='all'||rowCarrier(r)===carrier.value)&&(stage.value==='all'||billStage(r)===stage.value)&&billSearch(r,search.value)))
 const visible=computed(()=>filtered.value.slice(0,limit.value))
 const money=(v:number|null|undefined,currency='LAK')=>typeof v==='number'&&Number.isFinite(v)?v.toLocaleString('en-US')+' '+currency:'—'
 const typeLabel=(type:string)=>type==='order'?t('ໃບຂາຍ','ใบขาย','Sales order'):type==='parcel'?t('ໃບຝາກ','ใบฝาก','Carrier bill'):t('ໃບຮັບເງິນ COD','ใบรับเงิน COD','COD receipt')
@@ -49,7 +51,7 @@ const parcelStatus=(p:CarrierBill)=>{const key=p.itemStatus==='COMPLETED'&&p.isB
 const parcelCOD=(p:CarrierBill)=>p.statusOnly||p.requestedOnly?'—':String(p.isCod)==='0'?t('ບໍ່ເກັບ COD','ไม่เก็บ COD','Non-COD'):String(p.isCod)==='1'?[p.itemValueKIP==null?'':money(p.itemValueKIP),p.itemValueTHB?money(p.itemValueTHB,'THB'):'',p.itemValueUSD?money(p.itemValueUSD,'USD'):''].filter(Boolean).join(' · ')||'—':'—'
 const linkedPayment=(p:CarrierBill)=>{
  const order=scopedOrders.value.find(o=>o.id===p.linkedOrderId&&o.deliveryCourier==='Anousith Express'&&o.deliveryTracking===p.trackingId&&o.carrierSyncState==='synced')
- return order&&!props.orderError?props.paymentStatus(order):t('COD ຍັງບໍ່ຢືນຢັນ','COD ยังไม่ยืนยัน','COD unverified')
+ return order&&!props.orderError&&['settled','transferred'].includes(order.codTransferStatus||'')?t('ບັນທຶກ COD ໂອນແລ້ວ','บันทึก COD โอนแล้ว','COD transfer recorded'):t('COD ຍັງບໍ່ຢືນຢັນ','COD ยังไม่ยืนยัน','COD unverified')
 }
 // Select from the unified register; linked carrier + sale rows represent one parcel.
 const choosing=ref(false),selection=ref<string[]>([]),printError=ref(false)
@@ -60,42 +62,49 @@ const selected=computed(()=>available.value.filter(r=>selection.value.includes(s
 const selectedCount=computed(()=>new Set(selected.value.map(selectKey)).size)
 watch(available,rows=>{const keys=new Set(rows.map(selectKey));selection.value=selection.value.filter(k=>keys.has(k))})
 function clearSelection(){selection.value=[];choosing.value=false;printError.value=false}
-watch([kind,carrier,search,appliedFrom,appliedThrough,()=>activeAccount.value?.id],()=>{clearSelection();closeParcelLabels()})
+watch([kind,carrier,search,stage,appliedFrom,appliedThrough,()=>activeAccount.value?.id],()=>{clearSelection();detail.value=null;closeParcelLabels()})
 onBeforeUnmount(closeParcelLabels)
 function toggle(r:BillRow){
  const key=selectKey(r)
  if(selection.value.includes(key))selection.value=selection.value.filter(k=>k!==key)
  else if(selection.value.length<100)selection.value=[...selection.value,key]
 }
-function printSelection(){
+function printSelection(rows=selected.value){
  printError.value=false
  // The authenticated carrier record owns its COD and recipient fields.
- const labels=selected.value.filter(r=>r.kind==='parcel').map(r=>{
+ const labels=rows.filter(r=>r.kind==='parcel').map(r=>{
   const p=(r as Extract<BillRow,{kind:'parcel'}>).parcel
-  return {code:p.trackingId,codeKind:'carrier' as const,carrier:'Anousith Express',recipient:p.receiverName||'',phone:p.receiverPhone||'',destination:p.destBranchId?.branch_name||'',sender:activeAccount.value?.name||'',origin:p.originBranchId?.branch_name||'',contents:p.itemName||'',cod:parcelCOD(p),reference:p.linkedOrderNumber}
+  return {code:p.trackingId,codeKind:'carrier' as const,carrier:'Anousith Express',recipient:p.receiverName||'',phone:p.receiverPhone||'',destination:p.destBranchId?.branch_name||'',sender:activeAccount.value?.name||'',origin:p.originBranchId?.branch_name||'',contents:p.itemName||'',cod:parcelCOD(p),serviceFee:p.packagePrice==null?undefined:money(p.packagePrice),reference:p.linkedOrderNumber}
  })
- const orders=selected.value.filter((r):r is Extract<BillRow,{kind:'order'}>=>r.kind==='order')
+ const orders=rows.filter((r):r is Extract<BillRow,{kind:'order'}>=>r.kind==='order')
  try{openParcelLabels(uniqueLabels([...orders.map(r=>props.orderLabel(r.order)),...labels]))}catch{printError.value=true}
 }
+const parcelURL=(p:CarrierBill)=>validCarrierTracking(p.trackingId)&&!p.statusOnly?'https://app.anousith.express/landing/search_tracking/bill_share?tacking_number='+encodeURIComponent(p.trackingId):''
+const rowTitle=(r:BillRow)=>r.kind==='parcel'?r.parcel.itemName||r.parcel.receiverName||r.parcel.trackingId||'—':r.kind==='order'?r.order.items?.[0]?.productName||r.order.customerName||r.order.orderNumber:r.batch.reference
+const rowStatus=(r:BillRow)=>r.kind==='parcel'?parcelStatus(r.parcel):r.kind==='order'?props.orderStatus(r.order):t('ບັນທຶກແລ້ວ','บันทึกแล้ว','Recorded')
+function printDetail(){if(detail.value){const p=detail.value;printSelection([{kind:'parcel',key:'parcel:anousith:'+p.trackingId,date:p.createdDate||'',parcel:p}])}}
 const sourceLink=(p:CarrierBill)=>({path:'/orders/carrier-inbox',query:{from:appliedFrom.value,through:appliedThrough.value,tracking:p.trackingId}})
 </script>
 <template>
  <section class="bill-register" data-testid="unified-bill-register">
-  <header><h2>{{t('ບິນທັງໝົດ','บิลทั้งหมด','All bills')}}</h2></header>
+  <nav class="bill-stages" :aria-label="t('ສະຖານະບິນ','สถานะบิล','Bill status')">
+   <button v-for="option in stageOptions" :key="option.value" type="button" :aria-pressed="stage===option.value" @click="stage=option.value">{{option.label}}</button>
+  </nav>
   <div class="bill-controls">
-   <label class="bill-search">{{t('ຄົ້ນຫາບິນ','ค้นหาบิล','Search bills')}}<input v-model="search" type="search" :placeholder="t('ເລກບິນ, Tracking, ເບີໂທ','เลขบิล Tracking เบอร์โทร','Bill, tracking, phone')"/></label>
-   <label>{{t('ປະເພດບິນ','ประเภทบิล','Bill type')}}<select v-model="kind"><option value="all">{{t('ທັງໝົດ','ทั้งหมด','All')}}</option><option value="order">{{typeLabel('order')}}</option><option v-if="allowedCarrier" value="parcel">{{typeLabel('parcel')}}</option><option v-if="allowedCOD" value="cod">{{typeLabel('cod')}}</option></select></label>
-   <label>{{t('ຂົນສົ່ງ','ขนส่ง','Carrier')}}<select v-model="carrier"><option value="all">{{t('ທັງໝົດ','ทั้งหมด','All')}}</option><option v-for="c in carriers" :key="c" :value="c">{{c}}</option></select></label>
+   <input v-model="search" type="search" :aria-label="t('ຄົ້ນຫາບິນ','ค้นหาบิล','Search bills')" :placeholder="t('ເລກບິນ, Tracking, ເບີໂທ','เลขบิล Tracking เบอร์โทร','Bill, tracking, phone')"/>
+   <button type="button" class="icon-refresh" :aria-label="t('ໂຫຼດໃໝ່','รีเฟรช','Refresh')" :disabled="busy||!dateValid" @click="emit('refreshOrders');load(true)"><v-icon icon="mdi-refresh" size="20"/></button>
    <details class="bill-period"><summary><v-icon icon="mdi-calendar-range" size="18"/> {{appliedFrom}} – {{appliedThrough}} <v-icon icon="mdi-chevron-down" size="18"/></summary>
     <div class="bill-date-controls">
-   <label>{{t('ຈາກວັນທີ','ตั้งแต่','From')}}<input v-model="from" type="date" :max="today"/></label>
-   <label>{{t('ເຖິງວັນທີ','ถึง','Through')}}<input v-model="through" type="date" :min="from" :max="today"/></label>
-   <button type="button" :disabled="busy||!dateValid" @click="emit('refreshOrders');load(true)">{{t('ໂຫຼດບິນ','โหลดบิล','Load bills')}}</button>
-   <p v-if="!dateValid" class="bill-message" role="alert">{{t('ເລືອກຊ່ວງບໍ່ເກີນ 31 ວັນ','เลือกช่วงไม่เกิน 31 วัน','Choose up to 31 days.')}}</p>
+     <label>{{t('ຈາກວັນທີ','ตั้งแต่','From')}}<input v-model="from" type="date" :max="today"/></label>
+     <label>{{t('ເຖິງວັນທີ','ถึง','Through')}}<input v-model="through" type="date" :min="from" :max="today"/></label>
+     <button type="button" :disabled="busy||!dateValid" @click="emit('refreshOrders');load(true)">{{t('ໂຫຼດບິນ','โหลดบิล','Load bills')}}</button>
+     <p v-if="!dateValid" class="bill-message" role="alert">{{t('ເລືອກຊ່ວງບໍ່ເກີນ 31 ວັນ','เลือกช่วงไม่เกิน 31 วัน','Choose up to 31 days.')}}</p>
     </div>
    </details>
+   <select v-model="kind" :aria-label="t('ປະເພດບິນ','ประเภทบิล','Bill type')"><option value="all">{{t('ທຸກບິນ','ทุกบิล','All types')}}</option><option value="order">{{typeLabel('order')}}</option><option v-if="allowedCarrier" value="parcel">{{typeLabel('parcel')}}</option><option v-if="allowedCOD" value="cod">{{typeLabel('cod')}}</option></select>
+   <select v-model="carrier" :aria-label="t('ຂົນສົ່ງ','ขนส่ง','Carrier')"><option value="all">{{t('ທຸກຂົນສົ່ງ','ทุกขนส่ง','All carriers')}}</option><option v-for="c in carriers" :key="c" :value="c">{{c}}</option></select>
   </div>
-  <p class="bill-message" aria-live="polite">{{filtered.length}} {{t('ລາຍການບິນ','รายการบิล','bill records')}}<template v-if="busy||orderPending"> · {{t('ກຳລັງໂຫຼດ…','กำลังโหลด…','Loading…')}}</template><template v-if="fetchedAt"> · Anousith {{formatBusinessDateTime(fetchedAt)}}</template></p>
+  <p class="bill-message" aria-live="polite">{{filtered.length}} {{t('ລາຍການ','รายการ','records')}}<template v-if="busy||orderPending"> · {{t('ກຳລັງໂຫຼດ…','กำลังโหลด…','Loading…')}}</template></p>
   <p v-if="carrierIssue||partial" role="alert" class="bill-warning">{{t('ຂໍ້ມູນ Anousith ຍັງບໍ່ຄົບ. ກວດການເຊື່ອມຕໍ່ ຫຼືໂຫຼດໃໝ່.','ข้อมูล Anousith ยังไม่ครบ ตรวจการเชื่อมต่อหรือโหลดใหม่','Anousith data is incomplete. Check the connection or reload.')}}</p>
   <p v-if="codIssue||orderError" role="alert" class="bill-warning">{{t('ຂໍ້ມູນ Packdee ບາງສ່ວນໂຫຼດບໍ່ໄດ້','ข้อมูล Packdee บางส่วนโหลดไม่ได้','Some Packdee records could not be loaded.')}}</p>
   <p v-if="!allowedCarrier||!allowedCOD" class="bill-message">{{t('ສະແດງສະເພາະບິນຕາມສິດຂອງເຈົ້າ','แสดงเฉพาะบิลที่คุณมีสิทธิ์ดู','Showing bill types you have access to.')}}</p>
@@ -104,33 +113,50 @@ const sourceLink=(p:CarrierBill)=>({path:'/orders/carrier-inbox',query:{from:app
    <template v-else>
     <button type="button" @click="selection=[...new Set(available.map(selectKey))].slice(0,100)">{{t('ເລືອກທັງໝົດ','เลือกทั้งหมด','Select all')}}</button>
     <button type="button" @click="clearSelection">{{t('ຍົກເລີກ','ยกเลิก','Cancel')}}</button>
-    <button type="button" class="bill-print-primary" :disabled="!selectedCount" @click="printSelection">PDF ({{selectedCount}})</button>
+    <button type="button" class="bill-print-primary" :disabled="!selectedCount" @click="printSelection()">PDF ({{selectedCount}})</button>
    </template>
   </div>
   <p v-if="printError" class="bill-warning" role="alert">{{t('ກວດຂໍ້ມູນບິນແລ້ວລອງໃໝ່','ตรวจข้อมูลบิลแล้วลองใหม่','Check the selected bills and retry.')}}</p>
   <div class="bill-list">
    <article v-for="r in visible" :key="r.key" class="bill-row" :data-kind="r.kind">
-    <div class="bill-main"><label v-if="choosing&&eligible(r)" class="bill-checkbox"><input type="checkbox" :checked="selection.includes(selectKey(r))" :disabled="selection.length>=100&&!selection.includes(selectKey(r))" @change="toggle(r)"/> <span>{{typeLabel(r.kind)}}</span></label><span v-else class="bill-type">{{typeLabel(r.kind)}}</span>
-     <template v-if="r.kind==='order'"><strong>{{r.order.orderNumber}}</strong><span>{{r.order.customerName||'—'}} · {{r.order.origin==='pos'?'POS':r.order.origin==='carrier_import'?t('ນຳເຂົ້າຈາກຂົນສົ່ງ','นำเข้าจากขนส่ง','Carrier import'):'Packdee'}}</span></template>
-     <template v-else-if="r.kind==='parcel'"><strong>{{r.parcel.trackingId||r.parcel._id}}</strong><span>{{r.parcel.receiverName||'—'}} · Anousith Express</span><small>{{parcelSource(r.parcel)}}<template v-if="r.parcel.linkedOrderNumber"> · {{r.parcel.linkedOrderNumber}}</template></small></template>
-     <template v-else><strong>{{r.batch.reference}}</strong><span>{{r.batch.provider}} · {{r.batch.lines?.length||0}} Order</span></template>
-     <small>{{formatBusinessDateTime(r.date)}}</small>
-    </div>
-    <div class="bill-value">
-     <template v-if="r.kind==='order'"><small>{{t('ຍອດຂາຍ','ยอดขาย','Sale total')}}</small><strong>{{money(r.order.totalAmount,r.order.currency)}}</strong><span>{{orderStatus(r.order)}} · {{paymentStatus(r.order)}}</span></template>
-     <template v-else-if="r.kind==='parcel'"><small>{{t('COD ຕາມບິນ','COD ตามบิล','Carrier COD amount')}}</small><strong>{{parcelCOD(r.parcel)}}</strong><span>{{parcelStatus(r.parcel)}}</span><span v-if="String(r.parcel.isCod)==='1'&&!r.parcel.statusOnly&&!r.parcel.requestedOnly">{{linkedPayment(r.parcel)}}</span></template>
-     <template v-else><small>{{t('ເງິນຮັບສຸດທິ','เงินรับสุทธิ','Recorded net receipt')}}</small><strong>{{money(r.batch.netLak)}}</strong></template>
-    </div>
-    <button v-if="r.kind==='order'" type="button" class="bill-action" :aria-label="t('ລາຍລະອຽດ','รายละเอียด','Details')" @click="emit('openOrder',r.order)">{{t('ລາຍລະອຽດ','รายละเอียด','Details')}} <v-icon icon="mdi-chevron-right" size="18"/></button>
-    <NuxtLink v-else-if="r.kind==='parcel'" class="bill-action" :aria-label="t('ລາຍລະອຽດ','รายละเอียด','Details')" :to="sourceLink(r.parcel)">{{t('ລາຍລະອຽດ','รายละเอียด','Details')}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
-    <NuxtLink v-else class="bill-action" :aria-label="t('ລາຍລະອຽດ','รายละเอียด','Details')" :to="{path:'/orders/cod-remittances',query:{view:'recorded',batch:r.batch.id}}">{{t('ລາຍລະອຽດ','รายละเอียด','Details')}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
+    <label v-if="choosing&&eligible(r)" class="bill-checkbox"><input type="checkbox" :aria-label="rowTitle(r)" :checked="selection.includes(selectKey(r))" :disabled="selection.length>=100&&!selection.includes(selectKey(r))" @change="toggle(r)"/></label>
+    <div v-else class="bill-icon"><v-icon :icon="r.kind==='parcel'?'mdi-package-variant-closed':r.kind==='cod'?'mdi-cash-check':'mdi-receipt-text-outline'" size="24"/></div>
+    <component :is="r.kind==='cod'?BillLink:'button'" :to="r.kind==='cod'?{path:'/orders/cod-remittances',query:{view:'recorded',batch:r.batch.id}}:undefined" :type="r.kind==='cod'?undefined:'button'" class="bill-content" @click="r.kind==='order'?emit('openOrder',r.order):r.kind==='parcel'?detail=r.parcel:null">
+     <div class="bill-headline"><strong>{{rowTitle(r)}}</strong><span class="bill-stage" :data-stage="billStage(r)">{{rowStatus(r)}}</span></div>
+     <small>{{typeLabel(r.kind)}} · {{r.kind==='order'?r.order.orderNumber:r.kind==='parcel'?r.parcel.trackingId||r.parcel._id:r.batch.provider}}<template v-if="r.kind==='parcel'"> · {{parcelSource(r.parcel)}}</template></small>
+     <template v-if="r.kind==='parcel'">
+      <small v-if="r.parcel.receiverName||r.parcel.receiverPhone">{{[r.parcel.receiverName,r.parcel.receiverPhone].filter(Boolean).join(' · ')}}</small>
+      <small v-if="r.parcel.originBranchId||r.parcel.destBranchId">{{r.parcel.originBranchId?.branch_name||'—'}} → {{r.parcel.destBranchId?.branch_name||'—'}}</small>
+      <div class="bill-amounts"><span>COD <b>{{parcelCOD(r.parcel)}}</b></span><span v-if="r.parcel.packagePrice!=null&&!r.parcel.statusOnly&&!r.parcel.requestedOnly">{{t('ຄ່າບໍລິການ','ค่าบริการ','Fee')}} <b>{{money(r.parcel.packagePrice)}}</b></span></div>
+     </template>
+     <template v-else-if="r.kind==='order'"><small>{{[r.order.customerName,r.order.customerPhone].filter(Boolean).join(' · ')}}</small><small v-if="r.order.deliveryCourier">{{r.order.deliveryCourier}}<template v-if="r.order.branchName"> · {{r.order.branchName}}</template></small><div class="bill-amounts"><span>{{t('ຍອດຂາຍ','ยอดขาย','Sale total')}} <b>{{money(r.order.totalAmount,r.order.currency)}}</b></span><span>{{paymentStatus(r.order)}}</span></div></template>
+     <template v-else><div class="bill-amounts"><span>{{t('ເງິນຮັບສຸດທິ','เงินรับสุทธิ','Recorded net receipt')}} <b>{{money(r.batch.netLak)}}</b></span><span>{{r.batch.lines?.length||0}} Order</span></div></template>
+    </component>
+    <v-icon icon="mdi-chevron-right" size="18" class="bill-chevron"/>
    </article>
   </div>
+  <AppEditorDialog :model-value="!!detail" @update:model-value="v=>{if(!v)detail=null}" max-width="560">
+   <v-card v-if="detail" class="parcel-detail">
+    <header><v-btn variant="text" icon="mdi-arrow-left" :aria-label="t('ກັບຄືນ','กลับ','Back')" @click="detail=null"/><strong>{{t('ບິນຝາກພັດສະດຸ','ใบฝากพัสดุ','Parcel bill')}}</strong></header>
+    <v-card-text>
+     <div class="detail-brand">Anousith Express</div>
+     <div class="detail-section"><strong>{{detail.itemName||'—'}}</strong><small>Tracking: {{detail.trackingId||'—'}}</small><small>{{formatBusinessDateTime(detail.createdDate||detail.originReceiveDate||'')}}</small></div>
+     <div class="detail-route"><div><small>{{t('ຕົ້ນທາງ','ต้นทาง','Origin')}}</small><strong>{{detail.originBranchId?.branch_name||'—'}}</strong></div><v-icon icon="mdi-arrow-right" size="20"/><div><small>{{t('ປາຍທາງ','ปลายทาง','Destination')}}</small><strong>{{detail.destBranchId?.branch_name||'—'}}</strong></div></div>
+     <div class="detail-section"><small>{{t('ຜູ້ຮັບ','ผู้รับ','Recipient')}}</small><strong>{{detail.receiverName||'—'}}</strong><span>{{detail.receiverPhone||'—'}}</span></div>
+     <div class="detail-section detail-money"><div><span>{{t('ຄ່າບໍລິການ','ค่าบริการ','Carrier fee')}}</span><b>{{detail.statusOnly||detail.requestedOnly?'—':money(detail.packagePrice)}}</b></div><div><span>COD</span><strong>{{parcelCOD(detail)}}</strong></div></div>
+     <div class="detail-section"><small>{{t('ສະຖານະ','สถานะ','Status')}}</small><strong>{{parcelStatus(detail)}}</strong><span v-if="String(detail.isCod)==='1'">{{linkedPayment(detail)}}</span></div>
+     <div class="detail-section"><small>{{parcelSource(detail)}}</small><span v-if="detail.linkedOrderNumber">{{detail.linkedOrderNumber}}</span></div>
+     <p v-if="detail.statusOnly||detail.requestedOnly" class="bill-warning">{{t('ຂໍ້ມູນຍັງບໍ່ຄົບ','ข้อมูลยังไม่ครบ','Carrier data is incomplete')}}</p>
+     <a v-if="parcelURL(detail)" class="official-bill" :href="parcelURL(detail)" target="_blank" rel="noopener noreferrer">{{t('ເປີດບິນທາງການ Anousith','เปิดบิลทางการ Anousith','Open official Anousith bill')}} <v-icon icon="mdi-open-in-new" size="16"/></a>
+    </v-card-text>
+    <v-card-actions class="detail-actions"><NuxtLink class="bill-action" :to="sourceLink(detail)">{{t('ຈັດການບິນ','จัดการบิล','Manage bill')}}</NuxtLink><v-spacer/><v-btn v-if="eligibleCarrierLabel(detail)" color="primary" variant="flat" prepend-icon="mdi-printer-outline" @click="printDetail">{{t('ພິມສະຕິກເກີ','พิมพ์สติกเกอร์','Print label')}}</v-btn></v-card-actions>
+   </v-card>
+  </AppEditorDialog>
   <p v-if="loaded&&!busy&&!orderPending&&!visible.length" class="bill-message">{{t('ບໍ່ພົບບິນໃນຕົວກອງນີ້','ไม่พบบิลในตัวกรองนี้','No matching bills.')}}</p>
   <button v-if="visible.length<filtered.length" type="button" class="bill-action" @click="limit+=50">{{t('ເບິ່ງເພີ່ມ','ดูเพิ่มเติม','Show more')}} ({{visible.length}} / {{filtered.length}})</button>
  </section>
 </template>
 <style scoped>
-.bill-register{display:grid;gap:12px;min-width:0}.bill-register h2{font-size:20px;font-weight:650;margin:0}.bill-register p{margin:0;line-height:1.6;font-size:13px;color:var(--color-text-secondary)}.bill-controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:14px;background:var(--color-surface);border:1px solid var(--color-border-subtle);border-radius:12px}.bill-controls label{display:grid;gap:4px;font-size:13px;min-width:0}.bill-controls :is(input,select){font:inherit;color:inherit;min-height:44px;min-width:0;width:100%;border:1px solid var(--color-border);border-radius:8px;padding:8px;background:var(--color-surface)}.bill-controls button{align-self:end;min-height:44px;background:var(--color-primary-soft);color:var(--color-primary);font-weight:600;border-radius:8px}.bill-controls button:disabled{opacity:.5}.bill-controls .bill-message{grid-column:1/-1}.bill-period{grid-column:1/-1;min-width:0}.bill-period summary{display:flex;align-items:center;justify-content:space-between;list-style:none;cursor:pointer;min-height:44px;padding:0 8px;color:var(--color-text-secondary);font-size:13px;border:1px solid var(--color-border-subtle);border-radius:8px}.bill-period summary::-webkit-details-marker{display:none}.bill-period summary:focus-visible{outline:2px solid var(--color-primary)}.bill-date-controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding-top:8px}.bill-date-controls button{padding:8px}.bill-warning{color:#914b12!important}.bill-list{background:var(--color-surface);border:1px solid var(--color-border-subtle);border-radius:12px;overflow:hidden}.bill-row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto;gap:12px;padding:14px;align-items:center;border-bottom:1px solid var(--color-border-subtle)}.bill-row:last-child{border:0}.bill-main,.bill-value{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere;font-size:14px}.bill-type{font-size:13px;color:var(--color-primary);font-weight:600}.bill-main small,.bill-value small,.bill-value span{font-size:13px;color:var(--color-text-secondary)}.bill-value strong{font-variant-numeric:tabular-nums}.bill-action{color:var(--color-primary);display:inline-flex;align-items:center;justify-content:center;min-height:44px;font-size:13px;font-weight:600;gap:4px;text-decoration:none}.bill-action:focus-visible,.bill-controls :is(button,input,select):focus-visible{outline:2px solid var(--color-primary);outline-offset:2px}@media(max-width:650px){.bill-controls{grid-template-columns:repeat(2,minmax(0,1fr));padding:12px}.bill-search{grid-column:1/-1}.bill-date-controls{grid-template-columns:repeat(2,minmax(0,1fr))}.bill-date-controls>button{grid-column:1/-1}.bill-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:12px;align-items:start;gap:8px}.bill-row{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) 32px}.bill-row .bill-action{grid-column:auto;justify-self:end;align-self:center;min-width:32px;font-size:0;gap:0}.bill-value{text-align:right}}
-.bill-printbar{display:flex;gap:8px;justify-content:flex-end;align-items:center;flex-wrap:wrap}.bill-printbar button{min-height:44px;padding:8px 12px;color:var(--color-primary);font-weight:600;border-radius:8px;display:inline-flex;align-items:center;gap:6px}.bill-printbar .bill-print-primary{background:var(--color-primary);color:white}.bill-printbar button:disabled{opacity:.5}.bill-checkbox{display:flex;align-items:center;gap:8px;min-height:36px;font-size:13px;color:var(--color-primary)}.bill-checkbox input{width:20px;height:20px;accent-color:var(--color-primary)}
+.bill-register{display:grid;gap:10px;min-width:0}.bill-stages{display:flex;overflow-x:auto;gap:4px;padding:4px;background:var(--color-surface);border-radius:10px;border:1px solid var(--color-border-subtle)}.bill-stages button{flex:1 0 auto;min-height:44px;padding:0 12px;font-size:13px;font-weight:600;color:var(--color-text-secondary);border-radius:7px;white-space:nowrap}.bill-stages button[aria-pressed=true]{background:var(--color-primary);color:white}.bill-register p{margin:0;font-size:13px;color:var(--color-text-secondary)}.bill-controls{display:grid;grid-template-columns:minmax(0,2fr) 44px repeat(2,minmax(0,1fr));gap:8px;align-items:start}.bill-controls :is(input,select,button){min-height:44px;font:inherit;font-size:14px;width:100%;min-width:0;padding:8px;background:var(--color-surface);border:1px solid var(--color-border-subtle);border-radius:8px;color:var(--color-text)}.bill-controls .icon-refresh{color:var(--color-primary)}.bill-period{grid-column:1/-1;min-width:0}.bill-period summary{list-style:none;display:flex;align-items:center;gap:8px;cursor:pointer;min-height:44px;font-size:13px;color:var(--color-text-secondary)}.bill-date-controls{display:grid;grid-template-columns:1fr 1fr auto;gap:8px}.bill-date-controls label{display:grid;gap:4px;font-size:13px}.bill-warning{color:#914b12!important}.bill-list{display:grid;gap:8px}.bill-row{display:grid;grid-template-columns:42px minmax(0,1fr) 18px;gap:10px;align-items:center;padding:12px;background:var(--color-surface);border:1px solid var(--color-border-subtle);border-radius:10px}.bill-icon{height:40px;width:40px;border-radius:50%;background:var(--color-primary-soft);color:var(--color-primary);display:grid;place-items:center}.bill-content{display:grid;gap:3px;text-align:left;color:var(--color-text);min-width:0;text-decoration:none;overflow-wrap:anywhere;font:inherit}.bill-headline{display:flex;gap:8px;align-items:baseline;justify-content:space-between}.bill-headline strong{font-size:15px;line-height:1.45;min-width:0}.bill-stage{font-size:12px;font-weight:600;color:var(--color-text-secondary);text-align:right;max-width:46%;flex-shrink:0}.bill-stage[data-stage=waiting]{color:#945b12}.bill-stage[data-stage=accepted]{color:#245ca7}.bill-stage[data-stage=completed]{color:#157044}.bill-stage[data-stage=returned]{color:#a53b33}.bill-content small{font-size:13px;color:var(--color-text-secondary)}.bill-amounts{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:4px;font-size:13px;color:var(--color-text-secondary)}.bill-amounts b{color:var(--color-text);font-size:14px;font-variant-numeric:tabular-nums}.bill-chevron{color:var(--color-text-secondary)}.bill-action{color:var(--color-primary);display:inline-flex;align-items:center;min-height:44px;font-size:14px;text-decoration:none;font-weight:600}.bill-printbar{display:flex;gap:8px;justify-content:flex-end;align-items:center;flex-wrap:wrap}.bill-printbar button{min-height:44px;padding:8px 12px;color:var(--color-primary);font-weight:600;border-radius:8px;display:inline-flex;align-items:center;gap:6px}.bill-printbar .bill-print-primary{background:var(--color-primary);color:white}.bill-printbar button:disabled{opacity:.5}.bill-checkbox{min-height:44px;min-width:42px;display:grid;place-items:center}.bill-checkbox input{width:22px;height:22px;accent-color:var(--color-primary)}.bill-row :is(button,a):focus-visible,.bill-controls :is(input,select,button):focus-visible,.bill-stages button:focus-visible{outline:2px solid var(--color-primary);outline-offset:2px}.parcel-detail header{display:flex;gap:8px;align-items:center;padding:8px;border-bottom:1px solid var(--color-border-subtle)}.detail-brand{text-align:center;font-size:18px;font-weight:700;padding-bottom:12px}.detail-section{display:grid;gap:4px;border-top:1px dashed var(--color-border);padding:10px 0;overflow-wrap:anywhere}.detail-section small,.detail-route small{color:var(--color-text-secondary);font-size:13px}.detail-route{display:grid;grid-template-columns:1fr 20px 1fr;align-items:center;text-align:center;gap:8px;border-top:1px dashed var(--color-border);padding:12px 0}.detail-route div{display:grid;font-size:14px;overflow-wrap:anywhere}.detail-money>div{display:flex;justify-content:space-between;gap:12px}.detail-money strong{font-size:18px}.official-bill{display:flex;align-items:center;justify-content:center;min-height:44px;color:var(--color-primary);gap:6px;text-decoration:none;border-top:1px dashed var(--color-border)}.detail-actions{padding:8px 16px calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--color-border-subtle)}
+@media(max-width:650px){.bill-controls{grid-template-columns:repeat(2,minmax(0,1fr)) 44px}.bill-controls>input{grid-column:1/3}.bill-controls select:last-child{grid-column:2/4}.bill-row{padding:10px;grid-template-columns:34px minmax(0,1fr) 16px;gap:8px}.bill-icon{width:34px;height:34px}.bill-headline{align-items:flex-start}.bill-stage{max-width:40%}.bill-date-controls{grid-template-columns:1fr 1fr}.bill-date-controls button{grid-column:1/-1}.bill-checkbox{min-width:34px}}
 </style>

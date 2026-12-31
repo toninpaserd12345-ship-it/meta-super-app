@@ -270,7 +270,7 @@ function orderLabel(order: Order, useCurrentSender=false): ParcelLabel {
   const cod=order.isCod===true&&order.paymentStatus==='unpaid'&&!evidence.settled
     ? evidence.cod===null?'ກວດຍອດ COD / Verify COD':formatMoney(evidence.cod,order.currency)
     : order.paymentStatus==='paid'||evidence.settled||order.isCod===false?'0 / Non-COD':'—'
-  return {code:verified?order.deliveryTracking!:order.orderNumber,codeKind:verified?'carrier':'order',carrier:order.deliveryCourier||'—',recipient:order.customerName||'',phone:order.customerPhone||'',destination:compactAddress(order.branchName,order.customerAddress),sender:senderShopName.value,senderPhone:senderShopPhone.value,origin:compactAddress(order.shippingOriginBranchName,senderShopAddress.value),contents:order.shipmentDraft?.parcelName||order.items?.map(i=>i.productName+' × '+i.quantity).join(', ')||'',cod,reference:order.orderNumber}
+  return {code:verified?order.deliveryTracking!:order.orderNumber,codeKind:verified?'carrier':'order',carrier:order.deliveryCourier||'—',recipient:order.customerName||'',phone:order.customerPhone||'',destination:compactAddress(order.branchName,order.customerAddress),sender:senderShopName.value,senderPhone:senderShopPhone.value,origin:compactAddress(order.shippingOriginBranchName,senderShopAddress.value),contents:order.shipmentDraft?.parcelName||order.items?.map(i=>i.productName+' × '+i.quantity).join(', ')||'',cod,serviceFee:evidence.carrierQuote==null?undefined:formatMoney(evidence.carrierQuote,'LAK'),feeNote:evidence.carrierQuote==null?undefined:l({lo:'ອ້າງອີງ',th:'ประมาณการ',en:'Estimate'}),estimatedTotal:evidence.amountAtDestinationEstimate==null?undefined:formatMoney(evidence.amountAtDestinationEstimate,'LAK'),reference:order.orderNumber}
 }
 function printLabels(labels: ParcelLabel[], paper:'thermal'|'a4'='thermal') {
   try { if(openParcelLabels(labels,paper))return } catch {}
@@ -1275,52 +1275,24 @@ async function saveStatusUpdate() {
             <v-icon icon="mdi-receipt" color="primary" class="mr-2"/>
             <div>
               <h3 class="mb-0">{{ l({ lo: 'ໃບບິນຄຳສັ່ງຊື້', th: 'ใบเสร็จรับเงิน', en: 'Order Receipt' }) }}</h3>
-              <div class="text-caption font-weight-bold text-primary"> {{ senderShopName }}<template v-if="senderShopPhone"> · {{senderShopPhone}}</template></div>
+
             </div>
           </div>
           <span class="receipt-order-no">#{{ selectedOrder.orderNumber }}</span>
         </v-card-title>
 
         <v-card-text class="receipt-body">
-          <div class="detail-route">
-            <strong>{{visibleFulfillment(selectedOrder)}} · {{payment(selectedOrder)}}</strong>
-            <span>{{orderBillDescription(selectedOrder)}}<template v-if="selectedOrder.deliveryTracking"> · {{supportsAutomaticShipping(selectedOrder.deliveryCourier)&&!receiptEvidence?.trackingVerified?l({lo:'Tracking ຍັງບໍ່ຢືນຢັນ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'}):'Tracking: '+selectedOrder.deliveryTracking}}</template></span>
-            <span v-if="selectedOrder.shippingOriginBranchName || selectedOrder.shipmentDraft?.originBranchName">{{selectedOrder.shipmentDraft?.originBranchName || selectedOrder.shippingOriginBranchName}} → {{selectedOrder.branchName}}</span>
-            <span v-if="selectedOrder.branchAddress">{{selectedOrder.branchAddress}}</span>
-            <span v-if="selectedOrder.carrierBillNoticeState" class="bill-notice-status" :data-tone="customerNotice(selectedOrder.carrierBillNoticeState).tone">{{l({lo:'ໃບຝາກ',th:'ใบฝาก',en:'Bill'})}}: {{l(customerNotice(selectedOrder.carrierBillNoticeState).label)}}</span>
-            <small v-if="selectedOrder.carrierBillNoticeState && customerNotice(selectedOrder.carrierBillNoticeState).hint">{{l(customerNotice(selectedOrder.carrierBillNoticeState).hint!)}}</small>
-            <a v-if="officialNoticeBill(selectedOrder)" :href="officialNoticeBill(selectedOrder)" target="_blank" rel="noopener noreferrer">{{l({lo:'ເບິ່ງໃບຝາກຂົນສົ່ງ',th:'ดูใบฝากขนส่ง',en:'View official carrier bill'})}}</a>
-            <span v-if="selectedOrder.shipmentDraft && canPrepare(selectedOrder)">{{statusNames.drafts}} · {{selectedOrder.shipmentDraft.recipient}} · {{selectedOrder.shipmentDraft.phone}}</span>
-            <button v-if="can('pages:connect') && canPrepare(selectedOrder)" type="button" @click="prepare(selectedOrder)">{{selectedOrder.shipmentDraft?statusNames.drafts:prepareLabel}} · Anousith <v-icon icon="mdi-arrow-right" size="18"/></button>
+          <div class="receipt-paper-head"><strong>{{senderShopName}}</strong><span>{{formatDate(selectedOrder.createdAt)}}</span></div>
+          <div class="receipt-paper-route" v-if="selectedOrder.deliveryCourier&&selectedOrder.deliveryCourier!=='Store Pickup'">
+           <div><small>{{l({lo:'ຕົ້ນທາງ',th:'ต้นทาง',en:'Origin'})}}</small><strong>{{selectedOrder.shipmentDraft?.originBranchName||selectedOrder.shippingOriginBranchName||senderShopAddress||'—'}}</strong></div>
+           <v-icon icon="mdi-arrow-right" size="20"/>
+           <div><small>{{l({lo:'ປາຍທາງ',th:'ปลายทาง',en:'Destination'})}}</small><strong>{{selectedOrder.branchName||'—'}}</strong></div>
           </div>
-          <details class="order-source"><summary>{{l({lo:'ທີ່ມາ ແລະ ຂໍ້ມູນຮ້ານ',th:'ที่มาและร้านค้า',en:'Source and shop details'})}}</summary>
-          <p>{{ visibleFulfillment(selectedOrder) }} · {{ payment(selectedOrder) }} · {{ selectedOrder.warehouse?.name }}</p>
-          <p>{{orderOriginLabel(selectedOrder)}} · <template v-if="selectedOrder.customerPlatform">{{platformLabel(selectedOrder.customerPlatform)}}</template><template v-if="selectedOrder.pageId"> · {{getPageName(selectedOrder.pageId)}} <small>({{selectedOrder.pageId}})</small></template></p>
-          <p>{{selectedOrder.verifiedAd ? 'Ad '+selectedOrder.verifiedAd+' · '+(selectedOrder.adAccount || 'Unknown account') : 'Unattributed'}}</p>
-          <p v-if="selectedOrder.branchId">{{selectedOrder.branchName}} · {{selectedOrder.branchAddress}}</p>
-          <p v-if="selectedOrder.carrierCategoryId">{{selectedOrder.carrierCategoryTitle}}</p>
-          <div class="receipt-meta">
-            <div>
-              <small>{{ l({ lo: 'ຮ້ານຄ້າ / Shop:', th: 'ร้านค้า / Shop:', en: 'Shop:' }) }}</small>
-              <strong class="text-primary">{{ senderShopName }}</strong>
-            </div>
-            <div>
-              <small>{{ l({ lo: 'ເບີໂທຮ້ານ / Tel:', th: 'เบอร์โทรร้าน / Tel:', en: 'Shop Tel:' }) }}</small>
-              <span>{{ senderShopPhone }}</span>
-            </div>
-            <div>
-              <small>{{ l({ lo: 'ວັນທີ:', th: 'วันที่:', en: 'Date:' }) }}</small>
-              <span>{{ formatDate(selectedOrder.createdAt) }}</span>
-            </div>
+          <div class="receipt-paper-people">
+           <div><small>{{l({lo:'ຈາກ',th:'จาก',en:'From'})}}</small><strong>{{senderShopName||'—'}}</strong><span>{{senderShopPhone}}</span></div>
+           <div><small>{{l({lo:'ເຖິງ',th:'ถึง',en:'To'})}}</small><strong>{{selectedOrder.customerName||'—'}}</strong><span>{{selectedOrder.customerPhone}}</span></div>
           </div>
-
-          </details>
-          <div class="receipt-customer">
-            <p><strong>{{ selectedOrder.customerName }}</strong></p>
-            <p> {{ selectedOrder.customerPhone }}</p>
-            <p v-if="selectedOrder.customerAddress"> {{ selectedOrder.customerAddress }}</p>
-          </div>
-
+          <p v-if="selectedOrder.customerAddress" class="receipt-paper-address">{{compactAddress(selectedOrder.customerAddress)}}</p>
           <div class="receipt-items-list">
             <div v-for="item in selectedOrder.items" :key="item.id" class="receipt-item-row">
               <span class="ri-name">
@@ -1372,20 +1344,41 @@ async function saveStatusUpdate() {
               </dl>
             </details>
           </section>
-          <div class="receipt-badges">
-            <span class="badge-status" :class="selectedOrder.paymentStatus === 'paid' && (!selectedOrder.isCod || receiptEvidence?.settled) ? 'status-paid' : 'status-unpaid'">
-              {{ payment(selectedOrder) }} ({{ selectedOrder.paymentMethod }})
-            </span>
-            <span v-if="selectedOrder.deliveryCourier" class="courier-badge">
-               {{ selectedOrder.deliveryCourier }}
-              <strong v-if="selectedOrder.deliveryTracking">· {{ supportsAutomaticShipping(selectedOrder.deliveryCourier) && !receiptEvidence?.trackingVerified ? l({lo:'Tracking ຍັງບໍ່ຢືນຢັນ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'}) : selectedOrder.deliveryTracking }}</strong>
-            </span>
+          <div class="receipt-paper-status"><strong>{{visibleFulfillment(selectedOrder)}} · {{payment(selectedOrder)}}</strong><span>{{orderBillDescription(selectedOrder)}}<template v-if="receiptEvidence?.trackingVerified"> · {{selectedOrder.deliveryTracking}}</template></span><small v-if="selectedOrder.deliveryTracking&&!receiptEvidence?.trackingVerified&&supportsAutomaticShipping(selectedOrder.deliveryCourier)">{{l({lo:'Tracking ຍັງບໍ່ຢືນຢັນ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'})}}</small></div>
+          <details class="order-source"><summary>{{l({lo:'ການຂົນສົ່ງແລະແຈ້ງບິນ',th:'การขนส่งและแจ้งบิล',en:'Shipping and bill notice'})}}</summary><div class="detail-route">
+            <span v-if="selectedOrder.carrierBillNoticeState" class="bill-notice-status" :data-tone="customerNotice(selectedOrder.carrierBillNoticeState).tone">{{l({lo:'ໃບຝາກ',th:'ใบฝาก',en:'Bill'})}}: {{l(customerNotice(selectedOrder.carrierBillNoticeState).label)}}</span>
+            <small v-if="selectedOrder.carrierBillNoticeState && customerNotice(selectedOrder.carrierBillNoticeState).hint">{{l(customerNotice(selectedOrder.carrierBillNoticeState).hint!)}}</small>
+            <a v-if="officialNoticeBill(selectedOrder)" :href="officialNoticeBill(selectedOrder)" target="_blank" rel="noopener noreferrer">{{l({lo:'ເບິ່ງໃບຝາກຂົນສົ່ງ',th:'ดูใบฝากขนส่ง',en:'View official carrier bill'})}}</a>
+            <span v-if="selectedOrder.shipmentDraft && canPrepare(selectedOrder)">{{statusNames.drafts}} · {{selectedOrder.shipmentDraft.recipient}} · {{selectedOrder.shipmentDraft.phone}}</span>
+            <button v-if="can('pages:connect') && canPrepare(selectedOrder)" type="button" @click="prepare(selectedOrder)">{{selectedOrder.shipmentDraft?statusNames.drafts:prepareLabel}} · Anousith <v-icon icon="mdi-arrow-right" size="18"/></button>
+          </div></details>
+          <details class="order-source"><summary>{{l({lo:'ທີ່ມາ ແລະ ຂໍ້ມູນຮ້ານ',th:'ที่มาและร้านค้า',en:'Source and shop details'})}}</summary>
+          <p>{{ visibleFulfillment(selectedOrder) }} · {{ payment(selectedOrder) }} · {{ selectedOrder.warehouse?.name }}</p>
+          <p>{{orderOriginLabel(selectedOrder)}} · <template v-if="selectedOrder.customerPlatform">{{platformLabel(selectedOrder.customerPlatform)}}</template><template v-if="selectedOrder.pageId"> · {{getPageName(selectedOrder.pageId)}} <small>({{selectedOrder.pageId}})</small></template></p>
+          <p>{{selectedOrder.verifiedAd ? 'Ad '+selectedOrder.verifiedAd+' · '+(selectedOrder.adAccount || 'Unknown account') : 'Unattributed'}}</p>
+          <p v-if="selectedOrder.branchId">{{selectedOrder.branchName}} · {{selectedOrder.branchAddress}}</p>
+          <p v-if="selectedOrder.carrierCategoryId">{{selectedOrder.carrierCategoryTitle}}</p>
+          <div class="receipt-meta">
+            <div>
+              <small>{{ l({ lo: 'ຮ້ານຄ້າ / Shop:', th: 'ร้านค้า / Shop:', en: 'Shop:' }) }}</small>
+              <strong class="text-primary">{{ senderShopName }}</strong>
+            </div>
+            <div>
+              <small>{{ l({ lo: 'ເບີໂທຮ້ານ / Tel:', th: 'เบอร์โทรร้าน / Tel:', en: 'Shop Tel:' }) }}</small>
+              <span>{{ senderShopPhone }}</span>
+            </div>
+            <div>
+              <small>{{ l({ lo: 'ວັນທີ:', th: 'วันที่:', en: 'Date:' }) }}</small>
+              <span>{{ formatDate(selectedOrder.createdAt) }}</span>
+            </div>
           </div>
+
+          </details>
         </v-card-text>
 
         <v-card-actions class="receipt-actions">
           <v-btn variant="outlined" prepend-icon="mdi-content-copy" @click="copyReceiptText">
-            {{ copiedReceipt ? l({ lo: 'ຄັດລອກແລ້ວ! ✓', th: 'คัดลอกแล้ว! ✓', en: 'Copied! ✓' }) : l({ lo: 'ຄັດລອກຂໍ້ຄວາມໃບບິນ', th: 'คัดลอกข้อความใบเสร็จ', en: 'Copy Receipt Text' }) }}
+            {{ copiedReceipt ? l({ lo: 'ຄັດລອກແລ້ວ! ✓', th: 'คัดลอกแล้ว! ✓', en: 'Copied! ✓' }) : l({ lo: 'ຄັດລອກບິນ', th: 'คัดลอกข้อความใบเสร็จ', en: 'Copy Receipt Text' }) }}
           </v-btn>
           <v-btn v-if="selectedOrder.origin==='pos'" color="primary" variant="flat" prepend-icon="mdi-printer" @click="printSalesReceipt">{{l({lo:'ພິມບິນ',th:'พิมพ์ใบเสร็จ',en:'Print receipt'})}}</v-btn>
           <v-btn v-else-if="printableOrder(selectedOrder)" color="primary" variant="text" prepend-icon="mdi-printer" @click="openWaybill(selectedOrder)">
@@ -2586,6 +2579,7 @@ async function saveStatusUpdate() {
 .detail-route>a{display:inline-flex;align-items:center;min-height:44px;align-self:flex-start;text-decoration:underline;text-underline-offset:3px}
 
 @media(max-width:650px){.queue-column-head{display:none}}
+.receipt-paper-head{display:flex;justify-content:space-between;gap:10px;align-items:baseline;font-size:14px;padding-bottom:12px;border-bottom:1px dashed var(--color-border)}.receipt-paper-head strong{font-size:17px}.receipt-paper-head span{color:var(--color-text-secondary);font-size:12px}.receipt-paper-route{display:grid;grid-template-columns:1fr 20px 1fr;text-align:center;align-items:center;gap:8px;padding:12px 0;border-bottom:1px dashed var(--color-border)}.receipt-paper-route>div,.receipt-paper-people>div{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}.receipt-paper-route small,.receipt-paper-people small{font-size:12px;color:var(--color-text-secondary)}.receipt-paper-route strong,.receipt-paper-people strong{font-size:14px}.receipt-paper-people{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px 0;border-bottom:1px dashed var(--color-border)}.receipt-paper-people>div+div{border-left:1px solid var(--color-border);padding-left:12px}.receipt-paper-address{font-size:13px;padding:8px 0;color:var(--color-text-secondary)}.receipt-paper-status{display:grid;gap:4px;padding:12px 0;border-top:1px dashed var(--color-border)}.receipt-paper-status span{font-size:13px;color:var(--color-text-secondary)}.receipt-body .receipt-evidence,.receipt-body .receipt-calculations,.receipt-body .receipt-items-list{background:transparent;border-radius:0;box-shadow:none;border:0;border-top:1px dashed var(--color-border);padding:10px 0;margin:8px 0}.receipt-body .order-source{margin:4px 0;border-block:0;border-top:1px dashed var(--color-border)}
 </style>
 
 <style>
@@ -2600,4 +2594,5 @@ async function saveStatusUpdate() {
  .pos-print-line,.pos-print-total{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px dashed #999}
  .pos-print-line small{display:block}
 }
+.receipt-paper-head{display:flex;justify-content:space-between;gap:10px;align-items:baseline;font-size:14px;padding-bottom:12px;border-bottom:1px dashed var(--color-border)}.receipt-paper-head strong{font-size:17px}.receipt-paper-head span{color:var(--color-text-secondary);font-size:12px}.receipt-paper-route{display:grid;grid-template-columns:1fr 20px 1fr;text-align:center;align-items:center;gap:8px;padding:12px 0;border-bottom:1px dashed var(--color-border)}.receipt-paper-route>div,.receipt-paper-people>div{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}.receipt-paper-route small,.receipt-paper-people small{font-size:12px;color:var(--color-text-secondary)}.receipt-paper-route strong,.receipt-paper-people strong{font-size:14px}.receipt-paper-people{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px 0;border-bottom:1px dashed var(--color-border)}.receipt-paper-people>div+div{border-left:1px solid var(--color-border);padding-left:12px}.receipt-paper-address{font-size:13px;padding:8px 0;color:var(--color-text-secondary)}.receipt-paper-status{display:grid;gap:4px;padding:12px 0;border-top:1px dashed var(--color-border)}.receipt-paper-status span{font-size:13px;color:var(--color-text-secondary)}.receipt-body .receipt-evidence,.receipt-body .receipt-calculations,.receipt-body .receipt-items-list{background:transparent;border-radius:0;box-shadow:none;border:0;border-top:1px dashed var(--color-border);padding:10px 0;margin:8px 0}.receipt-body .order-source{margin:4px 0;border-block:0;border-top:1px dashed var(--color-border)}
 </style>

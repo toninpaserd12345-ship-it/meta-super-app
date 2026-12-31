@@ -55,7 +55,7 @@ assert.match(source,/data-testid="bill-notice-status"/)
 console.log('PASS customer notice status localization, no false success, official carrier link only')
 const billExports={}
 new Function('exports',ts.transpile(readFileSync(new URL('../utils/unified-bills.ts',import.meta.url),'utf8'),{module:ts.ModuleKind.CommonJS}))(billExports)
-const {unifiedBills,billSearch}=billExports
+const {unifiedBills,billSearch,billStage}=billExports
 const orders=[{id:'same',orderNumber:'SALE-1',customerPhone:'02012345678',deliveryTracking:'1234567890123',createdAt:'2026-12-30T10:00:00Z',totalAmount:110000,items:[{productName:'Shirt'}]}]
 const parcels=[{_id:'same',trackingId:'1234567890123',linkedOrderId:'same',linkedOrderNumber:'SALE-1',itemValueKIP:112000,originReceiveDate:'2026-12-31T10:00:00Z'},{_id:'same',trackingId:'1234567890123'},{_id:'unlinked',trackingId:'1234567890124',itemStatus:'REQUESTED'}]
 const batches=[{id:'same',provider:'Anousith Express',reference:'COD-1',netLak:104000,transferredAt:'2026-12-31T12:00:00Z',lines:[{orderId:'same'}]}]
@@ -79,3 +79,11 @@ assert.match(register,/key!==revision\|\|workspace!==activeAccount\.value\?\.id/
 assert.match(register,/Anousith data is incomplete/)
 assert.match(register,/o.accountId===activeAccount.value\?\.id/)
 console.log('PASS unified bill register keeps distinct records, deduplicates carrier tracking and searches links without combining amounts')
+
+assert.equal(billStage({kind:'parcel',parcel:{itemStatus:'REQUESTED'}}),'waiting')
+assert.equal(billStage({kind:'parcel',parcel:{itemStatus:'ORIGIN_BRANCH_RECEIVED_FORWARD'}}),'accepted')
+assert.equal(billStage({kind:'parcel',parcel:{itemStatus:'COMPLETED',isBackward:1}}),'returned')
+assert.equal(billStage({kind:'parcel',parcel:{itemStatus:'TRANSIT_TO_ORIGIN_BRANCH'}}),'returned')
+assert.equal(billStage({kind:'parcel',parcel:{itemStatus:'COMPLETED'}}),'completed')
+assert.equal(billStage({kind:'cod'}),'other')
+assert.equal(billStage({kind:'order',order:{fulfillmentStatus:'confirmed',carrierSyncState:'accepted'}}),'other')

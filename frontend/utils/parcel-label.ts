@@ -13,6 +13,9 @@ export interface ParcelLabel {
   origin: string
   contents: string
   cod: string
+  serviceFee?: string
+  feeNote?: string
+  estimatedTotal?: string
   reference?: string
 }
 
@@ -58,15 +61,17 @@ export function labelDocument(labels: ParcelLabel[], paper: 'thermal' | 'a4' = '
     if (label.codeKind === 'carrier' && !validCarrierTracking(label.code)) throw new Error('Unverified tracking')
     return `<article class="label"><header><strong>PACKDEE</strong><span>ໃບຕິດພັດສະດຸ</span></header>
       <div class="carrier">${escape(label.carrier)}</div>
+      <section class="parcel-contents"><small>ຊື່ພັດສະດຸ</small><b>${escape(label.contents.length>120?label.contents.slice(0,117)+'…':label.contents)}</b>${label.reference&&label.reference!==label.code?'<small>'+escape(label.reference)+'</small>':''}</section>
+      <section class="label-route"><div><small>ຕົ້ນທາງ</small><b>${escape(compactAddress(label.origin))}</b></div><div><small>ປາຍທາງ</small><b>${escape(compactAddress(label.destination))}</b></div></section>
+      <section class="label-people"><div><small>ຈາກ</small><b>${escape(label.sender)}</b>${label.senderPhone?'<div>'+escape(label.senderPhone)+'</div>':''}</div><div><small>ເຖິງ</small><strong>${escape(label.recipient)}</strong><b class="phone">${escape(label.phone)}</b></div></section>
+      <section class="label-charges"><div><small>ຄ່າຂົນສົ່ງ</small><b>${escape(label.serviceFee)}</b>${label.feeNote?'<small>'+escape(label.feeNote)+'</small>':''}</div><div><small>COD</small><b class="cod">${escape(label.cod)}</b></div></section>
+      ${label.estimatedTotal?'<section class="label-estimate"><small>ຍອດຄາດຄະເນປາຍທາງ</small><b>'+escape(label.estimatedTotal)+'</b></section>':''}
       <div class="barcode">${barcodeSvg(label.code)}</div><div class="code">${escape(label.code)}</div>
       <div class="kind">${label.codeKind === 'carrier' ? 'Tracking' : 'Order ID (ບໍ່ແມ່ນ Tracking)'}</div>
-      <section><small>ຜູ້ຮັບ</small><strong>${escape(label.recipient)}</strong><b class="phone">${escape(label.phone)}</b><div>${escape(compactAddress(label.destination))}</div></section>
-      <section><small>ຜູ້ສົ່ງ</small><b>${escape(label.sender)}${label.senderPhone?' · '+escape(label.senderPhone):''}</b><div>${escape(compactAddress(label.origin))}</div></section>
-      <section><small>COD</small><b class="cod">${escape(label.cod)}</b></section>
-      <footer><small>ສິນຄ້າ</small><div>${escape(label.contents.length>120?label.contents.slice(0,117)+'…':label.contents)}</div>${label.reference&&label.reference!==label.code?'<small>'+escape(label.reference)+'</small>':''}<small>ໃບຕິດພັດສະດຸຂອງຮ້ານ · ບໍ່ແມ່ນໃບຝາກທາງການ</small></footer></article>`
+      <footer><small>ໃບຕິດພັດສະດຸຂອງຮ້ານ · ບໍ່ແມ່ນໃບຝາກທາງການ</small></footer></article>`
   }).join('')
   return `<!doctype html><html lang="lo"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Packdee · Print labels</title><style>
-  *{box-sizing:border-box}body{margin:0;color:#111;background:#eceef2;font:12px/1.45 'Noto Sans Lao','Noto Sans Thai',Inter,system-ui,sans-serif} .toolbar{position:sticky;top:0;background:white;display:flex;align-items:center;gap:12px;padding:12px;z-index:1;flex-wrap:wrap}button{font:inherit;padding:10px 20px;border:1px solid #777;border-radius:8px;background:white}#print{background:#1655b4;color:white;border-color:#1655b4} main{display:grid;gap:12px;justify-content:center;padding:12px}.label{background:white;width:100mm;max-width:100vw;min-height:150mm;padding:4mm;display:flex;flex-direction:column;gap:1mm;border:1px solid #111;overflow-wrap:anywhere;break-inside:avoid}header{display:flex;justify-content:space-between;align-items:center;gap:5px;border-bottom:1px solid #111;padding-bottom:1mm}header strong{font-size:16px}header span,.kind,small{font-size:10px}.carrier{font-weight:700;font-size:15px;text-align:center}.barcode svg{width:100%;height:20mm;display:block}.code{text-align:center;font:700 16px/1.4 'Noto Sans Lao','Noto Sans Thai',Inter,system-ui,sans-serif}.kind{text-align:center}section{border-top:1px solid #111;padding-top:1mm;display:grid;gap:.5mm}section strong,.phone,.cod{font-size:16px}footer{border-top:1px solid #111;padding-top:1mm;display:grid;gap:.5mm}small{display:block}.toolbar p{margin:0}@page{size:${paper==='a4'?'A4':'100mm 150mm'};margin:0}@media print{body{background:#fff} .toolbar{display:none}main{display:block;padding:0}.label{width:100mm;max-width:none;min-height:0;height:auto;margin:0;border:0;break-after:page;page-break-after:always}.label:last-child{break-after:auto;page-break-after:auto}}
+  *{box-sizing:border-box}body{margin:0;color:#111;background:#eceef2;font:12px/1.45 'Noto Sans Lao','Noto Sans Thai',Inter,system-ui,sans-serif} .toolbar{position:sticky;top:0;background:white;display:flex;align-items:center;gap:12px;padding:12px;z-index:1;flex-wrap:wrap}button{font:inherit;padding:10px 20px;border:1px solid #777;border-radius:8px;background:white}#print{background:#1655b4;color:white;border-color:#1655b4} main{display:grid;gap:12px;justify-content:center;padding:12px}.label{background:white;width:100mm;max-width:100vw;min-height:150mm;padding:4mm;display:flex;flex-direction:column;gap:1mm;border:1px solid #111;overflow-wrap:anywhere;break-inside:avoid}header{display:flex;justify-content:space-between;align-items:center;gap:5px;border-bottom:1px solid #111;padding-bottom:1mm}header strong{font-size:16px}header span,.kind,small{font-size:10px}.carrier{font-weight:700;font-size:15px;text-align:center}.barcode svg{width:100%;height:20mm;display:block}.code{text-align:center;font:700 16px/1.4 'Noto Sans Lao','Noto Sans Thai',Inter,system-ui,sans-serif}.kind{text-align:center}section{border-top:1px solid #111;padding-top:1mm;display:grid;gap:.5mm}section strong,.phone,.cod{font-size:16px}footer{border-top:1px solid #111;padding-top:1mm;display:grid;gap:.5mm}.label-route,.label-people,.label-charges{grid-template-columns:1fr 1fr;gap:2mm}.label-route>div,.label-people>div,.label-charges>div{min-width:0;display:grid;align-content:start;gap:.5mm}.label-route>div+div,.label-people>div+div,.label-charges>div+div{padding-left:2mm;border-left:1px solid #aaa}.label-estimate{text-align:right}.label-route b{font-size:12px}small{display:block}.toolbar p{margin:0}@page{size:${paper==='a4'?'A4':'100mm 150mm'};margin:0}@media print{body{background:#fff} .toolbar{display:none}main{display:block;padding:0}.label{width:100mm;max-width:none;min-height:0;height:auto;margin:0;border:0;break-after:page;page-break-after:always}.label:last-child{break-after:auto;page-break-after:auto}}
   </style><style id="page-size"></style></head><body><div class="toolbar"><select id="paper-size" aria-label="ຂະໜາດເຈ້ຍ"><option value="thermal"${paper==='thermal'?' selected':''}>100 × 150 mm</option><option value="a4"${paper==='a4'?' selected':''}>A4</option></select><button id="print" type="button">ສ້າງ PDF (${items.length})</button><button id="close-print" type="button">ປິດ</button><div id="pdf-actions" hidden><a id="pdf-open" target="_blank" rel="noopener noreferrer">ເປີດ PDF</a><a id="pdf-save" download>ດາວໂຫຼດ PDF</a><button id="pdf-share" type="button" hidden>ແຊຣ໌</button></div><p id="print-warning" role="status" aria-live="polite"></p></div><main>${cards}</main></body></html>`
 }
 export function closeParcelLabels(){if(typeof document!=='undefined'){const root=document.getElementById('packdee-label-print');root?.dispatchEvent(new Event('packdee:dispose'));root?.remove()}}
@@ -95,6 +100,13 @@ export function openParcelLabels(labels: ParcelLabel[], paper: 'thermal' | 'a4' 
     #packdee-label-print .code{text-align:center;font:700 16px/1.4 var(--font-family,'Noto Sans Lao','Noto Sans Thai',Inter,system-ui,sans-serif);font-variant-numeric:tabular-nums}#packdee-label-print .kind{text-align:center}
     #packdee-label-print section,#packdee-label-print footer{border-top:1px solid #111;padding-top:1mm;display:grid;gap:.5mm}
     #packdee-label-print section strong,#packdee-label-print .phone,#packdee-label-print .cod{font-size:16px}
+    #packdee-label-print :is(.label-route,.label-people,.label-charges){grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:2mm}
+    #packdee-label-print :is(.label-route,.label-people,.label-charges)>div{min-width:0;display:grid;gap:.5mm;align-content:start}
+    #packdee-label-print :is(.label-route,.label-people,.label-charges)>div+div{border-left:1px solid #aaa;padding-left:2mm}
+    #packdee-label-print .label-route b{font-size:12px}
+    #packdee-label-print .label-estimate{text-align:right}#packdee-label-print .label-estimate b{font-size:16px}
+    #packdee-label-print .barcode{margin-top:2mm}
+    #packdee-label-print .label-people strong,#packdee-label-print .phone{font-size:14px}
     #packdee-label-print small{display:block}#packdee-label-print .toolbar p{margin:0}
     @media print{
       html,body{margin:0!important;padding:0!important;background:#fff!important;overflow:visible!important;height:auto!important}
