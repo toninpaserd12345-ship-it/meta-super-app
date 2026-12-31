@@ -49,8 +49,8 @@
 }
 .packdee-record-list { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; }
 .packdee-record { display:grid; grid-template-columns:44px minmax(0,1fr) auto; align-items:center; gap:10px; padding:8px 8px 8px 12px; border:1px solid var(--color-border-subtle); border-radius:12px; background:var(--color-surface); }
-.packdee-record-icon { display:grid; place-items:center; width:44px; height:44px; overflow:hidden; border-radius:9px; color:var(--color-primary); background:var(--color-primary-soft); }
-.packdee-record-icon img { width:100%; height:100%; object-fit:cover; }
+.packdee-record-icon { position:relative; display:grid; place-items:center; width:44px; height:44px; overflow:hidden; border-radius:9px; color:var(--color-primary); background:var(--color-primary-soft); }
+.packdee-record-icon img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
 .packdee-record-copy { display:grid; gap:2px; align-content:center; min-height:44px; min-width:0; padding:0; color:var(--color-text); text-align:start; text-decoration:none; overflow-wrap:anywhere; }
 .packdee-record-copy strong { font-size:14px; }
 .packdee-record-copy small { color:var(--color-text-secondary); font-size:12px; }

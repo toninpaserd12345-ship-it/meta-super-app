@@ -54,6 +54,11 @@ const loadError = ref('')
 const { locale, l } = useLocale()
 const { user, can, activeAccount } = useAuth()
 const liveConnected = ref(false)
+const inboxPhase=ref<'loading'|'ready'|'error'>('loading')
+const inboxProblem=ref(false)
+const conversationLimit=ref(60)
+let historyTask:{workspace:string;promise:Promise<void>}|undefined
+let historyRefreshAt=0
 let pollTimer: ReturnType<typeof setInterval> | null = null
 const messagesContainer = ref<HTMLElement | null>(null)
 
@@ -591,7 +596,7 @@ async function inviteCustomer(send:boolean){
 }
 watch(()=>[quickOrderForm.warehouseId,quickOrderForm.productId,extraItems.value.length],()=>{invitation.value=''})
 watch(activeSender, () => { shippingOrder.value=undefined; quickOrderDialog.value = false; pancakeDrawerOpen.value=false })
-watch(()=>activeAccount.value?.id,()=>{pendingQuickOrder.value=undefined;linkedOrder.value=undefined;shippingOrder.value=undefined;quickOrderDialog.value=false;leads.value={};conversations.value={};activeSender.value=null;evtSource.value?.close();if(import.meta.client)connectLiveChat()})
+watch(()=>activeAccount.value?.id,()=>{pendingQuickOrder.value=undefined;linkedOrder.value=undefined;shippingOrder.value=undefined;quickOrderDialog.value=false;leads.value={};conversations.value={};activeSender.value=null;inboxPhase.value='loading';inboxProblem.value=false;conversationLimit.value=60;historyRefreshAt=0;historyTask=undefined;evtSource.value?.close();if(import.meta.client){connectLiveChat();void fetchHistoryAndLeads()}})
 watch(quickOrderDialog, async (open, _, cleanup) => {
   if (!open || !activeSender.value || pendingQuickOrder.value) return
   let stale = false
@@ -830,6 +835,8 @@ const filteredConversations = computed<ConversationSummary[]>(() => {
   return list
 })
 
+const shownConversations=computed(()=>filteredConversations.value.slice(0,conversationLimit.value))
+watch([searchQuery,selectedStatusFilter,selectedStaffFilter,selectedChannelFilter,selectedPageFilter],()=>{conversationLimit.value=60})
 const statusCounts = computed(() => {
   const counts: Record<string, number> = { all: allConversationsList.value.length }
   for (const opt of STATUS_OPTIONS) {
@@ -1043,6 +1050,9 @@ let reconnectTimeout: any = null
 
 const messageKey = (msg: ChatMessage) => `${msg.page_id}|${msg.sender_id}|${msg.platform}|${msg.timestamp}|${msg.type}|${msg.message}`
 const mergeMessages = (items: ChatMessage[]) => {
+  const viewport=messagesContainer.value
+  const nearBottom=!viewport||viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight<100
+  const oldActive=activeSender.value
   const byKey = new Map<string, ChatMessage>()
   for (const list of Object.values(conversations.value)) for (const item of list) byKey.set(messageKey(item), item)
   for (const item of items) byKey.set(messageKey(item), { ...item, id: messageKey(item) })
@@ -1066,28 +1076,41 @@ const mergeMessages = (items: ChatMessage[]) => {
       activeSender.value = allConversationsList.value[0]?.key || null
     }
   }
-  scrollToBottom()
+  if(nearBottom||oldActive!==activeSender.value)scrollToBottom()
 }
 
-const fetchHistoryAndLeads = async (silent = false) => {
+const fetchHistoryAndLeads = async (_silent = false) => {
   const workspace=activeAccount.value?.id
-  try {
-    const [historyRes, leadsRes] = await Promise.all([
-      $fetch<{items: ChatMessage[]}>('/api/proxy/api/v1/chat/history').catch(()=>({items:[]})),
-      $fetch<{items: Lead[]}>('/api/proxy/api/v1/leads').catch(()=>({items:[]}))
-    ])
-
-    if(workspace!==activeAccount.value?.id)return
-    const leadsList = leadsRes.items || []
-    const fresh:Record<string,Lead>={}
-    for(const lead of leadsList){if(!lead.pageId||!lead.senderId)continue;const key=conversationKey(lead.pageId,lead.senderId);const old=fresh[key];if(!old||parseTimestamp(old.updatedAt)<parseTimestamp(lead.updatedAt))fresh[key]=lead}
-    leads.value=fresh
-
-    const history = historyRes.items || []
-    mergeMessages(history)
-  } catch (err) {
-    if (!silent) loadError.value = l({lo:'ໂຫຼດປະຫວັດສົນທະນາບໍ່ສຳເລັດ',th:'โหลดประวัติการสนทนาไม่สำเร็จ',en:'Conversation history could not be loaded.'})
-  }
+  if(!workspace)return
+  if(historyTask?.workspace===workspace)return historyTask.promise
+  const ticket:NonNullable<typeof historyTask>={workspace,promise:Promise.resolve()}
+  historyTask=ticket
+  ticket.promise=(async()=>{
+    try{
+      const [historyRes, leadsRes] = await Promise.allSettled([
+        $fetch<{items: ChatMessage[]}>('/api/proxy/api/v1/chat/history',{headers:{'X-Packdee-Workspace':workspace},retry:0}),
+        $fetch<{items: Lead[]}>('/api/proxy/api/v1/leads',{headers:{'X-Packdee-Workspace':workspace},retry:0})
+      ])
+      if(historyTask!==ticket||workspace!==activeAccount.value?.id)return
+      const historyOK=historyRes.status==='fulfilled'&&Array.isArray(historyRes.value.items)
+      const leadsOK=leadsRes.status==='fulfilled'&&Array.isArray(leadsRes.value.items)
+      // Keep the last verified data when either read fails; never replace leads with a fake empty list.
+      if(leadsOK&&leadsRes.status==='fulfilled'){
+        const fresh:Record<string,Lead>={}
+        for(const lead of leadsRes.value.items){if(!lead.pageId||!lead.senderId)continue;const key=conversationKey(lead.pageId,lead.senderId);const old=fresh[key];if(!old||parseTimestamp(old.updatedAt)<parseTimestamp(lead.updatedAt))fresh[key]=lead}
+        leads.value=fresh
+      }
+      if(historyOK&&historyRes.status==='fulfilled')mergeMessages(historyRes.value.items)
+      inboxProblem.value=!historyOK||!leadsOK
+      inboxPhase.value=historyOK&&leadsOK?'ready':allConversationsList.value.length?'ready':'error'
+    }finally{
+      if(historyTask===ticket&&workspace===activeAccount.value?.id){
+        historyRefreshAt=Date.now()
+        historyTask=undefined
+      }
+    }
+  })()
+  return ticket.promise
 }
 
 const connectLiveChat = () => {
@@ -1146,7 +1169,7 @@ onMounted(() => {
   }
   connectLiveChat()
   void fetchHistoryAndLeads()
-  pollTimer = setInterval(() => { void fetchHistoryAndLeads(true) }, 3000)
+  pollTimer = setInterval(() => { if(!liveConnected.value||Date.now()-historyRefreshAt>=15000)void fetchHistoryAndLeads(true) }, 3000)
 })
 
 onUnmounted(() => {
@@ -1154,6 +1177,7 @@ onUnmounted(() => {
     evtSource.value.close()
   }
   clearTimeout(reconnectTimeout)
+  historyTask=undefined
   if (pollTimer) clearInterval(pollTimer)
 })
 
@@ -1244,12 +1268,14 @@ const formatTime = (ts: string) => {
       <button v-if="chatFiltersOpen&&chatFilterCount" class="inbox-clear" type="button" @click="selectedStaffFilter='all';selectedChannelFilter='all';selectedPageFilter='all'">{{l({lo:'ລ້າງຕົວກອງ',th:'ล้างตัวกรอง',en:'Clear filters'})}}</button>
       <div class="conversation-list">
         <ClientOnly>
-          <div v-if="filteredConversations.length === 0" class="empty-list">
+          <v-skeleton-loader v-if="inboxPhase==='loading'&&!filteredConversations.length" type="list-item-avatar-three-line, list-item-avatar-three-line, list-item-avatar-three-line" aria-busy="true"/>
+          <div v-if="inboxProblem" class="inbox-history-warning" role="status"><span>{{l({lo:'ໂຫຼດແຊັດບາງສ່ວນບໍ່ສຳເລັດ',th:'โหลดแชทบางส่วนไม่สำเร็จ',en:'Some conversations could not be loaded'})}}</span><button type="button" @click="fetchHistoryAndLeads()">{{l({lo:'ລອງໃໝ່',th:'ลองใหม่',en:'Retry'})}}</button></div>
+          <div v-if="inboxPhase==='ready'&&!inboxProblem&&filteredConversations.length === 0" class="empty-list">
             <v-icon icon="mdi-chat-question-outline" size="32" class="mb-2"/>
             <p>{{locale==='lo'?'ບໍ່ພົບການສົນທະນາ':'No conversations found.'}}</p>
           </div>
           <div
-            v-for="item in filteredConversations"
+            v-for="item in shownConversations"
             :key="item.key"
             class="conv-item" tabindex="0" role="button"
             :aria-current="activeSender===item.key?'true':undefined"
@@ -1262,7 +1288,7 @@ const formatTime = (ts: string) => {
                 v-if="item.senderPic"
                 :src="item.senderPic"
                 alt="Profile"
-                class="avatar-img"
+                class="avatar-img" loading="lazy"
               />
               <v-icon v-else :icon="item.platform==='whatsapp'?'mdi-whatsapp':item.platform==='instagram'?'mdi-instagram':'mdi-facebook-messenger'" />
               <span class="platform-mini-badge" :class="item.platform">
@@ -1296,6 +1322,7 @@ const formatTime = (ts: string) => {
               </div>
             </div>
           </div>
+          <button v-if="shownConversations.length<filteredConversations.length" type="button" class="conversation-more" @click="conversationLimit+=60">{{l({lo:'ເບິ່ງເພີ່ມ',th:'ดูเพิ่มเติม',en:'Show more'})}} · {{shownConversations.length}} / {{filteredConversations.length}}</button>
         </ClientOnly>
       </div>
     </div>
@@ -3679,6 +3706,10 @@ const formatTime = (ts: string) => {
 .chat-layout .sidebar-header :deep(.packdee-list-controls){margin-bottom:0}
 .chat-layout .channel-filters select{min-height:44px;font-size:13px}
 .chat-layout .conv-item.active{box-shadow:none;background:var(--color-primary-softer)}
+.inbox-history-warning{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;background:var(--color-warning-soft);color:#754600;font-size:13px}
+.inbox-history-warning button,.conversation-more{min-height:44px;color:var(--color-primary);font-weight:600;border:0;background:transparent;cursor:pointer}
+.conversation-more{display:block;width:100%;border-top:1px solid var(--color-border-subtle);margin:0;padding:10px 14px;text-align:center;font-size:14px}
+.conversation-more:hover{background:var(--color-surface-soft)}
 </style>
 
 <style scoped>.quick-fields{border:0;padding:0;margin:0;min-width:0;display:contents}.inbox-filter-toggle {display:inline-flex;align-items:center;gap:5px;min-height:44px;min-width:44px;border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-text-secondary);border-radius:8px;padding:0 9px;cursor:pointer;font-size:13px}
@@ -3688,4 +3719,8 @@ const formatTime = (ts: string) => {
 .chat-layout .sidebar-header :deep(.packdee-list-controls){margin-bottom:0}
 .chat-layout .channel-filters select{min-height:44px;font-size:13px}
 .chat-layout .conv-item.active{box-shadow:none;background:var(--color-primary-softer)}
+.inbox-history-warning{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;background:var(--color-warning-soft);color:#754600;font-size:13px}
+.inbox-history-warning button,.conversation-more{min-height:44px;color:var(--color-primary);font-weight:600;border:0;background:transparent;cursor:pointer}
+.conversation-more{display:block;width:100%;border-top:1px solid var(--color-border-subtle);margin:0;padding:10px 14px;text-align:center;font-size:14px}
+.conversation-more:hover{background:var(--color-surface-soft)}
 </style>

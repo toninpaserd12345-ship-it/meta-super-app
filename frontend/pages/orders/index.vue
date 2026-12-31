@@ -879,7 +879,7 @@ async function saveStatusUpdate() {
           <strong>{{order.customerName || order.orderNumber}}</strong>
           <span class="queue-mobile-stage queue-stage" :data-state="order.fulfillmentStatus">{{visibleFulfillment(order)}}</span>
           <small>{{order.customerPhone}} · {{formatDate(order.createdAt)}}</small>
-          <small>{{l({lo:'ເລກ Order',th:'เลขออเดอร์',en:'Order no.'})}} {{order.orderNumber}}</small>
+          <small class="queue-order-id" :title="order.orderNumber">{{l({lo:'ເລກ Order',th:'เลขออเดอร์',en:'Order no.'})}} {{order.orderNumber}}</small>
           <small v-if="order.pageId" class="source-line" :title="order.pageId">{{platformLabel(order.customerPlatform)}} · {{getPageName(order.pageId)}} · {{orderOriginLabel(order)}}</small>
           <small v-else class="source-line">{{orderOriginLabel(order)}}</small>
         </button>
@@ -3252,7 +3252,11 @@ async function saveStatusUpdate() {
  .orders-page .queue-mobile-stage[data-state=delivered]{color:#17663b;background:#e1f5e9}
  .orders-page .queue-mobile-stage:is([data-state=returned],[data-state=cancelled]){color:#a02f2b;background:#fee8e7}
  .orders-page .queue-desktop-stage{display:none}
- .orders-page .queue-line{gap:12px}
+ .orders-page .queue-line{gap:8px}
+ .orders-page .queue-customer small{font-size:12px;line-height:1.55}
+ .orders-page .queue-order-id{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .orders-page .queue-customer .source-line{display:block;line-height:1.5}
+ .orders-page .queue-actions{padding-top:2px}
  .orders-page .queue-line>div:nth-child(3){gap:6px;font-size:13px;border-top:1px solid #edf0f4;padding-top:10px}
 }
 .queue-column-head{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr) auto;gap:12px;padding:12px 16px;border-bottom:1px solid var(--color-border-subtle);color:var(--color-text-secondary);font-size:12px;font-weight:600;background:var(--color-surface-soft);border-radius:12px 12px 0 0}

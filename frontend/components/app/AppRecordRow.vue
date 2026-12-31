@@ -9,8 +9,8 @@ function onImageError(){imageFailed.value=true;emit('imageError')}
 <template>
   <article class="packdee-record" :class="{ 'packdee-record-card': $slots.facts }">
     <span class="packdee-record-icon">
+      <v-icon :icon="icon" size="21" aria-hidden="true"/>
       <img v-if="image&&!imageFailed" :src="image" alt="" loading="lazy" referrerpolicy="no-referrer" @error="onImageError"/>
-      <v-icon v-else :icon="icon" size="21" aria-hidden="true"/>
     </span>
     <NuxtLink v-if="to" :to="to" class="packdee-record-copy"><strong>{{ title }}</strong><small v-if="subtitle">{{ subtitle }}</small></NuxtLink>
     <button v-else type="button" class="packdee-record-copy" @click="$emit('open')">

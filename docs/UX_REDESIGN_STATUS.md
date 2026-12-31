@@ -16,8 +16,15 @@
 - Local actual Web sign-in using an isolated synthetic account: desktop and 390px; show/hide password and language; correct owner redirect.
 - Local Web dashboard using explicitly synthetic fixture: 390/1280px, no document overflow, Today / custom filter, exact selected period, role navigation and work center search.
 - Source-level UI audit of 46 Vue page files: 0 unlabeled Vuetify icon-only buttons and 0 images missing alt. Remaining sub-12px typography is thermal receipt print text, not interactive UI. Existing raw colors/gradients remain inventory work, not a complete design-system migration.
-- Isolated release gate PASS before final small aria-label/font fixes. Exact candidate build and final frontend tests are being verified before production.
+- Isolated release gate PASS before final small aria-label/font fixes. Exact final frontend typecheck, navigation, media, automation, manual order, mobile viewport, push tests and Cloudflare build PASS. Production release 7937850: https://7be34fdf.meta-super-app-frontend.pages.dev.
 - No real orders, payments, carrier sync mutations, ad updates, or outgoing customer messages were created by this UX pass.
+
+## Production smoke (7937850, Dec 31 12:33 ICT)
+
+- Canonical owner overview desktop 1280 and mobile 390: no overflow; actual source data loaded, recorded cash and operating contribution correctly unknown when evidence is incomplete. New brand SVG loaded.
+- Canonical mobile Orders and Products: 390px document width, actual 3 orders and 6 products. POS receipt history filters to exactly 1 of 3 existing orders. No creation/write action.
+- Canonical Live Chat: compact filters work, 585 actual conversations loaded; noticed false empty state during initial load and excessive DOM rows. Follow-up improves loading/error state, 60-row progressive list, dedupes concurrent reads and keeps last verified data on failed refresh.
+- No real external actions were taken.
 
 ## Next visual and workflow coverage
 
