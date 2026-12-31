@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {openParcelLabels,validCarrierTracking,type ParcelLabel} from '~/utils/parcel-label'
 import { businessDateKey, formatBusinessDateTime } from "~/utils/business-time"
 import {describeAnousithError} from "~/utils/anousith-error"
 import {carrierAdoptionKey,restoreCarrierAdoption,freshAdoptionRejected,type PendingCarrierAdoption} from '~/utils/carrier-adoption-recovery'
@@ -89,6 +90,21 @@ const filtered=computed(()=>rows.value.filter(p=>{
  return !q||[p.trackingId,p._id,p.itemName,p.receiverName,p.receiverPhone].some(x=>String(x||'').toLowerCase().includes(q))||(/^\+?[\d\s()-]+$/.test(q)&&phone(p.receiverPhone||'').includes(phone(q)))
 }))
 const visible=computed(()=>filtered.value.slice((page.value-1)*pageSize.value,page.value*pageSize.value))
+const labelSelection=ref<string[]>([])
+const labelError=ref('')
+function canPrintParcel(p:Parcel){
+ return !p.requestedOnly&&!p.statusOnly&&validCarrierTracking(p.trackingId)&&!!p.receiverName&&!!p.receiverPhone&&!p.itemStatus.includes('BACKWARD')&&p.isBackward!==1&&!['CANCELLED','COMPLETED'].includes(p.itemStatus)
+}
+const printableParcels=computed(()=>visible.value.filter(canPrintParcel))
+const selectedParcels=computed(()=>printableParcels.value.filter(p=>labelSelection.value.includes(p.trackingId)))
+function selectParcelLabels(){labelSelection.value=printableParcels.value.slice(0,100).map(p=>p.trackingId)}
+function printParcels(parcels:Parcel[]){
+ labelError.value=''
+ const labels:ParcelLabel[]=parcels.filter(canPrintParcel).map(p=>({code:p.trackingId,codeKind:'carrier',carrier:'Anousith Express',recipient:p.receiverName,phone:p.receiverPhone,destination:p.destBranchId?.branch_name||'',sender:activeAccount.value?.name||'',origin:p.originBranchId?.branch_name||'',contents:p.itemName,cod:cod(p),reference:p.linkedOrderNumber}))
+ try{if(openParcelLabels(labels))return}catch{}
+ labelError.value=l({lo:'ເປີດໜ້າພິມບໍ່ໄດ້. ອະນຸຍາດ Pop-ups.',th:'เปิดหน้าพิมพ์ไม่ได้ อนุญาตป๊อปอัป',en:'Unable to open print preview. Allow pop-ups.'})
+}
+watch([from,through,()=>activeAccount.value?.id,search,scope,billType,parcelState,lane,page],()=>{labelSelection.value=[];labelError.value=''})
 const valid=computed(()=>!!from.value&&!!through.value&&through.value<=today&&Date.parse(through.value)>=Date.parse(from.value)&&(Date.parse(through.value)-Date.parse(from.value))/86400000<=30)
 const money=(value:number|null|undefined,cur='LAK')=>value==null?'—':Number(value).toLocaleString('en-US')+' '+cur
 function cod(p:Parcel){
@@ -431,6 +447,12 @@ onMounted(()=>{restoreAdoption();void load()})
     <label>{{l({lo:'ທີ່ມາບິນ',th:'ที่มาบิล',en:'Bill source'})}}<select v-model="scope"><option v-for="source in billSources" :key="source.value" :value="source.value">{{l(source.label)}}</option></select></label>
    </div>
    <p class="muted">{{filtered.length?((page-1)*pageSize+1):0}}–{{Math.min(page*pageSize,filtered.length)}} / {{filtered.length}} {{l({lo:'ລາຍການ',th:'รายการ',en:'results'})}}</p>
+   <div v-if="printableParcels.length" class="bill-actions" style="margin:8px 0">
+    <v-btn variant="text" size="small" @click="selectParcelLabels">{{l({lo:'ເລືອກບິນໃນໜ້ານີ້',th:'เลือกบิลในหน้านี้',en:'Select this page'})}}</v-btn>
+    <v-btn v-if="labelSelection.length" variant="text" size="small" @click="labelSelection=[]">{{l({lo:'ລ້າງ',th:'ล้าง',en:'Clear'})}}</v-btn>
+    <v-btn color="primary" size="small" prepend-icon="mdi-printer" :disabled="!selectedParcels.length" @click="printParcels(selectedParcels)">{{l({lo:'ພິມສະຕິກເກີ',th:'พิมพ์สติกเกอร์',en:'Print labels'})}} ({{selectedParcels.length}})</v-btn>
+   </div>
+   <p v-if="labelError" role="alert">{{labelError}}</p>
    <article v-for="parcel in visible" :key="parcel._id||parcel.trackingId" class="bill">
     <header class="bill-head">
      <div class="bill-identity"><v-icon icon="mdi-package-variant-closed" size="24" class="parcel-icon"/><div class="bill-title"><strong>{{parcel.requestedOnly?l({lo:'ບິນລໍຖ້າສາຂາຮັບ',th:'บิลรอสาขารับ',en:'Awaiting branch acceptance'}):parcel.statusOnly?l({lo:'ສະເພາະສະຖານະຂົນສົ່ງ',th:'เฉพาะสถานะขนส่ง',en:'Carrier status only'}):parcel.itemName||'—'}}</strong><small>Tracking: {{parcel.trackingId||'—'}}<template v-if="parcel.requestedOnly"> · ID {{parcel._id}}</template></small></div></div>
@@ -445,6 +467,8 @@ onMounted(()=>{restoreAdoption();void load()})
     <footer class="bill-footer">
      <div class="bill-evidence"><span class="bill-source-tag" :data-source="billSource(parcel)">{{sourceLabel(parcel)}}</span><span class="link-state" :data-linked="!!parcel.linkedOrderId"><v-icon :icon="parcel.linkedOrderId?'mdi-link-variant':'mdi-link-variant-off'" size="16"/>{{parcel.linkedOrderId?l({lo:'ເຊື່ອມ Order ແລ້ວ',th:'เชื่อมออเดอร์แล้ว',en:'Linked to order'}):l({lo:'ຍັງບໍ່ເຊື່ອມ Order',th:'ยังไม่เชื่อมออเดอร์',en:'Unlinked'})}}<template v-if="parcel.linkedOrderNumber"> · {{parcel.linkedOrderNumber}}</template></span><small v-if="!parcel.requestedOnly&&!parcel.statusOnly&&String(parcel.isCod)==='1'">{{parcel.isSummary===1?l({lo:'ສະຫຼຸບ COD ແລ້ວ · ຍັງບໍ່ກວດເງິນເຂົ້າ',th:'สรุป COD แล้ว · ยังไม่ตรวจเงินเข้า',en:'COD summarized · transfer unverified'}):l({lo:'COD ຍັງບໍ່ຢືນຢັນຮັບເງິນ',th:'COD ยังไม่ยืนยันเงินเข้า',en:'COD remittance unverified'})}}<template v-if="parcel.status_pay_by_bank"> · {{parcel.status_pay_by_bank}}</template></small><small v-if="parcel.billNumber&&String(parcel.billNumber)!=='0'">{{l({lo:'ເລກອ້າງອີງຂົນສົ່ງ',th:'เลขอ้างอิงขนส่ง',en:'Carrier reference'})}} {{parcel.billNumber}}</small></div>
      <div class="bill-actions">
+      <input v-if="canPrintParcel(parcel)" v-model="labelSelection" type="checkbox" :value="parcel.trackingId" :aria-label="'Select label '+parcel.trackingId"/>
+      <v-btn v-if="canPrintParcel(parcel)" variant="text" size="small" prepend-icon="mdi-printer" @click="printParcels([parcel])">{{l({lo:'ພິມສະຕິກເກີ',th:'พิมพ์สติกเกอร์',en:'Print label'})}}</v-btn>
       <v-btn v-if="carrierBillLink(parcel)" variant="text" size="small" prepend-icon="mdi-file-document-outline" :href="carrierBillLink(parcel)" target="_blank" rel="noopener noreferrer">{{l({lo:'ເບິ່ງບິນ',th:'ดูบิล',en:'View bill'})}}</v-btn>
       <v-btn v-if="parcel.linkedOrderId" variant="tonal" color="primary" size="small" :to="{path:'/orders',query:{order:parcel.linkedOrderId}}">{{l({lo:'ເປີດ Order',th:'เปิดออเดอร์',en:'Open order'})}}</v-btn>
       <v-btn v-if="!inbox?.partial&&!parcel.requestedOnly&&!parcel.statusOnly&&!parcel.linkedOrderId&&can('orders:update')" variant="text" size="small" @click="openLink(parcel)">{{l({lo:'ເຊື່ອມ Order',th:'เชื่อมออเดอร์',en:'Link order'})}}</v-btn>

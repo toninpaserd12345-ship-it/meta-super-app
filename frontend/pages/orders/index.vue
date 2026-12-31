@@ -3,6 +3,7 @@ import { formatBusinessDateTime, formatBusinessTime } from "~/utils/business-tim
 import {checkoutErrorCode} from "~/utils/pos-recovery"
 import {manualRecoveryKey,restoreManualOrder,clearRejectedManual,type PendingManualOrder} from "~/utils/manual-order-recovery"
 import { validOrderPhone } from "~/utils/order-phone"
+import { barcodeSvg, openParcelLabels, validCarrierTracking, type ParcelLabel } from '~/utils/parcel-label'
 import { orderReceiptEvidence } from "~/utils/order-receipt-evidence"
 import { platformLabel } from "~/utils/chat-channel"
 import { supportsAutomaticShipping, shippingChoices } from "~/utils/shipping-providers"
@@ -248,68 +249,44 @@ function applyWarehouseToSender(w: Warehouse) {
   senderShopAddress.value = w.address||''
 }
 
-// Anousith Express Waybill Printing Modal
+// Packdee Packing Label Printing Modal
 const waybillDialog = ref(false)
 const waybillOrder = ref<Order | null>(null)
 const waybillPrintSize = ref<'thermal' | 'a4'>('thermal')
 
+function printableOrder(order: Order) {
+  return order.origin!=='pos' && !!order.deliveryCourier && order.deliveryCourier!=='Store Pickup' &&
+    ['pending','confirmed','shipping'].includes(order.fulfillmentStatus) &&
+    (!supportsAutomaticShipping(order.deliveryCourier) || (order.carrierSyncState==='synced' && validCarrierTracking(order.deliveryTracking)))
+}
+function orderLabel(order: Order, useCurrentSender=false): ParcelLabel {
+  if(!useCurrentSender)initSenderInfo(order)
+  const verified=supportsAutomaticShipping(order.deliveryCourier)&&order.carrierSyncState==='synced'&&validCarrierTracking(order.deliveryTracking)
+  const evidence=orderReceiptEvidence(order,supportsAutomaticShipping(order.deliveryCourier))
+  const cod=order.isCod===true&&order.paymentStatus==='unpaid'&&!evidence.settled
+    ? evidence.cod===null?'ກວດຍອດ COD / Verify COD':formatMoney(evidence.cod,order.currency)
+    : order.paymentStatus==='paid'||evidence.settled||order.isCod===false?'0 / Non-COD':'—'
+  return {code:verified?order.deliveryTracking!:order.orderNumber,codeKind:verified?'carrier':'order',carrier:order.deliveryCourier||'—',recipient:order.customerName||'',phone:order.customerPhone||'',destination:[order.branchName,order.customerAddress].filter(Boolean).join(' · '),sender:senderShopName.value,origin:[order.shippingOriginBranchName,senderShopAddress.value].filter(Boolean).join(' · '),contents:order.shipmentDraft?.parcelName||order.items?.map(i=>i.productName+' × '+i.quantity).join(', ')||'',cod,reference:order.orderNumber}
+}
+function printLabels(labels: ParcelLabel[], paper:'thermal'|'a4'='thermal') {
+  try { if(openParcelLabels(labels,paper))return } catch {}
+  noticeType.value='error'
+  notice.value=l({lo:'ເປີດໜ້າພິມບໍ່ໄດ້. ກວດ Tracking ແລະອະນຸຍາດ Pop-ups.',th:'เปิดหน้าพิมพ์ไม่ได้ ตรวจ Tracking และอนุญาตป๊อปอัป',en:'Unable to open print preview. Check tracking and allow pop-ups.'})
+}
 function openWaybill(order: Order) {
   if(order.origin==='pos'){openReceipt(order);void printSalesReceipt();return}
-  if (supportsAutomaticShipping(order.deliveryCourier)) {
-    if (order.carrierSyncState==='synced' && order.deliveryTracking) {
-      window.open('https://app.anousith.express/landing/search_tracking/bill_share?tacking_number='+encodeURIComponent(order.deliveryTracking),'_blank','noopener,noreferrer')
-    } else {
-      noticeType.value='error'
-      notice.value=l({lo:'ຕ້ອງ Sync ກັບ Anousith ກ່ອນພິມໃບຝາກຈິງ',th:'ต้อง Sync กับ Anousith ก่อนพิมพ์ใบฝากจริง',en:'Sync with Anousith before printing the carrier bill.'})
-    }
-    return
-  }
-  waybillOrder.value = order
+  if(!printableOrder(order))return
+  if(supportsAutomaticShipping(order.deliveryCourier)){printLabels([orderLabel(order)]);return}
+  waybillOrder.value=order
   initSenderInfo(order)
-  waybillDialog.value = true
+  waybillDialog.value=true
 }
-
 function triggerPrint() {
-  if (typeof window !== 'undefined') {
-    window.print()
-  }
+  if(waybillOrder.value)printLabels([orderLabel(waybillOrder.value,true)],waybillPrintSize.value)
 }
-
-function extractDestination(address?: string) {
-  if (!address) return 'VTE / ປາຍທາງ'
-  const provinces = [
-    'ວຽງຈັນ', 'ນະຄອນຫຼວງ', 'ຫຼວງພະບາງ', 'ຈຳປາສັກ', 'ສະຫວັນນະເຂດ', 'ຄຳມ່ວນ',
-    'ບໍລິຄຳໄຊ', 'ຊຽງຂວາງ', 'ຫົວພັນ', 'ອຸດົມໄຊ', 'ບໍ່ແກ້ວ', 'ຫຼວງນ້ຳທາ',
-    'ຜົ້ງສາລີ', 'ໄຊຍະບູລີ', 'ສາລະວັນ', 'ເຊກອງ', 'ອັດຕະປື', 'ໄຊສົມບູນ'
-  ]
-  for (const prov of provinces) {
-    if (address.includes(prov)) return prov
-  }
-  return address.split(',')[0] || 'VTE / ປາຍທາງ'
-}
-
-function generateBarcodePattern(text: string): { width: number; x: number }[] {
-  const bars: { width: number; x: number }[] = []
-  let currentX = 10
-  bars.push({ width: 2, x: currentX }); currentX += 4
-  bars.push({ width: 1, x: currentX }); currentX += 3
-  bars.push({ width: 3, x: currentX }); currentX += 5
-
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i)
-    const w1 = (code % 3) + 1
-    const s1 = ((code >> 1) % 2) + 2
-    const w2 = ((code >> 2) % 3) + 1
-    const s2 = ((code >> 3) % 2) + 2
-    bars.push({ width: w1, x: currentX }); currentX += w1 + s1
-    bars.push({ width: w2, x: currentX }); currentX += w2 + s2
-  }
-
-  bars.push({ width: 3, x: currentX }); currentX += 5
-  bars.push({ width: 1, x: currentX }); currentX += 3
-  bars.push({ width: 2, x: currentX }); currentX += 4
-  return bars
-}
+const labelSelection=ref<string[]>([])
+watch(()=>activeAccount.value?.id,()=>{labelSelection.value=[];waybillDialog.value=false;waybillOrder.value=null})
+function extractDestination(address?:string){return address?.split(',')[0]||'—'}
 
 // Status Update Modal
 const statusDialog = ref(false)
@@ -470,6 +447,11 @@ async function savedDraft(result?:{state:string;parcelId?:string;trackingId?:str
 }
 watch(()=>activeAccount.value?.id,()=>{preparing.value=undefined;statusDialog.value=false;receiptDialog.value=false;createDialog.value=false})
 // Filtered Orders
+const printEligible=computed(()=>filteredOrders.value.filter(printableOrder))
+const selectedPrintOrders=computed(()=>printEligible.value.filter(o=>labelSelection.value.includes(o.id)))
+watch([searchQuery,activeTab,selectedWarehouseFilter,orderPaymentFilter,orderChannelFilter,orderPageFilter,orderCarrierFilter,orderOriginFilter],()=>{labelSelection.value=[]})
+function selectPrintOrders(){labelSelection.value=printEligible.value.slice(0,100).map(o=>o.id)}
+function printSelectedOrders(){printLabels(selectedPrintOrders.value.map(o=>orderLabel(o)))}
 const filteredOrders = computed(() => {
   return orders.value.filter((order) => {
     if(orderChannelFilter.value!=='all' && orderChannelKey(order)!==orderChannelFilter.value)return false
@@ -944,6 +926,7 @@ async function saveStatusUpdate() {
     <p v-if="pending" role="status" class="queue-empty">{{l({lo:'ກຳລັງໂຫຼດ…',th:'กำลังโหลด…',en:'Loading orders…'})}}</p>
     <p v-else-if="!filteredOrders.length && !error" class="queue-empty">{{ orders.length?l({lo:'ບໍ່ພົບອໍເດີ',th:'ไม่พบออเดอร์',en:'No matching orders'}):l({lo:'ຍັງບໍ່ມີອໍເດີ',th:'ยังไม่มีออเดอร์',en:'No orders yet'}) }}</p>
     <section v-else class="queue" aria-label="Orders">
+      <div v-if="printEligible.length" class="queue-count"><button type="button" @click="selectPrintOrders">{{l({lo:'ເລືອກບິນ (ສູງສຸດ 100)',th:'เลือกบิล (สูงสุด 100)',en:'Select labels (max 100)'})}}</button><button v-if="labelSelection.length" type="button" @click="labelSelection=[]">{{l({lo:'ລ້າງ',th:'ล้าง',en:'Clear'})}}</button><button type="button" :disabled="!selectedPrintOrders.length" @click="printSelectedOrders"><v-icon icon="mdi-printer" size="18"/> {{l({lo:'ພິມສະຕິກເກີ',th:'พิมพ์สติกเกอร์',en:'Print labels'})}} ({{selectedPrintOrders.length}})</button></div>
       <header class="queue-column-head"><span>{{l({lo:'ລູກຄ້າ / ອໍເດີ',th:'ลูกค้า / ออเดอร์',en:'Customer / order'})}}</span><span>{{l({lo:'ຍອດ ແລະສິນຄ້າ',th:'ยอดและสินค้า',en:'Total & items'})}}</span><span>{{l({lo:'ສະຖານະ / ຂົນສົ່ງ',th:'สถานะ / ขนส่ง',en:'Status / shipping'})}}</span><span>{{l({lo:'ຈັດການ',th:'จัดการ',en:'Actions'})}}</span></header>
       <article v-for="order in filteredOrders" :key="order.id" class="queue-line">
         <button type="button" class="queue-customer" @click="openReceipt(order)">
@@ -971,12 +954,13 @@ async function saveStatusUpdate() {
           <a v-if="order.labelUrl"  :href="order.labelUrl" target="_blank" rel="noopener noreferrer">Label</a>
         </div>
         <div class="queue-actions">
+          <input v-if="printableOrder(order)" v-model="labelSelection" type="checkbox" :value="order.id" :disabled="labelSelection.length>=100&&!labelSelection.includes(order.id)" :aria-label="'Select label '+order.orderNumber" />
           <button v-if="order.carrierSyncState==='accepted' && can('pages:connect')" type="button" :disabled="carrierChecking===order.id" @click="reconcileCarrier(order)">{{l({lo:'ກວດ Tracking',th:'ตรวจเลขพัสดุ',en:'Check tracking'})}}</button>
           <button v-if="can('pages:connect') && canPrepare(order) && !order.shipmentDraft" type="button" data-testid="prepare-shipment" @click="prepare(order)">{{prepareLabel}}</button>
           <button v-if="can('pages:connect')" type="button" @click="openStatusModal(order)">{{l({lo:'ອັບເດດ',th:'อัปเดต',en:'Update'})}}</button>
           <button type="button" data-testid="edit-shipment-draft" v-if="order.shipmentDraft && canPrepare(order) && can('pages:connect')" @click="prepare(order)">{{l({lo:'ແກ້ຮ່າງ',th:'แก้ไขร่าง',en:'Edit draft'})}}</button>
           <button type="button" aria-label="Order details" @click="openReceipt(order)"><v-icon icon="mdi-chevron-right" size="20"/></button>
-          <button v-if="order.origin!=='pos' && order.deliveryCourier && order.deliveryCourier!=='Store Pickup' && (!supportsAutomaticShipping(order.deliveryCourier) || (order.carrierSyncState==='synced' && order.deliveryTracking))" type="button" aria-label="Print waybill" title="Print waybill" @click="openWaybill(order)"><v-icon icon="mdi-printer-outline" size="18"/></button>
+          <button v-if="printableOrder(order)" type="button" aria-label="Print parcel label" title="Print parcel label" @click="openWaybill(order)"><v-icon icon="mdi-printer-outline" size="18"/></button>
         </div>
       </article>
     </section>
@@ -1392,8 +1376,8 @@ async function saveStatusUpdate() {
             {{ copiedReceipt ? l({ lo: 'ຄັດລອກແລ້ວ! ✓', th: 'คัดลอกแล้ว! ✓', en: 'Copied! ✓' }) : l({ lo: 'ຄັດລອກຂໍ້ຄວາມໃບບິນ', th: 'คัดลอกข้อความใบเสร็จ', en: 'Copy Receipt Text' }) }}
           </v-btn>
           <v-btn v-if="selectedOrder.origin==='pos'" color="primary" variant="flat" prepend-icon="mdi-printer" @click="printSalesReceipt">{{l({lo:'ພິມບິນ',th:'พิมพ์ใบเสร็จ',en:'Print receipt'})}}</v-btn>
-          <v-btn v-else-if="selectedOrder.deliveryCourier && selectedOrder.deliveryCourier!=='Store Pickup' && (!supportsAutomaticShipping(selectedOrder.deliveryCourier) || receiptEvidence?.trackingVerified)" color="primary" variant="text" prepend-icon="mdi-printer" @click="openWaybill(selectedOrder)">
-            {{ l({ lo: 'ພິມໃບຝາກ', th: 'พิมพ์ใบส่ง', en: 'Print waybill' }) }}
+          <v-btn v-else-if="printableOrder(selectedOrder)" color="primary" variant="text" prepend-icon="mdi-printer" @click="openWaybill(selectedOrder)">
+            {{ l({ lo: 'ພິມສະຕິກເກີ', th: 'พิมพ์สติกเกอร์', en: 'Print label' }) }}
           </v-btn>
           <v-spacer/>
           <v-btn v-if="can('pages:connect')" color="primary" variant="flat" @click="receiptDialog=false;openStatusModal(selectedOrder)">{{l({lo:'ອັບເດດ',th:'อัปเดต',en:'Update'})}}</v-btn>
@@ -1552,17 +1536,17 @@ async function saveStatusUpdate() {
       </v-card>
     </AppEditorDialog>
 
-    <!-- Anousith Express Waybill Print Modal -->
+    <!-- Packdee Packing Label Print Modal -->
     <v-dialog v-model="waybillDialog" max-width="580" scrollable>
       <v-card v-if="waybillOrder" class="dialog-card waybill-modal-card">
         <v-card-title class="dialog-header no-print">
           <div class="d-flex align-center gap-2">
-            <span class="anousith-badge-icon">AN</span>
+            <span class="anousith-badge-icon">P</span>
             <div>
               <h3 class="mb-0 text-subtitle-1 font-weight-bold">
-                {{ l({ lo: 'ໃບປະໜ້າພັດສະດຸ ອານຸສິດ (Waybill)', th: 'ใบปะหน้าพัสดุ อานุสิต (Waybill)', en: 'Anousith Express Waybill' }) }}
+                {{ l({ lo: 'ໃບຕິດພັດສະດຸ Packdee', th: 'ใบติดพัสดุ Packdee', en: 'Packdee Packing Label' }) }}
               </h3>
-              <small class="text-muted">#{{ waybillOrder.orderNumber }} · {{ waybillOrder.deliveryCourier || 'Anousith Express' }}</small>
+              <small class="text-muted">#{{ waybillOrder.orderNumber }} · {{ waybillOrder.deliveryCourier || '—' }}</small>
             </div>
           </div>
         </v-card-title>
@@ -1688,19 +1672,19 @@ async function saveStatusUpdate() {
             <div class="an-header">
               <div class="an-logo-group">
                 <div class="an-logo-box">
-                  <span class="an-logo-main">ANOUSITH</span>
-                  <span class="an-logo-sub">EXPRESS</span>
+                  <span class="an-logo-main">PACKDEE</span>
+                  <span class="an-logo-sub">LABEL</span>
                 </div>
                 <div class="an-company-info">
-                  <strong>ອານຸສິດ ເອັກສ໌ເພຣັສ (ANOUSITH EXPRESS)</strong>
-                  <small>ບໍລິສັດ ອານຸສິດ ຂົນສົ່ງດ່ວນ ຈຳກັດຜູ້ດຽວ</small>
+                  <strong>{{waybillOrder.deliveryCourier}}</strong>
+                  <small>Internal packing label</small>
                   <small class="hotline"> ຮ້ານ: <strong>{{ senderShopName }}</strong> ( {{ senderShopPhone }})</small>
                 </div>
               </div>
               <div class="an-route-box">
                 <div class="an-express-pill">EXPRESS ດ່ວນ</div>
                 <div class="an-route-code">
-                  <span>{{ waybillOrder.warehouse?.code || 'VTE' }}</span>
+                  <span>{{ waybillOrder.warehouse?.code || '—' }}</span>
                   <v-icon icon="mdi-arrow-right" size="14"/>
                   <strong>{{ extractDestination(waybillOrder.customerAddress) }}</strong>
                 </div>
@@ -1710,19 +1694,9 @@ async function saveStatusUpdate() {
             <!-- 2. Barcode & Tracking -->
             <div class="an-barcode-section">
               <div class="an-barcode-wrap">
-                <svg class="an-barcode-svg" viewBox="0 0 320 50" preserveAspectRatio="none">
-                  <rect
-                    v-for="(b, bIdx) in generateBarcodePattern(waybillOrder.deliveryTracking || waybillOrder.orderNumber)"
-                    :key="bIdx"
-                    :x="b.x"
-                    y="0"
-                    :width="b.width"
-                    height="50"
-                    fill="#000"
-                  />
-                </svg>
+                <div class="an-barcode-svg" v-html="barcodeSvg(waybillOrder.orderNumber)"></div>
                 <div class="an-barcode-text">
-                  *{{ waybillOrder.deliveryTracking || waybillOrder.orderNumber }}*
+                  Order ID: {{ waybillOrder.orderNumber }}
                 </div>
               </div>
               <div class="an-track-meta">
@@ -1780,7 +1754,7 @@ async function saveStatusUpdate() {
                 <span v-if="waybillOrder.paymentStatus === 'paid'" class="cod-tag paid-tag">
                   ✓ ຊຳລະເງິນແລ້ວ (PAID) · ຫ້າມເກັບເງິນປາຍທາງ
                 </span>
-                <span v-else class="cod-tag cod-alert-tag">
+                <span v-else-if="waybillOrder.isCod" class="cod-tag cod-alert-tag">
                    ເກັບເງິນປາຍທາງ (COD)
                 </span>
                 <small class="pay-method">({{ waybillOrder.paymentMethod || 'Bank Transfer' }})</small>
@@ -1788,7 +1762,7 @@ async function saveStatusUpdate() {
               <div class="an-cod-amount">
                 <span class="cod-amt-label">ຍອດເກັບປາຍທາງ:</span>
                 <strong class="cod-amt-val">
-                  {{ waybillOrder.paymentStatus === 'paid' ? '0 LAK' : formatMoney(waybillOrder.totalAmount, waybillOrder.currency) }}
+                  {{ waybillOrder.isCod && waybillOrder.paymentStatus === 'unpaid' && waybillOrder.codAmount != null ? formatMoney(waybillOrder.codAmount,waybillOrder.currency) : '—' }}
                 </strong>
               </div>
             </div>
@@ -1824,10 +1798,10 @@ async function saveStatusUpdate() {
             <div class="an-bottom-section">
               <div class="an-remarks-box">
                 <small class="remark-lbl">ໝາຍເຫດ (Remarks):</small>
-                <p class="remark-text">{{ waybillOrder.notes || 'ກະລຸນາໂທຫາລູກຄ້າກ່ອນສົ່ງທຸກຄັ້ງ, ຫ້າມໂຍນພັດສະດຸ' }}</p>
+                <p class="remark-text">{{ waybillOrder.notes || '—' }}</p>
                 <div class="an-courier-sign">
                   <small v-if="waybillOrder.branchId">{{waybillOrder.branchName}} · {{waybillOrder.branchAddress}}</small>
-                  <small>ຂົນສົ່ງ: {{ waybillOrder.deliveryCourier || 'Anousith Express' }}</small>
+                  <small>ຂົນສົ່ງ: {{ waybillOrder.deliveryCourier || '—' }}</small>
                 </div>
               </div>
               <div class="an-signatures-box">
@@ -1845,7 +1819,7 @@ async function saveStatusUpdate() {
 
             <!-- 7. Footer Tagline -->
             <div class="an-footer-tagline">
-              <small>ANOUSITH EXPRESS · ວ່ອງໄວ ປອດໄພ ທົ່ວປະເທດ · Powered by Packdee</small>
+              <small>Packdee · Internal packing label, not a carrier-issued bill</small>
             </div>
           </div>
         </v-card-text>
