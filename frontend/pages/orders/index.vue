@@ -3,7 +3,7 @@ import { formatBusinessDateTime, formatBusinessTime } from "~/utils/business-tim
 import {checkoutErrorCode} from "~/utils/pos-recovery"
 import {manualRecoveryKey,restoreManualOrder,clearRejectedManual,type PendingManualOrder} from "~/utils/manual-order-recovery"
 import { validOrderPhone } from "~/utils/order-phone"
-import { compactAddress, openParcelLabels, closeParcelLabels, validCarrierTracking, type ParcelLabel } from '~/utils/parcel-label'
+import { compactAddress, addressAfterRoute, openParcelLabels, closeParcelLabels, validCarrierTracking, type ParcelLabel } from '~/utils/parcel-label'
 import { customerNotice, officialNoticeBill } from '~/utils/customer-notice'
 import { orderReceiptEvidence } from "~/utils/order-receipt-evidence"
 import { platformLabel } from "~/utils/chat-channel"
@@ -1282,7 +1282,7 @@ async function saveStatusUpdate() {
         </v-card-title>
 
         <v-card-text class="receipt-body">
-          <div class="receipt-paper-head"><strong>{{senderShopName}}</strong><span>{{formatDate(selectedOrder.createdAt)}}</span></div>
+          <div class="receipt-paper-head"><small>{{l({lo:'ວັນທີ',th:'วันที่',en:'Date'})}}</small><span>{{formatDate(selectedOrder.createdAt)}}</span></div>
           <div class="receipt-paper-route" v-if="selectedOrder.deliveryCourier&&selectedOrder.deliveryCourier!=='Store Pickup'">
            <div><small>{{l({lo:'ຕົ້ນທາງ',th:'ต้นทาง',en:'Origin'})}}</small><strong>{{selectedOrder.shipmentDraft?.originBranchName||selectedOrder.shippingOriginBranchName||senderShopAddress||'—'}}</strong></div>
            <v-icon icon="mdi-arrow-right" size="20"/>
@@ -1292,7 +1292,7 @@ async function saveStatusUpdate() {
            <div><small>{{l({lo:'ຈາກ',th:'จาก',en:'From'})}}</small><strong>{{senderShopName||'—'}}</strong><span>{{senderShopPhone}}</span></div>
            <div><small>{{l({lo:'ເຖິງ',th:'ถึง',en:'To'})}}</small><strong>{{selectedOrder.customerName||'—'}}</strong><span>{{selectedOrder.customerPhone}}</span></div>
           </div>
-          <p v-if="selectedOrder.customerAddress" class="receipt-paper-address">{{compactAddress(selectedOrder.customerAddress)}}</p>
+          <p v-if="addressAfterRoute(selectedOrder.branchName,selectedOrder.customerAddress)" class="receipt-paper-address">{{addressAfterRoute(selectedOrder.branchName,selectedOrder.customerAddress)}}</p>
           <div class="receipt-items-list">
             <div v-for="item in selectedOrder.items" :key="item.id" class="receipt-item-row">
               <span class="ri-name">
@@ -2580,7 +2580,7 @@ async function saveStatusUpdate() {
 
 @media(max-width:650px){.queue-column-head{display:none}}
 .receipt-paper-head{display:flex;justify-content:space-between;gap:10px;align-items:baseline;font-size:14px;padding-bottom:12px;border-bottom:1px dashed var(--color-border)}.receipt-paper-head strong{font-size:17px}.receipt-paper-head span{color:var(--color-text-secondary);font-size:12px}.receipt-paper-route{display:grid;grid-template-columns:1fr 20px 1fr;text-align:center;align-items:center;gap:8px;padding:12px 0;border-bottom:1px dashed var(--color-border)}.receipt-paper-route>div,.receipt-paper-people>div{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}.receipt-paper-route small,.receipt-paper-people small{font-size:12px;color:var(--color-text-secondary)}.receipt-paper-route strong,.receipt-paper-people strong{font-size:14px}.receipt-paper-people{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px 0;border-bottom:1px dashed var(--color-border)}.receipt-paper-people>div+div{border-left:1px solid var(--color-border);padding-left:12px}.receipt-paper-address{font-size:13px;padding:8px 0;color:var(--color-text-secondary)}.receipt-paper-status{display:grid;gap:4px;padding:12px 0;border-top:1px dashed var(--color-border)}.receipt-paper-status span{font-size:13px;color:var(--color-text-secondary)}.receipt-body .receipt-evidence,.receipt-body .receipt-calculations,.receipt-body .receipt-items-list{background:transparent;border-radius:0;box-shadow:none;border:0;border-top:1px dashed var(--color-border);padding:10px 0;margin:8px 0}.receipt-body .order-source{margin:4px 0;border-block:0;border-top:1px dashed var(--color-border)}
-.bills-view .order-links{margin-block:4px 8px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}.bills-view .order-links>a{flex:0 0 auto;min-height:32px;padding-block:4px}
+.bills-view .order-links{margin-block:4px 8px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}.bills-view .order-links>a{flex:0 0 auto;min-height:44px;padding-block:4px}
 </style>
 
 <style>
@@ -2596,5 +2596,5 @@ async function saveStatusUpdate() {
  .pos-print-line small{display:block}
 }
 .receipt-paper-head{display:flex;justify-content:space-between;gap:10px;align-items:baseline;font-size:14px;padding-bottom:12px;border-bottom:1px dashed var(--color-border)}.receipt-paper-head strong{font-size:17px}.receipt-paper-head span{color:var(--color-text-secondary);font-size:12px}.receipt-paper-route{display:grid;grid-template-columns:1fr 20px 1fr;text-align:center;align-items:center;gap:8px;padding:12px 0;border-bottom:1px dashed var(--color-border)}.receipt-paper-route>div,.receipt-paper-people>div{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}.receipt-paper-route small,.receipt-paper-people small{font-size:12px;color:var(--color-text-secondary)}.receipt-paper-route strong,.receipt-paper-people strong{font-size:14px}.receipt-paper-people{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px 0;border-bottom:1px dashed var(--color-border)}.receipt-paper-people>div+div{border-left:1px solid var(--color-border);padding-left:12px}.receipt-paper-address{font-size:13px;padding:8px 0;color:var(--color-text-secondary)}.receipt-paper-status{display:grid;gap:4px;padding:12px 0;border-top:1px dashed var(--color-border)}.receipt-paper-status span{font-size:13px;color:var(--color-text-secondary)}.receipt-body .receipt-evidence,.receipt-body .receipt-calculations,.receipt-body .receipt-items-list{background:transparent;border-radius:0;box-shadow:none;border:0;border-top:1px dashed var(--color-border);padding:10px 0;margin:8px 0}.receipt-body .order-source{margin:4px 0;border-block:0;border-top:1px dashed var(--color-border)}
-.bills-view .order-links{margin-block:4px 8px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}.bills-view .order-links>a{flex:0 0 auto;min-height:32px;padding-block:4px}
+.bills-view .order-links{margin-block:4px 8px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}.bills-view .order-links>a{flex:0 0 auto;min-height:44px;padding-block:4px}
 </style>

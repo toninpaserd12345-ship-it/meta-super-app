@@ -51,6 +51,12 @@ export function compactAddress(...values: (string | undefined)[]): string {
   }
   return result.join(' · ')
 }
+// In a detail sheet the branch has already been displayed in the route.
+export function addressAfterRoute(route?:string,address?:string):string{
+ const full=compactAddress(route,address)
+ const prefix=compactAddress(route)
+ return prefix&&full===prefix?'':prefix&&full.startsWith(prefix+' · ')?full.slice(prefix.length+3):full
+}
 export function uniqueLabels(labels: ParcelLabel[]): ParcelLabel[] {
   return [...new Map(labels.map(label => [label.codeKind + ':' + label.carrier + ':' + label.code, label])).values()]
 }

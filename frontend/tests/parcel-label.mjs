@@ -8,7 +8,7 @@ const pdfExports={}
 new Function('exports','require',ts.transpileModule(readFileSync(new URL('../utils/parcel-label-pdf.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText)(pdfExports,require)
 const exports={}
 new Function('exports','require',ts.transpileModule(readFileSync(new URL('../utils/parcel-label.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText)(exports,id=>id==='./parcel-label-pdf'?pdfExports:require(id))
-const {barcodeSvg,labelDocument,uniqueLabels,validCarrierTracking,openParcelLabels,compactAddress,eligibleCarrierLabel}=exports
+const {barcodeSvg,labelDocument,uniqueLabels,validCarrierTracking,openParcelLabels,compactAddress,eligibleCarrierLabel,addressAfterRoute}=exports
 // Decode the actual SVG bars with an independent Code128 reader, including quiet zones.
 for(const code of ['1234567890123','00000123456789','ORD-20261231-QA-0001']){
  const svg=barcodeSvg(code)
@@ -53,3 +53,6 @@ assert.doesNotMatch(html,/id="print-a4"/)
 assert.equal(compactAddress("ສາຂາ A(ເມືອງ B)","ສາຂາ A(ເມືອງ B) · ເມືອງ B · ບ້ານ C"),"ສາຂາ A(ເມືອງ B) · ບ້ານ C")
 assert.equal(compactAddress("A","A, B, A"),"A · B")
 console.log('PASS independent ZXing Code128 decode; deduplicated and escaped one-label-per-page batch; in-page PDF file delivery, app font and exact paper sizes')
+
+assert.equal(addressAfterRoute('ສາຂາ A(ເມືອງ B)','ສາຂາ A(ເມືອງ B) · ເມືອງ B · ບ້ານ C'),'ບ້ານ C')
+assert.equal(addressAfterRoute('A','A'),'')
