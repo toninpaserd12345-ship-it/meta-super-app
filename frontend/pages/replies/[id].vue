@@ -26,6 +26,11 @@ const notice = ref('')
 const noticeType = ref<'success' | 'error'>('success')
 const previewOpen = ref(false)
 const requestingMic = ref(false)
+type SavedReplyMedia={id:string;kind:'image'|'video'|'audio';url:string}
+const libraryOpen=ref(false)
+const libraryTarget=ref('')
+const libraryKind=ref<SavedReplyMedia['kind']>()
+
 let editorDisposed = false
 const viewerUrl = ref('')
 const viewerType = ref<'image' | 'video'>('image')
@@ -63,7 +68,7 @@ const messageTypes = computed<Array<{type:ReplyItemType;label:string;description
   {type:'video',label:tr('ວິດີໂອ','วิดีโอ','Video'),description:tr('ເພີ່ມວິດີໂອ','เพิ่มวิดีโอ','Add video'),icon:'mdi-video-outline'},
   {type:'audio',label:tr('ສຽງ','เสียง','Audio'),description:tr('ເພີ່ມສຽງ','เพิ่มเสียง','Add audio'),icon:'mdi-microphone-outline'},
 ])
-const actionsLocked = computed(()=>!canEdit.value || saving.value || uploadingIndex.value !== -1 || recordingIndex.value !== -1 || requestingMic.value)
+const actionsLocked = computed(()=>!canEdit.value || saving.value || uploadingIndex.value !== -1 || recordingIndex.value !== -1 || requestingMic.value || libraryOpen.value)
 const cleanItems = () => items.value.map(({editorKey,...item},index)=>({...item,orderIndex:index}))
 const changed = computed(()=>Boolean(replySet.value && (name.value.trim()!==replySet.value.name || JSON.stringify(cleanItems().map(({type,content,isEnabled})=>({type,content,isEnabled})))!==JSON.stringify([...(replySet.value.items||[])].sort((a,b)=>a.orderIndex-b.orderIndex).map(({type,content,isEnabled})=>({type,content,isEnabled:isEnabled!==false}))))))
 
@@ -198,6 +203,19 @@ function stopRecording() {
   }
 }
 
+function openReplyLibrary(index:number){
+  const item=items.value[index]
+  if(actionsLocked.value||!item||item.type==='text')return
+  libraryTarget.value=item.editorKey
+  libraryKind.value=item.type
+  libraryOpen.value=true
+}
+function chooseReplyMedia(asset:SavedReplyMedia){
+  if(!libraryOpen.value||!canEdit.value||editorDisposed||asset.kind!==libraryKind.value||!validMediaUrl(asset.url))throw new Error('Invalid selection')
+  const item=items.value.find(row=>row.editorKey===libraryTarget.value)
+  if(!item||item.type!==asset.kind)throw new Error('Message changed')
+  item.content=asset.url
+}
 function triggerNativeUpload(index: number) {
   if(actionsLocked.value)return
   const el = document.getElementById(`native-file-${index}`) as HTMLInputElement
@@ -229,15 +247,17 @@ async function uploadMedia(value: unknown, index: number) {
   }
   try {
     if(editorDisposed || !canEdit.value)return
+    const requested=items.value.find(item=>item.editorKey===target)?.type
+    if(!requested || !file.type.startsWith(requested+'/'))throw new Error(tr('ປະເພດໄຟລ໌ບໍ່ກົງກັບຂໍ້ຄວາມ','ประเภทไฟล์ไม่ตรงกับข้อความ','File type does not match the message.'))
     const formData = new FormData()
     formData.append('file', file)
-    formData.append('folder', 'replies')
-    const result = await $fetch<{ url: string }>('/api/proxy/api/v1/storage/upload', { method: 'POST', headers:{'X-Packdee-Workspace':editorAccountId!}, body: formData })
+    const result = await $fetch<{item:SavedReplyMedia;reused:boolean}>('/api/proxy/api/v1/chat/media', {method:'POST',headers:{'X-Packdee-Workspace':editorAccountId!},body:formData,retry:0})
     const item=items.value.find(i=>i.editorKey===target)
     if(!item || editorDisposed || !canEdit.value)return
-    item.content = result.url
+    if(item.type!==result.item.kind || !validMediaUrl(result.item.url))throw new Error('Invalid media type or URL')
+    item.content = result.item.url
     noticeType.value = 'success'
-    notice.value = locale.value === 'lo' ? 'ອັບໂຫລດໄຟລ໌ຂຶ້ນ Cloudflare R2 ສຳເລັດແລ້ວ!' : 'File uploaded to Cloudflare R2 successfully!'
+    notice.value = result.reused ? tr('ໃຊ້ໄຟລ໌ເດີມແລ້ວ','ใช้ไฟล์เดิมแล้ว','Reused existing media.') : tr('ເພີ່ມໄຟລ໌ເຂົ້າ Media Library ແລ້ວ','เพิ่มไฟล์เข้าคลังแล้ว','Media saved to library.')
   } catch (error) {
     noticeType.value = 'error'
     notice.value = errorMessage(error, 'Media upload failed. You can paste a public HTTPS URL instead.')
@@ -275,7 +295,7 @@ async function saveChanges() {
   }
 }
 onBeforeRouteLeave(()=>{
-  if(saving.value || uploadingIndex.value!==-1 || recordingIndex.value!==-1 || requestingMic.value)return false
+  if(saving.value || uploadingIndex.value!==-1 || recordingIndex.value!==-1 || requestingMic.value || libraryOpen.value)return false
   return !changed.value || confirm(tr('ອອກຈາກໜ້ານີ້ໂດຍບໍ່ບັນທຶກ?','ออกโดยไม่บันทึก?','Leave without saving changes?'))
 })
 onBeforeUnmount(()=>{
@@ -429,9 +449,8 @@ onBeforeUnmount(()=>{
                   </div>
                 </div>
 
-                <v-text-field v-model="item.content" :readonly="actionsLocked"  :label="tr('ລິ້ງສື່ HTTPS','ลิงก์สื่อ HTTPS','Media HTTPS URL')" variant="outlined" prepend-inner-icon="mdi-link" :error-messages="item.isEnabled && !!item.content && !validMediaUrl(item.content) ? [tr('ຕ້ອງເປັນ URL HTTPS ທີ່ຖືກຕ້ອງ','ต้องเป็น URL HTTPS ที่ถูกต้อง','Enter a valid HTTPS URL')] : []" hide-details="auto" class="mb-2"/>
-
                 <div v-if="canEdit" class="upload-row">
+                  <v-btn variant="flat" color="primary" prepend-icon="mdi-image-multiple-outline" :disabled="actionsLocked" @click="openReplyLibrary(index)">{{tr('ເລືອກຈາກ Media Library','เลือกจากคลังสื่อ','Choose from media library')}}</v-btn>
                   <input
                     :id="`native-file-${index}`"
                     type="file"
@@ -452,6 +471,10 @@ onBeforeUnmount(()=>{
                   </v-btn>
                   <span class="text-caption text-medium-emphasis">({{ item.type === 'audio' ? 'MP3, M4A, WAV, OGG, AAC' : item.type === 'video' ? 'MP4, MOV, WebM, 3GP' : 'JPG, PNG, HEIC, WebP' }} · Max 25MB)</span>
                 </div>
+                <details class="reply-source-url" :open="!!item.content && !validMediaUrl(item.content)"><summary>{{tr('URL ສື່','URL สื่อ','Media URL')}}</summary>
+                <v-text-field v-model="item.content" :readonly="actionsLocked"  :label="tr('ລິ້ງສື່ HTTPS','ลิงก์สื่อ HTTPS','Media HTTPS URL')" variant="outlined" prepend-inner-icon="mdi-link" :error-messages="item.isEnabled && !!item.content && !validMediaUrl(item.content) ? [tr('ຕ້ອງເປັນ URL HTTPS ທີ່ຖືກຕ້ອງ','ต้องเป็น URL HTTPS ที่ถูกต้อง','Enter a valid HTTPS URL')] : []" hide-details="auto" class="mb-2"/>
+
+                </details>
               </template>
             </div>
           </article>
@@ -462,8 +485,9 @@ onBeforeUnmount(()=>{
         <v-btn variant="outlined" prepend-icon="mdi-eye-outline" @click="previewOpen=true">{{tr('ຕົວຢ່າງ','ตัวอย่าง','Preview')}}</v-btn>
         <v-btn v-if="canEdit" color="primary" variant="flat" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="actionsLocked || !canSave || !changed" @click="saveChanges">{{tr('ບັນທຶກ','บันทึก','Save')}}</v-btn>
       </footer>
-      <NuxtLink v-if="!changed" class="reply-automation-link" to="/auto-replies">{{tr('ນຳໄປໃຊ້ໃນ Automation','ใช้ใน Automation','Use in automation')}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
+      <NuxtLink v-if="!changed && canSave && canEdit" class="reply-automation-link"  :to="{path:'/auto-replies',query:{replySet:replySet?.id}}">{{tr('ນຳໄປໃຊ້ໃນ Automation','ใช้ใน Automation','Use in automation')}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
 
+      <ChatMediaLibrary v-if="libraryOpen && editorAccountId" v-model="libraryOpen" :workspace="editorAccountId" :choose="chooseReplyMedia" :kind="libraryKind"/>
       <!-- Live Preview Dialog -->
       <AppEditorDialog v-model="previewOpen" max-width="480" scrollable>
         <v-card rounded="xl" class="pa-4">
@@ -566,4 +590,5 @@ onBeforeUnmount(()=>{
 .reply-editor-actions{position:sticky;bottom:12px;display:flex;gap:8px;justify-content:flex-end;background:var(--color-surface);border:1px solid var(--color-border);padding:10px;margin-top:14px;border-radius:12px;z-index:35}
 .reply-editor-actions :deep(.v-btn){min-height:44px}.reply-automation-link{display:inline-flex;gap:6px;align-items:center;color:var(--color-primary);min-height:44px;margin-top:8px;text-decoration:none}
 @media(max-width:640px){.reply-editor .page-head h1{font-size:22px}.reply-editor .name-panel{padding:12px}.reply-editor .page-head{display:block}.message-card{grid-template-columns:minmax(0,1fr);padding:12px;gap:4px}.order-controls{flex-direction:row;gap:6px;justify-content:flex-start}.order-controls strong{background:var(--color-primary-softer);color:var(--color-primary)}.message-title{flex-wrap:wrap}.message-actions{margin-left:auto}.add-message-controls button{flex-direction:column;min-height:58px;gap:3px}.add-message-controls button :deep(.v-icon:last-child){display:none}.reply-editor-actions{position:fixed;inset:auto 0 0;margin:0;padding:9px 16px calc(9px + env(safe-area-inset-bottom));border:0;border-top:1px solid var(--color-border);border-radius:0}.reply-editor-actions :deep(.v-btn){flex:1;min-width:0}:global(html.packdee-keyboard-open) .reply-editor-actions{position:static;border:1px solid var(--color-border);border-radius:10px}}
+.reply-editor .upload-row{display:flex;flex-wrap:wrap;gap:8px}.reply-editor .upload-row :deep(.v-btn){min-height:44px;max-width:100%;white-space:normal}.reply-source-url{font-size:13px}.reply-source-url summary{cursor:pointer;min-height:40px;padding-block:8px;color:var(--color-text-secondary)}@media(max-width:640px){.reply-editor .upload-row{display:grid;grid-template-columns:minmax(0,1fr)}}
 </style>

@@ -9,10 +9,11 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 const page = await readFile(new URL('../pages/auto-replies.vue', import.meta.url), 'utf8')
 const source = parse(page).descriptor.scriptSetup.content
 const fixtures = `
-import {ref,computed,watch,nextTick} from 'vue';
+import {ref,computed,watch,nextTick,reactive} from 'vue';
 import assert from 'node:assert/strict';
 const onMounted = (fn) => fn();
 const definePageMeta = () => {};
+const qaRoute = reactive({query:{}});const useRoute=()=>qaRoute;
 const clearApiCache = () => {};
 const createError = (err) => new Error(err.statusMessage);
 const qaAccount = ref({id:'qa-tenant'});
@@ -48,6 +49,7 @@ const fetchFixtures = async (url, options) => {
 const $fetch=fetchFixtures;
 `
 const tests = `
+qaRoute.query.replySet='r';assert.equal(contextSet.value.id,'r');openContextEditor();assert.equal(draft.value.replySetId,'r');assert.equal(calls.length,0);clearDraft();view.value='list';qaRoute.query.replySet='outside';assert.equal(contextSet.value,undefined);qaRoute.query={};
 openEditor();
 assert.equal(savedDraft.value,null);assert.equal(store.size,0);
 saveDraft();assert.equal(view.value,'list');assert.equal(savedDraft.value,null);

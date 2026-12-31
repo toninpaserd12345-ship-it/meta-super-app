@@ -3,6 +3,7 @@ import type { AutomationFlow, AutomationTarget, ItemsResponse, MetaAd, MetaAdAcc
 
 definePageMeta({ middleware: 'auth' })
 const { can, user, activeAccount } = useAuth()
+const route=useRoute()
 const { t, l } = useLocale()
 const tr = (lo: string, th: string, en: string) => l({ lo, th, en })
 if (!can('pages:read')) throw createError({ statusCode: 403, statusMessage: 'Access denied' })
@@ -88,6 +89,14 @@ const storageKey = 'packdee.auto-reply.draft.v1:' + user.value?.id + ':' + works
 const selectedPage = computed(() => connectedPages.value.find(p => p.id === draft.value.pageId))
 const selectedProduct = computed(() => products.value.find(p => p.id === draft.value.productId))
 const selectedSet = computed(() => sets.value.find(s => s.id === draft.value.replySetId))
+const contextSet = computed(()=>sets.value.find(s=>s.id===route.query.replySet && validSet(s)))
+function openContextEditor(){
+  if(!contextSet.value)return
+  openEditor()
+  if(view.value!=='edit')return
+  draft.value.replySetId=contextSet.value.id
+  persistDraft()
+}
 const messages = computed(() => enabledMessages(selectedSet.value))
 const testMessages = computed(() => previewFlow.value ? enabledMessages(sets.value.find(s => s.id === previewFlow.value?.replySetId)) : messages.value)
 const selectedKeys = computed(() => new Set(draft.value.targets.map(keyOf)))
@@ -348,6 +357,7 @@ function confirmAction() {
         </v-btn>
         <v-btn icon="mdi-close" variant="text" :aria-label="tr('ລຶບຮ່າງ', 'ลบร่าง', 'Discard draft')" @click="clearDraft"/>
       </div>
+      <div v-if="contextSet && can('pages:connect')" class="draft-banner context-reply-banner"><div><strong>{{ contextSet.name }}</strong><small>{{ tr('ໃຊ້ຊຸດຂໍ້ຄວາມນີ້ໃນກົດໃໝ່','ใช้ชุดข้อความนี้ในกฎใหม่','Use this reply set in a new rule') }}</small></div><v-btn variant="flat" color="primary" prepend-icon="mdi-plus" @click="openContextEditor">{{tr('ສ້າງຮ່າງ','สร้างร่าง','Create draft')}}</v-btn></div>
       <h2 v-if="!pending && filteredFlows.length" class="automation-list-title">{{ tr('ກົດຕອບກັບ', 'กฎตอบกลับ', 'Reply rules') }}</h2>
       <v-skeleton-loader v-if="pending" type="list-item-three-line, list-item-three-line"/>
       <div v-else-if="filteredFlows.length" class="packdee-record-list">
@@ -490,6 +500,7 @@ function confirmAction() {
 .automation-app.packdee-focus-editor .editor-actions :deep(.v-btn){flex:1;min-width:0}
 :global(html.packdee-keyboard-open) .automation-app.packdee-focus-editor .editor-actions{position:static;margin-top:12px;padding:8px;border:1px solid var(--color-border);border-radius:10px}
 }
+.context-reply-banner>div{display:grid;min-width:0}.context-reply-banner small{color:var(--color-text-secondary)}.context-reply-banner strong{overflow-wrap:anywhere}.context-reply-banner{margin-bottom:12px}
 </style>
 <style>
 @media(max-width:640px){.auto-picker.v-dialog>.v-overlay__content{align-self:flex-end;margin:0!important;width:100%!important;max-width:100%!important;max-height:calc(85dvh - env(safe-area-inset-top))}.auto-picker.v-dialog .v-card{border-radius:20px 20px 0 0!important;padding-bottom:env(safe-area-inset-bottom)}}

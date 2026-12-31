@@ -136,7 +136,7 @@ async function deleteSet() {
         <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-vertical" variant="text" :aria-label="locale === 'lo' ? 'ເມນູ' : 'More'"/></template>
         <v-list>
           <v-list-item prepend-icon="mdi-content-copy" :title="'#' + set.name" @click="copyTriggerCode(set.name)"/>
-          <v-list-item prepend-icon="mdi-lightning-bolt-outline" title="Auto Reply" to="/auto-replies"/>
+          <v-list-item prepend-icon="mdi-lightning-bolt-outline"  :title="l({lo:'ສ້າງ Automation ຈາກຊຸດນີ້',th:'สร้าง Automation จากชุดนี้',en:'Create automation from this set'})" :to="{path:'/auto-replies',query:{replySet:set.id}}"/>
           <v-list-item prepend-icon="mdi-delete-outline" :title="locale === 'lo' ? 'ລຶບ' : 'Delete'" :disabled="!can('pages:connect')" @click="requestDelete(set)"/>
         </v-list>
       </v-menu>
@@ -159,15 +159,15 @@ async function deleteSet() {
 
   <AppEditorDialog v-model="createDialog" max-width="500">
     <v-card class="dialog-card">
-      <v-card-title>Create Auto Reply Set</v-card-title>
+      <v-card-title>{{l({lo:'ສ້າງຊຸດຂໍ້ຄວາມ',th:'สร้างชุดข้อความ',en:'Create reply set'})}}</v-card-title>
       <v-card-text>
         <v-alert v-if="notice && noticeType === 'error'" type="error" variant="tonal" class="mb-3">{{ notice }}</v-alert>
-        <v-text-field v-model="newSetName" label="Set name" placeholder="Name this Reply Set" autofocus variant="outlined" maxlength="120" counter @keyup.enter="createSet"/>
-        <p class="dialog-hint">Customers can send this exact name to receive the sequence automatically.</p>
+        <v-text-field v-model="newSetName"  :label="l({lo:'ຊື່ຊຸດຂໍ້ຄວາມ',th:'ชื่อชุดข้อความ',en:'Set name'})" :placeholder="l({lo:'ຕົວຢ່າງ: ລາຄາສິນຄ້າ',th:'ตัวอย่าง: ราคาสินค้า',en:'e.g. Product prices'})" variant="outlined" maxlength="120" counter @keyup.enter="createSet"/>
+        <p class="dialog-hint">{{l({lo:'ຊື່ຊຸດນີ້ອາດໃຊ້ເປັນຄຳສັ່ງຕອບກັບ. ໃຊ້ຊື່ທີ່ຈື່ງ່າຍ ແລະບໍ່ຊ້ຳກັນ.',th:'ชื่อชุดนี้อาจใช้เป็นคำสั่งตอบกลับ ตั้งชื่อที่จำง่ายและไม่ซ้ำ',en:'This name can trigger replies. Choose a distinct, memorable name.'})}}</p>
       </v-card-text>
       <v-card-actions>
-        <v-btn variant="text" @click="createDialog=false">Cancel</v-btn><v-spacer/>
-        <v-btn color="primary" :loading="creating" :disabled="!newSetName.trim()" @click="createSet">Create and edit</v-btn>
+        <v-btn variant="text" @click="createDialog=false">{{l({lo:'ຍົກເລີກ',th:'ยกเลิก',en:'Cancel'})}}</v-btn><v-spacer/>
+        <v-btn color="primary" :loading="creating" :disabled="!newSetName.trim()" @click="createSet">{{l({lo:'ສ້າງແລະແກ້ໄຂ',th:'สร้างและแก้ไข',en:'Create and edit'})}}</v-btn>
       </v-card-actions>
     </v-card>
   </AppEditorDialog>
