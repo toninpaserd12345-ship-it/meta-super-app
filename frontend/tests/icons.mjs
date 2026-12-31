@@ -14,3 +14,18 @@ for(const name of ['mdi-facebook','mdi-whatsapp','mdi-instagram','mdi-facebook-m
 const total=Object.keys(glyphs).length,unique=new Set(Object.values(glyphs)).size
 assert.ok(total>=140&&unique>=60)
 console.log('PASS '+unique+' original vector glyphs, '+total+' existing icon names, all navigation and semantic states; brand fallback preserved')
+const manifest=JSON.parse(readFileSync(new URL('../public/manifest.webmanifest',import.meta.url),'utf8'))
+assert.equal(manifest.short_name,'Packdee')
+for(const icon of manifest.icons){
+ const [w,h]=icon.sizes.split('x').map(Number)
+ const img=readFileSync(new URL('../public'+icon.src.split('?')[0],import.meta.url))
+ assert.equal(img.readUInt32BE(16),w);assert.equal(img.readUInt32BE(20),h)
+ assert.equal(img[25],2,'opaque RGB icon required')
+}
+const apple=readFileSync(new URL('../public/apple-touch-icon.png',import.meta.url))
+assert.equal(apple.readUInt32BE(16),180);assert.equal(apple.readUInt32BE(20),180);assert.equal(apple[25],2)
+const config=readFileSync(new URL('../nuxt.config.ts',import.meta.url),'utf8')
+assert.match(config,/rel:'apple-touch-icon',sizes:'180x180',href:'\/apple-touch-icon\.png\?v=3'/)
+assert.match(config,/apple-mobile-web-app-title/)
+assert.ok(manifest.icons.some(x=>x.purpose==='maskable'&&x.src.includes('maskable')))
+console.log('PASS PWA opaque icons, versioned Apple Touch Icon and maskable asset')

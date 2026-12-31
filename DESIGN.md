@@ -180,7 +180,7 @@ Users can return to completed steps without losing input. Disabled “Continue�
 - Mobile prioritizes at most four permitted daily destinations plus a labeled Menu control; all secondary destinations remain in the drawer. No bottom-sheet filters. Permissions are exactly the existing route/backend claims, not broadened by the visual redesign.
 - Design tokens in `frontend/assets/tokens.css` and Vuetify theme in `frontend/config/theme.ts` own the neutral palette, contrast and typography. No page-level competing brand palette.
 
-- App icon: Packdee’s parcel-shaped monogram, solid Meta blue ground with white geometric strokes. Exact vector source at `frontend/public/icons/packdee.svg`; opaque maskable PNGs, Apple touch icon and browser favicon use the same visual.
+- App icon: Packdee’s dimensional parcel with a completion check, refined mixed-case Packdee wordmark in white and mint on a bright blue ground. Exact vector source at `frontend/public/icons/packdee.svg`; opaque PNGs, Apple touch icon, browser favicon and separate inset maskable PNG use the same visual.
 
 
 ## 11. Workflow ownership (function placement)
