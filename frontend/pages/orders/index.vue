@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { validOrderPhone } from "~/utils/order-phone"
+import { orderReceiptEvidence } from "~/utils/order-receipt-evidence"
 import { platformLabel } from "~/utils/chat-channel"
 import { supportsAutomaticShipping, shippingChoices } from "~/utils/shipping-providers"
 import {carrierStatusKey,carrierStatusLabels} from "~/utils/carrier-status"
@@ -168,6 +169,7 @@ watch(selectedProductToAdd, (p) => {
 // Order Detail / Receipt Modal
 const receiptDialog = ref(false)
 const selectedOrder = ref<Order | null>(null)
+const receiptEvidence = computed(()=> selectedOrder.value ? orderReceiptEvidence(selectedOrder.value,supportsAutomaticShipping(selectedOrder.value.deliveryCourier)) : null)
 const copiedReceipt = ref(false)
 const printingReceipt=ref(false)
 
@@ -680,6 +682,16 @@ async function printSalesReceipt(){
 async function copyReceiptText() {
   if (!selectedOrder.value) return
   const o = selectedOrder.value
+  const evidence=orderReceiptEvidence(o,supportsAutomaticShipping(o.deliveryCourier))
+  const charges=[
+    ...(evidence.prepaid!==null && evidence.prepaid>0?['ຍອດຈ່າຍລ່ວງໜ້າ: '+formatMoney(evidence.prepaid,o.currency)]:[]),
+    ...(o.isCod?['ຍອດ COD: '+(evidence.cod===null?'—':formatMoney(evidence.cod,o.currency))]:[]),
+    ...(evidence.carrierPayer?['ຜູ້ຈ່າຍຄ່າສົ່ງຂອງຂົນສົ່ງ: '+(evidence.carrierPayer==='shop'?'ຮ້ານ':'ຜູ້ຮັບ')]:[]),
+    ...(evidence.carrierQuote!==null?['ຄ່າຂົນສົ່ງອ້າງອີງ (ບໍ່ແມ່ນຄ່າຈິງ): '+formatMoney(evidence.carrierQuote,'LAK')]:[]),
+    ...(evidence.amountAtDestinationEstimate!==null?['ຍອດຄາດຄະເນທີ່ປາຍທາງ: '+formatMoney(evidence.amountAtDestinationEstimate,'LAK')]:[]),
+  ].join('\n')
+  const carrierTracking=o.deliveryTracking?(supportsAutomaticShipping(o.deliveryCourier)&&!evidence.trackingVerified?' (Tracking ຍັງບໍ່ທັນຢືນຢັນ)':' (Tracking: '+o.deliveryTracking+')'):''
+  const officialBill=evidence.trackingVerified?'\nໃບຝາກ: https://app.anousith.express/landing/search_tracking/bill_share?tacking_number='+encodeURIComponent(o.deliveryTracking!):''
   initSenderInfo(o)
   const itemsText = o.items
     ?.map((i) => {
@@ -704,12 +716,12 @@ ${senderShopPhone.value?' ເບີໂທຮ້ານ: '+senderShopPhone.value+'
 ${itemsText}
 ------------------------------
 ລວມຄ່າສິນຄ້າ: ${formatMoney(o.subtotal, o.currency)}
-ຄ່າຈັດສົ່ງ: ${formatMoney(o.shippingFee, o.currency)}
+ຄ່າສົ່ງໃນອໍເດີ: ${formatMoney(o.shippingFee, o.currency)}
 ສ່ວນຫຼຸດ: ${formatMoney(o.discount, o.currency)}
- ຍອດຊຳລະທັງໝົດ: ${formatMoney(o.totalAmount, o.currency)}
-${o.cashReceived!=null?'ຮັບເງິນສົດ: '+formatMoney(o.cashReceived,o.currency)+'\nເງິນທອນ: '+formatMoney(o.changeAmount,o.currency)+'\n':''}------------------------------
- ສະຖານະຊຳລະ: ${o.paymentStatus === 'paid' ? 'ຊຳລະແລ້ວ (PAID)' : 'ຍັງບໍ່ຊຳລະ'} (${o.paymentMethod || '—'})
- ຂົນສົ່ງ: ${o.deliveryCourier || '—'} ${o.deliveryTracking ? `(Track: ${o.deliveryTracking})` : ''}
+ ຍອດອໍເດີ: ${formatMoney(o.totalAmount, o.currency)}
+${charges?charges+'\n':''}${o.cashReceived!=null?'ຮັບເງິນສົດ: '+formatMoney(o.cashReceived,o.currency)+'\nເງິນທອນ: '+formatMoney(o.changeAmount,o.currency)+'\n':''}------------------------------
+ ສະຖານະຊຳລະ: ${payment(o)} (${o.paymentMethod || '—'})
+ ຂົນສົ່ງ: ${o.deliveryCourier || '—'}${carrierTracking}${officialBill}
 ${o.notes ? `ໝາຍເຫດ: ${o.notes}\n` : ''}==============================
 ຂອບໃຈທີ່ໃຊ້ບໍລິການ!
 `.trim()
@@ -903,7 +915,7 @@ async function saveStatusUpdate() {
           <button v-if="can('pages:connect')" type="button" @click="openStatusModal(order)">{{l({lo:'ອັບເດດ',th:'อัปเดต',en:'Update'})}}</button>
           <button type="button" data-testid="edit-shipment-draft" v-if="order.shipmentDraft && canPrepare(order) && can('pages:connect')" @click="prepare(order)">{{l({lo:'ແກ້ຮ່າງ',th:'แก้ไขร่าง',en:'Edit draft'})}}</button>
           <button type="button" aria-label="Order details" @click="openReceipt(order)"><v-icon icon="mdi-chevron-right" size="20"/></button>
-          <button v-if="order.origin!=='pos'" type="button" aria-label="Print waybill" title="Print waybill" @click="openWaybill(order)"><v-icon icon="mdi-printer-outline" size="18"/></button>
+          <button v-if="order.origin!=='pos' && order.deliveryCourier && order.deliveryCourier!=='Store Pickup' && (!supportsAutomaticShipping(order.deliveryCourier) || (order.carrierSyncState==='synced' && order.deliveryTracking))" type="button" aria-label="Print waybill" title="Print waybill" @click="openWaybill(order)"><v-icon icon="mdi-printer-outline" size="18"/></button>
         </div>
       </article>
     </section>
@@ -1218,7 +1230,7 @@ async function saveStatusUpdate() {
         <v-card-text class="receipt-body">
           <div class="detail-route">
             <strong>{{visibleFulfillment(selectedOrder)}} · {{payment(selectedOrder)}}</strong>
-            <span>{{orderBillDescription(selectedOrder)}}<template v-if="selectedOrder.deliveryTracking"> · Tracking: {{selectedOrder.deliveryTracking}}</template></span>
+            <span>{{orderBillDescription(selectedOrder)}}<template v-if="selectedOrder.deliveryTracking"> · {{supportsAutomaticShipping(selectedOrder.deliveryCourier)&&!receiptEvidence?.trackingVerified?l({lo:'Tracking ຍັງບໍ່ຢືນຢັນ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'}):'Tracking: '+selectedOrder.deliveryTracking}}</template></span>
             <span v-if="selectedOrder.shippingOriginBranchName || selectedOrder.shipmentDraft?.originBranchName">{{selectedOrder.shipmentDraft?.originBranchName || selectedOrder.shippingOriginBranchName}} → {{selectedOrder.branchName}}</span>
             <span v-if="selectedOrder.branchAddress">{{selectedOrder.branchAddress}}</span>
             <span v-if="selectedOrder.shipmentDraft && canPrepare(selectedOrder)">{{statusNames.drafts}} · {{selectedOrder.shipmentDraft.recipient}} · {{selectedOrder.shipmentDraft.phone}}</span>
@@ -1229,7 +1241,7 @@ async function saveStatusUpdate() {
           <p>{{orderOriginLabel(selectedOrder)}} · <template v-if="selectedOrder.customerPlatform">{{platformLabel(selectedOrder.customerPlatform)}}</template><template v-if="selectedOrder.pageId"> · {{getPageName(selectedOrder.pageId)}} <small>({{selectedOrder.pageId}})</small></template></p>
           <p>{{selectedOrder.verifiedAd ? 'Ad '+selectedOrder.verifiedAd+' · '+(selectedOrder.adAccount || 'Unknown account') : 'Unattributed'}}</p>
           <p v-if="selectedOrder.branchId">{{selectedOrder.branchName}} · {{selectedOrder.branchAddress}}</p>
-          <p v-if="selectedOrder.carrierCategoryId">{{selectedOrder.carrierCategoryTitle}} · Reference only {{selectedOrder.carrierReferencePrice?.toLocaleString() ?? '—'}}</p>
+          <p v-if="selectedOrder.carrierCategoryId">{{selectedOrder.carrierCategoryTitle}}</p>
           <div class="receipt-meta">
             <div>
               <small>{{ l({ lo: 'ຮ້ານຄ້າ / Shop:', th: 'ร้านค้า / Shop:', en: 'Shop:' }) }}</small>
@@ -1271,7 +1283,7 @@ async function saveStatusUpdate() {
               <span>{{ formatMoney(selectedOrder.subtotal, selectedOrder.currency) }}</span>
             </div>
             <div class="rc-line">
-              <span>{{ l({ lo: 'ຄ່າຈັດສົ່ງ:', th: 'ค่าจัดส่ง:', en: 'Shipping:' }) }}</span>
+              <span>{{ l({ lo: 'ຄ່າສົ່ງໃນອໍເດີ:', th: 'ค่าส่งในออเดอร์:', en: 'Order shipping charge:' }) }}</span>
               <span>{{ formatMoney(selectedOrder.shippingFee, selectedOrder.currency) }}</span>
             </div>
             <div v-if="selectedOrder.discount" class="rc-line text-red">
@@ -1279,19 +1291,37 @@ async function saveStatusUpdate() {
               <span>-{{ formatMoney(selectedOrder.discount, selectedOrder.currency) }}</span>
             </div>
             <div class="rc-line rc-total">
-              <strong>{{ l({ lo: 'ຍອດລວມ:', th: 'ยอดรวม:', en: 'Total:' }) }}</strong>
+              <strong>{{ l({ lo: 'ຍອດອໍເດີ:', th: 'ยอดออเดอร์:', en: 'Order total:' }) }}</strong>
               <strong>{{ formatMoney(selectedOrder.totalAmount, selectedOrder.currency) }}</strong>
             </div>
             <template v-if="selectedOrder.cashReceived != null"><div class="rc-line"><span>{{l({lo:'ຮັບເງິນສົດ',th:'รับเงินสด',en:'Cash received'})}}</span><span>{{formatMoney(selectedOrder.cashReceived,selectedOrder.currency)}}</span></div><div class="rc-line"><span>{{l({lo:'ເງິນທອນ',th:'เงินทอน',en:'Change'})}}</span><span>{{formatMoney(selectedOrder.changeAmount,selectedOrder.currency)}}</span></div></template>
           </div>
 
+          <section v-if="receiptEvidence && (selectedOrder.isCod || receiptEvidence.carrierPayer || receiptEvidence.carrierQuote!==null || (can('analytics:read') && can('settings:update') && (receiptEvidence.actualFreight!==null || receiptEvidence.fees!==null || receiptEvidence.returnFee!==null)) || (receiptEvidence.prepaid!==null && receiptEvidence.prepaid>0))" class="receipt-evidence">
+            <h4>{{l({lo:'ການຊຳລະ ແລະຄ່າຂົນສົ່ງ',th:'การชำระเงินและค่าขนส่ง',en:'Payment and carrier charges'})}}</h4>
+            <dl>
+              <div v-if="receiptEvidence.prepaid!==null && receiptEvidence.prepaid>0"><dt>{{l({lo:'ຈ່າຍລ່ວງໜ້າ',th:'จ่ายล่วงหน้า',en:'Prepaid'})}}</dt><dd>{{formatMoney(receiptEvidence.prepaid,selectedOrder.currency)}}</dd></div>
+              <div v-if="selectedOrder.isCod"><dt>{{l({lo:'ຍອດ COD',th:'ยอด COD',en:'COD amount'})}}</dt><dd>{{receiptEvidence.cod===null?'—':formatMoney(receiptEvidence.cod,selectedOrder.currency)}}</dd></div>
+              <div v-if="receiptEvidence.carrierPayer"><dt>{{l({lo:'ຜູ້ຈ່າຍຄ່າຂົນສົ່ງ',th:'ผู้จ่ายค่าขนส่ง',en:'Carrier fee payer'})}}</dt><dd>{{receiptEvidence.carrierPayer==='shop'?l({lo:'ຮ້ານ',th:'ร้านค้า',en:'Shop'}):l({lo:'ຜູ້ຮັບ',th:'ผู้รับ',en:'Recipient'})}}</dd></div>
+              <div v-if="receiptEvidence.carrierQuote!==null"><dt>{{l({lo:'ຄ່າຂົນສົ່ງອ້າງອີງ',th:'ค่าขนส่งอ้างอิง',en:'Carrier quote (estimate)'})}}</dt><dd>{{formatMoney(receiptEvidence.carrierQuote,'LAK')}}</dd></div>
+              <div v-if="receiptEvidence.amountAtDestinationEstimate!==null" class="destination-estimate"><dt>{{l({lo:'ຍອດຄາດຄະເນປາຍທາງ',th:'ยอดประมาณการปลายทาง',en:'Estimated at destination'})}}</dt><dd>{{formatMoney(receiptEvidence.amountAtDestinationEstimate,'LAK')}}</dd></div>
+            </dl>
+            <details v-if="can('analytics:read') && can('settings:update')" class="receipt-costs"><summary>{{l({lo:'ຕົ້ນທຶນຂົນສົ່ງ ແລະ COD ຂອງຮ້ານ',th:'ต้นทุนขนส่งและ COD ของร้าน',en:'Shop carrier costs and COD records'})}}</summary>
+              <dl>
+                <div><dt>{{l({lo:'ຄ່າຂົນສົ່ງຈິງ',th:'ค่าขนส่งจริง',en:'Actual freight recorded'})}}</dt><dd>{{receiptEvidence.actualFreight===null?'—':formatMoney(receiptEvidence.actualFreight,selectedOrder.currency)}}</dd></div>
+                <div><dt>{{l({lo:'ຄ່າທຳນຽມ',th:'ค่าธรรมเนียม',en:'Fees recorded'})}}</dt><dd>{{receiptEvidence.fees===null?'—':formatMoney(receiptEvidence.fees,selectedOrder.currency)}}</dd></div>
+                <div v-if="receiptEvidence.returnFee!==null"><dt>{{l({lo:'ຄ່າຕີກັບ',th:'ค่าตีกลับ',en:'Return fee'})}}</dt><dd>{{formatMoney(receiptEvidence.returnFee,selectedOrder.currency)}}</dd></div>
+                <div v-if="selectedOrder.isCod"><dt>{{l({lo:'COD ຮັບສຸດທິທີ່ບັນທຶກ',th:'COD รับสุทธิที่บันทึก',en:'Recorded COD net received'})}}</dt><dd>{{receiptEvidence.recordedCODNet===null?'—':formatMoney(receiptEvidence.recordedCODNet,'LAK')}}</dd></div>
+              </dl>
+            </details>
+          </section>
           <div class="receipt-badges">
-            <span class="badge-status" :class="selectedOrder.paymentStatus === 'paid' ? 'status-paid' : 'status-unpaid'">
-              {{ selectedOrder.paymentStatus === 'paid' ? 'ຊຳລະແລ້ວ' : 'ຍັງບໍ່ຊຳລະ' }} ({{ selectedOrder.paymentMethod }})
+            <span class="badge-status" :class="selectedOrder.paymentStatus === 'paid' && (!selectedOrder.isCod || receiptEvidence?.settled) ? 'status-paid' : 'status-unpaid'">
+              {{ payment(selectedOrder) }} ({{ selectedOrder.paymentMethod }})
             </span>
-            <span class="courier-badge">
+            <span v-if="selectedOrder.deliveryCourier" class="courier-badge">
                {{ selectedOrder.deliveryCourier }}
-              <strong v-if="selectedOrder.deliveryTracking">· {{ selectedOrder.deliveryTracking }}</strong>
+              <strong v-if="selectedOrder.deliveryTracking">· {{ supportsAutomaticShipping(selectedOrder.deliveryCourier) && !receiptEvidence?.trackingVerified ? l({lo:'Tracking ຍັງບໍ່ຢືນຢັນ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'}) : selectedOrder.deliveryTracking }}</strong>
             </span>
           </div>
         </v-card-text>
@@ -1301,7 +1331,7 @@ async function saveStatusUpdate() {
             {{ copiedReceipt ? l({ lo: 'ຄັດລອກແລ້ວ! ✓', th: 'คัดลอกแล้ว! ✓', en: 'Copied! ✓' }) : l({ lo: 'ຄັດລອກຂໍ້ຄວາມໃບບິນ', th: 'คัดลอกข้อความใบเสร็จ', en: 'Copy Receipt Text' }) }}
           </v-btn>
           <v-btn v-if="selectedOrder.origin==='pos'" color="primary" variant="flat" prepend-icon="mdi-printer" @click="printSalesReceipt">{{l({lo:'ພິມບິນ',th:'พิมพ์ใบเสร็จ',en:'Print receipt'})}}</v-btn>
-          <v-btn v-else color="primary" variant="text" prepend-icon="mdi-printer" @click="openWaybill(selectedOrder)">
+          <v-btn v-else-if="selectedOrder.deliveryCourier && selectedOrder.deliveryCourier!=='Store Pickup' && (!supportsAutomaticShipping(selectedOrder.deliveryCourier) || receiptEvidence?.trackingVerified)" color="primary" variant="text" prepend-icon="mdi-printer" @click="openWaybill(selectedOrder)">
             {{ l({ lo: 'ພິມໃບຝາກ', th: 'พิมพ์ใบส่ง', en: 'Print waybill' }) }}
           </v-btn>
           <v-spacer/>
@@ -3211,6 +3241,8 @@ async function saveStatusUpdate() {
 .step-progress{font-size:13px;color:#52677d;font-weight:650;margin:0 0 12px}.order-step-summary{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:12px;border:1px solid #dce5ef;border-radius:10px;margin-bottom:14px}.order-step-summary small{display:block;overflow-wrap:anywhere}.order-step-summary button{min-height:44px;color:#165bb3;white-space:nowrap}.receipt-body,.order-editor .dialog-body{min-height:0;overflow:auto;padding:16px!important;scroll-padding-block:24px}
 .receipt-actions,.order-editor .dialog-actions{padding:8px 16px calc(8px + env(safe-area-inset-bottom));border-top:1px solid #dce5ef;background:white}
 .receipt-actions :deep(.v-btn){font-size:13px;white-space:normal;max-width:100%}
+.receipt-evidence{margin:12px 0;padding:12px;border:1px solid var(--color-border-subtle,#dce5ef);border-radius:10px;background:#f8fafd}
+.receipt-evidence h4{font-size:14px;margin:0 0 8px}.receipt-evidence dl{display:grid;gap:7px;margin:0}.receipt-evidence dl div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:13px}.receipt-evidence dt{min-width:0;color:#51647b;overflow-wrap:anywhere}.receipt-evidence dd{flex:none;font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap;margin:0}.receipt-evidence .destination-estimate{border-top:1px solid #dce5ef;padding-top:8px;color:#1555a3}.destination-estimate dt{color:#1555a3;font-weight:650}.receipt-costs{border-top:1px solid #dce5ef;margin-top:10px}.receipt-costs summary{padding:8px 0;min-height:44px;color:#195cae;font-size:13px;font-weight:600;cursor:pointer}
 .edit-summary{font-size:15px;color:#274766;overflow-wrap:anywhere;margin-bottom:12px}
 .order-editor section p{font-size:14px;color:#50627a;line-height:1.6;margin:4px 0 12px}
 .order-editor [role=alert]{color:#a12635}.order-editor :deep(.v-field){min-height:46px}
