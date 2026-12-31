@@ -320,29 +320,31 @@ onMounted(()=>{restoreAdoption();void load()})
   <AppPageHeader :title="l({lo:'ບິນຂົນສົ່ງ',th:'บิลขนส่ง',en:'Carrier bills'})">
    <v-btn variant="text" prepend-icon="mdi-arrow-left" to="/orders">{{l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})}}</v-btn>
   </AppPageHeader>
-  <div class="sheet">
+  <div class="sheet carrier-tools">
    <nav class="provider-nav" :aria-label="l({lo:'ຂົນສົ່ງ',th:'ขนส่ง',en:'Shipping providers'})">
     <span class="provider-active"><v-icon icon="mdi-truck-outline" size="18"/>Anousith · Sync</span>
     <NuxtLink :to="{path:'/orders',query:{carrier:'manual'}}"><v-icon icon="mdi-truck-delivery-outline" size="18"/>{{l({lo:'ຂົນສົ່ງອື່ນ (Manual)',th:'ขนส่งอื่น (Manual)',en:'Other carriers (manual)'})}}</NuxtLink>
     <NuxtLink :to="{path:'/orders',query:{carrier:'Store Pickup'}}"><v-icon icon="mdi-store-outline" size="18"/>{{l({lo:'ຮັບເອງ',th:'รับเอง',en:'Store pickup'})}}</NuxtLink>
    </nav>
    <header class="intro">
-    <div><h2>Anousith Express</h2><p>{{l({lo:'ກວດບິນຈາກຂົນສົ່ງໂດຍກົງ ທັງບິນເຊື່ອມກັບ Order ແລະບິນທີ່ຂຶ້ນນອກລະບົບ.',th:'ตรวจสอบบิลจากขนส่งโดยตรง ทั้งบิลที่เชื่อมออเดอร์และบิลที่สร้างนอกรระบบ',en:'Review carrier bills created in Packdee or directly with the carrier.'})}}</p></div>
+    <h2>Anousith Express</h2>
     <v-btn color="primary" prepend-icon="mdi-sync" :loading="busy" :disabled="!valid||busy" @click="load(true)">Sync</v-btn>
    </header>
-   <div class="range">
+   <details class="carrier-period"><summary><v-icon icon="mdi-calendar-range" size="18"/> {{from}} – {{through}} <v-icon icon="mdi-chevron-down" size="18"/></summary><div class="range">
     <label>{{l({lo:'ຈາກວັນທີ',th:'จากวันที่',en:'From'})}}<input v-model="from" type="date" :max="today"></label>
     <label>{{l({lo:'ເຖິງວັນທີ',th:'ถึงวันที่',en:'Through'})}}<input v-model="through" type="date" :max="today"></label>
-   </div>
+   </div></details>
    <p v-if="!valid" role="alert">{{l({lo:'ເລືອກຊ່ວງວັນທີບໍ່ເກີນ 31 ມື້.',th:'เลือกช่วงวันที่ไม่เกิน 31 วัน',en:'Select up to 31 days.'})}}</p>
    <p v-if="inbox?.partial" role="alert" class="muted">{{l({lo:"ດຶງໄດ້ພຽງບາງສ່ວນ. ບໍ່ນັບເປັນບິນທັງໝົດ; ຂໍ້ມູນຊຸດເກົ່າຍັງຮັກສາໄວ້.",th:"ซิงค์ได้บางส่วน ไม่ใช่ข้อมูลบิลทั้งหมด ข้อมูลชุดเดิมยังคงอยู่",en:"Partial carrier results only. The last complete snapshot is preserved."})}} ({{inbox.warningCode}})</p>
    <p v-if="inbox?.fetchedAt" class="muted">{{l({lo:'Sync ຫຼ້າສຸດ',th:'ซิงค์ล่าสุด',en:'Last synced'})}}: {{formatBusinessDateTime(inbox.fetchedAt)}}</p>
+   <details class="carrier-summary"><summary>{{l({lo:'ສະຫຼຸບບິນ',th:'สรุปบิล',en:'Bill summary'})}} · {{rows.length}} </summary>
    <div v-if="inbox?.fetchedAt" class="counts">
     <div><span>{{inbox?.partial?l({lo:'ບິນທີ່ດຶງໄດ້',th:'บิลที่ดึงได้',en:'Retrieved bills'}):l({lo:'ບິນທັງໝົດ',th:'บิลทั้งหมด',en:'All bills'})}}</span><strong>{{rows.length}}</strong></div>
     <div><span>{{l({lo:'ຍັງບໍ່ເຊື່ອມ Order',th:'ยังไม่เชื่อมออเดอร์',en:'Unlinked'})}}</span><strong>{{missing}}</strong></div>
     <div><span>{{l({lo:'ສ້າງຈາກ Packdee',th:'สร้างจาก Packdee',en:'Packdee booked'})}}</span><strong>{{bookedCount}}</strong></div>
    </div>
    <p class="muted">{{l({lo:'ບິນຂົນສົ່ງບໍ່ແມ່ນລາຍຮັບ. ສະຫຼຸບ COD ບໍ່ແມ່ນການໂອນເງິນ. ບິນນອກລະບົບຍັງບໍ່ຕັດ Stock.',th:'บิลขนส่งไม่ใช่รายได้ สรุป COD ไม่ใช่การโอนเงิน บิลภายนอกยังไม่ตัดสต็อก',en:'A carrier bill is not revenue. COD summary is not a transfer. Unlinked bills do not deduct stock.'})}}</p>
+   </details>
   </div>
   <div v-if="problem" class="sheet" role="alert">{{problem}} <NuxtLink to="/settings/shipping">{{l({lo:'ຕັ້ງຄ່າຂົນສົ່ງ',th:'ตั้งค่าขนส่ง',en:'Shipping settings'})}}</NuxtLink></div>
   <p v-if="adopted" class="sheet" role="status">
@@ -443,12 +445,14 @@ onMounted(()=>{restoreAdoption();void load()})
    <nav class="bill-lanes" :aria-label="l({lo:'ຂັ້ນຕອນພັດສະດຸ',th:'ขั้นตอนพัสดุ',en:'Parcel workflow'})">
     <button v-for="tab in workflowLanes" :key="tab.value" type="button" :aria-pressed="lane===tab.value" @click="selectLane(tab.value)"><span>{{l(tab.label)}}</span><strong>{{laneCounts[tab.value]??0}}</strong></button>
    </nav>
+   <div class="carrier-search"><label>{{l({lo:'ຄົ້ນຫາ Tracking / ເບີໂທ',th:'ค้นหา Tracking / เบอร์โทร',en:'Search tracking / phone'})}}<input v-model="search" type="search" autocomplete="off"></label></div>
+   <details class="carrier-advanced"><summary><v-icon icon="mdi-filter-variant" size="18"/> {{l({lo:'ຕົວກອງເພີ່ມ',th:'ตัวกรองเพิ่ม',en:'More filters'})}}</summary>
    <div class="filters">
     <label>{{l({lo:'ບິນຝາກ / COD',th:'บิลฝาก / COD',en:'Parcel / COD'})}}<select v-model="billType"><option value="all">{{l({lo:'ບິນຝາກພັດສະດຸ',th:'บิลฝากพัสดุ',en:'All parcel bills'})}}</option><option value="cod">{{l({lo:'ບິນມີ COD',th:'บิลมี COD',en:'COD bills'})}}</option></select></label>
     <label>{{l({lo:'ສະຖານະຂົນສົ່ງ',th:'สถานะขนส่ง',en:'Carrier status'})}}<select v-model="parcelState"><option value="all">{{l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'})}}</option><option v-for="[key,label] in stateOptions" :key="key" :value="key">{{l(label)}}</option></select></label>
-    <label>{{l({lo:'ຄົ້ນຫາ Tracking / ເບີໂທ',th:'ค้นหา Tracking / เบอร์โทร',en:'Search tracking / phone'})}}<input v-model="search" type="search" autocomplete="off"></label>
     <label>{{l({lo:'ທີ່ມາບິນ',th:'ที่มาบิล',en:'Bill source'})}}<select v-model="scope"><option v-for="source in billSources" :key="source.value" :value="source.value">{{l(source.label)}}</option></select></label>
    </div>
+   </details>
    <p class="muted">{{filtered.length?((page-1)*pageSize+1):0}}–{{Math.min(page*pageSize,filtered.length)}} / {{filtered.length}} {{l({lo:'ລາຍການ',th:'รายการ',en:'results'})}}</p>
    <div v-if="printableParcels.length" class="bill-actions" style="margin:8px 0">
     <v-btn variant="text" size="small" @click="selectParcelLabels">{{l({lo:'ເລືອກບິນໃນໜ້ານີ້',th:'เลือกบิลในหน้านี้',en:'Select this page'})}}</v-btn>
@@ -462,7 +466,7 @@ onMounted(()=>{restoreAdoption();void load()})
      <span class="status-chip" :data-tone="stateTone(parcel)">{{status(parcel)}}</span>
     </header>
     <div v-if="!parcel.requestedOnly&&!parcel.statusOnly" class="bill-details">
-     <div class="bill-person"><small>{{l({lo:'ຜູ້ຮັບ',th:'ผู้รับ',en:'Recipient'})}}</small><strong>{{parcel.receiverName||'—'}}</strong><span>{{parcel.receiverPhone||'—'}}</span><small v-if="receiptDate(parcel)">{{l({lo:'ສາຂາຮັບ',th:'สาขารับ',en:'Branch received'})}} {{receiptDate(parcel)}}</small></div>
+     <div class="bill-person"><small>{{l({lo:'ຜູ້ຮັບ',th:'ผู้รับ',en:'Recipient'})}}</small><strong>{{parcel.receiverName||'—'}}</strong><span>{{parcel.receiverPhone||'—'}}</span><small v-if="receiptDate(parcel)&&parcel.itemStatus!=='REQUESTED'&&parcel.itemStatus!=='LOCKED'">{{l({lo:'ສາຂາຮັບ',th:'สาขารับ',en:'Branch received'})}} {{receiptDate(parcel)}}</small></div>
      <div class="bill-route"><div><small>{{l({lo:'ຕົ້ນທາງ',th:'ต้นทาง',en:'Origin'})}}</small><strong>{{parcel.originBranchId?.branch_name||'—'}}</strong></div><v-icon icon="mdi-arrow-right" size="18"/><div><small>{{l({lo:'ປາຍທາງ',th:'ปลายทาง',en:'Destination'})}}</small><strong>{{parcel.destBranchId?.branch_name||'—'}}</strong></div></div>
      <div class="bill-cost"><div><small>COD</small><strong class="cod-value">{{cod(parcel)}}</strong></div><div><small>{{l({lo:'ຄ່າບໍລິການ',th:'ค่าบริการ',en:'Carrier fee'})}}</small><strong>{{money(parcel.packagePrice)}}</strong></div></div>
     </div>
@@ -527,4 +531,5 @@ label{display:grid;gap:5px;font-size:13px;min-width:0}input,select{width:100%;mi
 .bill-cost .v-btn{height:auto;min-height:44px;white-space:normal;text-align:start}.bill-cost .v-btn :deep(.v-btn__content){white-space:normal}
 @media(max-width:380px){.adopt-grid input,.adopt-grid select{font-size:16px}}
 .bill-list .bill{padding:12px;margin:8px 0;border:1px solid var(--color-border-subtle);border-radius:10px;background:var(--color-surface);gap:8px}.bill-list .bill:last-of-type{border:1px solid var(--color-border-subtle)}.bill-lanes button[aria-pressed=true]{background:var(--color-primary);border-color:var(--color-primary);color:white}.bill-lanes button[aria-pressed=true] strong{background:rgba(255,255,255,.18);color:white}.bill .bill-evidence summary{min-height:44px;display:flex;align-items:center;cursor:pointer;color:var(--color-text-secondary);font-size:13px}.bill .bill-evidence summary::after{content:'▾';padding-left:8px}.bill .bill-evidence[open]{display:grid}.bill .bill-footer{padding-top:4px}.bill .parcel-icon{border-radius:50%}.bill .bill-cost{display:flex;flex-wrap:wrap;gap:8px 16px;text-align:left}.bill .bill-cost>div{display:flex;align-items:baseline;gap:6px}.bill .cod-value{font-size:15px}.bill .bill-details{gap:8px}.bill .bill-person{display:flex;flex-wrap:wrap;gap:5px 8px}.bill .bill-person small:first-child{display:none}@media(max-width:639px){.bill .bill-details{display:grid;grid-template-columns:1fr;gap:8px;padding-left:0}.bill .bill-footer{margin-left:0}.bill .bill-route{gap:6px}.bill .bill-actions{gap:2px}.bill .bill-actions .v-btn{font-size:13px}}
+.carrier-tools{padding:12px}.carrier-tools .intro{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:8px 0;flex-wrap:nowrap}.carrier-tools .intro h2{font-size:17px;margin:0}.carrier-period summary,.carrier-summary summary,.carrier-advanced summary{min-height:44px;display:flex;align-items:center;gap:8px;color:var(--color-text-secondary);font-size:13px;cursor:pointer;list-style:none}.carrier-period summary .v-icon:last-child{margin-left:auto}.carrier-period summary::-webkit-details-marker,.carrier-advanced summary::-webkit-details-marker{display:none}.carrier-summary .counts{margin:8px 0}.carrier-tools .muted{font-size:12px;margin:4px 0}.carrier-search label{display:grid;gap:3px;font-size:13px;color:var(--color-text-secondary)}.carrier-search input{min-height:44px;width:100%;border:1px solid var(--color-border);border-radius:8px;padding:8px;font-size:16px;min-width:0}.carrier-advanced .filters{padding:8px 0}.carrier-inbox .sheet.bill-list{padding:12px}.carrier-inbox .bill-lanes{margin-bottom:8px}.carrier-inbox .provider-nav{padding-bottom:4px}.carrier-inbox .bill .bill-details{padding-left:0}.carrier-inbox .bill-footer{margin-left:0}
 </style>
