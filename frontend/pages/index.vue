@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
+import {homeDestination} from '~/config/navigation'
 import type { AutomationFlow, ItemsResponse, MetaPage, Product, ReplySet } from '~/types/automation'
 
 definePageMeta({ middleware: 'auth' })
 const route = useRoute()
-const {user,activeAccount,can}=useAuth()
-const isOwner=computed(()=>user.value?.accounts?.some(m=>m.account.id===activeAccount.value?.id&&m.role==='owner'))
-if(isOwner.value && can('analytics:read') && can('settings:update') && !route.query.meta && route.query.view!=='setup') await navigateTo('/orders/owner-overview',{replace:true})
-else if(!can('pages:read') && can('orders:create')) await navigateTo('/pos',{replace:true})
-else if(!can('pages:read') && can('orders:read')) await navigateTo('/orders',{replace:true})
+const {can}=useAuth()
+const setupMode=computed(()=>route.query.view==='setup'||!!route.query.meta)
+const destination=computed(()=>homeDestination(can,setupMode.value))
+if(destination.value)await navigateTo(destination.value,{replace:true})
+watch(destination,path=>{if(path&&route.path==='/')void navigateTo(path,{replace:true})})
 const { t, l } = useLocale()
 
 const [
@@ -17,10 +18,10 @@ const [
   { data: replyData, pending: replyPending, error: replyError, refresh: refreshReplies },
   { data: automationData, pending: automationPending, error: automationError, refresh: refreshAutomations },
 ] = await Promise.all([
-  useApi<ItemsResponse<MetaPage>>('/proxy/api/v1/meta/pages?source=saved'),
-  useApi<ItemsResponse<Product>>('/proxy/api/v1/products'),
-  useApi<ReplySet[]>('/proxy/api/v1/replies'),
-  useApi<ItemsResponse<AutomationFlow>>('/proxy/api/v1/automations'),
+  useApi<ItemsResponse<MetaPage>>('/proxy/api/v1/meta/pages?source=saved',{immediate:setupMode.value&&can('pages:read')}),
+  useApi<ItemsResponse<Product>>('/proxy/api/v1/products',{immediate:setupMode.value&&can('pages:read')}),
+  useApi<ReplySet[]>('/proxy/api/v1/replies',{immediate:setupMode.value&&can('pages:read')}),
+  useApi<ItemsResponse<AutomationFlow>>('/proxy/api/v1/automations',{immediate:setupMode.value&&can('pages:read')}),
 ])
 
 const pages = computed(() => pageData.value?.items.filter(item => item.connected) || [])
@@ -42,6 +43,7 @@ const metrics = computed(() => [
 ])
 
 async function refreshAll() {
+  if(!can('pages:read'))return
   await Promise.all([
     refreshPages(),
     refreshProducts(),
@@ -50,11 +52,25 @@ async function refreshAll() {
   ])
 }
 
+watch(setupMode,value=>{if(value&&can('pages:read'))void refreshAll()})
+const daily=computed(()=>[
+ {to:'/live-chat',icon:'mdi-forum-outline',title:t('nav.chat'),description:l({lo:'ຕອບລູກຄ້າ ແລະຂຶ້ນອໍເດີ',th:'ตอบลูกค้าและสร้างออเดอร์',en:'Reply to customers and create orders'}),allowed:can('pages:read')},
+ {to:'/orders',icon:'mdi-receipt-text-outline',title:t('nav.orders'),description:l({lo:'ກວດອໍເດີ ແລະການຈັດສົ່ງ',th:'ตรวจออเดอร์และการจัดส่ง',en:'Review orders and delivery'}),allowed:can('orders:read')},
+ {to:'/pos',icon:'mdi-cash-register',title:'POS',description:l({lo:'ຂາຍໜ້າຮ້ານ ແລະອອກບິນ',th:'ขายหน้าร้านและออกบิล',en:'Counter sales and receipts'}),allowed:can('orders:create')},
+ {to:'/products',icon:'mdi-package-variant-closed',title:t('nav.products'),description:l({lo:'ກວດລາຄາ ແລະ SKU',th:'ตรวจราคาและ SKU',en:'Review prices and SKUs'}),allowed:can('pages:read')},
+ {to:'/leads',icon:'mdi-account-group-outline',title:t('nav.leads'),description:l({lo:'ຕິດຕາມການຂາຍ',th:'ติดตามการขาย',en:'Sales follow-up'}),allowed:can('customers:read')},
+ {to:'/auto-replies',icon:'mdi-lightning-bolt-outline',title:t('nav.automation'),description:l({lo:'ກວດກົດຕອບກັບ',th:'ตรวจระบบตอบกลับ',en:'Review automated replies'}),allowed:can('pages:connect')},
+].filter(x=>x.allowed))
 </script>
 
 <template>
-  <section class="workspace-overview">
-    <AppPageHeader :title="l({lo:'ພາບລວມຮ້ານ',th:'ภาพรวมร้าน',en:'Workspace overview'})">
+  <section v-if="!setupMode" class="workspace-overview daily-home">
+    <AppPageHeader :title="l({lo:'ວຽກປະຈຳວັນ',th:'งานประจำวัน',en:'Daily work'})" :subtitle="l({lo:'ເລືອກວຽກທີ່ຕ້ອງເຮັດ',th:'เลือกงานที่ต้องทำ',en:'Choose what you need to do.'})"><v-btn v-if="can('pages:connect')" to="/?view=setup" variant="text" prepend-icon="mdi-cog-outline">{{l({lo:'ຕັ້ງຄ່າຮ້ານ',th:'ตั้งค่าร้าน',en:'Shop setup'})}}</v-btn></AppPageHeader>
+    <nav v-if="daily.length" class="daily-links" :aria-label="t('common.allMenus')"><NuxtLink v-for="item in daily" :key="item.to" :to="item.to"><v-icon :icon="item.icon" size="24"/><span><strong>{{item.title}}</strong><small>{{item.description}}</small></span><v-icon icon="mdi-chevron-right" size="20"/></NuxtLink></nav>
+    <p v-else>{{l({lo:'ບໍ່ມີວຽກທີ່ສິດປັດຈຸບັນເຂົ້າໄດ້. ຕິດຕໍ່ Owner ຂອງຮ້ານ.',th:'สิทธิ์ปัจจุบันยังไม่มีงานที่เข้าถึงได้ ติดต่อเจ้าของร้าน',en:'No tasks are available with your current access. Contact the shop owner.'})}}</p>
+  </section>
+  <section v-else class="workspace-overview">
+    <AppPageHeader :title="l({lo:'ຕັ້ງຄ່າຮ້ານ',th:'ตั้งค่าร้าน',en:'Shop setup'})">
       <v-btn icon="mdi-refresh" variant="text" :disabled="dashboardPending" :aria-label="l({lo:'ໂຫຼດໃໝ່',th:'โหลดใหม่',en:'Refresh data'})" @click="refreshAll"/>
     </AppPageHeader>
 
@@ -90,4 +106,9 @@ async function refreshAll() {
 .overview-setup-row { display:grid; grid-template-columns:24px minmax(0,1fr) 18px; align-items:center; gap:8px; min-height:48px; text-decoration:none; color:var(--color-text); }
 .overview-setup-row + .overview-setup-row { border-top:1px solid var(--color-border-subtle); }
 @media (min-width:900px) { .overview-grid { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+.daily-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid var(--color-border-subtle);border-radius:12px;background:var(--color-surface);padding:0 16px;gap:0 20px}
+.daily-links a{display:grid;grid-template-columns:24px minmax(0,1fr) 20px;align-items:center;gap:12px;padding:14px 0;min-height:76px;border-bottom:1px solid var(--color-border-subtle);text-decoration:none;color:var(--color-text)}
+.daily-links a span{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+.daily-links small{color:var(--color-text-secondary);font-size:13px}.daily-links a:hover{color:var(--color-primary)}.daily-links a .v-icon{color:var(--color-primary)}
+@media(max-width:640px){.daily-links{grid-template-columns:1fr}}
 </style>

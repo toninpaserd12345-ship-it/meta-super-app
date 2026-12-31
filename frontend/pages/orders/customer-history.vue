@@ -25,6 +25,7 @@ const orderStatus=(s:string)=>({pending:l({lo:'ລໍຖ້າ',th:'รอ',en:'
 <template>
  <section class="history">
   <AppPageHeader :title="l({lo:'ປະຫວັດລູກຄ້າ',th:'ประวัติลูกค้า',en:'Customer history'})"><v-btn variant="text" prepend-icon="mdi-arrow-left" to="/orders">{{l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})}}</v-btn></AppPageHeader>
+  <AppCustomerNav/>
   <div class="sheet">
    <form class="search" @submit.prevent="lookup()">
     <label>{{l({lo:'ເບີໂທລູກຄ້າ',th:'เบอร์โทรลูกค้า',en:'Customer phone'})}}<input v-model="phone" type="tel" autocomplete="off" inputmode="tel" placeholder="020 …"></label>

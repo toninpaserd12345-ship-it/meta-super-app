@@ -11,7 +11,7 @@ const items=computed(()=>[
 </script>
 <template>
   <nav class="finance-nav" :aria-label="l({lo:'ການເງິນ',th:'การเงิน',en:'Finance'})">
-    <NuxtLink v-for="item in items" :key="item.to" :to="{path:item.to,query:item.to==='/orders/cod-remittances'?{}:{from:props.from,through:props.through,currency:props.currency}}" :class="{active:route.path===item.to}" :aria-current="route.path===item.to?'page':undefined">{{item.label}}</NuxtLink>
+    <NuxtLink v-for="item in items" :key="item.to" :to="{path:item.to,query:{from:props.from||route.query.from,through:props.through||route.query.through,currency:props.currency||route.query.currency}}" :class="{active:route.path===item.to}" :aria-current="route.path===item.to?'page':undefined">{{item.label}}</NuxtLink>
   </nav>
 </template>
 <style scoped>

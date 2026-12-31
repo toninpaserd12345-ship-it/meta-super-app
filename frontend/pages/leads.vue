@@ -315,13 +315,8 @@ onUnmounted(() => {
     </v-alert>
 
     <section v-if="!pending&&!error" class="lead-summary" aria-label="Lead status">
-      <button v-for="opt in [{key:'all',label:{lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'}}, ...STATUS_OPTIONS]" :key="opt.key" type="button" :aria-pressed="selectedStatus===opt.key" @click="selectedStatus=opt.key"><small>{{l(opt.label)}}</small><strong>{{statusCounts[opt.key]||0}}</strong></button>
+      <button v-for="opt in [{key:'all',label:{lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'}}, ...STATUS_OPTIONS.filter(opt=>['new','pending_payment','purchased'].includes(opt.key))]" :key="opt.key" type="button" :aria-pressed="selectedStatus===opt.key" @click="selectedStatus=opt.key"><small>{{l(opt.label)}}</small><strong>{{statusCounts[opt.key]||0}}</strong></button>
     </section>
-    <section v-if="capiHealth" class="lead-capi">
-      <button class="capi-toggle" type="button" :aria-expanded="capiDetails" @click="capiDetails=!capiDetails"><v-icon icon="mdi-access-point-network" size="22"/><span>{{l({lo:'ສະຖານະ CAPI',th:'สถานะ CAPI',en:'CAPI status'})}} · {{ capiHealth.state==='healthy'?l({lo:'ປົກກະຕິ',th:'ปกติ',en:'Healthy'}):capiHealth.state==='disabled'?l({lo:'ຍັງບໍ່ເປີດ',th:'ยังไม่เปิด',en:'Disabled'}):l({lo:'ຕ້ອງກວດສອບ',th:'ต้องตรวจสอบ',en:'Needs review'}) }}</span><v-icon :icon="capiDetails?'mdi-chevron-up':'mdi-chevron-down'" size="18"/></button>
-      <div v-show="capiDetails" class="capi-expanded"><AppRecordFacts :items="[{label:l({lo:'ສົ່ງສຳເລັດ',th:'ส่งสำเร็จ',en:'Sent'}),value:capiHealth.sent},{label:l({lo:'ບໍ່ສຳເລັດ',th:'ล้มเหลว',en:'Failed'}),value:capiHealth.failed},{label:'Success',value:capiHealth.successRate==null?'—':capiHealth.successRate.toFixed(1)+'%'}]"/><p v-if="capiHealth.lastError" class="capi-note">{{capiHealth.lastError}}</p><v-btn v-if="can('settings:update')" variant="outlined" @click="settingsDialog=true">{{l({lo:'ຕັ້ງຄ່າ CAPI',th:'ตั้งค่า CAPI',en:'Configure CAPI'})}}</v-btn></div>
-    </section>
-
     <!-- Main Content Panel -->
     <section class="leads-main-panel">
       <!-- Search & Filter Controls -->
@@ -352,7 +347,7 @@ onUnmounted(() => {
               <div class="lead-name-row">
                 <strong>{{ lead.name || `${l({lo:'ລູກຄ້າ',th:'ลูกค้า',en:'Customer'})} · ${lead.senderId.slice(-4)}` }}</strong>
                 <span class="id-tag">
-                  ID: {{ lead.senderId }}
+                  ID: …{{ lead.senderId.slice(-6) }}
                   <button 
                     type="button" 
                     class="copy-id-btn" 
@@ -456,6 +451,11 @@ onUnmounted(() => {
           {{ l({lo:'ໄປທີ່ Live Chat',th:'ไปที่ Live Chat',en:'Open Live Chat'}) }}
         </v-btn>
       </div>
+    </section>
+
+    <section v-if="capiHealth" class="lead-capi">
+      <button class="capi-toggle" type="button" :aria-expanded="capiDetails" @click="capiDetails=!capiDetails"><v-icon icon="mdi-access-point-network" size="22"/><span>{{l({lo:'ສະຖານະ CAPI',th:'สถานะ CAPI',en:'CAPI status'})}} · {{ capiHealth.state==='healthy'?l({lo:'ປົກກະຕິ',th:'ปกติ',en:'Healthy'}):capiHealth.state==='disabled'?l({lo:'ຍັງບໍ່ເປີດ',th:'ยังไม่เปิด',en:'Disabled'}):l({lo:'ຕ້ອງກວດສອບ',th:'ต้องตรวจสอบ',en:'Needs review'}) }}</span><v-icon :icon="capiDetails?'mdi-chevron-up':'mdi-chevron-down'" size="18"/></button>
+      <div v-show="capiDetails" class="capi-expanded"><AppRecordFacts :items="[{label:l({lo:'ສົ່ງສຳເລັດ',th:'ส่งสำเร็จ',en:'Sent'}),value:capiHealth.sent},{label:l({lo:'ບໍ່ສຳເລັດ',th:'ล้มเหลว',en:'Failed'}),value:capiHealth.failed},{label:'Success',value:capiHealth.successRate==null?'—':capiHealth.successRate.toFixed(1)+'%'}]"/><p v-if="capiHealth.lastError" class="capi-note">{{capiHealth.lastError}}</p><v-btn v-if="can('settings:update')" variant="outlined" @click="settingsDialog=true">{{l({lo:'ຕັ້ງຄ່າ CAPI',th:'ตั้งค่า CAPI',en:'Configure CAPI'})}}</v-btn></div>
     </section>
 
     <v-dialog :model-value="!!purchaseConfirmation" max-width="440" :persistent="!!updatingStatusId" @update:model-value="open=>{if(!open)purchaseConfirmation=null}">
@@ -1086,10 +1086,10 @@ onUnmounted(() => {
     height: 40px;
   }
 }
-.lead-summary{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border:1px solid var(--color-border-subtle);border-radius:12px;background:var(--color-surface);padding:0;overflow:hidden}
+.lead-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--color-border-subtle);border-radius:12px;background:var(--color-surface);padding:0;overflow:hidden}
 .lead-summary button{min-height:64px;min-width:0;display:grid;align-content:start;gap:3px;padding:12px 10px;border:0;border-inline-end:1px solid var(--color-border-subtle);background:transparent;text-align:left;color:var(--color-text);cursor:pointer}.lead-summary button small{font-size:12px;overflow-wrap:anywhere;color:var(--color-text-secondary)}.lead-summary button strong{font-size:20px;font-variant-numeric:tabular-nums}.lead-summary button[aria-pressed=true]{background:var(--color-primary-softer)}.lead-summary button[aria-pressed=true] strong{color:var(--color-primary)}
 .lead-capi{background:var(--color-surface);border:1px solid var(--color-border-subtle);border-radius:12px;padding:0 12px;min-width:0}
 .capi-toggle{display:grid;grid-template-columns:22px minmax(0,1fr) 18px;align-items:center;gap:8px;min-height:50px;background:none;border:0;color:var(--color-text);text-align:left;width:100%;cursor:pointer;font-size:13px}.capi-expanded{padding:8px 0 12px;display:grid;gap:10px}.capi-note{font-size:12px;overflow-wrap:anywhere;color:var(--color-text-secondary)}
 .lead-info,.lead-main-col,.lead-tags-row{min-width:0;max-width:100%}.meta-pill{max-width:100%;min-width:0;overflow:hidden;overflow-wrap:anywhere;white-space:normal}.meta-pill .v-icon{flex:none}.lead-status-btn,.quick-buy-btn,.open-chat-btn{min-height:44px}.lead-card{min-width:0}
-@media(max-width:640px){.lead-summary{grid-template-columns:repeat(3,minmax(0,1fr))}.lead-summary button{min-height:60px;border-bottom:1px solid var(--color-border-subtle)}.lead-summary button:nth-child(3){border-inline-end:0}.lead-summary button:nth-child(n+4){border-bottom:0}.leads-main-panel{min-width:0}.lead-tags-row .meta-pill{display:inline-flex;max-width:100%;overflow-wrap:anywhere}}
+@media(max-width:640px){.lead-summary{grid-template-columns:repeat(4,minmax(0,1fr))}.lead-summary button{min-height:60px;border-bottom:1px solid var(--color-border-subtle)}.lead-summary button:last-child{border-inline-end:0}.lead-summary button{border-bottom:0;padding:9px 6px}.leads-main-panel{min-width:0}.lead-tags-row .meta-pill{display:inline-flex;max-width:100%;overflow-wrap:anywhere}}
 </style>

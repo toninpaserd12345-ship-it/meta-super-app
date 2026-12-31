@@ -89,6 +89,7 @@ function orderStatus(status: string) {
     <AppPageHeader :title="tr('ວິເຄາະລູກຄ້າ', 'วิเคราะห์ลูกค้า', 'Customer insights')">
       <v-btn to="/orders" variant="text" prepend-icon="mdi-arrow-left">{{ t('common.back') }}</v-btn>
     </AppPageHeader>
+  <AppCustomerNav/>
 
     <AppReportPeriod v-model:from="from" v-model:through="through" :today="today" :busy="pending" @apply="load"/>
     <v-alert v-if="problem" type="error" variant="tonal" role="alert">{{ problem }}</v-alert>

@@ -69,3 +69,13 @@ export function navigationActive(path: string, current: string) {
   if(path==='/orders')return current==='/orders'
   return path === '/' ? current === '/' : current === path || current.startsWith(path + '/')
 }
+
+
+// Route by the capabilities actually required by the destination, not a role name.
+export function homeDestination(can:(claim:Permission)=>boolean,explicitSetup=false):string|null{
+  if(explicitSetup&&can('pages:read'))return null
+  if(can('orders:read')&&can('analytics:read')&&can('settings:update'))return '/orders/owner-overview'
+  if(!can('pages:read')&&can('orders:create'))return '/pos'
+  if(!can('pages:read')&&can('orders:read'))return '/orders'
+  return null
+}

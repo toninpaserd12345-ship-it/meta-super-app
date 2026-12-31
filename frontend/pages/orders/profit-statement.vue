@@ -68,6 +68,7 @@ onMounted(load)
     </AppPageHeader>
   <AppFinanceNav :from="from" :through="through" :currency="currency"/>
     <AppReportPeriod v-model:from="from" v-model:through="through" v-model:currency="currency" :today="today" :busy="loading" @apply="load"/>
+    <v-skeleton-loader v-if="loading&&!statement" type="article" aria-busy="true"/>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="statement">
       <section class="panel">

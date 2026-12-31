@@ -76,6 +76,15 @@ try{
   assert.equal(writes,0)
  }
  mode='connected'
+ const home=await fetch(base+'/',{headers,redirect:'manual'})
+ assert.equal(home.headers.get('location'),'/orders/owner-overview')
+ const explicitSetup=await fetch(base+'/?view=setup',{headers,redirect:'manual'})
+ assert.equal(explicitSetup.status,200)
+ mode='staff'
+ const staffHome=await fetch(base+'/',{headers,redirect:'manual'})
+ assert.equal(staffHome.headers.get('location'),'/orders')
+ mode='connected'
+ console.log('PASS permission-based owner/admin and staff landing; explicit setup retained')
  const hub=await fetch(base+'/settings/shipping',{headers,redirect:'manual'})
  assert.equal(hub.status,200)
  const hubHTML=(await hub.text()).split('<script type="application/json"')[0]
