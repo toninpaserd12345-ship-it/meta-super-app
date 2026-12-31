@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { businessDateKey, formatBusinessDateTime } from "~/utils/business-time"
 import {describeAnousithError} from "~/utils/anousith-error"
+import {carrierAdoptionKey,restoreCarrierAdoption,freshAdoptionRejected,type PendingCarrierAdoption} from '~/utils/carrier-adoption-recovery'
+import {checkoutErrorCode} from '~/utils/pos-recovery'
 import {carrierStatusLabels} from "~/utils/carrier-status"
 import type {Order,ItemsResponse,Product,ProductVariant,Warehouse,ExternalOrderAdoption,ExternalOrderStockMode} from "~/types/automation"
 definePageMeta({middleware:'auth'})
-const {can,activeAccount}=useAuth()
+const {can,activeAccount,user}=useAuth()
 const {l}=useLocale()
 if(!can('orders:read')||!can('settings:update')) throw createError({statusCode:403})
 type Parcel={
@@ -126,11 +128,44 @@ const adoptBusy = ref(false)
 const adoptLoading = ref(false)
 const adoptProblem = ref('')
 const adopted = shallowRef<Order>()
+const pendingAdoption=shallowRef<PendingCarrierAdoption|null>(null)
+const recoveryReady=ref(false), recoveryError=ref(''), recoveryBusy=ref(false)
+function adoptIdentity(){return {workspace:activeAccount.value?.id||'',actor:String(user.value?.id||'')}}
+function restoreAdoption(){
+ recoveryReady.value=false;pendingAdoption.value=null;recoveryError.value='';recoveryBusy.value=false
+ if(!import.meta.client)return
+ const {workspace,actor}=adoptIdentity();if(!workspace||!actor)return
+ try{
+  pendingAdoption.value=restoreCarrierAdoption(localStorage.getItem(carrierAdoptionKey(workspace,actor)),workspace,actor)
+  recoveryReady.value=true
+ }catch{recoveryError.value=tr('ອ່ານ Order ທີ່ຄ້າງບໍ່ໄດ້. ກວດກາບິນເດີມກ່ອນ.', 'อ่านออเดอร์ค้างไม่ได้ ตรวจบิลเดิมก่อน', 'Pending adoption unavailable. Check the existing bill before recording again.')}
+}
+function clearAdoption(workspace:string,actor:string){
+ try{localStorage.removeItem(carrierAdoptionKey(workspace,actor));pendingAdoption.value=null}
+ catch{recoveryError.value=tr('ບັນທຶກແລ້ວ ແຕ່ລຶບສະຖານະຄ້າງບໍ່ໄດ້. ກວດ Order ເດີມ.', 'บันทึกแล้ว แต่ล้างสถานะค้างไม่ได้ ตรวจออเดอร์เดิม', 'Order saved but pending state could not be cleared. Verify the original order.')}
+}
+function showAdoptionResult(order:Order,tracking:string){
+ adopted.value=order
+ if(inbox.value)inbox.value={...inbox.value,rows:rows.value.map(row=>row.trackingId===tracking?{...row,linkedOrderId:order.id,linkedOrderNumber:order.orderNumber,billSource:'carrier_imported'}:row)}
+ closeAdopt()
+}
+async function retryAdoption(){
+ const {workspace,actor}=adoptIdentity(),pending=pendingAdoption.value
+ if(!pending||recoveryBusy.value||pending.workspace!==workspace||pending.actor!==actor||!recoveryReady.value)return
+ recoveryBusy.value=true;recoveryError.value=''
+ try{
+  const order=await $fetch<Order>('/api/proxy/api/v1/anousith/adopt',{method:'POST',headers:{'X-Packdee-Workspace':workspace},body:pending.payload,retry:0})
+  if(adoptIdentity().workspace!==workspace||adoptIdentity().actor!==actor)return
+  showAdoptionResult(order,pending.payload.tracking)
+  clearAdoption(workspace,actor)
+ }catch{if(adoptIdentity().workspace===workspace&&adoptIdentity().actor===actor)recoveryError.value=tr('ຍັງບໍ່ຢືນຢັນ Order ເດີມ. ກວດກາບິນ ແລະເຊື່ອມບັນຊີກ່ອນ.', 'ยังไม่ยืนยันออเดอร์เดิม ตรวจบิลและการเชื่อมบัญชี', 'Original order remains unconfirmed. Check the bill and connection.')}
+ finally{if(adoptIdentity().workspace===workspace&&adoptIdentity().actor===actor)recoveryBusy.value=false}
+}
 let adoptRequest = ''
 let adoptionVersion = 0
 
 function canAdopt(parcel: Parcel) {
- return !inbox.value?.partial && can('orders:create') && !parcel.requestedOnly && !parcel.statusOnly && !parcel.invalidMonetaryFields && !parcel.linkedOrderId && !isReturn(parcel)
+ return recoveryReady.value&&!pendingAdoption.value&&!inbox.value?.partial && can('orders:create') && !parcel.requestedOnly && !parcel.statusOnly && !parcel.invalidMonetaryFields && !parcel.linkedOrderId && !isReturn(parcel)
   && ['REQUESTED', 'LOCKED', 'ORIGIN_BRANCH_RECEIVED_FORWARD', 'TRANSIT_TO_DEST_BRANCH', 'DEST_BRANCH_RECEIVED_FORWARD', 'COMPLETED'].includes(parcel.itemStatus)
   && String(parcel.isCod) === '1' && Number.isSafeInteger(parcel.itemValueKIP) && Number(parcel.itemValueKIP) > 0
   && !parcel.itemValueTHB && !parcel.itemValueUSD && !!parcel.receiverName?.trim() && !!phone(parcel.receiverPhone || '')
@@ -214,41 +249,55 @@ const adoptReady = computed(() => !!adopting.value && canAdopt(adopting.value)
  && whole(shipFee.value, 0) && whole(discount.value, 0) && Number.isSafeInteger(subtotal.value + Number(shipFee.value))
  && adoptTotal.value === adopting.value.itemValueKIP)
 watch([adoptDate, adoptWarehouse, adoptMode, shipFee, discount, adoptLines], () => { adoptConfirmed.value = false }, { deep: true })
-watch(() => activeAccount.value?.id, () => { closeAdopt(); adopted.value = undefined })
+watch(() => [activeAccount.value?.id,user.value?.id], () => { closeAdopt(); adopted.value = undefined;restoreAdoption() })
 async function saveAdopt() {
- const workspace = activeAccount.value?.id
+ const {workspace,actor}=adoptIdentity()
  const parcel = adopting.value
- if (!workspace || !parcel || !adoptReady.value || !adoptMode.value || !adoptConfirmed.value || adoptBusy.value) return
+ if (!workspace || !actor || !parcel || !adoptReady.value || !adoptMode.value || !adoptConfirmed.value || adoptBusy.value) return
  const version = adoptionVersion
  const body: ExternalOrderAdoption = {
   requestKey: adoptRequest, tracking: parcel.trackingId, warehouseId: adoptWarehouse.value, saleDate: adoptDate.value,
   stockMode: adoptMode.value, shippingFee: Number(shipFee.value), discount: Number(discount.value), confirmed: true,
   items: adoptItems.value,
  }
+ const pending={workspace,actor,payload:body}
+ try{localStorage.setItem(carrierAdoptionKey(workspace,actor),JSON.stringify(pending));pendingAdoption.value=pending}
+ catch{adoptProblem.value=tr('ບັນທຶກຄຳຂໍບໍ່ໄດ້; ຍັງບໍ່ໄດ້ສົ່ງ.', 'บันทึกคำขอไม่ได้ ยังไม่ได้ส่ง', 'Could not save the pending request. Nothing was sent.');return}
  adoptBusy.value = true
  adoptProblem.value = ''
  try {
   const order = await $fetch<Order>('/api/proxy/api/v1/anousith/adopt', {
    method: 'POST', headers: { 'X-Packdee-Workspace': workspace }, body, retry: 0,
   })
-  if (version !== adoptionVersion || workspace !== activeAccount.value?.id) return
-  adopted.value = order
-  if (inbox.value) inbox.value = { ...inbox.value, rows: rows.value.map(row => row.trackingId === parcel.trackingId ? { ...row, linkedOrderId: order.id, linkedOrderNumber:order.orderNumber,billSource:'carrier_imported' } : row) }
-  closeAdopt()
- } catch {
-  if (version === adoptionVersion) adoptProblem.value = tr(
-   'ບັນທຶກບໍ່ສຳເລັດ. ກວດບິນຫຼ້າສຸດ, ຍອດ COD ແລະສະຕັອກຕາມ SKU ໃນສາງ.',
-   'บันทึกไม่สำเร็จ ตรวจบิลล่าสุด ยอด COD และสต็อกตาม SKU ในคลัง',
-   'Could not save. Check the latest bill, COD amount and SKU stock in the selected warehouse.')
+  if (version !== adoptionVersion || workspace !== activeAccount.value?.id||adoptIdentity().actor!==actor) return
+  showAdoptionResult(order,parcel.trackingId)
+  clearAdoption(workspace,actor)
+ } catch(error:any) {
+  if (version === adoptionVersion&&adoptIdentity().actor===actor&&adoptIdentity().workspace===workspace){
+   const status=Number(error?.statusCode||error?.response?.status||0),code=checkoutErrorCode(error)
+   if(freshAdoptionRejected(status,code,false)){
+    clearAdoption(workspace,actor)
+    adoptProblem.value=tr('ບັນທຶກບໍ່ສຳເລັດ. ກວດຍອດ COD ແລະສະຕັອກ.', 'บันทึกไม่สำเร็จ ตรวจ COD และสต็อก', 'Check COD and stock before saving.')
+   }else{
+    closeAdopt()
+    recoveryError.value=tr('ຍັງບໍ່ຢືນຢັນຜົນ. ກວດຄຳຂໍເດີມກ່ອນສ້າງໃໝ່.', 'ยังไม่ยืนยันผล ตรวจคำขอเดิมก่อนสร้างใหม่', 'Outcome not confirmed. Recover the original request before creating another.')
+   }
+  }
  } finally {
   if (version === adoptionVersion) adoptBusy.value = false
  }
 }
 
-onMounted(()=>void load())
+onMounted(()=>{restoreAdoption();void load()})
 </script>
 <template>
  <section class="carrier-inbox">
+  <div v-if="pendingAdoption||recoveryError" class="sheet" role="status">
+   <strong>{{tr('ກວດ Order ຈາກບິນຂົນສົ່ງທີ່ຄ້າງ','ตรวจออเดอร์จากบิลขนส่งที่ค้าง','Recover pending carrier order')}}</strong>
+   <p v-if="pendingAdoption" class="muted">{{pendingAdoption.payload.tracking}} · {{tr('ສົ່ງຄຳຂໍເດີມເທົ່ານັ້ນ ບໍ່ຕັດ Stock ຊ້ຳ.','ใช้คำขอเดิมเท่านั้น ไม่ตัดสต็อกซ้ำ','Retry the original request only; no duplicate stock deduction.')}}</p>
+   <p v-if="recoveryError" role="alert">{{recoveryError}}</p>
+   <v-btn v-if="pendingAdoption" color="primary" :disabled="recoveryBusy" :loading="recoveryBusy" @click="retryAdoption">{{tr('ກວດ Order ເດີມ','ตรวจออเดอร์เดิม','Recover original order')}}</v-btn>
+  </div>
   <AppPageHeader :title="l({lo:'ບິນຂົນສົ່ງ',th:'บิลขนส่ง',en:'Carrier bills'})">
    <v-btn variant="text" prepend-icon="mdi-arrow-left" to="/orders">{{l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})}}</v-btn>
   </AppPageHeader>

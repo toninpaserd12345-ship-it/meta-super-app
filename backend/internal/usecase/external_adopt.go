@@ -61,10 +61,6 @@ func (u *Anousith) AdoptExternal(ctx context.Context, a, actor string, in Extern
 	fp := hex.EncodeToString(sum[:])
 	request := a + ":external:" + in.RequestKey
 	g := u.db.WithContext(ctx)
-	session, _, e := u.session(g, a)
-	if e != nil {
-		return nil, e
-	}
 	var out db.OrderModel
 	e = g.Transaction(func(tx *gorm.DB) error {
 		scope, e := ResolveWarehouseScopeForMutation(ctx, tx, a, actor)
@@ -86,6 +82,12 @@ func (u *Anousith) AdoptExternal(ctx context.Context, a, actor string, in Extern
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
+		}
+		// Exact replay is a local committed-order lookup. Carrier login is
+		// required only for a new adoption, not to recover a committed sale.
+		session, _, e := u.session(tx, a)
+		if e != nil {
+			return e
 		}
 		var current db.AnousithConnection
 		if e := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("account_id=? AND revision=? AND merchant=? AND ciphertext IS NOT NULL", a, session.Revision, session.Merchant).Take(&current).Error; e != nil {

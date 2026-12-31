@@ -45,3 +45,42 @@ assert.equal(first.branchId,'qa-dest')
 assert.equal(first.shippingOriginBranchId,'qa-from')
 assert.equal(first.rememberOrigin,true)
 console.log('PASS: manual order retry preserves payload and does not recheck deducted stock')
+
+// Exercise the actual external carrier adoption recovery functions with lost
+// response, refresh and exact payload replay. No carrier API or real writes.
+const carrierSource=readFileSync(new URL('../pages/orders/carrier-inbox.vue',import.meta.url),'utf8')
+const carrierCode=carrierSource.slice(carrierSource.indexOf('function adoptIdentity()'),carrierSource.indexOf("let adoptRequest = ''"))+'\n'+carrierSource.slice(carrierSource.indexOf('async function saveAdopt()'),carrierSource.indexOf('onMounted(()=>{restoreAdoption();void load()})'))
+const cm={}
+new Function('exports',ts.transpile(readFileSync(new URL('../utils/carrier-adoption-recovery.ts',import.meta.url),'utf8'),{module:ts.ModuleKind.CommonJS}))(cm)
+const {carrierAdoptionKey,restoreCarrierAdoption,freshAdoptionRejected}=cm
+const storage=new Map(),pendingCarrier=shallowRef(null),carrierAdopted=shallowRef(),carrierParcel=shallowRef({trackingId:'synthetic-carrier'}),carrierInbox=shallowRef({rows:[{trackingId:'synthetic-carrier'}]})
+const local={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}
+const workspace=ref({id:'fixture-shop'}),actor=ref({id:'fixture-owner'}),version=1
+const uuid1='11111111-1111-4111-8111-111111111111',uuid2='22222222-2222-4222-8222-222222222222',uuid3='33333333-3333-4333-8333-333333333333'
+let carrierAttempts=0,originalPayload
+const carrierScope={
+ activeAccount:workspace,user:actor,pendingAdoption:pendingCarrier,recoveryReady:ref(true),recoveryError:ref(''),recoveryBusy:ref(false),localStorage:local,carrierAdoptionKey,restoreCarrierAdoption,freshAdoptionRejected,
+ adopted:carrierAdopted,inbox:carrierInbox,rows:ref(carrierInbox.value.rows),closeAdopt:()=>{carrierParcel.value=undefined},adopting:carrierParcel,adoptionVersion:version,adoptReady:ref(true),adoptMode:ref('deduct_now'),adoptConfirmed:ref(true),adoptBusy:ref(false),adoptRequest:uuid1,adoptWarehouse:ref(uuid2),adoptDate:ref('2026-12-30'),shipFee:ref(1000),discount:ref(0),adoptItems:ref([{productId:uuid3,color:'black',size:'L',quantity:2,unitPrice:10000}]),adoptProblem:ref(''),
+ tr:(a,b,c)=>c,checkoutErrorCode:e=>e?.data?.data?.code||'',
+ $fetch:async(path,opts)=>{assert.equal(path,'/api/proxy/api/v1/anousith/adopt');assert.equal(opts.headers['X-Packdee-Workspace'],'fixture-shop');assert.equal(opts.retry,0);carrierAttempts++;let b=JSON.parse(JSON.stringify(opts.body));if(carrierAttempts===1){originalPayload=b;throw {statusCode:503}}assert.deepEqual(b,originalPayload);return {id:'fixture-existing-order',orderNumber:'ORD-RECOVERED'}}
+}
+const carrierJS=ts.transpile(carrierCode.replaceAll('if(!import.meta.client)return',''),{target:ts.ScriptTarget.ES2022})
+const carrierFns=Function(...Object.keys(carrierScope),carrierJS+';return {saveAdopt,restoreAdoption,retryAdoption}')(...Object.values(carrierScope))
+await carrierFns.saveAdopt()
+assert.ok(pendingCarrier.value)
+assert.equal(carrierAttempts,1)
+const raw=local.getItem(carrierAdoptionKey('fixture-shop','fixture-owner'))
+assert.throws(()=>restoreCarrierAdoption(raw,'fixture-shop','other-owner'))
+assert.throws(()=>restoreCarrierAdoption(raw,'foreign-shop','fixture-owner'))
+assert.equal(freshAdoptionRejected(503,'',false),false)
+assert.equal(freshAdoptionRejected(409,'conflict',true),false)
+assert.equal(freshAdoptionRejected(409,'conflict',false),true)
+carrierScope.adoptItems.value=[];pendingCarrier.value=null
+carrierFns.restoreAdoption()
+assert.deepEqual(pendingCarrier.value.payload,originalPayload)
+await carrierFns.retryAdoption()
+assert.equal(carrierAttempts,2)
+assert.equal(carrierAdopted.value.id,'fixture-existing-order')
+assert.equal(pendingCarrier.value,null)
+assert.equal(storage.size,0)
+console.log('PASS external carrier order lost-response recovery, exact payload and workspace isolation')

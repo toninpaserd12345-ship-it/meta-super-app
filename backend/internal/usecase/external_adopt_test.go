@@ -119,6 +119,18 @@ func TestExternalParcelAdoptionAndLinkIntegration(t *testing.T) {
 	if replay, err := svc.AdoptExternal(ctx, account, actor, input); err != nil || replay.ID != adopted.ID {
 		t.Fatalf("adopt replay: %v", err)
 	}
+	ciphertext := append([]byte(nil), merchant.Ciphertext...)
+	if err := g.Model(&merchant).Update("ciphertext", nil).Error; err != nil {
+		t.Fatal(err)
+	}
+	if replay, err := svc.AdoptExternal(ctx, account, actor, input); err != nil || replay.ID != adopted.ID {
+		t.Fatalf("committed adoption cannot be recovered without carrier session: %v", err)
+	}
+	checkStock(3, 67)
+	if err := g.Model(&merchant).Update("ciphertext", ciphertext).Error; err != nil {
+		t.Fatal(err)
+	}
+
 	changed := input
 	changed.ShippingFee++
 	if _, err := svc.AdoptExternal(ctx, account, actor, changed); !errors.Is(err, ErrShipmentConflict) {
