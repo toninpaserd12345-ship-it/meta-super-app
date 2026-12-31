@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {isInbound,isOutgoing,normalizeChatTime,mergeChatSeq,unreadCount,latestInboundSeq,type ReadCursor} from '~/utils/chat-unread'
-import {splitChatLinks} from '~/utils/chat-links'
+import {splitChatLinks,singleNativeChatLink} from '~/utils/chat-links'
 import {businessDateKey,formatBusinessTime} from '~/utils/business-time'
 import {checkoutErrorCode} from '~/utils/pos-recovery'
 import {clearRejectedManual} from '~/utils/manual-order-recovery'
@@ -1053,6 +1053,35 @@ const submitQuickOrder = async () => {
   }finally{submittingOrder.value=false}
 }
 
+// One explicit native button, only for a single safe URL. A normal message
+// remains available with the existing send action.
+const nativeLink = computed(() => {
+  const message=inputMessage.value.trim()
+  if(Array.from(message).length>640)return undefined
+  return singleNativeChatLink(message)
+})
+const uncertainButton=ref('')
+const currentButtonKey=computed(()=>JSON.stringify([activeAccount.value?.id,activeSender.value,inputMessage.value.trim()]))
+async function sendNativeButton(){
+  const link=nativeLink.value, channel=activeSenderSummary.value, workspace=activeAccount.value?.id, key=activeSender.value
+  const message=inputMessage.value.trim(), attempt=currentButtonKey.value
+  if(sending.value||!link||!workspace||!key||!channel?.pageId||!channel.senderId||!['facebook','whatsapp'].includes(channel.platform)||uncertainButton.value===attempt)return
+  sending.value=true;loadError.value='';sendSuccessNotice.value=''
+  const same=()=>workspace===activeAccount.value?.id&&key===activeSender.value
+  try{
+    const result=await $fetch<{button_sent?:boolean}>('/api/proxy/api/v1/chat/send',{method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace},body:{page_id:channel.pageId,recipient_id:channel.senderId,platform:channel.platform,message,button_url:link.url,button_title:l({lo:'ເປີດ Link',th:'เปิด Link',en:'Open Link'})}})
+    if(!result.button_sent)throw Error('Button result unconfirmed')
+    if(!same())return
+    if(inputMessage.value.trim()===message)inputMessage.value=''
+    sendSuccessNotice.value=l({lo:'ສົ່ງ Button ແລ້ວ',th:'ส่งปุ่มแล้ว',en:'Button sent'})
+    await fetchHistoryAndLeads(true); scrollToBottom()
+  }catch(error:any){
+    const status=error?.statusCode||error?.response?.status
+    if(!status||status>=500)uncertainButton.value=attempt
+    if(same())loadError.value=status===400?l({lo:'ກວດ Link ແລະຂໍ້ຄວາມລ່າສຸດຂອງລູກຄ້າ',th:'ตรวจลิงก์และข้อความล่าสุดจากลูกค้า',en:'Check the link and recent customer message'}):l({lo:'ຍັງບໍ່ຢືນຢັນການສົ່ງ. ກວດແຊັດກ່ອນສົ່ງອີກ.',th:'ยังไม่ยืนยันการส่ง ตรวจแชตก่อนส่งอีกครั้ง',en:'Button not confirmed. Check the chat before sending again.'})
+  }finally{sending.value=false}
+}
+
 const sendReply = async (explicitCode?: string, explicitReplySetId?: string) => {
   const msgToSend = (explicitCode !== undefined ? explicitCode : inputMessage.value).trim()
   if (!msgToSend || !activeSender.value || sending.value) return
@@ -1627,6 +1656,10 @@ const formatTime = (ts: string) => {
           <span>{{ sendSuccessNotice }}</span>
         </div>
 
+        <div v-if="nativeLink && ['facebook','whatsapp'].includes(activeSenderSummary?.platform||'')" class="native-link-preview">
+          <span><v-icon icon="mdi-link-variant" size="18"/> {{ nativeLink.host }}</span>
+          <button type="button" :disabled="sending||uncertainButton===currentButtonKey" @click="sendNativeButton">{{l({lo:'ສົ່ງເປັນ Button',th:'ส่งเป็นปุ่ม',en:'Send as button'})}}</button>
+        </div>
         <div class="chat-input">
           <div v-if="loadError" class="chat-error">{{loadError}}</div>
           <button
@@ -2729,6 +2762,10 @@ const formatTime = (ts: string) => {
   font-size: 12px;
 }
 
+.native-link-preview{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px;border-top:1px solid var(--color-border);min-width:0}
+.native-link-preview span{font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.native-link-preview button{min-height:44px;flex-shrink:0;border:1px solid var(--color-border);border-radius:8px;padding:0 12px;color:var(--color-primary);background:var(--color-surface-soft);font-weight:650}
+.native-link-preview button:disabled{opacity:.4;cursor:not-allowed}
 .chat-notice-success {
   padding: 8px 16px;
   background: var(--color-success-soft);

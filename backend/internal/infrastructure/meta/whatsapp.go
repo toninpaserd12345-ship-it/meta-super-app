@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -60,6 +61,9 @@ func (g *GraphConnector) sendWhatsAppMedia(ctx context.Context, phoneNumberID, a
 }
 
 func (g *GraphConnector) executeWhatsAppRequest(ctx context.Context, phoneNumberID, accessToken string, payload []byte) error {
+	return g.executeWhatsAppRequestReceipt(ctx, phoneNumberID, accessToken, payload, false)
+}
+func (g *GraphConnector) executeWhatsAppRequestReceipt(ctx context.Context, phoneNumberID, accessToken string, payload []byte, requireReceipt bool) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://graph.facebook.com/"+g.cfg.Version+"/"+phoneNumberID+"/messages", bytes.NewReader(payload))
 	if err != nil {
 		return err
@@ -78,11 +82,17 @@ func (g *GraphConnector) executeWhatsAppRequest(ctx context.Context, phoneNumber
 	}
 
 	var envelope struct {
-		Error *graphError `json:"error"`
+		Error    *graphError `json:"error"`
+		Messages []struct {
+			ID string `json:"id"`
+		} `json:"messages"`
 	}
-	_ = json.Unmarshal(body, &envelope)
+	decodeErr := json.Unmarshal(body, &envelope)
 	if resp.StatusCode >= 400 || envelope.Error != nil {
 		return graphResponseError(resp.StatusCode, envelope.Error)
+	}
+	if requireReceipt && (decodeErr != nil || len(envelope.Messages) == 0 || strings.TrimSpace(envelope.Messages[0].ID) == "") {
+		return errors.New("unconfirmed button response")
 	}
 	return nil
 }

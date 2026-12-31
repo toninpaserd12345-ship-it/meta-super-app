@@ -19,6 +19,7 @@ func TestLinkButtonPayloadAndNoDuplicateFallback(t *testing.T) {
 	}}
 	calls := 0
 	fail := false
+	missingReceipt := false
 	g.client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
 		if fail {
@@ -50,6 +51,9 @@ func TestLinkButtonPayloadAndNoDuplicateFallback(t *testing.T) {
 		} else {
 			t.Fatalf("unexpected path %s", req.URL.Path)
 		}
+		if missingReceipt {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"messages":[{"id":"fixture"}],"message_id":"fixture"}`)), Header: make(http.Header)}, nil
 	})}
 	ctx := context.Background()
@@ -69,8 +73,18 @@ func TestLinkButtonPayloadAndNoDuplicateFallback(t *testing.T) {
 	if e := g.SendLinkButton(ctx, "shop", "fb", "recipient", "facebook", "javascript:alert(1)", "Confirm order", "javascript:alert(1)"); e == nil || calls != 2 {
 		t.Fatal("unsafe URL accepted")
 	}
+	missingReceipt = true
+	for _, p := range []struct{ page, platform string }{{"fb", "facebook"}, {"wa", "whatsapp"}} {
+		if e := g.SendLinkButton(ctx, "shop", p.page, "recipient", p.platform, text, "Confirm order", link); e == nil {
+			t.Fatal("missing provider receipt accepted")
+		}
+	}
+	if calls != 4 {
+		t.Fatal("unexpected retry")
+	}
+	missingReceipt = false
 	fail = true
-	if e := g.SendLinkButton(ctx, "shop", "fb", "recipient", "facebook", text, "Confirm order", link); e == nil || calls != 3 {
+	if e := g.SendLinkButton(ctx, "shop", "fb", "recipient", "facebook", text, "Confirm order", link); e == nil || calls != 5 {
 		t.Fatal("ambiguous response must not send again")
 	}
 }

@@ -167,6 +167,12 @@ func (s *ChatStream) canSendBill(ctx context.Context, a, page, sender, platform 
 	return false, nil
 }
 
+// CanSendLinkButton requires a recent inbound message on the exact workspace,
+// Page, recipient and platform; use the same conservative window as bill notices.
+func (s *ChatStream) CanSendLinkButton(ctx context.Context, a, page, sender, platform string, now time.Time) (bool, error) {
+	return s.canSendBill(ctx, a, page, sender, platform, now)
+}
+
 // Remove only a local automated notice shadow when a matching provider echo
 // exists. Keep actual provider MIDs, inbound messages and ordinary repeated text.
 func collapseNoticeEchoes(events []ChatEvent) []ChatEvent {

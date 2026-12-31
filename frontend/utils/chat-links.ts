@@ -18,3 +18,14 @@ export function splitChatLinks(value:string):ChatTextPart[]{
  if(offset<raw.length)parts.push({text:raw.slice(offset)})
  return parts
 }
+
+// Only one explicit HTTPS link can be sent as a native CTA. Preserve the
+// original text URL for exact server validation, not URL parser normalization.
+export function singleNativeChatLink(message:string):{url:string;host:string}|undefined{
+ const raw=message.match(/https?:\/\/[^\s<>"']+/gi)||[]
+ if(raw.length!==1||Array.from(message).length>640)return undefined
+ const links=splitChatLinks(message).filter(part=>part.url)
+ const link=links[0]
+ if(links.length!==1||!link?.url||!link.host||!link.url.startsWith('https://')||link.text.length>2048)return undefined
+ return {url:link.text,host:link.host}
+}

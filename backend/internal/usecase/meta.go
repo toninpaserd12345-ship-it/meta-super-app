@@ -227,6 +227,15 @@ func (u *Meta) SendLinkButton(ctx context.Context, accountID, pageID, recipientI
 	return u.connector.SendMessage(ctx, accountID, pageID, recipientID, text)
 }
 
+// Unlike automated notices, an explicitly requested button must not fall back to text.
+func (u *Meta) SendNativeLinkButton(ctx context.Context, accountID, pageID, recipientID, platform, text, title, link string) error {
+	native, ok := u.connector.(linkButtonSender)
+	if !ok {
+		return errors.New("native link button unavailable")
+	}
+	return native.SendLinkButton(ctx, accountID, pageID, recipientID, platform, text, title, link)
+}
+
 func (u *Meta) SendSenderAction(ctx context.Context, pageID, recipientID, action string) error {
 	return u.connector.SendSenderAction(ctx, pageID, recipientID, action)
 }

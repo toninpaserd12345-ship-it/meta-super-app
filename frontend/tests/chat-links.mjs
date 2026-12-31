@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs'
 import ts from 'typescript'
 const exports={}
 new Function('exports',ts.transpile(readFileSync(new URL('../utils/chat-links.ts',import.meta.url),'utf8'),{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}))(exports)
-const {splitChatLinks}=exports
+const {splitChatLinks,singleNativeChatLink}=exports
 let p=splitChatLinks('Order: https://example.invalid/checkout#token. Thanks')
 assert.equal(p.filter(x=>x.url).length,1)
 assert.equal(p.find(x=>x.url).url,'https://example.invalid/checkout#token')
@@ -12,3 +12,10 @@ assert.equal(splitChatLinks('javascript:alert(1)').some(x=>x.url),false)
 assert.equal(splitChatLinks('https://user:secret@example.invalid').some(x=>x.url),false)
 assert.equal(splitChatLinks('https://app.anousith.express/landing/search_tracking/bill_share?tacking_number=123').find(x=>x.url).host,'app.anousith.express')
 console.log('PASS safe clickable customer link parts')
+
+assert.deepEqual(singleNativeChatLink('TEST: https://example.invalid/a.'),{url:'https://example.invalid/a',host:'example.invalid'})
+assert.equal(singleNativeChatLink('http://example.invalid/a'),undefined)
+assert.equal(singleNativeChatLink('https://example.invalid/a https://example.invalid/b'),undefined)
+assert.equal(singleNativeChatLink('https://user:secret@example.invalid'),undefined)
+assert.equal(singleNativeChatLink('x'.repeat(650)+' https://example.invalid'),undefined)
+console.log('PASS explicit single native CTA link validation')

@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/meta-super-app/backend/internal/domain"
@@ -182,17 +184,44 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 		MediaURL    string `json:"media_url"`
 		MediaType   string `json:"media_type"`
 		MediaID     string `json:"media_id"`
+		ButtonURL   string `json:"button_url"`
+		ButtonTitle string `json:"button_title"`
+		Platform    string `json:"platform"`
 	}
 	if err := c.Bind().JSON(&body); err != nil {
 		return fail(c, fiber.StatusBadRequest, "invalid_request", err.Error())
 	}
 	accountID := c.Locals("accountID").(string)
 
+	if (body.ButtonURL != "" || body.ButtonTitle != "") && strings.TrimSpace(body.PageID) == "" {
+		return fail(c, 400, "page_required", "Select the exact Page or WhatsApp channel.")
+	}
 	if strings.TrimSpace(body.PageID) == "" {
 		body.PageID = h.resolvePageID(c.Context(), accountID, body.RecipientID)
 	}
 	if strings.TrimSpace(body.PageID) == "" {
 		return fail(c, 400, "page_required", "Select the exact Page or WhatsApp channel.")
+	}
+
+	if body.ButtonURL != "" || body.ButtonTitle != "" {
+		target, err := url.Parse(body.ButtonURL)
+		if err != nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil || len(body.ButtonURL) > 2048 || strings.ContainsAny(body.ButtonURL, "\r\n\x00") ||
+			strings.TrimSpace(body.ButtonTitle) == "" || utf8.RuneCountInString(body.ButtonTitle) > 20 || strings.TrimSpace(body.Message) == "" || !strings.Contains(body.Message, body.ButtonURL) || utf8.RuneCountInString(body.Message) > 640 ||
+			body.MediaID != "" || body.MediaURL != "" || body.MediaType != "" || body.ReplySetID != "" {
+			return fail(c, 400, "invalid_link_button", "Use a single HTTPS link and a short message.")
+		}
+		allowed, err := h.Stream.CanSendLinkButton(c.Context(), accountID, body.PageID, body.RecipientID, body.Platform, time.Now())
+		if err != nil {
+			return fail(c, 503, "chat_window_unavailable", "Cannot verify the conversation.")
+		}
+		if !allowed {
+			return fail(c, 400, "chat_window_closed", "A recent customer message is required on this channel.")
+		}
+		if err = h.meta.SendNativeLinkButton(c.Context(), accountID, body.PageID, body.RecipientID, body.Platform, body.Message, body.ButtonTitle, body.ButtonURL); err != nil {
+			return fail(c, 502, "button_unconfirmed", "Button not confirmed. Check the customer chat before sending again.")
+		}
+		h.Stream.Broadcast(accountID, usecase.ChatEvent{AccountID: accountID, PageID: body.PageID, SenderID: body.RecipientID, Message: body.Message, Type: "text", Timestamp: fmt.Sprintf("%d", time.Now().UnixMilli()), Platform: "system"})
+		return c.JSON(fiber.Map{"status": "success", "button_sent": true})
 	}
 
 	if body.MediaID != "" {
