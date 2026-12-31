@@ -58,6 +58,7 @@ interface ChatMessage {
 const leads = ref<Record<string, Lead>>({})
 const conversations = ref<Record<string, ChatMessage[]>>({})
 const activeSender = ref<string | null>(null)
+const inboxTab = ref<'messages'|'comments'>('messages')
 const inputMessage = ref('')
 const composerInput = ref<HTMLInputElement|null>(null)
 // Call focus synchronously from the actual tap event. Deferring to nextTick
@@ -1392,7 +1393,8 @@ const formatTime = (ts: string) => {
       <template v-else-if="quickRecoveryError"><strong>{{l({lo:'ອ່ານອໍເດີຄ້າງບໍ່ໄດ້',th:'อ่านออเดอร์ค้างไม่ได้',en:'Pending order state unavailable'})}}</strong><button @click="restorePendingQuick">{{l({lo:'ໂຫຼດຄືນ',th:'โหลดใหม่',en:'Reload'})}}</button></template>
       <template v-else><span>{{quickRecoveryNotice}}</span> <NuxtLink v-if="recoveredOrder" :to="{path:'/orders',query:{order:recoveredOrder.id}}">{{recoveredOrder.orderNumber}}</NuxtLink><button type="button" @click="quickRecoveryNotice='';recoveredOrder=undefined" aria-label="Dismiss">×</button></template>
     </div>
-  <div class="chat-layout" :class="{ 'mobile-in-chat': activeSender }">
+  <CommentInbox v-if="inboxTab==='comments'" :key="activeAccount?.id" :reply-sets="replySets" @messages="inboxTab='messages'"/>
+  <div v-else class="chat-layout" :class="{ 'mobile-in-chat': activeSender }">
     <div class="chat-sidebar" :class="{ 'mobile-hidden': activeSender }">
       <div class="sidebar-header" :class="{'filters-expanded':chatFiltersOpen,'search-expanded':mobileSearchOpen||!!searchQuery}">
         <AppHeader v-if="mobileInbox" inbox class="mobile-inbox-top">
@@ -1403,6 +1405,7 @@ const formatTime = (ts: string) => {
           <AppPageHeader class="desktop-inbox-head" :title="l({lo:'ກ່ອງຂໍ້ຄວາມ',th:'กล่องข้อความ',en:'Live inbox'})">
           <span class="live-state" :class="{online:liveConnected}"><i/>{{ liveConnected ? l({lo:'Real-time',th:'Real-time',en:'Live'}) : l({lo:'ກຳລັງເຊື່ອມຕໍ່...',th:'กำลังเชื่อมต่อ...',en:'Connecting'}) }}</span>
         </AppPageHeader>
+        <div class="inbox-channel-tabs" role="group" :aria-label="l({lo:'ກ່ອງຂໍ້ຄວາມ',th:'กล่องข้อความ',en:'Inbox'})"><button type="button" aria-pressed="true">{{l({lo:'ຂໍ້ຄວາມ',th:'ข้อความ',en:'Messages'})}}</button><button type="button" aria-pressed="false" @click="inboxTab='comments'">{{l({lo:'Comment',th:'ความคิดเห็น',en:'Comments'})}}</button></div>
         <AppListControls class="inbox-search-controls" v-model:search="searchQuery"
            :search-label="l({lo:'ຄົ້ນຫາແຊັດ',th:'ค้นหาแชท',en:'Search chats'})">
           <button type="button" class="inbox-filter-toggle" :aria-expanded="chatFiltersOpen" @click="chatFiltersOpen=!chatFiltersOpen"><v-icon icon="mdi-filter-variant" size="22"/><span>{{l({lo:'ກອງ',th:'กรอง',en:'Filter'})}}<template v-if="chatFilterCount"> ({{chatFilterCount}})</template></span></button>
@@ -2253,6 +2256,7 @@ const formatTime = (ts: string) => {
 </template>
 
 <style scoped>
+.inbox-channel-tabs{display:flex;gap:6px;border-bottom:1px solid var(--color-border);margin:3px 0}.inbox-channel-tabs button{min-height:44px;padding:0 12px;font-weight:600;color:var(--color-text-secondary)}.inbox-channel-tabs button[aria-pressed=true]{color:#0866ff;border-bottom:2px solid #0866ff}
 .chat-text-parts{white-space:pre-wrap;overflow-wrap:anywhere}
 .chat-link-button{display:flex;align-items:center;gap:8px;max-width:100%;min-height:44px;padding:7px 10px;margin:6px 0;border-radius:8px;background:var(--color-surface);border:1px solid var(--color-border);color:var(--color-primary);font-weight:700;text-decoration:none}
 .chat-link-button>span{flex:1;min-width:0}.chat-link-button small{display:block;color:var(--color-text-muted);font-size:11px;font-weight:500;overflow-wrap:anywhere}

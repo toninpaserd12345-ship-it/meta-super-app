@@ -520,13 +520,15 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 			Changes []struct {
 				Field string `json:"field"`
 				Value struct {
-					Item      string `json:"item"`
-					Verb      string `json:"verb"`
-					PostID    string `json:"post_id"`
-					CommentID string `json:"comment_id"`
-					Message   string `json:"message"`
-					From      struct {
-						ID string `json:"id"`
+					Item        string `json:"item"`
+					Verb        string `json:"verb"`
+					PostID      string `json:"post_id"`
+					CommentID   string `json:"comment_id"`
+					Message     string `json:"message"`
+					CreatedTime int64  `json:"created_time"`
+					From        struct {
+						ID   string `json:"id"`
+						Name string `json:"name"`
 					} `json:"from"`
 				} `json:"value"`
 			} `json:"changes"`
@@ -566,6 +568,13 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 			}
 			seenKey := entry.ID + ":" + change.Value.From.ID
 			commentText := strings.TrimSpace(change.Value.Message)
+			inboxAccount, captureErr := g.captureComment(ctx, entry.ID, change.Value.PostID, change.Value.CommentID, change.Value.From.ID, change.Value.From.Name, commentText, change.Value.CreatedTime)
+			if captureErr != nil {
+				g.mu.Lock()
+				delete(g.recentEvents, key)
+				g.mu.Unlock()
+				return fmt.Errorf("%w: comment capture failed", domain.ErrMetaWebhookRetry)
+			}
 
 			var rule *domain.AutomationRule
 			// 1. Direct Post ID / Ad ID trigger match
@@ -625,7 +634,7 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 				}
 			}
 			accountID, page, pageFound := g.findPage(entry.ID)
-			if rule != nil && (!pageFound || !page.Connected || rule.AccountID != accountID || rule.PageID != entry.ID || !rule.IsActive) {
+			if rule != nil && (!pageFound || !page.Connected || (g.db != nil && inboxAccount != accountID) || rule.AccountID != accountID || rule.PageID != entry.ID || !rule.IsActive) {
 				rule = nil
 			}
 			found := rule != nil
@@ -719,7 +728,13 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 			if publicText == "" {
 				publicText = "ສະບາຍດີ! ທາງຮ້ານໄດ້ແຈ້ງລາຍລະອຽດໃຫ້ທາງ Inbox ແລ້ວເດີ້ ກວດເບິ່ງແຊັດໄດ້ເລີຍເຈົ້າ 😊"
 			}
-			if err := g.replyToComment(ctx, page, change.Value.CommentID, publicText); err != nil {
+			var publicErr error
+			if g.db != nil {
+				publicErr = g.deliverInboxComment(ctx, accountID, entry.ID, change.Value.CommentID, "public", publicText, true)
+			} else {
+				publicErr = g.replyToComment(ctx, page, change.Value.CommentID, publicText)
+			}
+			if err := publicErr; err != nil {
 				slog.Error("automatic comment reply failed", "page_id", entry.ID, "post_id", change.Value.PostID, "comment_id", change.Value.CommentID, "error", err)
 			}
 
@@ -739,7 +754,12 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 				}
 			}
 
-			privErr := g.sendPrivateReply(ctx, page, change.Value.CommentID, privateText)
+			var privErr error
+			if g.db != nil {
+				privErr = g.deliverInboxComment(ctx, accountID, entry.ID, change.Value.CommentID, "private", privateText, true)
+			} else {
+				privErr = g.sendPrivateReply(ctx, page, change.Value.CommentID, privateText)
+			}
 			if privErr != nil {
 				slog.Error("automatic private product reply failed", "page_id", entry.ID, "post_id", change.Value.PostID, "comment_id", change.Value.CommentID, "error", privErr)
 				g.releaseReply(replyKey)

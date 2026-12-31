@@ -117,6 +117,8 @@ func (h *Handler) App() *fiber.App {
 	auth.Get("/auth/me", h.me)
 	auth.Get("/api/v1/accounts", h.accounts)
 	auth.Get("/api/v1/chat/history", requireAccount(h.auth, domain.ClaimPagesRead), h.getChatHistory)
+	auth.Get("/api/v1/chat/comments", requireAccount(h.auth, domain.ClaimPagesRead), h.listInboxComments)
+	auth.Post("/api/v1/chat/comments/reply", requireAccount(h.auth, domain.ClaimPagesConnect), h.replyInboxComment)
 	auth.Post("/api/v1/chat/read", requireAccount(h.auth, domain.ClaimPagesRead), h.markChatRead)
 	auth.Post("/api/v1/chat/send", requireAccount(h.auth, domain.ClaimPagesConnect), h.sendChatMessage)
 	auth.Get("/api/v1/chat/media", requireAccount(h.auth, domain.ClaimPagesConnect), h.listChatMedia)
