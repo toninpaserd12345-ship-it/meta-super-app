@@ -5,7 +5,7 @@ const forms: Readonly<Record<string, ShippingForm>> = Object.freeze({
   'Anousith Express': 'anousith',
 })
 export function shippingForm(courier: string | undefined | null): ShippingForm | undefined {
-  const key=courier?.trim() || 'Anousith Express'
+  const key=courier?.trim() || ''
   return Object.hasOwn(forms,key)?forms[key]:undefined
 }
 export function supportsAutomaticShipping(courier: string | undefined | null): boolean {

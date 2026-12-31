@@ -14,8 +14,36 @@ import (
 
 type InboxParcel struct {
 	carrier.MerchantParcel
-	LinkedOrderID string `json:"linkedOrderId,omitempty"`
+	LinkedOrderID     string `json:"linkedOrderId,omitempty"`
+	LinkedOrderNumber string `json:"linkedOrderNumber,omitempty"`
+	BillSource        string `json:"billSource"`
 }
+
+// A linked order alone is not proof that Packdee created the carrier bill.
+// Keep the booking provenance separate from the sales order source.
+type inboxOrderRef struct {
+	ID, OrderNumber, Origin, DeliveryCourier, DeliveryTracking, CarrierParcelID, CarrierMerchant string
+	CarrierSubmittedAt                                                                           *time.Time
+}
+
+func carrierBillSource(row carrier.MerchantParcel, order *inboxOrderRef, merchant, link string) string {
+	if link == "" {
+		return "carrier_unlinked"
+	}
+	if order == nil {
+		return "linked_unknown"
+	}
+	if order.DeliveryCourier == "Anousith Express" && order.DeliveryTracking == row.TrackingID && order.CarrierParcelID == row.ID.String() && order.CarrierMerchant == merchant {
+		if order.CarrierSubmittedAt != nil {
+			return "packdee_booked"
+		}
+		if order.Origin == "carrier_import" {
+			return "carrier_imported"
+		}
+	}
+	return "linked_unknown"
+}
+
 type partialInboxResult struct {
 	Rows                   []carrier.MerchantParcel
 	From, Through, Warning string
@@ -210,6 +238,25 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 	for _, link := range links {
 		byTracking[link.Tracking] = link.OrderID
 	}
+	// Fetch only lightweight order references for bills in this result window.
+	orderIDs := []string{}
+	seenOrders := map[string]bool{}
+	for _, row := range rows {
+		if id := byTracking[row.TrackingID]; id != "" && !seenOrders[id] {
+			seenOrders[id] = true
+			orderIDs = append(orderIDs, id)
+		}
+	}
+	orderRefs := map[string]*inboxOrderRef{}
+	if len(orderIDs) > 0 {
+		var refs []inboxOrderRef
+		if e = g.Model(&db.OrderModel{}).Select("id", "order_number", "origin", "delivery_courier", "delivery_tracking", "carrier_parcel_id", "carrier_merchant", "carrier_submitted_at").Where("account_id=? AND id IN ?", a, orderIDs).Scan(&refs).Error; e != nil {
+			return result, &carrier.InboxFailure{Stage: "link_lookup", Cause: e}
+		}
+		for i := range refs {
+			orderRefs[refs[i].ID] = &refs[i]
+		}
+	}
 	// Verify session again before serving private carrier data.
 	var current db.AnousithConnection
 	if e = g.Where("account_id=? AND revision=? AND ciphertext IS NOT NULL", a, session.Revision).Take(&current).Error; e != nil {
@@ -225,7 +272,12 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 		if row.TrackingID != "" {
 			link = byTracking[row.TrackingID]
 		}
-		result.Rows = append(result.Rows, InboxParcel{MerchantParcel: row, LinkedOrderID: link})
+		ref := orderRefs[link]
+		orderNumber := ""
+		if ref != nil {
+			orderNumber = ref.OrderNumber
+		}
+		result.Rows = append(result.Rows, InboxParcel{MerchantParcel: row, LinkedOrderID: link, LinkedOrderNumber: orderNumber, BillSource: carrierBillSource(row, ref, session.Merchant, link)})
 	}
 	return result, nil
 }

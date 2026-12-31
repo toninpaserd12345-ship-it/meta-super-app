@@ -73,6 +73,13 @@ func TestCarrierInboxIsolationDB(t *testing.T) {
 		t.Fatal(e)
 	}
 	o := testCarrierOrder(a)
+	now := time.Now()
+	o.CarrierSubmittedAt = &now
+	o.CarrierMerchant = "123"
+	o.CarrierParcelID = "111"
+	o.DeliveryCourier = "Anousith Express"
+	o.DeliveryTracking = "INBOX-LINK"
+	o.OrderNumber = "ORD-INK-TEST"
 	if e = g.Create(&o).Error; e != nil {
 		t.Fatal(e)
 	}
@@ -85,7 +92,7 @@ func TestCarrierInboxIsolationDB(t *testing.T) {
 		t.Fatal("unexpected initial fetch", e)
 	}
 	result, e := svc.Inbox(ctx, a, day, day, true)
-	if e != nil || len(result.Rows) != 2 || f.reads != 2 || result.Rows[0].RequestedOnly || result.Rows[0].LinkedOrderID != o.ID || result.Rows[1].LinkedOrderID != "" || result.Rows[1].Customer.ID != "" {
+	if e != nil || len(result.Rows) != 2 || f.reads != 2 || result.Rows[0].RequestedOnly || result.Rows[0].LinkedOrderID != o.ID || result.Rows[0].LinkedOrderNumber != o.OrderNumber || result.Rows[0].BillSource != "packdee_booked" || result.Rows[1].BillSource != "carrier_unlinked" || result.Rows[1].LinkedOrderID != "" || result.Rows[1].Customer.ID != "" {
 		t.Fatalf("bad inbox %v", e)
 	}
 	result, e = svc.Inbox(ctx, a, day, day, true)
@@ -117,5 +124,29 @@ func TestCarrierInboxIsolationDB(t *testing.T) {
 	result, e = svc.Inbox(ctx, a, day, day, false)
 	if e != nil || len(result.Rows) != 2 {
 		t.Fatal("prior snapshot lost", e)
+	}
+}
+
+func TestCarrierBillSourceProvenance(t *testing.T) {
+	row := carrier.MerchantParcel{ID: json.Number("111"), TrackingID: "TRACK"}
+	now := time.Now()
+	ref := inboxOrderRef{ID: "order", CarrierSubmittedAt: &now, CarrierMerchant: "123", CarrierParcelID: "111", DeliveryCourier: "Anousith Express", DeliveryTracking: "TRACK"}
+	if carrierBillSource(row, &ref, "123", "") != "carrier_unlinked" || carrierBillSource(row, &ref, "123", "order") != "packdee_booked" {
+		t.Fatal("incorrect proven booking source")
+	}
+	ref.CarrierSubmittedAt = nil
+	if carrierBillSource(row, &ref, "123", "order") != "linked_unknown" {
+		t.Fatal("legacy link was falsely called an internal booking")
+	}
+	ref.Origin = "carrier_import"
+	if carrierBillSource(row, &ref, "123", "order") != "carrier_imported" {
+		t.Fatal("incorrect imported source")
+	}
+	ref.DeliveryTracking = "WRONG"
+	if carrierBillSource(row, &ref, "123", "order") != "linked_unknown" {
+		t.Fatal("mismatched tracking was called an import")
+	}
+	if carrierBillSource(row, nil, "123", "order") != "linked_unknown" {
+		t.Fatal("orphan registry was called an internal booking")
 	}
 }

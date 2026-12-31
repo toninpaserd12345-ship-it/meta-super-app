@@ -131,7 +131,7 @@ export interface Order {
   carrierCategoryTitle?:string
   carrierReferencePrice?:number
 
-  origin?: 'manual' | 'live_chat' | 'customer_checkout' | 'pos'
+  origin?: 'manual' | 'live_chat' | 'customer_checkout' | 'pos' | 'carrier_import'
   creatorId?: string
   customerPlatform?: string
   verifiedAd?: string

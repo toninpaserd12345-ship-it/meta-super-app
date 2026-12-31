@@ -43,7 +43,11 @@ const searchQuery = ref('')
 const selectedWarehouseFilter = ref<string>('all')
 const orderChannelFilter=ref('all')
 const orderPageFilter=ref('all')
-const orderPageOptions=computed(()=>[...new Set(orders.value.filter(o=>orderChannelFilter.value==='all'||o.customerPlatform===orderChannelFilter.value).map(o=>o.pageId).filter((id):id is string=>!!id))].map(id=>({id,name:getPageName(id)})))
+const orderCarrierFilter=ref('all')
+const orderOriginFilter=ref('all')
+const orderChannelKey=(o:Order)=>o.customerPlatform||(o.origin==='pos'?'pos':'unknown')
+const orderOriginLabel=(o:Order)=>o.origin==='carrier_import'?l({lo:'ນຳເຂົ້າຈາກບິນຂົນສົ່ງ',th:'นำเข้าจากบิลขนส่ง',en:'Carrier bill import'}):o.origin==='pos'?'POS':o.origin==='manual'?l({lo:'ສ້າງເອງໃນ Packdee',th:'สร้างใน Packdee',en:'Packdee manual'}):o.origin==='customer_checkout'?l({lo:'ລູກຄ້າສັ່ງເອງ',th:'ลูกค้าสั่งเอง',en:'Customer checkout'}):o.origin==='live_chat'?'Live Chat':platformLabel(o.customerPlatform)
+const orderPageOptions=computed(()=>[...new Set(orders.value.filter(o=>orderChannelFilter.value==='all'||orderChannelKey(o)===orderChannelFilter.value).map(o=>o.pageId).filter((id):id is string=>!!id))].map(id=>({id,name:getPageName(id)})))
 watch(orderChannelFilter,()=>{orderPageFilter.value='all'})
 
 const notice = ref('')
@@ -311,6 +315,24 @@ watch(() => orderForm.paymentMethod, (method) => {
 
 // Metrics
 const route=useRoute()
+watch(()=>route.query.carrier,value=>{orderCarrierFilter.value=typeof value==='string'&&(['manual','none',...shippingChoices.map(x=>x.value)].includes(value)||orders.value.some(o=>o.deliveryCourier===value))?value:'all'},{immediate:true})
+const carrierOptions=computed(()=>[
+ {value:'all',title:l({lo:'ທຸກຂົນສົ່ງ',th:'ขนส่งทั้งหมด',en:'All carriers'})},
+ {value:'none',title:l({lo:'ຍັງບໍ່ເລືອກຂົນສົ່ງ',th:'ยังไม่เลือกขนส่ง',en:'No carrier selected'})},
+ {value:'manual',title:l({lo:'ຂົນສົ່ງອື່ນ (Manual)',th:'ขนส่งอื่น (Manual)',en:'Other carriers (manual)'})},
+ ...[...new Set([...shippingChoices.map(x=>x.value),...orders.value.map(x=>x.deliveryCourier||'').filter(Boolean)])].map(value=>({value,title:value==='Store Pickup'?l({lo:'ຮັບເອງທີ່ຮ້ານ',th:'รับเองที่ร้าน',en:'Store pickup'}):value+(supportsAutomaticShipping(value)?' · Sync':' · Manual')}))
+])
+const carrierMatches=(o:Order)=>orderCarrierFilter.value==='all'||orderCarrierFilter.value==='none'&&!o.deliveryCourier||orderCarrierFilter.value==='manual'&&!!o.deliveryCourier&&o.deliveryCourier!=='Store Pickup'&&!supportsAutomaticShipping(o.deliveryCourier)||orderCarrierFilter.value===o.deliveryCourier
+function orderBillDescription(o:Order){
+ if(o.deliveryCourier==='Store Pickup')return l({lo:'ຮັບເອງ · ບໍ່ມີບິນຂົນສົ່ງ',th:'รับเอง · ไม่มีบิลขนส่ง',en:'Store pickup · no carrier bill'})
+ if(!o.deliveryCourier)return l({lo:'ຍັງບໍ່ເລືອກຂົນສົ່ງ',th:'ยังไม่เลือกขนส่ง',en:'No carrier selected'})
+ if(!supportsAutomaticShipping(o.deliveryCourier))return o.deliveryCourier+' · Manual'
+ if(o.origin==='carrier_import')return o.deliveryCourier+' · '+l({lo:'ນຳເຂົ້າບິນ',th:'นำเข้าบิล',en:'Imported bill'})
+ if(o.carrierSubmittedAt&&o.carrierParcelId)return o.deliveryCourier+' · '+l({lo:'ສ້າງບິນຈາກ Packdee',th:'สร้างบิลจาก Packdee',en:'Booked in Packdee'})
+ if(o.carrierSyncState==='synced')return o.deliveryCourier+' · '+l({lo:'ບິນເຊື່ອມແລ້ວ',th:'บิลที่เชื่อมแล้ว',en:'Linked carrier bill'})
+ return o.deliveryCourier+' · '+l({lo:'ລໍສ້າງຫຼືກວດບິນ',th:'รอสร้างหรือตรวจบิล',en:'Prepare or verify bill'})
+}
+
 const {data:carrierStatus,refresh:checkCarrier}=await useApi<{state:string}>('/anousith/session',{
   headers:{'X-Packdee-Workspace':activeAccount.value?.id || ''},retry:0,immediate:can('orders:read')
 })
@@ -319,6 +341,7 @@ const connectionLabel=computed(()=>({
   connected:'Anousith connected', disconnected:'Connect Anousith', reconnect:'Reconnect Anousith',loading:'Anousith Express'
 } as Record<string,string>)[connection.value] || 'Check Anousith connection')
 const statuses=['all','confirmed','pending','shipping','delivered','returned','cancelled','cod','awaitingCOD','prepaid','paid','unpaid','refunded','prepare','drafts','checkingBill','billCreated'] as const
+const workflowLabels={toProcess:{lo:'ລໍຈັດການ',th:'รอจัดการ',en:'To process'},awaitCarrier:{lo:'ລໍບິນ / ສາຂາ',th:'รอบิล / สาขา',en:'Awaiting bill / branch'},carrierActive:{lo:'ຢູ່ກັບຂົນສົ່ງ',th:'อยู่กับขนส่ง',en:'With carrier'},exceptions:{lo:'ຕີກັບ / ຍົກເລີກ',th:'ตีกลับ / ยกเลิก',en:'Returns / cancelled'}}
 const statusNames=computed<Record<string,string>>(()=>{
   const labels=locale.value==='lo'
     ? ['ທຸກອໍເດີ','ຢືນຢັນແລ້ວ','ລໍຖ້າ','ຢູ່ກັບຂົນສົ່ງ','ສົ່ງແລ້ວ','ຕີກັບ','ຍົກເລີກ','COD','ລໍຖ້າເງິນ COD','ຈ່າຍລ່ວງໜ້າ','ຈ່າຍແລ້ວ','ຍັງບໍ່ຈ່າຍ','ຄືນເງິນ']
@@ -326,13 +349,13 @@ const statusNames=computed<Record<string,string>>(()=>{
     ? ['ทุกออเดอร์','ยืนยันแล้ว','รอดำเนินการ','อยู่กับขนส่ง','ส่งแล้ว','ตีกลับ','ยกเลิก','COD','รอเงิน COD','จ่ายล่วงหน้า','จ่ายแล้ว','ยังไม่จ่าย','คืนเงิน']
     : ['All orders','Confirmed','Pending','With carrier','Delivered','Returned','Cancelled','COD','COD to settle','Prepaid','Paid','Unpaid','Refunded']
   labels.push(l({lo:'ລໍຖ້າຝາກ',th:'รอเตรียมส่ง',en:'To prepare'}),l({lo:'ຮ່າງໃບຝາກ',th:'ร่างใบส่ง',en:'Drafts'}),l({lo:'ລໍກວດການສ້າງບິນ',th:'รอตรวจการสร้างบิล',en:'Bill needs verification'}),l({lo:'ສ້າງບິນແລ້ວ · ລໍ Tracking',th:'สร้างบิลแล้ว · รอ Tracking',en:'Bill created · awaiting tracking'}))
-  return {...Object.fromEntries(statuses.map((key,i)=>[key,labels[i] || key])),...Object.fromEntries(Object.entries(carrierStatusLabels).map(([key,value])=>['carrier:'+key,l(value)]))}
+  return {...Object.fromEntries(Object.entries(workflowLabels).map(([key,value])=>[key,l(value)])),...Object.fromEntries(statuses.map((key,i)=>[key,labels[i] || key])),...Object.fromEntries(Object.entries(carrierStatusLabels).map(([key,value])=>['carrier:'+key,l(value)]))}
 })
 const paymentKeys=['all','cod','awaitingCOD','prepaid','paid','unpaid','refunded']
 const paymentOptions=computed(()=>paymentKeys.map(value=>({value,title:value==='all'?l({lo:'ທຸກການຊຳລະ',th:'การชำระทั้งหมด',en:'All payments'}):statusNames.value[value]||value})))
-const statusOptions=computed(()=>[...statuses.filter(value=>value==='all'||!paymentKeys.includes(value)),...Object.keys(carrierStatusLabels).map(key=>'carrier:'+key)].map(value=>({value,title:statusNames.value[value] || value})))
+const statusOptions=computed(()=>[...statuses.filter(value=>value==='all'||!paymentKeys.includes(value)),...Object.keys(workflowLabels),...Object.keys(carrierStatusLabels).map(key=>'carrier:'+key)].map(value=>({value,title:statusNames.value[value] || value})))
 const locations=computed(()=>[{value:'all',title:l({lo:'ທຸກສາງ',th:'ทุกคลัง',en:'All locations'})},...warehouses.value.map(w=>({value:w.id,title:w.name}))])
-const filtered=computed(()=>!!searchQuery.value || activeTab.value!=='all' || selectedWarehouseFilter.value!=='all'||orderPaymentFilter.value!=='all' || orderChannelFilter.value!=='all'||orderPageFilter.value!=='all')
+const filtered=computed(()=>!!searchQuery.value || activeTab.value!=='all' || selectedWarehouseFilter.value!=='all'||orderPaymentFilter.value!=='all' || orderChannelFilter.value!=='all'||orderPageFilter.value!=='all'||orderCarrierFilter.value!=='all'||orderOriginFilter.value!=='all')
 function settled(o:Order){return o.codTransferStatus==='settled'||o.codTransferStatus==='transferred'}
 function payment(o:Order){
   if(o.paymentStatus==='refunded')return statusNames.value.refunded
@@ -346,7 +369,16 @@ watch([()=>route.query.order,orders],([id,list])=>{
   if(row&&openedReceiptId!==id){openedReceiptId=id;searchQuery.value=row.orderNumber;openReceipt(row)}
 },{immediate:true})
 
-const lanes=['all','prepare','drafts','checkingBill','billCreated','carrier:REQUESTED','carrier:LOCKED','shipping','carrier:DEST_BRANCH_RECEIVED_FORWARD','delivered','returned','awaitingCOD','cancelled'] as const
+const lanes=['all','toProcess','awaitCarrier','carrierActive','delivered','exceptions','awaitingCOD'] as const
+function orderWorkflow(o:Order){
+ const raw=carrierStatusKey(o)
+ if(['returned','cancelled'].includes(o.fulfillmentStatus)||raw.includes('BACKWARD')||raw==='TRANSIT_TO_ORIGIN_BRANCH'||raw==='RETURN_COMPLETED')return 'exceptions'
+ if(o.fulfillmentStatus==='delivered')return 'delivered'
+ if(raw==='REQUESTED'||['submitting','ambiguous','accepted'].includes(o.carrierSyncState||''))return 'awaitCarrier'
+ if(o.fulfillmentStatus==='shipping'||['LOCKED','ORIGIN_BRANCH_RECEIVED_FORWARD','TRANSIT_TO_DEST_BRANCH','DEST_BRANCH_RECEIVED_FORWARD'].includes(raw))return 'carrierActive'
+ return 'toProcess'
+}
+
 function visibleFulfillment(o:Order){
  if(o.fulfillmentStatus==='cancelled')return statusNames.value.cancelled
  const code=carrierStatusKey(o)
@@ -392,7 +424,9 @@ watch(()=>activeAccount.value?.id,()=>{preparing.value=undefined;statusDialog.va
 // Filtered Orders
 const filteredOrders = computed(() => {
   return orders.value.filter((order) => {
-    if(orderChannelFilter.value!=='all' && (order.origin==='pos'?'pos':order.customerPlatform||'unknown')!==orderChannelFilter.value)return false
+    if(orderChannelFilter.value!=='all' && orderChannelKey(order)!==orderChannelFilter.value)return false
+    if(!carrierMatches(order)||orderOriginFilter.value!=='all'&&(order.origin||'unknown')!==orderOriginFilter.value)return false
+    if(Object.hasOwn(workflowLabels,activeTab.value)&&orderWorkflow(order)!==activeTab.value)return false
     if(orderPageFilter.value!=='all'&&order.pageId!==orderPageFilter.value)return false
     if(activeTab.value.startsWith('carrier:')&&carrierStatusKey(order)!==activeTab.value.slice(8))return false
     if(activeTab.value==='prepare' && (!canPrepare(order)||order.shipmentDraft))return false
@@ -813,6 +847,8 @@ async function saveStatusUpdate() {
     <div class="order-source-filters">
       <select v-model="orderChannelFilter" :aria-label="l({lo:'ຊ່ອງທາງ',th:'ช่องทาง',en:'Channel'})"><option value="all">{{l({lo:'ທຸກຊ່ອງທາງ',th:'ทุกช่องทาง',en:'All channels'})}}</option><option value="facebook">Facebook Page</option><option value="whatsapp">WhatsApp</option><option value="instagram">Instagram</option><option value="pos">POS</option><option value="unknown">{{l({lo:'ອື່ນໆ',th:'อื่น ๆ',en:'Other / unknown'})}}</option></select>
       <select v-model="orderPageFilter" :aria-label="l({lo:'Page / ເບີ',th:'เพจ / เบอร์',en:'Page / phone'})"><option value="all">{{l({lo:'ທຸກ Page / ເບີ',th:'ทุกเพจ / เบอร์',en:'All pages / numbers'})}}</option><option v-for="p in orderPageOptions" :key="p.id" :value="p.id">{{p.name}}</option></select>
+      <select v-model="orderOriginFilter" :aria-label="l({lo:'ທີ່ມາ Order',th:'ที่มาออเดอร์',en:'Order source'})"><option value="all">{{l({lo:'ທຸກແຫຼ່ງ Order',th:'ทุกแหล่งออเดอร์',en:'All order sources'})}}</option><option value="manual">{{l({lo:'ສ້າງເອງໃນ Packdee',th:'สร้างใน Packdee',en:'Packdee manual'})}}</option><option value="pos">POS</option><option value="live_chat">Live Chat</option><option value="customer_checkout">{{l({lo:'ລູກຄ້າສັ່ງເອງ',th:'ลูกค้าสั่งเอง',en:'Customer checkout'})}}</option><option value="carrier_import">{{l({lo:'ນຳເຂົ້າຈາກບິນຂົນສົ່ງ',th:'นำเข้าจากบิลขนส่ง',en:'Carrier bill import'})}}</option><option value="unknown">{{l({lo:'ບໍ່ຮູ້ທີ່ມາ',th:'ไม่ทราบที่มา',en:'Unknown source'})}}</option></select>
+      <select v-model="orderCarrierFilter" :aria-label="l({lo:'ຂົນສົ່ງ',th:'ขนส่ง',en:'Carrier'})"><option v-for="option in carrierOptions" :key="option.value" :value="option.value">{{option.title}}</option></select>
     </div>
     <div class="queue-tools">
       <input type="search" v-model="searchQuery" aria-label="Search orders" :placeholder="l({lo:'ຄົ້ນຫາ ອໍເດີ, ຊື່, ເບີໂທ, ພັດສະດຸ',th:'ค้นหาออเดอร์ ชื่อ โทรศัพท์ พัสดุ',en:'Order, name, phone, item or tracking'})">
@@ -821,7 +857,7 @@ async function saveStatusUpdate() {
       <OrderFilter v-model="orderPaymentFilter" icon="mdi-cash-multiple" :label="l({lo:'ການຊຳລະ',th:'การชำระ',en:'Payment'})" :items="paymentOptions"/>
     </div>
     <div class="queue-count"><span aria-live="polite">{{ filteredOrders.length }} / {{ orders.length }}</span>
-      <button v-if="filtered" type="button" @click="searchQuery='';activeTab='all';selectedWarehouseFilter='all';orderPaymentFilter='all';orderChannelFilter='all';orderPageFilter='all'">{{ l({lo:'ລ້າງຕົວກອງ',th:'ล้างตัวกรอง',en:'Clear filters'}) }}</button>
+      <button v-if="filtered" type="button" @click="searchQuery='';activeTab='all';selectedWarehouseFilter='all';orderPaymentFilter='all';orderChannelFilter='all';orderPageFilter='all';orderCarrierFilter='all';orderOriginFilter='all'">{{ l({lo:'ລ້າງຕົວກອງ',th:'ล้างตัวกรอง',en:'Clear filters'}) }}</button>
       <button type="button" @click="refresh();checkCarrier()"><v-icon icon="mdi-refresh" :class="{'mdi-spin':pending}" size="18"/> {{ l({lo:'ໂຫຼດໃໝ່',th:'รีเฟรช',en:'Refresh'}) }}</button>
     </div>
     <p v-if="pending" role="status" class="queue-empty">{{l({lo:'ກຳລັງໂຫຼດ…',th:'กำลังโหลด…',en:'Loading orders…'})}}</p>
@@ -831,9 +867,9 @@ async function saveStatusUpdate() {
         <button type="button" class="queue-customer" @click="openReceipt(order)">
           <strong>{{order.customerName || order.orderNumber}}</strong>
           <small>{{order.customerPhone}} · {{formatDate(order.createdAt)}}</small>
-          <small>{{order.orderNumber}}</small>
-          <small v-if="order.pageId" class="source-line" :title="order.pageId">{{platformLabel(order.customerPlatform)}} · {{getPageName(order.pageId)}}</small>
-          <small v-else class="source-line">{{order.origin==='pos'?'POS':order.origin==='manual'?l({lo:'ສ້າງເອງ',th:'สร้างเอง',en:'Manual'}):platformLabel(order.customerPlatform)}}</small>
+          <small>{{l({lo:'ເລກ Order',th:'เลขออเดอร์',en:'Order no.'})}} {{order.orderNumber}}</small>
+          <small v-if="order.pageId" class="source-line" :title="order.pageId">{{platformLabel(order.customerPlatform)}} · {{getPageName(order.pageId)}} · {{orderOriginLabel(order)}}</small>
+          <small v-else class="source-line">{{orderOriginLabel(order)}}</small>
         </button>
         <div><strong>{{formatMoney(order.totalAmount,order.currency)}}</strong>
           <small>{{order.items?.[0]?.productName}} × {{order.items?.[0]?.quantity}} {{(order.items?.length||0)>1?' + '+(order.items.length-1):''}}</small>
@@ -841,13 +877,13 @@ async function saveStatusUpdate() {
         </div>
         <div>
           <span class="queue-stage" :data-state="order.fulfillmentStatus">{{visibleFulfillment(order)}}</span>
-          <small v-if="supportsAutomaticShipping(order.deliveryCourier)&&order.deliveryTracking&&order.carrierSyncState!=='synced'">{{l({lo:'Tracking ຍັງບໍ່ໄດ້ກວດ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'})}}</small><small>{{order.deliveryTracking || (order.shipmentDraft && canPrepare(order) ? statusNames.drafts : order.deliveryCourier) || '—'}}</small>
+          <small v-if="supportsAutomaticShipping(order.deliveryCourier)&&order.deliveryTracking&&order.carrierSyncState!=='synced'">{{l({lo:'Tracking ຍັງບໍ່ໄດ້ກວດ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'})}}</small><small class="source-line">{{orderBillDescription(order)}}</small><small v-if="order.deliveryTracking">Tracking: {{order.deliveryTracking}}</small>
           <small v-if="order.branchName">{{order.branchName}}</small>
           <small v-if="order.carrierTrackingCheckedAt">{{formatDate(order.carrierTrackingCheckedAt)}}</small>
           <small v-if="order.orderNoticeState">{{l({lo:"ຢືນຢັນ Order",th:"ยืนยันออเดอร์",en:"Order confirmation"})}}: {{order.orderNoticeState}}</small>
           <small v-if="order.carrierBillNoticeState">{{l({lo:"ສົ່ງໃບຝາກ",th:"ส่งใบฝาก",en:"Bill message"})}}: {{order.carrierBillNoticeState}}</small>
           <small v-if="order.carrierSyncState">{{carrierStateLabel(order)}}<template v-if="order.carrierParcelId"> · {{order.carrierParcelId}}</template></small>
-          <a v-if="order.carrierBillUrl && order.carrierSyncState==='synced'" :href="order.carrierBillUrl" target="_blank" rel="noopener noreferrer">Anousith bill</a>
+          <a v-if="order.carrierBillUrl && order.carrierSyncState==='synced'" :href="order.carrierBillUrl" target="_blank" rel="noopener noreferrer">{{l({lo:'ໃບຝາກ Anousith',th:'ใบฝาก Anousith',en:'Anousith shipment bill'})}}</a>
           <a v-if="order.labelUrl"  :href="order.labelUrl" target="_blank" rel="noopener noreferrer">Label</a>
         </div>
         <div class="queue-actions">
@@ -1171,7 +1207,7 @@ async function saveStatusUpdate() {
         <v-card-text class="receipt-body">
           <div class="detail-route">
             <strong>{{visibleFulfillment(selectedOrder)}} · {{payment(selectedOrder)}}</strong>
-            <span>{{selectedOrder.deliveryCourier}} {{selectedOrder.deliveryTracking}}</span>
+            <span>{{orderBillDescription(selectedOrder)}}<template v-if="selectedOrder.deliveryTracking"> · Tracking: {{selectedOrder.deliveryTracking}}</template></span>
             <span v-if="selectedOrder.shippingOriginBranchName || selectedOrder.shipmentDraft?.originBranchName">{{selectedOrder.shipmentDraft?.originBranchName || selectedOrder.shippingOriginBranchName}} → {{selectedOrder.branchName}}</span>
             <span v-if="selectedOrder.branchAddress">{{selectedOrder.branchAddress}}</span>
             <span v-if="selectedOrder.shipmentDraft && canPrepare(selectedOrder)">{{statusNames.drafts}} · {{selectedOrder.shipmentDraft.recipient}} · {{selectedOrder.shipmentDraft.phone}}</span>
@@ -1179,7 +1215,7 @@ async function saveStatusUpdate() {
           </div>
           <details class="order-source"><summary>{{l({lo:'ທີ່ມາ ແລະ ຂໍ້ມູນຮ້ານ',th:'ที่มาและร้านค้า',en:'Source and shop details'})}}</summary>
           <p>{{ visibleFulfillment(selectedOrder) }} · {{ payment(selectedOrder) }} · {{ selectedOrder.warehouse?.name }}</p>
-          <p>{{ selectedOrder.origin==='live_chat'?'Live Chat':selectedOrder.origin==='customer_checkout'?'Customer checkout':selectedOrder.origin==='manual'?'Manual':selectedOrder.origin==='pos'?'POS':'Unknown source' }} · <template v-if="selectedOrder.customerPlatform">{{platformLabel(selectedOrder.customerPlatform)}}</template><template v-if="selectedOrder.pageId"> · {{getPageName(selectedOrder.pageId)}} <small>({{selectedOrder.pageId}})</small></template></p>
+          <p>{{orderOriginLabel(selectedOrder)}} · <template v-if="selectedOrder.customerPlatform">{{platformLabel(selectedOrder.customerPlatform)}}</template><template v-if="selectedOrder.pageId"> · {{getPageName(selectedOrder.pageId)}} <small>({{selectedOrder.pageId}})</small></template></p>
           <p>{{selectedOrder.verifiedAd ? 'Ad '+selectedOrder.verifiedAd+' · '+(selectedOrder.adAccount || 'Unknown account') : 'Unattributed'}}</p>
           <p v-if="selectedOrder.branchId">{{selectedOrder.branchName}} · {{selectedOrder.branchAddress}}</p>
           <p v-if="selectedOrder.carrierCategoryId">{{selectedOrder.carrierCategoryTitle}} · Reference only {{selectedOrder.carrierReferencePrice?.toLocaleString() ?? '—'}}</p>
@@ -3173,7 +3209,7 @@ async function saveStatusUpdate() {
 .queue-line strong{font-variant-numeric:tabular-nums}
 @media(max-width:600px){.queue-actions{gap:2px}.queue-actions button{padding:6px;font-size:13px}.receipt-actions{gap:0}.receipt-actions :deep(.v-btn){padding-inline:6px}.queue-tools{grid-template-columns:repeat(2,minmax(0,1fr))}.queue-tools input,.queue-tools>:last-child{grid-column:1/-1}}
 @media(prefers-reduced-motion:no-preference){.work-lanes button{transition:color .15s,border-color .15s}}
-.order-source-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}.order-source-filters select{min-width:0;width:100%;min-height:44px;border:1px solid var(--color-border,#d9e1ea);border-radius:9px;background:white;color:#304966;padding:8px 10px;font-size:13px}.source-line{color:#426585!important;overflow-wrap:anywhere}
+.order-source-filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0}.order-source-filters select{min-width:0;width:100%;min-height:44px;border:1px solid var(--color-border,#d9e1ea);border-radius:9px;background:white;color:#304966;padding:8px 10px;font-size:13px}.source-line{color:#426585!important;overflow-wrap:anywhere}@media(max-width:639px){.order-source-filters{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
 
 <style>
