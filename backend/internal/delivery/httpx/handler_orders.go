@@ -52,10 +52,16 @@ func (h *Handler) createOrder(c fiber.Ctx) error {
 	}
 	order, err := h.Orders.CreateOrder(c.Context(), accountID, in)
 	if err != nil {
+		if errors.Is(err, usecase.ErrOrderOutcomeUnknown) {
+			return fail(c, fiber.StatusServiceUnavailable, "order_outcome_unknown", "Order outcome unconfirmed. Retry the same request.")
+		}
 		if errors.Is(err, usecase.ErrWarehouseScopeDenied) {
 			return warehouseScopeError(c, err)
 		}
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		if errors.Is(err, usecase.ErrReservation) {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error(), "code": "reservation_unavailable"})
+		}
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error(), "code": "order_rejected"})
 	}
 	return c.Status(fiber.StatusCreated).JSON(orderForRole(c, order))
 }

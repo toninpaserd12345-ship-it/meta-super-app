@@ -99,6 +99,15 @@ export default defineEventHandler(async (event) => {
       const wait=upstream.headers.get('retry-after')
       if(wait && /^\d+$/.test(wait))setHeader(event,'Retry-After',Number(wait))
     }
+    if(path==='api/v1/orders'&&event.method==='POST'){
+      const failure=error as {response?:{status?:number};data?:{code?:unknown;error?:{code?:unknown}}}
+      const status=failure.response?.status
+      const code=failure.data?.code||failure.data?.error?.code
+      if(status===400&&(code==='order_rejected'||code==='reservation_unavailable'))
+        throw createError({statusCode:400,statusMessage:code==='reservation_unavailable'?'Draft reservation unavailable.':'Order rejected.',data:{code}})
+      if(status===503&&code==='order_outcome_unknown')
+        throw createError({statusCode:503,statusMessage:'Order outcome unconfirmed. Retry the same request.',data:{code}})
+    }
     if (/^api\/v1\/automations(?:\/|$)/.test(path)) {
       const failure = error as { response?: { status?: number }; data?: { error?: unknown } }
       const statusCode = failure.response?.status

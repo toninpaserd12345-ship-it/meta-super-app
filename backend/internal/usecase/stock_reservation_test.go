@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	db "github.com/meta-super-app/backend/internal/infrastructure/database"
+	"gorm.io/gorm"
 )
 
 func TestDraftStockReservationDB(t *testing.T) {
@@ -101,6 +102,23 @@ func TestDraftStockReservationDB(t *testing.T) {
 	if _, e = orders.CreateOrder(ctx, a, wrong); !errors.Is(e, ErrReservation) {
 		t.Fatalf("foreign actor consumed hold: %v", e)
 	}
+	// Fail only the post-commit receipt read, never the transaction.
+	const failRead = "qa_postcommit_order_read"
+	if e = g.Callback().Query().Before("gorm:query").Register(failRead, func(tx *gorm.DB) {
+		if tx.Statement.Schema != nil && tx.Statement.Schema.Name == "OrderModel" && len(tx.Statement.Preloads) > 0 {
+			_ = tx.AddError(errors.New("synthetic lost receipt response"))
+		}
+	}); e != nil {
+		t.Fatal(e)
+	}
+	_, e = orders.CreateOrder(ctx, a, in)
+	_ = g.Callback().Query().Remove(failRead)
+	if !errors.Is(e, ErrOrderOutcomeUnknown) {
+		t.Fatalf("expected unknown outcome after commit: %v", e)
+	}
+	if count(&db.OrderModel{}) != 1 || count(&db.StockMovement{}) != 1 {
+		t.Fatal("postcommit read failure did not preserve one order")
+	}
 	o, e := orders.CreateOrder(ctx, a, in)
 	if e != nil {
 		t.Fatal(e)
@@ -131,6 +149,20 @@ func TestDraftStockReservationDB(t *testing.T) {
 	}
 	if e = u.ReleaseStock(ctx, a, actor, next.ID); e != nil {
 		t.Fatal(e)
+	}
+	closed := in
+	closed.Key = uuid.NewString()
+	closed.CreatorID = actor
+	closed.ReservationID = next.ID
+	closed.Items = append([]CreateOrderItemInput(nil), in.Items...)
+	closed.Items[0].Quantity = 1
+	for i := 0; i < 2; i++ {
+		if _, e = orders.CreateOrder(ctx, a, closed); !errors.Is(e, ErrReservation) {
+			t.Fatalf("closed reservation accepted: %v", e)
+		}
+	}
+	if count(&db.OrderModel{}) != 1 || count(&db.StockMovement{}) != 1 {
+		t.Fatal("closed reservation created order")
 	}
 	next, e = u.HoldStock(ctx, a, actor, newHold(2))
 	if e != nil {

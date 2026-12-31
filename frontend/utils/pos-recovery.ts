@@ -6,4 +6,5 @@ export function restorePOS(raw:string|null,workspace:string,actor:string):Pendin
  if(p.workspace!==workspace||p.actor!==actor||p.body?.pos!==true||typeof p.body.requestKey!=='string'||!p.body.requestKey||!Array.isArray(p.body.items)||!p.body.items.length)throw new Error('Invalid pending receipt')
  return p
 }
-export function clearRejectedPOS(status:number|undefined,wasPending:boolean){return !wasPending&&[400,403,422].includes(status??0)}
+export function checkoutErrorCode(e:any):string{return String(e?.data?.data?.code||e?.data?.code||'')}
+export function clearRejectedPOS(status:number|undefined,wasPending:boolean,code:string){return !wasPending&&status===400&&code==='order_rejected'}

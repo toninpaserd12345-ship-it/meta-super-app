@@ -43,7 +43,10 @@ const mock=createServer(async(req,res)=>{
     if(req.url==='/api/v1/orders'&&req.method==='POST'){
       let body=''
       for await(const chunk of req)body+=chunk
-      return send({confirmed:JSON.parse(body).confirmed})
+      const payload=JSON.parse(body)
+      if(payload.qaCode==='reservation_unavailable'||payload.qaCode==='order_rejected'){res.statusCode=400;return send({error:'fixture',code:payload.qaCode})}
+      if(payload.qaCode==='order_outcome_unknown'){res.statusCode=503;return send({error:{code:payload.qaCode,message:'fixture'}})}
+      return send({confirmed:payload.confirmed})
     }
   }
   res.statusCode=403;send({})
@@ -79,6 +82,11 @@ try{
   assert.equal((await call('/api/auth/account',{accountId:'foreign'})).status,403)
   assert.equal((await (await call('/api/proxy/api/v1/orders/bound/test')).json()).productId,'synthetic')
   assert.equal((await (await call('/api/proxy/api/v1/orders',{confirmed:true})).json()).confirmed,true)
+  for(const [code,status] of [['reservation_unavailable',400],['order_rejected',400],['order_outcome_unknown',503]]){
+    const r=await call('/api/proxy/api/v1/orders',{qaCode:code})
+    assert.equal(r.status,status)
+    assert.equal((await r.json()).data.code,code)
+  }
   assert.equal((await (await call('/api/proxy/api/v1/orders/profit')).json())[0].Spend,6)
   assert.equal((await (await call('/api/checkout/'+token)).json()).name,'Synthetic')
   assert.equal((await (await call('/api/checkout/'+token,{confirmed:true})).json()).status,token)

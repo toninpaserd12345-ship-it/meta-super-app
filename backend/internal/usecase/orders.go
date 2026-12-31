@@ -138,6 +138,8 @@ func (u *Orders) GetOrder(ctx context.Context, accountID, id string) (*database.
 	return &order, nil
 }
 
+var ErrOrderOutcomeUnknown = errors.New("order outcome unconfirmed; retry the same request")
+
 func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrderInput) (*database.OrderModel, error) {
 	if strings.TrimSpace(in.DeliveryCourier) == "Anousith Express" && anousithSubscriber(in.CustomerPhone) == "" {
 		return nil, errors.New("invalid Lao recipient phone")
@@ -261,6 +263,8 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 	var orderItems []database.OrderItemModel
 
 	// Transaction: create order, create items, deduct stock
+	// A failed COMMIT or post-commit read cannot be classified as rejection.
+	callbackCompleted := false
 	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		scope, scopeErr := requestWarehouseScope(ctx, tx, accountID, true)
 		if scopeErr != nil {
@@ -282,6 +286,7 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 					return errors.New("request already used")
 				}
 				replay = prior.ID
+				callbackCompleted = true
 				return nil
 			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
@@ -749,20 +754,28 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			}
 		}
 
+		callbackCompleted = true
 		return nil
 	})
 
 	if err != nil {
+		if callbackCompleted {
+			return nil, fmt.Errorf("%w: %v", ErrOrderOutcomeUnknown, err)
+		}
 		return nil, err
 	}
 
-	// 5. Load complete order with preloads
+	// 5. Load complete order with preloads. The transaction is already committed.
 	if replay != "" {
-		return u.GetOrder(ctx, accountID, replay)
+		order, err := u.GetOrder(ctx, accountID, replay)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrOrderOutcomeUnknown, err)
+		}
+		return order, nil
 	}
 	order, err := u.GetOrder(ctx, accountID, orderID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", ErrOrderOutcomeUnknown, err)
 	}
 	if !strict && u.leads != nil {
 

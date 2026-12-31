@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { formatBusinessDateTime, formatBusinessTime } from "~/utils/business-time"
+import {checkoutErrorCode} from "~/utils/pos-recovery"
+import {manualRecoveryKey,restoreManualOrder,clearRejectedManual,type PendingManualOrder} from "~/utils/manual-order-recovery"
 import { validOrderPhone } from "~/utils/order-phone"
 import { orderReceiptEvidence } from "~/utils/order-receipt-evidence"
 import { platformLabel } from "~/utils/chat-channel"
@@ -10,7 +12,7 @@ import type { ItemsResponse, MetaPage, Order, OrderItem, Product, Warehouse } fr
 
 definePageMeta({ middleware: 'auth' })
 
-const { can, activeAccount } = useAuth()
+const { can, activeAccount, user } = useAuth()
 const { l, locale } = useLocale()
 
 if (!can('orders:read')) {
@@ -86,7 +88,47 @@ async function changeManualStep(step:1|2){
 }
 watch(createDialog,open=>{if(!open&&!pendingManualOrder.value){void manualDraft.release();orderForm.reservationId="";orderForm.reservationExpiresAt=""}})
 
-const pendingManualOrder = shallowRef<{workspace:string; payload:Record<string,unknown>}>()
+const pendingManualOrder=shallowRef<PendingManualOrder>()
+const manualRecoveryReady=ref(false)
+const manualRecoveryError=ref(false)
+const manualScope=computed(()=>({workspace:activeAccount.value?.id||'',actor:user.value?.id==null?'':String(user.value.id)}))
+function restorePendingManual(){
+ manualRecoveryReady.value=false;manualRecoveryError.value=false;pendingManualOrder.value=undefined
+ const {workspace,actor}=manualScope.value
+ if(!workspace||!actor||!can('orders:create')||!import.meta.client)return
+ try{pendingManualOrder.value=restoreManualOrder(sessionStorage.getItem(manualRecoveryKey(workspace,actor)),workspace,actor)??undefined;manualRecoveryReady.value=true}
+ catch{manualRecoveryError.value=true}
+}
+function persistManual(p:PendingManualOrder){
+ try{sessionStorage.setItem(manualRecoveryKey(p.workspace,p.actor),JSON.stringify(p));pendingManualOrder.value=p;return true}catch{return false}
+}
+function clearManual(p:PendingManualOrder){
+ try{sessionStorage.removeItem(manualRecoveryKey(p.workspace,p.actor))}catch{}
+ if(manualScope.value.workspace===p.workspace&&manualScope.value.actor===p.actor)pendingManualOrder.value=undefined
+}
+onMounted(restorePendingManual)
+watch(()=>[manualScope.value.workspace,manualScope.value.actor],()=>{createDialog.value=false;restorePendingManual()})
+const pendingManualSummary=computed(()=>{
+ const p=pendingManualOrder.value?.payload
+ if(!p)return ''
+ const items=p.items as Array<{quantity:number}>
+ return items.reduce((n,i)=>n+i.quantity,0)+' · '+formatMoney(Number(p.totalAmount||0),String(p.currency||'LAK'))
+})
+async function closePendingReservation(){
+ const p=pendingManualOrder.value
+ if(!p||creating.value||!can('orders:create')||!p.payload.reservationId||p.workspace!==manualScope.value.workspace||p.actor!==manualScope.value.actor)return
+ creating.value=true
+ try{
+  if(!p.reservationClosed){
+   await $fetch('/api/proxy/api/v1/stock-reservations/'+encodeURIComponent(String(p.payload.reservationId)),{method:'DELETE',retry:0,headers:{'X-Packdee-Workspace':p.workspace}})
+   if(p.workspace!==manualScope.value.workspace||p.actor!==manualScope.value.actor)return
+   if(!persistManual({...p,reservationClosed:true}))throw new Error('Unable to save reservation result')
+  }
+ }catch{
+  noticeType.value='error';notice.value=l({lo:'ປິດການຈອງຍັງບໍ່ແນ່ນອນ. ຢ່າສ້າງອໍເດີຊ້ຳ.',th:'ยังไม่ยืนยันการปิดจอง อย่าสร้างออเดอร์ซ้ำ',en:'Reservation closure unconfirmed. Do not create a duplicate order.'});return
+ }finally{creating.value=false}
+ await submitCreateOrder()
+}
 
 interface OrderFormItem {
   productId: string
@@ -477,7 +519,7 @@ function formatMoney(amount?: number | null, currency = 'LAK') {
 function formatDate(iso?: string) { return iso ? formatBusinessDateTime(iso) : '' }
 
 function openCreateOrder() {
-  if(pendingManualOrder.value){createDialog.value=true;return}
+  if(!manualRecoveryReady.value||pendingManualOrder.value||creating.value)return
   manualStep.value=1
   orderForm.reservationId="";orderForm.reservationExpiresAt=""
   const defaultWh = warehouses.value.find((w) => w.isDefault) || warehouses.value[0]
@@ -543,9 +585,12 @@ const manualStock=useCartStock()
 const manualIds=computed(()=>[...new Set(orderForm.items.map(i=>i.productId))].sort())
 watch([manualIds,()=>orderForm.warehouseId,createDialog],()=>{if(createDialog.value)void manualStock.refresh(manualIds.value,orderForm.warehouseId)})
 async function submitCreateOrder() {
-  if(creating.value || !can('orders:create'))return
-  const workspace=activeAccount.value?.id
-  if(!workspace || pendingManualOrder.value?.workspace && pendingManualOrder.value.workspace!==workspace)return
+  if(creating.value||!manualRecoveryReady.value||!can('orders:create'))return
+  const {workspace,actor}=manualScope.value
+  const sameScope=()=>manualScope.value.workspace===workspace&&manualScope.value.actor===actor
+  if(!workspace||!actor||pendingManualOrder.value&&(pendingManualOrder.value.workspace!==workspace||pendingManualOrder.value.actor!==actor))return
+  const wasPending=!!pendingManualOrder.value
+  let request=pendingManualOrder.value
   if(!pendingManualOrder.value){
   if (!orderForm.deliveryCourier) { noticeType.value='error';notice.value=l({lo:'ເລືອກຂົນສົ່ງ ຫຼື ຮັບເອງ',th:'เลือกขนส่งหรือรับเอง',en:'Choose a courier or store pickup.'});return }
   if (!orderForm.customerName.trim() || !validOrderPhone(orderForm.customerPhone,orderForm.deliveryCourier)) {
@@ -583,7 +628,7 @@ async function submitCreateOrder() {
     if(!pendingManualOrder.value){
     if(orderForm.reservationId){if(Date.parse(orderForm.reservationExpiresAt)<=Date.now()){noticeType.value="error";notice.value=l({lo:"ການຈອງໝົດເວລາ. ກົດແກ້ສິນຄ້າເພື່ອຈອງໃໝ່.",th:"การจองหมดเวลา กลับไปแก้สินค้าเพื่อจองใหม่",en:"Draft expired. Edit items to reserve again."});return}}else{
     await manualStock.refresh(manualIds.value,orderForm.warehouseId)
-    if(workspace!==activeAccount.value?.id)return
+    if(!sameScope())return
     if(!manualStock.check(orderForm.items)){noticeType.value="error";notice.value="Check stock for each SKU in this warehouse";return}}
     const payload:Record<string,unknown> = {
       requestKey:createRequestKey,confirmed:true,reservationId:orderForm.reservationId||undefined,
@@ -622,16 +667,21 @@ async function submitCreateOrder() {
       })),
     }
 
-    pendingManualOrder.value={workspace,payload}
+    request={workspace,actor,payload}
+    if(!persistManual(request)){noticeType.value='error';notice.value=l({lo:'ເກັບລະຫັດອໍເດີບໍ່ໄດ້. ຍັງບໍ່ສ້າງອໍເດີ.',th:'เก็บรหัสออเดอร์ไม่ได้ ยังไม่ได้สร้าง',en:'Unable to retain order retry key. No order submitted.'});return}
+    manualDraft.forget()
+    createDialog.value=false
     }
+    if(!request||!sameScope())return
     const created = await $fetch<Order>('/api/proxy/api/v1/orders', {
       method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace},
-      body:pendingManualOrder.value!.payload,
+      body:request.payload,
     })
-    if(workspace!==activeAccount.value?.id)return
+    if(!created?.id||!created.orderNumber)throw new Error('Incomplete order response')
+    clearManual(request)
+    if(!sameScope())return
     if(created.warehouse){const wh=warehouses.value.find(w=>w.id===created.warehouseId);if(wh)Object.assign(wh,created.warehouse)}
-    pendingManualOrder.value=undefined
-    if(orderForm.reservationId){manualDraft.forget();orderForm.reservationId="";orderForm.reservationExpiresAt=""}
+    orderForm.reservationId="";orderForm.reservationExpiresAt=""
     createDialog.value = false
     noticeType.value = 'success'
     notice.value = l({
@@ -639,12 +689,24 @@ async function submitCreateOrder() {
       th: `สร้างออเดอร์ #${created.orderNumber} สำเร็จแล้ว! ตัดสต็อกเรียบร้อย`,
       en: `Order #${created.orderNumber} created! Stock deducted.`,
     })
-    await refresh()
-    if(supportsAutomaticShipping(created.deliveryCourier) && canPrepare(created))prepare(created)
+    try{await refresh()}catch{if(sameScope())notice.value=l({lo:'ສ້າງອໍເດີແລ້ວ. ໂຫຼດລາຍການຄືນ.',th:'สร้างออเดอร์แล้ว โหลดรายการใหม่',en:'Order created. Reload the order list.'})}
+    try{if(sameScope()&&supportsAutomaticShipping(created.deliveryCourier)&&canPrepare(created))prepare(created)}catch{}
   } catch (err: any) {
-    if(workspace!==activeAccount.value?.id)return
+    if(!sameScope())return
     const status=err?.statusCode||err?.response?.status
-    if(status===400||status===403||status===422){pendingManualOrder.value=undefined}
+    const code=checkoutErrorCode(err)
+    if(request&&clearRejectedManual(status,code,wasPending,!!request.reservationClosed)){
+      clearManual(request)
+      if(!request.reservationClosed&&request.payload.reservationId){
+        try{await $fetch('/api/proxy/api/v1/stock-reservations/'+encodeURIComponent(String(request.payload.reservationId)),{method:'DELETE',retry:0,headers:{'X-Packdee-Workspace':workspace}})}catch{}
+      }
+      if(!sameScope())return
+      orderForm.reservationId="";orderForm.reservationExpiresAt=""
+      manualStep.value=1
+      createRequestKey=crypto.randomUUID()
+      if(request.reservationClosed){noticeType.value='success';notice.value=l({lo:'ກວດແລ້ວ: ບໍ່ມີອໍເດີຈາກລາຍການນີ້. ສ້າງໃໝ່ໄດ້.',th:'ตรวจแล้ว: ไม่มีออเดอร์จากรายการนี้ สร้างใหม่ได้',en:'Verified: this draft did not create an order. You can start a new one.'});return}
+      createDialog.value=true
+    }
     noticeType.value = 'error'
     notice.value = pendingManualOrder.value?l({lo:'ຜົນບໍ່ທັນຢືນຢັນ. ກົດລອງອໍເດີເດີມອີກຄັ້ງ, ບໍ່ສ້າງຊ້ຳ.',th:'ผลยังไม่ยืนยัน กดลองออเดอร์เดิมอีกครั้ง ไม่สร้างซ้ำ',en:'Result unconfirmed. Retry the same order without duplication.'}):err?.data?.error || err?.message || l({
       lo: 'ສ້າງອໍເດີບໍ່ສຳເລັດ ກະລຸນາກວດສອບສະຕ໋ອກສິນຄ້າ',
@@ -821,7 +883,7 @@ async function saveStatusUpdate() {
 <template>
   <div class="orders-page">
     <AppPageHeader :title="l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})">
-        <v-btn v-if="can('orders:create')" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openCreateOrder">
+        <v-btn v-if="can('orders:create')" :disabled="!manualRecoveryReady||!!pendingManualOrder||creating" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openCreateOrder">
           {{ l({ lo: 'ສ້າງອໍເດີໃໝ່', th: 'สร้างออเดอร์ใหม่', en: 'New Order' }) }}
         </v-btn>
       </AppPageHeader>
@@ -835,6 +897,14 @@ async function saveStatusUpdate() {
 
       </div>
 
+
+    <v-alert v-if="manualRecoveryError" type="error" variant="tonal" role="alert">{{l({lo:'ອ່ານອໍເດີຄ້າງບໍ່ໄດ້. ກວດປະຫວັດກ່ອນສ້າງໃໝ່.',th:'อ่านออเดอร์ค้างไม่ได้ ตรวจประวัติก่อนสร้างใหม่',en:'Unable to read pending order. Check order history before creating another.'})}} <button class="inline-action" @click="restorePendingManual">{{l({lo:'ໂຫຼດຄືນ',th:'โหลดใหม่',en:'Reload'})}}</button></v-alert>
+    <v-alert v-if="pendingManualOrder" type="warning" variant="tonal" class="mb-4" role="alert" data-testid="manual-order-recovery">
+      <strong>{{l({lo:'ມີອໍເດີທີ່ຍັງບໍ່ຢືນຢັນ',th:'มีออเดอร์ที่ยังไม่ยืนยัน',en:'Unconfirmed order'})}} · {{pendingManualSummary}}</strong>
+      <p>{{l({lo:'ກວດອໍເດີເດີມກ່ອນສ້າງໃໝ່. ຢ່າເກັບເງິນຊ້ຳ.',th:'ตรวจออเดอร์เดิมก่อนสร้างใหม่ อย่าเก็บเงินซ้ำ',en:'Resolve the original order before creating another. Do not collect payment twice.'})}}</p>
+      <v-btn size="small" color="primary" :loading="creating" @click="submitCreateOrder">{{l({lo:'ກວດອໍເດີເດີມ',th:'ตรวจออเดอร์เดิม',en:'Retry same order'})}}</v-btn>
+      <v-btn v-if="pendingManualOrder.payload.reservationId&&!pendingManualOrder.reservationClosed" size="small" variant="text" :disabled="creating" @click="closePendingReservation">{{l({lo:'ປິດການຈອງ ແລະກວດອໍເດີ',th:'ปิดการจองและตรวจออเดอร์',en:'Close reservation and verify order'})}}</v-btn>
+    </v-alert>
 
     <!-- Alert Notices -->
     <v-alert v-if="notice" :type="noticeType" variant="tonal" closable class="mb-4" @click:close="notice=''">
@@ -1182,7 +1252,7 @@ async function saveStatusUpdate() {
             </div>
           </div>
           </section>
-        </fieldset><p v-if="pendingManualOrder && notice" role="alert">{{notice}}</p></v-card-text>
+        </fieldset><p v-if="notice && noticeType==='error'" role="alert">{{notice}}</p></v-card-text>
 
         <v-card-actions class="dialog-actions">
           <v-btn variant="text" :disabled="creating||!!pendingManualOrder" @click="createDialog = false">

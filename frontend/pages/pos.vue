@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ItemsResponse, Product, ProductVariant, Warehouse, Order } from '~/types/automation'
-import {posRecoveryKey,restorePOS,clearRejectedPOS,type PendingPOS} from '~/utils/pos-recovery'
+import {posRecoveryKey,restorePOS,clearRejectedPOS,checkoutErrorCode,type PendingPOS} from '~/utils/pos-recovery'
 definePageMeta({middleware:'auth'})
 const {can,activeAccount,user}=useAuth()
 const {l}=useLocale()
@@ -155,7 +155,7 @@ async function checkout(){
  }catch(e:any){
    if(!sameScope())return
    const http=e?.statusCode||e?.response?.status
-   if(request&&clearRejectedPOS(http,wasPending))clearPending(request)
+   if(request&&clearRejectedPOS(http,wasPending,checkoutErrorCode(e)))clearPending(request)
    error.value=pendingRequest.value?l({lo:'ຍັງບໍ່ຢືນຢັນຜົນ. ກົດລອງບິນເດີມ ຢ່າຮັບເງິນຊ້ຳ.',th:'ยังไม่ยืนยันผล กดลองบิลเดิม อย่ารับเงินซ้ำ',en:'Result unconfirmed. Retry the same receipt; do not collect payment again.'}):e?.data?.message||e?.statusMessage||e?.message||'Checkout failed'
  }finally{busy.value=false}
 }
