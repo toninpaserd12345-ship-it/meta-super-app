@@ -97,6 +97,7 @@ try{
   assert.ok(rows.includes('data-testid="'+name+'"'),name)
  }
  assert.ok(rows.includes('href="/settings/shipping?from=orders"'))
+ assert.ok(rows.includes('data-packdee-icon="mdi-receipt-text-outline"'));assert.ok(rows.includes('stroke="currentColor"'))
  const contextual=await fetch(base+'/settings/shipping?from=orders',{headers,redirect:'manual'})
  assert.equal(contextual.status,200)
  assert.ok((await contextual.text()).includes('href="/settings/anousith?from=orders"'))

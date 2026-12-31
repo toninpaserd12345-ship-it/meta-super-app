@@ -1,10 +1,11 @@
 import { createVuetify } from 'vuetify'
 import { aliases, mdi } from 'vuetify/iconsets/mdi'
+import { packdeeIcons } from '~/config/icon-set'
 import { themeColors } from '~/config/theme'
 
 export default defineNuxtPlugin((nuxtApp) => {
   const vuetify = createVuetify({
-    icons: { defaultSet: 'mdi', aliases, sets: { mdi } },
+    icons: { defaultSet: 'packdee', aliases, sets: { packdee: packdeeIcons, mdi } },
     theme: {
       defaultTheme: 'appLight',
       themes: {

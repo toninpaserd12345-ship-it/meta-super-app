@@ -173,3 +173,8 @@ button.packdee-record-copy { appearance:none; border:0; background:transparent; 
   .packdee-page-header {gap:8px;margin-bottom:12px}
   .packdee-page-title {flex-basis:140px}
 }
+
+/* Custom vector icons inherit semantic text color and the existing VIcon size. */
+.packdee-vector-icon{line-height:1;flex-shrink:0;font-style:normal}
+.packdee-vector-icon>svg{display:block;flex:none;overflow:visible;pointer-events:none}
+.packdee-vector-icon.v-icon--size-default>svg{width:1em;height:1em}
