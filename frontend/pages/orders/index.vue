@@ -827,7 +827,7 @@ async function saveStatusUpdate() {
         <NuxtLink to="/orders/operations"><v-icon icon="mdi-view-grid-outline" size="18"/> {{l({lo:'ວຽກທັງໝົດ',th:'งานทั้งหมด',en:'Operations'})}}</NuxtLink>
         <NuxtLink v-if="can('settings:update')" to="/orders/carrier-inbox"><v-icon icon="mdi-package-variant-closed" size="18"/> {{l({lo:'ບິນຂົນສົ່ງ',th:'บิลขนส่ง',en:'Carrier bills'})}}</NuxtLink>
         <NuxtLink to="/orders/returns"><v-icon icon="mdi-package-variant" size="18"/> {{l({lo:'ຮັບສິນຄ້າຄືນ',th:'รับสินค้าคืน',en:'Returns'})}}</NuxtLink>
-        <NuxtLink v-if="can('settings:update')" data-testid="carrier-connection" to="/settings/shipping" :class="{connected:connection==='connected'}">
+        <NuxtLink v-if="can('settings:update')" data-testid="carrier-connection" :to="{path:'/settings/shipping',query:{from:'orders'}}" :class="{connected:connection==='connected'}">
           <v-icon :icon="connection==='connected'?'mdi-check-circle-outline':'mdi-truck-outline'" size="18"/> {{connectionLabel}}
         </NuxtLink>
         <span v-else>{{connection==='connected'?'Anousith connected':'Anousith Express'}}</span>
@@ -1402,7 +1402,7 @@ async function saveStatusUpdate() {
             <v-btn v-if="shipmentOrder?.deliveryTracking && !shipmentOrder.carrierSyncState" variant="text" color="warning" @click="statusForm.deliveryTracking=''">{{l({lo:'ລ້າງເລກທີ່ຜິດ (ບໍ່ແມ່ນຍົກເລີກພັດສະດຸ)',th:'ล้างเลขที่ผิด (ไม่ยกเลิกพัสดุ)',en:'Clear incorrect number (does not cancel parcel)'})}}</v-btn>
             <p>{{l({lo:'ໃສ່ເລກບິນຈາກ Anousith ແລ້ວກົດກວດ. ຖ້າເລກເກົ່າຜິດ ໃຫ້ລ້າງເລກ ແລະກົດອັບເດດ ກ່ອນກຽມຝາກ.',th:'ตรวจเลขใบส่งที่จองแล้วและบันทึกสถานะทันที',en:'Enter a carrier-issued tracking number and press Verify. To remove an incorrect old number, clear it and save Update before preparing a shipment.'})}}</p>
             <v-btn :loading="carrierBusy" :disabled="!statusForm.deliveryTracking.trim() || updatingStatus" color="primary" variant="tonal" @click="syncAnousith">{{l({lo:'ກວດພັດສະດຸ',th:'ตรวจพัสดุ',en:'Verify and sync tracking'})}}</v-btn>
-            <NuxtLink v-if="can('settings:update')" class="d-block" to="/settings/anousith">Merchant connection</NuxtLink>
+            <NuxtLink v-if="can('settings:update')" class="d-block" :to="{path:'/settings/anousith',query:{from:'orders'}}">Merchant connection</NuxtLink>
             <p role="status">{{ carrierNotice }}</p>
           </div>
           <p>{{l({lo:'ປ້ອນສະເພາະຂໍ້ມູນທີ່ຂົນສົ່ງອອກໃຫ້',th:'กรอกข้อมูลที่ขนส่งออกให้เท่านั้น',en:'Manual entry · Carrier-issued details only'})}}</p>

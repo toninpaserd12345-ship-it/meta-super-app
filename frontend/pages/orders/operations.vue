@@ -17,7 +17,7 @@ const groups=computed<{title:string;links:Link[]}[]>(()=>[
  ]},
  {title:t('ສາງ & ຈັດຊື້','คลังและจัดซื้อ','Inventory & purchasing'),links:[
   {path:'/products',icon:'mdi-package-variant-closed',label:t('ສິນຄ້າ','สินค้า','Products'),subtitle:'SKU, price, cost',allowed:can('pages:read')},
-  {path:'/warehouses',icon:'mdi-warehouse',label:t('ສາງ','คลัง','Warehouses'),subtitle:t('ຈຳນວນໃນສາງ','จำนวนในคลัง','Location stock'),allowed:can('pages:read')},
+  {path:'/warehouses',icon:'mdi-warehouse',label:t('ສາງ','คลัง','Warehouses'),subtitle:t('ຈຳນວນໃນສາງ','จำนวนในคลัง','Location stock'),allowed:can('pages:read')||can('orders:create')},
   {path:'/orders/stock-insights',icon:'mdi-chart-box-outline',label:t('ວິເຄາະ Stock','วิเคราะห์สต็อก','Stock insights'),subtitle:t('ທຶນຈົມ, ຈຳນວນແລະພະຍາກອນ','ทุนจม จำนวนและพยากรณ์','Value, availability and forecast'),allowed:finance()},
   {path:'/orders/stock-transfer',icon:'mdi-swap-horizontal',label:t('ໂອນ Stock','โอนสต็อก','Stock transfer'),subtitle:t('ລະຫວ່າງສາງ','ระหว่างคลัง','Between warehouses'),allowed:can('pages:connect')},
   {path:'/orders/procurement',icon:'mdi-cart-arrow-down',label:t('ຈັດຊື້ / Supplier','จัดซื้อ / Supplier','Purchasing / suppliers'),subtitle:t('ຮັບເຂົ້າ ແລະໜີ້ຄ້າງ','รับเข้าและเจ้าหนี้','Receiving and payables'),allowed:can('settings:update')}

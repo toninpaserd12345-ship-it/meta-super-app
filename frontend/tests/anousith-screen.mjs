@@ -87,7 +87,10 @@ try{
  for(const name of ['carrier-connection','order-queue','prepare-shipment','edit-shipment-draft']){
   assert.ok(rows.includes('data-testid="'+name+'"'),name)
  }
- assert.ok(rows.includes('href="/settings/shipping"'))
+ assert.ok(rows.includes('href="/settings/shipping?from=orders"'))
+ const contextual=await fetch(base+'/settings/shipping?from=orders',{headers,redirect:'manual'})
+ assert.equal(contextual.status,200)
+ assert.ok((await contextual.text()).includes('href="/settings/anousith?from=orders"'))
  assert.equal(writes,0)
  console.log('Orders SSR and shipment actions passed')
  // A selected conversation in a cold SSR request must not access an uninitialized

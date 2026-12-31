@@ -27,7 +27,7 @@ export const appNavigation: NavigationItem[] = [
   { labelKey: 'nav.orders', icon: 'mdi-receipt-text-outline', to: '/orders', claim: 'orders:read', sectionKey: 'content' },
   { labelKey: 'nav.pos', icon: 'mdi-cash-register', to: '/pos', claim: 'orders:create', sectionKey: 'content' },
   { labelKey: 'nav.products', icon: 'mdi-package-variant-closed', to: '/products', claim: 'pages:read', sectionKey: 'content' },
-  { labelKey: 'nav.warehouses', icon: 'mdi-warehouse', to: '/warehouses', anyClaims: ['pages:read', 'orders:read'], sectionKey: 'content' },
+  { labelKey: 'nav.warehouses', icon: 'mdi-warehouse', to: '/warehouses', anyClaims: ['pages:read', 'orders:create'], sectionKey: 'content' },
   { labelKey: 'nav.operations', icon: 'mdi-view-list-outline', to: '/orders/operations', claim: 'orders:read', sectionKey: 'core' },
   { labelKey: 'nav.leads', icon: 'mdi-account-group-outline', to: '/leads', claim: 'customers:read', sectionKey: 'core' },
   { labelKey: 'nav.channels', icon: 'mdi-web', to: '/meta-pages', claim: 'pages:read', sectionKey: 'automation' },

@@ -6,7 +6,7 @@ definePageMeta({ middleware: 'auth' })
 
 const { can } = useAuth()
 const { l } = useLocale()
-if (!can('pages:read') && !can('orders:read')) {
+if (!can('pages:read') && !can('orders:create')) {
   throw createError({ statusCode: 403, statusMessage: 'You do not have permission to view Warehouses.' })
 }
 
@@ -69,6 +69,7 @@ const stats = computed(() => {
 })
 
 function openCreate() {
+  if(!can('pages:connect'))return
   Object.assign(form, {
     id: undefined,
     code: `WH-0${warehouses.value.length + 1}`,
@@ -84,6 +85,7 @@ function openCreate() {
 }
 
 function openEdit(warehouse: Warehouse) {
+  if(!can('pages:connect'))return
   Object.assign(form, {
     id: warehouse.id,
     code: warehouse.code,
@@ -99,11 +101,13 @@ function openEdit(warehouse: Warehouse) {
 }
 
 function requestDelete(warehouse: Warehouse) {
+  if(!can('pages:connect'))return
   warehouseToDelete.value = warehouse
   deleteDialog.value = true
 }
 
 async function saveWarehouse() {
+  if(!can('pages:connect'))return
   if (!form.name.trim() || !form.code.trim()) return
   saving.value = true
   notice.value = ''
@@ -138,6 +142,7 @@ async function saveWarehouse() {
 }
 
 async function deleteWarehouse() {
+  if(!can('pages:connect'))return
   if (!warehouseToDelete.value) return
   deleting.value = true
   notice.value = ''
@@ -166,56 +171,18 @@ async function deleteWarehouse() {
 
 <template>
   <div class="warehouses-page">
-    <AppPageHeader :title="l({ lo: 'ສາງ ແລະ ໜ້າຮ້ານ (Warehouses & Shops)', th: 'คลังสินค้าและหน้าร้าน', en: 'Warehouses & Locations' })" :subtitle="l({ lo: 'ຈັດການສາງເກັບສິນຄ້າ ແລະ ສາຂາໜ້າຮ້ານ, ຕັດສະຕ໋ອກແຍກຕາມສະຖານທີ່', th: 'จัดการคลังสินค้าและสาขาหน้าร้าน พร้อมตัดสต็อกแยกตามสถานที่', en: 'Manage inventory warehouses and branch shops with location-based stock deduction.' })">
-        <v-btn variant="outlined" prepend-icon="mdi-package-variant-closed" to="/products">
-          {{ l({ lo: 'ຈັດການສິນຄ້າ', th: 'จัดการสินค้า', en: 'Products' }) }}
-        </v-btn>
-        <v-btn variant="outlined" prepend-icon="mdi-cart-outline" to="/orders">
-          {{ l({ lo: 'ຈັດການອໍເດີ', th: 'จัดการออเดอร์', en: 'Orders' }) }}
-        </v-btn>
-        <v-btn color="primary" variant="flat" prepend-icon="mdi-plus" @click="openCreate">
-          {{ l({ lo: 'ເພີ່ມສາງ / ຮ້ານຄ້າ', th: 'เพิ่มคลัง / หน้าร้าน', en: 'Add Location' }) }}
-        </v-btn>
-      </AppPageHeader>
-
-    <!-- Metrics Stats Cards -->
-    <div class="app-kpi-grid mb-4">
-      <div class="app-kpi-card accent-primary">
-        <div class="kpi-header">
-          <span class="kpi-label">{{ l({ lo: 'ສະຖານທີ່ທັງໝົດ', th: 'สถานที่ทั้งหมด', en: 'Total Locations' }) }}</span>
-          <span class="kpi-icon"><v-icon icon="mdi-map-marker-multiple" size="16"/></span>
-        </div>
-        <strong class="kpi-value">{{ stats.total }}</strong>
-        <div class="kpi-sub"><span>ສາງ + ໜ້າຮ້ານທັງໝົດ</span></div>
-      </div>
-
-      <div class="app-kpi-card accent-info">
-        <div class="kpi-header">
-          <span class="kpi-label">{{ l({ lo: 'ສາງເກັບສິນຄ້າ', th: 'คลังสินค้า', en: 'Warehouses' }) }}</span>
-          <span class="kpi-icon"><v-icon icon="mdi-warehouse" size="16"/></span>
-        </div>
-        <strong class="kpi-value text-info">{{ stats.totalWarehouses }}</strong>
-        <div class="kpi-sub"><span>ສາງຫຼັກ & ສາງຍ່ອຍ</span></div>
-      </div>
-
-      <div class="app-kpi-card accent-purple">
-        <div class="kpi-header">
-          <span class="kpi-label">{{ l({ lo: 'ສາຂາໜ້າຮ້ານ', th: 'สาขาหน้าร้าน', en: 'Branch Shops' }) }}</span>
-          <span class="kpi-icon"><v-icon icon="mdi-storefront" size="16"/></span>
-        </div>
-        <strong class="kpi-value text-purple">{{ stats.totalShops }}</strong>
-        <div class="kpi-sub"><span>ຈຸດຂາຍໜ້າຮ້ານ</span></div>
-      </div>
-
-      <div class="app-kpi-card accent-warning">
-        <div class="kpi-header">
-          <span class="kpi-label">{{ l({ lo: 'ສາງຫຼັກເລີ່ມຕົ້ນ', th: 'คลังหลักเริ่มต้น', en: 'Default Location' }) }}</span>
-          <span class="kpi-icon"><v-icon icon="mdi-star-circle" size="16"/></span>
-        </div>
-        <strong class="kpi-value truncate-text" :title="stats.defaultName">{{ stats.defaultName }}</strong>
-        <div class="kpi-sub"><span>ສຳລັບຕັດສະຕ໋ອກເລີ່ມຕົ້ນ</span></div>
-      </div>
-    </div>
+    <AppPageHeader :title="l({lo:'ສາງ ແລະສາຂາ',th:'คลังและสาขา',en:'Warehouses & shops'})" :subtitle="l({lo:'ຈັດການ Stock ຕາມສະຖານທີ່',th:'จัดการสต็อกตามสถานที่',en:'Manage stock by location.'})">
+      <v-btn v-if="can('pages:connect')" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openCreate">{{l({lo:'ເພີ່ມສາງ/ສາຂາ',th:'เพิ่มคลัง/สาขา',en:'Add location'})}}</v-btn>
+    </AppPageHeader>
+    <section v-if="!pending&&!error" class="location-overview" :aria-label="l({lo:'ຂໍ້ມູນສາງ',th:'ข้อมูลคลัง',en:'Location overview'})">
+      <AppRecordFacts :items="[{label:l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'Locations'}),value:stats.total},{label:l({lo:'ສາງ',th:'คลัง',en:'Warehouses'}),value:stats.totalWarehouses},{label:l({lo:'ສາຂາ',th:'สาขา',en:'Shops'}),value:stats.totalShops}]"/>
+      <p class="default-location"><v-icon icon="mdi-map-marker-check-outline" size="20"/><span>{{l({lo:'ເລີ່ມຕົ້ນ',th:'ค่าเริ่มต้น',en:'Default location'})}}: <strong>{{stats.defaultName}}</strong></span></p>
+    </section>
+    <nav class="location-shortcuts" :aria-label="l({lo:'ຈັດການ Stock',th:'จัดการสต็อก',en:'Stock operations'})">
+      <NuxtLink v-if="can('pages:read')" to="/products"><v-icon icon="mdi-package-variant-closed" size="20"/>{{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Products'})}}</NuxtLink>
+      <NuxtLink v-if="can('pages:connect')" to="/orders/stock-transfer"><v-icon icon="mdi-swap-horizontal" size="20"/>{{l({lo:'ໂອນ Stock',th:'โอนสต็อก',en:'Transfer stock'})}}</NuxtLink>
+      <NuxtLink v-if="can('orders:read')" to="/orders"><v-icon icon="mdi-receipt-text-outline" size="20"/>{{l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})}}</NuxtLink>
+    </nav>
 
     <!-- Alert Notices -->
     <v-alert v-if="notice" :type="noticeType" variant="tonal" closable class="mb-4" @click:close="notice=''">
@@ -275,7 +242,7 @@ async function deleteWarehouse() {
             {{ item.isActive ? l({ lo: 'ພ້ອມໃຊ້ງານ', th: 'พร้อมใช้งาน', en: 'Active' }) : l({ lo: 'ປິດໃຊ້ງານ', th: 'ปิดใช้งาน', en: 'Inactive' }) }}
           </span>
 
-          <div class="card-actions">
+          <div v-if="can('pages:connect')" class="card-actions">
             <v-btn icon="mdi-pencil-outline" variant="text" size="small" @click="openEdit(item)" :title="l({ lo: 'ແກ້ໄຂ', th: 'แก้ไข', en: 'Edit' })"/>
             <v-btn
               icon="mdi-delete-outline"
@@ -291,13 +258,13 @@ async function deleteWarehouse() {
       </article>
     </section>
 
-    <section v-else class="empty-state">
+    <section v-else-if="!error" class="empty-state">
       <div class="empty-icon-circle">
         <v-icon icon="mdi-warehouse" size="32" color="primary"/>
       </div>
       <h2>{{ l({ lo: 'ບໍ່ພົບສາງ ຫຼື ຮ້ານຄ້າ', th: 'ไม่พบคลังหรือหน้าร้าน', en: 'No locations found' }) }}</h2>
       <p>{{ l({ lo: 'ສ້າງສາງເກັບສິນຄ້າ ຫຼື ສາຂາໜ້າຮ້ານ ເພື່ອຕັດສະຕ໋ອກສິນຄ້າອັດຕະໂນມັດເມື່ອມີການສັ່ງຊື້', th: 'สร้างคลังสินค้าหรือสาขาหน้าร้านเพื่อตัดสต็อกสินค้าอัตโนมัติเมื่อมีออเดอร์', en: 'Create warehouses or shops to manage your inventory and enable auto-stock deduction.' }) }}</p>
-      <v-btn color="primary" prepend-icon="mdi-plus" @click="openCreate">
+      <v-btn v-if="can('pages:connect')&&!searchQuery&&typeFilter==='all'" color="primary" prepend-icon="mdi-plus" @click="openCreate">
         {{ l({ lo: 'ເພີ່ມສາງ / ຮ້ານຄ້າ', th: 'เพิ่มคลัง / หน้าร้าน', en: 'Add Location' }) }}
       </v-btn>
     </section>
@@ -858,4 +825,8 @@ async function deleteWarehouse() {
     max-width: 100%;
   }
 }
+.location-overview{padding:14px;background:var(--color-surface);border:1px solid var(--color-border-subtle);border-radius:12px;margin-bottom:8px;min-width:0}
+.default-location{display:flex;align-items:center;gap:8px;border-top:1px solid var(--color-border-subtle);padding-top:10px;margin:10px 0 0;font-size:13px;color:var(--color-text-secondary)}
+.default-location span{min-width:0;overflow-wrap:anywhere}.default-location strong{color:var(--color-text)}
+.location-shortcuts{display:flex;gap:8px 18px;flex-wrap:wrap;margin:0 0 12px}.location-shortcuts a{display:inline-flex;align-items:center;gap:6px;min-height:44px;text-decoration:none;color:var(--color-primary);font-size:13px;font-weight:600}
 </style>

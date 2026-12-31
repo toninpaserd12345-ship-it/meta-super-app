@@ -26,6 +26,7 @@ watch(snapshot, async (data)=>{
   }catch{if(version===profitVersion)profitError.value=true}
   finally{if(version===profitVersion)profitPending.value=false}
 })
+const cashLink=computed(()=>({path:'/orders/finance',query:snapshot.value?{from:snapshot.value.filter.from,through:snapshot.value.filter.through}:{}}))
 const profitLink=computed(()=>({path:'/orders/profit-statement',query:snapshot.value?{from:snapshot.value.filter.from,through:snapshot.value.filter.through,currency:snapshot.value.filter.currency}:{}}))
 
 const loading = ref(false)
@@ -131,7 +132,7 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
       <section class="owner-at-a-glance" :aria-label="tr('ຍອດສຳຄັນ','ยอดสำคัญ','Key figures')">
         <NuxtLink to="/orders" class="owner-kpi"><span>{{tr('ອໍເດີໃນຊ່ວງນີ້','ออเดอร์ช่วงนี้','Orders in period')}}</span><strong>{{snapshot.cohort.orders}}</strong><small>{{tr('ສົ່ງສຳເລັດ','ส่งสำเร็จ','Delivered')}} {{snapshot.cohort.delivered}}</small></NuxtLink>
         <NuxtLink :to="profitLink" class="owner-kpi"><span>{{tr('ຍອດຂາຍຄາດຄະເນ','ยอดขายประมาณการ','Estimated sales')}}</span><strong>{{money(snapshot.cohort.netSalesMinor,snapshot.filter.currency)}}</strong><small>{{tr('ຍັງບໍ່ແມ່ນກຳໄລ','ยังไม่ใช่กำไร','Not profit')}}</small></NuxtLink>
-        <NuxtLink to="/orders/finance" class="owner-kpi"><span>{{tr('ເງິນສຸດທິທີ່ບັນທຶກ','เงินสุทธิที่บันทึก','Recorded net cash')}}</span><strong>{{snapshot.cash?money(snapshot.cash.netFlowMinor,snapshot.filter.currency):'—'}}</strong><small>{{snapshot.cash?tr('ຈາກບັນຊີເງິນຮັບ–ຈ່າຍ','จากบัญชีรับ–จ่าย','From cash ledger'):tr('ຍັງບໍ່ມີຫຼັກຖານ','ยังไม่มีหลักฐาน','No recorded evidence')}}</small></NuxtLink>
+        <NuxtLink  :to="cashLink" class="owner-kpi"><span>{{tr('ເງິນສຸດທິທີ່ບັນທຶກ','เงินสุทธิที่บันทึก','Recorded net cash')}}</span><strong>{{snapshot.cash?money(snapshot.cash.netFlowMinor,snapshot.filter.currency):'—'}}</strong><small>{{snapshot.cash?tr('ຈາກບັນຊີເງິນຮັບ–ຈ່າຍ','จากบัญชีรับ–จ่าย','From cash ledger'):tr('ຍັງບໍ່ມີຫຼັກຖານ','ยังไม่มีหลักฐาน','No recorded evidence')}}</small></NuxtLink>
         <NuxtLink to="/orders/cod-remittances" class="owner-kpi"><span>{{tr('COD ຄ້າງຮັບປັດຈຸບັນ','COD ค้างรับปัจจุบัน','COD outstanding now')}}</span><strong>{{snapshot.capital?money(snapshot.capital.codOutstandingLak,'LAK'):'—'}}</strong><small>{{tr('ຍອດປັດຈຸບັນທັງຮ້ານ','ยอดปัจจุบันทั้งร้าน','Current workspace balance')}}</small></NuxtLink>
       </section>
       <NuxtLink :to="profitLink" class="owner-profit-row">
@@ -189,7 +190,7 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
           ]"/>
           <p v-if="snapshot.cash" class="owner-note">{{ tr('ຄືນເງິນ / ລາຍຈ່າຍ', 'คืนเงิน / รายจ่าย', 'Refunds / expenses') }} {{ money(snapshot.cash.refundsMinor,snapshot.filter.currency) }} / {{ money(snapshot.cash.expenseMinor,snapshot.filter.currency) }}</p>
           <p v-else class="owner-note">{{ tr('ບໍ່ມີຫຼັກຖານເງິນຮັບ–ຈ່າຍໃນຊ່ວງນີ້', 'ไม่มีหลักฐานรับ–จ่ายในช่วงนี้', 'No cash evidence recorded for this period.') }}</p>
-          <NuxtLink to="/orders/finance">{{ tr('ເບິ່ງບັນຊີເງິນສົດ', 'ดูบัญชีเงินสด', 'Open cash ledger') }}</NuxtLink>
+          <NuxtLink :to="cashLink">{{ tr('ເບິ່ງບັນຊີເງິນສົດ', 'ดูบัญชีเงินสด', 'Open cash ledger') }}</NuxtLink>
         </section>
 <section v-if="snapshot.capital" class="owner-panel">
         <h2>{{tr('ທຶນໝູນວຽນ ປັດຈຸບັນ','เงินทุนหมุนเวียนปัจจุบัน','Working capital now')}}</h2>

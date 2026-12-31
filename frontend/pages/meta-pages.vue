@@ -359,36 +359,36 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
 </script>
 
 <template>
-  <AppPageHeader :title="l({ lo: 'ເພຈ Facebook & ຊ່ອງທາງ Meta', th: 'เพจ Facebook & ช่องทาง Meta', en: 'Facebook Pages & Channels' })" :subtitle="l({ lo: 'ຈັດການບັນຊີເພຈ, ການເຊື່ອມຕໍ່ Webhook, ການຕອບກັບ ແລະ ຕັ້ງຄ່າ Automation ໃນບ່ອນດຽວ', th: 'จัดการบัญชีเพจ การเชื่อมต่อ Webhook และการตอบกลับอัตโนมัติ', en: 'Manage connected pages, webhooks, auto reply access, and Meta tokens.' })">
-      <v-chip :color="error ? 'error' : 'success'" variant="tonal" :prepend-icon="error ? 'mdi-alert-circle-outline' : 'mdi-access-point'">
-        {{ error ? 'ການເຊື່ອມຕໍ່ຕ້ອງກວດສອບ' : 'ພ້ອມໃຊ້ງານ' }}
-      </v-chip>
-      <v-btn v-if="inactivePages.length" :disabled="!can('pages:connect')" variant="outlined" prepend-icon="mdi-checkbox-multiple-marked-outline" @click="search='';pickerOpen=true">
-        {{ l({ lo: 'ເລືອກບັນຊີ', th: 'เลือกบัญชี', en: 'Select accounts' }) }}
+  <AppPageHeader :title="l({lo:'ຊ່ອງທາງການຂາຍ',th:'ช่องทางการขาย',en:'Sales channels'})" :subtitle="l({lo:'Facebook ແລະ WhatsApp ຂອງຮ້ານ',th:'Facebook และ WhatsApp ของร้าน',en:'Your Facebook and WhatsApp accounts.'})">
+      <v-btn v-if="inactivePages.length&&can('pages:connect')" variant="text" prepend-icon="mdi-checkbox-multiple-marked-outline" @click="search='';pickerOpen=true">
+        {{l({lo:'ເລືອກບັນຊີ',th:'เลือกบัญชี',en:'Select accounts'})}}
       </v-btn>
-      <v-menu>
-        <template #activator="{ props }">
-          <v-btn color="success" variant="flat" prepend-icon="mdi-whatsapp" :loading="whatsAppConnecting" :disabled="authorizing || !can('pages:connect')" v-bind="props">
-            {{ whatsAppConnecting ? 'ກຳລັງລໍຖ້າ Meta…' : 'ເຊື່ອມຕໍ່ WhatsApp' }}
-            <v-icon icon="mdi-menu-down" end />
+      <v-menu location="bottom end">
+        <template #activator="{props}">
+          <v-btn v-bind="props" color="primary" variant="flat" prepend-icon="mdi-plus" :loading="authorizing||whatsAppConnecting" :disabled="!can('pages:connect')">
+            {{l({lo:'ເຊື່ອມຊ່ອງທາງ',th:'เชื่อมช่องทาง',en:'Connect channel'})}}<v-icon icon="mdi-chevron-down" end size="18"/>
           </v-btn>
         </template>
-        <v-list density="compact" max-width="min(320px, 90vw)">
-          <v-list-item prepend-icon="mdi-key-variant" @click="directWhatsAppOpen=true">
-            <v-list-item-title><strong>ເຊື່ອມຕໍ່ດ້ວຍ Token (ແນະນຳ)</strong></v-list-item-title>
-            <v-list-item-subtitle>ເຊື່ອມຕໍ່ເບີ WABA ໂດຍກົງ ບໍ່ຕິດ Meta Block</v-list-item-subtitle>
+        <v-list min-width="240" max-width="min(320px, 90vw)">
+          <v-list-item prepend-icon="mdi-facebook" :disabled="authorizing||whatsAppConnecting||!can('pages:connect')" @click="permissionsOpen=true">
+            <v-list-item-title>{{needsReconnect?l({lo:'ເຊື່ອມ Facebook ໃໝ່',th:'เชื่อม Facebook ใหม่',en:'Reconnect Facebook'}):l({lo:'ເພີ່ມ Facebook Page',th:'เพิ่ม Facebook Page',en:'Add Facebook Page'})}}</v-list-item-title>
           </v-list-item>
-          <v-divider />
-          <v-list-item prepend-icon="mdi-open-in-new" :disabled="whatsAppConnecting || authorizing" @click="connectWhatsApp">
-            <v-list-item-title>ເຊື່ອມຕໍ່ຜ່ານ Meta Pop-up</v-list-item-title>
-            <v-list-item-subtitle>Embedded Signup</v-list-item-subtitle>
+          <v-list-item prepend-icon="mdi-whatsapp" :disabled="!can('pages:connect')" @click="directWhatsAppOpen=true">
+            <v-list-item-title>WhatsApp · Token</v-list-item-title>
+            <v-list-item-subtitle>{{l({lo:'ເຊື່ອມເບີທີ່ມີຢູ່',th:'เชื่อมเบอร์ที่มีอยู่',en:'Connect an existing number'})}}</v-list-item-subtitle>
+          </v-list-item>
+          <v-list-item prepend-icon="mdi-open-in-new" :disabled="whatsAppConnecting||authorizing||!can('pages:connect')" @click="connectWhatsApp">
+            <v-list-item-title>WhatsApp · Meta</v-list-item-title>
+            <v-list-item-subtitle>{{l({lo:'ຜ່ານ Meta Signup',th:'ผ่าน Meta Signup',en:'Via Meta signup'})}}</v-list-item-subtitle>
           </v-list-item>
         </v-list>
       </v-menu>
-      <v-btn color="primary" variant="flat" prepend-icon="mdi-facebook" :loading="authorizing" :disabled="whatsAppConnecting || !can('pages:connect')" @click="permissionsOpen=true">
-        {{ needsReconnect ? 'ເຊື່ອມ Facebook ໃໝ່' : 'ເຊື່ອມຕໍ່ Facebook' }}
-      </v-btn>
-    </AppPageHeader>
+  </AppPageHeader>
+  <div v-if="!pending&&!error" class="channel-overview" role="status">
+    <span>{{l({lo:'ບັນຊີທັງໝົດ',th:'บัญชีทั้งหมด',en:'Total accounts'})}} <strong>{{pages.length}}</strong></span>
+    <span>{{l({lo:'ເປີດໃຊ້',th:'เปิดใช้',en:'Enabled'})}} <strong>{{activePages.length}}</strong></span>
+    <span>{{l({lo:'ຍັງບໍ່ເປີດໃຊ້',th:'ยังไม่เปิดใช้',en:'Not enabled'})}} <strong>{{inactivePages.length}}</strong></span>
+  </div>
   <v-alert v-if="message" :type="messageType" variant="tonal" closable class="mb-4" @click:close="message=''">{{message}}</v-alert>
   <v-alert v-if="error" type="error" variant="tonal" class="mb-4">
     <strong>{{ needsReconnect ? l({ lo: 'ການເຊື່ອມຕໍ່ Facebook ໝົດອາຍຸ ຫຼື ຕ້ອງເຊື່ອມຕໍ່ໃໝ່', th: 'การเชื่อมต่อ Facebook หมดอายุหรือต้องเชื่อมต่อใหม่', en: 'Facebook authorization expired or requires reconnect.' }) : loadErrorMessage }}</strong><br>
@@ -399,7 +399,7 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
       }}
     </span>
     <div class="mt-3 d-flex ga-2 flex-wrap">
-      <v-btn color="primary" prepend-icon="mdi-facebook" :loading="authorizing" @click="permissionsOpen=true">
+      <v-btn v-if="can('pages:connect')" color="primary" prepend-icon="mdi-facebook" :loading="authorizing" @click="permissionsOpen=true">
         {{ l({ lo: 'ເຊື່ອມຕໍ່ Facebook ໃໝ່', th: 'เชื่อมต่อ Facebook ใหม่', en: 'Reconnect Facebook' }) }}
       </v-btn>
       <v-btn variant="outlined" prepend-icon="mdi-refresh" @click="refresh()">
@@ -731,4 +731,8 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
 .pc-main{min-width:0}
 .pc-search-box{width:100%;max-width:340px;min-width:0}
 .pc-search-box input{min-width:0;width:100%}
+.channel-overview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--color-border-subtle);border-radius:12px;background:var(--color-surface);padding:12px 0;margin:0 0 12px;gap:0}
+.channel-overview span{display:flex;flex-direction:column;gap:4px;padding:0 12px;color:var(--color-text-secondary);font-size:12px}
+.channel-overview span+span{border-inline-start:1px solid var(--color-border-subtle)}
+.channel-overview strong{font-size:19px;color:var(--color-text);font-variant-numeric:tabular-nums;line-height:1.35}
 </style>

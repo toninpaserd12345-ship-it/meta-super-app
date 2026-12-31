@@ -2,6 +2,8 @@
 definePageMeta({middleware:'auth'})
 const {activeAccount}=useAuth()
 const {l}=useLocale()
+const route=useRoute()
+const fromOrders=computed(()=>route.query.from==='orders')
 const {data:initial,error:initialError}=await useApi<{state:string}>('/anousith/session',{headers:{'X-Packdee-Workspace':activeAccount.value?.id||''},retry:0})
 const session=ref(initial.value)
 const error=ref(!!initialError.value)
@@ -26,10 +28,10 @@ const manualCarriers=['HAL Logistics','Houngaloun','Flash Express','Kerry Expres
 </script>
 <template>
  <main class="shipping-hub">
-  <nav><NuxtLink to="/orders"><v-icon icon="mdi-arrow-left" size="22"/> {{l({lo:'Order',th:'ออเดอร์',en:'Orders'})}}</NuxtLink><span>{{activeAccount?.name}}</span></nav>
+  <nav><NuxtLink :to="fromOrders?'/orders':'/settings'"><v-icon icon="mdi-arrow-left" size="22"/> {{fromOrders?l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'}):l({lo:'ຕັ້ງຄ່າ',th:'ตั้งค่า',en:'Settings'})}}</NuxtLink></nav>
   <header><h1>{{l({lo:'ຈັດການຂົນສົ່ງ',th:'จัดการขนส่ง',en:'Shipping'})}}</h1><p>{{l({lo:'ເລືອກຂົນສົ່ງ ແລະ ເຊື່ອມບັນຊີຮ້ານ.',th:'เลือกขนส่งและเชื่อมบัญชีร้าน',en:'Connect the carriers used by your shop.'})}}</p></header>
   <section class="carriers">
-   <NuxtLink class="carrier-row" to="/settings/anousith"><span class="brand-icon"><v-icon icon="mdi-truck-fast-outline" size="26"/></span><span class="carrier-name"><strong>Anousith Express</strong><small :class="{online:connected}">{{status}}</small></span><v-icon icon="mdi-chevron-right" size="22"/></NuxtLink>
+   <NuxtLink class="carrier-row" :to="{path:'/settings/anousith',query:fromOrders?{from:'orders'}:{}}"><span class="brand-icon"><v-icon icon="mdi-truck-fast-outline" size="26"/></span><span class="carrier-name"><strong>Anousith Express</strong><small :class="{online:connected}">{{status}}</small></span><v-icon icon="mdi-chevron-right" size="22"/></NuxtLink>
    <button v-if="error" class="retry" @click="refresh()"><v-icon icon="mdi-refresh" size="18"/> {{l({lo:'ກວດສະຖານະໃໝ່',th:'ตรวจสอบใหม่',en:'Check again'})}}</button>
   </section>
   <h2>{{l({lo:'ຂົນສົ່ງອື່ນໆ',th:'ขนส่งอื่น ๆ',en:'Other carriers'})}}</h2>

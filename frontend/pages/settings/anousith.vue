@@ -123,7 +123,7 @@ watch(()=>activeAccount.value?.id,()=>{
 <template>
  <main class="shipping" :aria-busy="busy">
   <nav class="shipping-nav">
-   <NuxtLink to="/settings/shipping" aria-label="Shipping"><v-icon icon="mdi-arrow-left" size="22"/> {{shippingLabel}}</NuxtLink>
+   <NuxtLink :to="{path:'/settings/shipping',query:$route.query.from==='orders'?{from:'orders'}:{}}" aria-label="Shipping"><v-icon icon="mdi-arrow-left" size="22"/> {{shippingLabel}}</NuxtLink>
    <span class="shop-label">{{activeAccount?.name}}</span>
   </nav>
   <header class="identity">

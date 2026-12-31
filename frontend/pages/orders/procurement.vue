@@ -3,6 +3,9 @@ import type { ItemsResponse, Product, Warehouse } from '~/types/automation'
 
 definePageMeta({ middleware: 'auth' })
 const { can, activeAccount } = useAuth()
+const { l }=useLocale()
+const view=ref<'list'|'create'|'suppliers'>('list')
+const tabs=computed(()=>[{value:'list' as const,label:l({lo:'ໃບສັ່ງຊື້',th:'ใบสั่งซื้อ',en:'Purchases'})},{value:'create' as const,label:l({lo:'ສ້າງໃໝ່',th:'สร้างใหม่',en:'New purchase'})},{value:'suppliers' as const,label:l({lo:'ຜູ້ສະໜອງ',th:'ผู้ขาย',en:'Suppliers'})}])
 if (!can('settings:update')) throw createError({ statusCode: 403 })
 type Supplier = { id: string; name: string; phone: string; note: string; archived: boolean }
 type DraftItem = { productId: string; color: string; size: string; quantity: number; unitCost: number }
@@ -114,6 +117,7 @@ async function createPurchase() {
     const row = await $fetch<Purchase>(base + '/purchases', { method: 'POST', body: form.value })
     form.value.items = [blankItem()]
     selected.value = row
+    view.value='list'
     notice.value = 'ສ້າງໃບສັ່ງຊື້ແລ້ວ'
     await load()
   })
@@ -153,11 +157,12 @@ watch(() => activeAccount.value?.id, () => {
 
 <template>
   <main class="procurement">
-    <header><NuxtLink to="/orders">‹ ອໍເດີ</NuxtLink><h1>ຈັດຊື້ ແລະ ຜູ້ສະໜອງ</h1></header>
+    <AppPageHeader :title="l({lo:'ຈັດຊື້ & ຜູ້ສະໜອງ',th:'จัดซื้อและผู้ขาย',en:'Purchasing & suppliers'})"><v-btn to="/orders/operations" variant="text" prepend-icon="mdi-arrow-left">{{l({lo:'ວຽກທັງໝົດ',th:'งานทั้งหมด',en:'Work center'})}}</v-btn></AppPageHeader>
+    <AppWorkflowTabs v-model="view" :items="tabs" :label="l({lo:'ຈັດຊື້',th:'จัดซื้อ',en:'Purchasing'})" :disabled="busy"/>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
-    <details class="panel">
-      <summary>ຜູ້ສະໜອງ</summary>
+    <section v-show="view==='suppliers'" class="panel">
+      <h2>{{l({lo:'ຜູ້ສະໜອງ',th:'ผู้ขาย',en:'Suppliers'})}}</h2>
       <div class="row" v-for="item in suppliers" :key="item.id">
         <span>{{ item.name }} · {{ item.phone }} {{ item.archived ? '· ປິດໃຊ້' : '' }}</span>
         <button type="button" :disabled="busy" @click="supplier = { ...item }">ແກ້ໄຂ</button>
@@ -167,12 +172,12 @@ watch(() => activeAccount.value?.id, () => {
         <label>ເບີໂທ<input v-model="supplier.phone" type="tel"></label>
         <label>ໝາຍເຫດ<input v-model="supplier.note"></label>
         <label v-if="supplier.id" class="row"><input v-model="supplier.archived" type="checkbox">ປິດໃຊ້</label>
-        <div class="row"><button :disabled="busy">ບັນທຶກ</button><button v-if="supplier.id" type="button" :disabled="busy" @click="supplier = { id: '', name: '', phone: '', note: '', archived: false }">ເພີ່ມໃໝ່</button></div>
+        <div class="row"><button type="submit" class="primary-action" :disabled="busy">ບັນທຶກ</button><button v-if="supplier.id" type="button" :disabled="busy" @click="supplier = { id: '', name: '', phone: '', note: '', archived: false }">ເພີ່ມໃໝ່</button></div>
       </form>
-    </details>
+    </section>
 
-    <details class="panel">
-      <summary>ສ້າງໃບສັ່ງຊື້</summary>
+    <section v-show="view==='create'" class="panel">
+      <h2>{{l({lo:'ສ້າງໃບສັ່ງຊື້',th:'สร้างใบสั่งซื้อ',en:'New purchase'})}}</h2>
       <form @submit.prevent="createPurchase">
         <label>ຜູ້ສະໜອງ<select v-model="form.supplierId" required><option value="">ເລືອກ</option><option v-for="item in suppliers.filter(s => !s.archived)" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
         <label>ສາງ<select v-model="form.warehouseId" required><option value="">ເລືອກ</option><option v-for="item in warehouses.filter(w => w.isActive)" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
@@ -198,11 +203,11 @@ watch(() => activeAccount.value?.id, () => {
           </div>
           <button v-if="form.items.length > 1" type="button" @click="form.items.splice(index, 1)">ລຶບລາຍການ</button>
         </fieldset>
-        <div class="row"><button type="button" :disabled="busy || form.items.length >= 100" @click="form.items.push(blankItem())">ເພີ່ມລາຍການ</button><button :disabled="busy">ສ້າງໃບສັ່ງຊື້</button></div>
+        <div class="row"><button type="button" :disabled="busy || form.items.length >= 100" @click="form.items.push(blankItem())">ເພີ່ມລາຍການ</button><button type="submit" class="primary-action" :disabled="busy">ສ້າງໃບສັ່ງຊື້</button></div>
       </form>
-    </details>
+    </section>
 
-    <section v-if="selected" class="panel">
+    <section v-if="selected&&view==='list'" class="panel">
       <h2>{{ supplierName(selected.supplierId) }} · {{ statuses[selected.status] || selected.status }}</h2>
       <p>ຍອດສັ່ງຊື້ {{ money(selected.total, selected.currency) }} · ຕົ້ນທຶນທີ່ຮັບ {{ money(selected.receivedCost, selected.currency) }}</p>
       <p>ຈ່າຍແລ້ວ {{ money(selected.paid, selected.currency) }} · ຄ້າງຈ່າຍ {{ money(selected.total - selected.paid - (selected.supplierCredit || 0), selected.currency) }}</p>
@@ -246,14 +251,14 @@ watch(() => activeAccount.value?.id, () => {
         <span v-if="event.kind === 'payment'">{{ event.moneyEventId ? (event.paymentMethod === 'cash' ? '· ເງິນສົດ · ລົງບັນຊີແລ້ວ' : '· ໂອນເງິນ · ລົງບັນຊີແລ້ວ') : '· ລາຍການເກົ່າ ຍັງບໍ່ຢືນຢັນຫຼັກຖານ' }}</span></li></ul>
     </section>
 
-    <section class="panel">
+    <section v-show="view==='list'" class="panel">
       <h2>ຍອດຄ້າງຈ່າຍຜູ້ສະໜອງ</h2>
       <p v-if="!payables.some(row => row.outstanding > 0)">ບໍ່ມີຍອດຄ້າງຈ່າຍ</p>
       <p v-for="row in payables.filter(row => row.outstanding > 0)" :key="row.supplierId + row.currency">
         {{ supplierName(row.supplierId) }} · {{ money(row.outstanding, row.currency) }} <span v-if="row.nextDueDate">· {{ row.nextDueDate }}</span>
       </p>
     </section>
-    <section class="panel">
+    <section v-show="view==='list'" class="panel">
       <h2>ໃບສັ່ງຊື້ລ່າສຸດ</h2>
       <p v-if="!purchases.length">ຍັງບໍ່ມີໃບສັ່ງຊື້</p>
       <button v-for="order in purchases" :key="order.id" type="button" class="purchase" :disabled="busy" @click="run(() => open(order.id))">{{ supplierName(order.supplierId) }} · {{ statuses[order.status] || order.status }} · {{ money(order.total, order.currency) }} ›</button>
@@ -262,7 +267,7 @@ watch(() => activeAccount.value?.id, () => {
 </template>
 
 <style scoped>
-.procurement { max-width: 840px; margin: auto; padding: 16px; display: grid; gap: 16px; }
+.procurement { max-width: 840px; margin: auto; padding: 0; display: grid; gap: 16px; }
 .panel { background: white; border: 1px solid #dce4ef; border-radius: 12px; padding: 16px; overflow-wrap: anywhere; }
 summary { font-weight: 700; cursor: pointer; min-height: 44px; }
 form, fieldset { display: grid; gap: 12px; margin-block: 12px; min-width: 0; }
@@ -276,4 +281,5 @@ button:disabled { opacity: .6; }
 .purchase { width: 100%; text-align: start; margin-top: 8px; }
 .error { color: #a52a38; }
 ul { padding-inline-start: 22px; }
+.procurement :deep(.packdee-page-header){margin-bottom:0}.panel h2{font-size:17px;margin:0 0 8px}.primary-action{background:var(--color-primary);color:white;border-color:var(--color-primary);font-weight:600}
 </style>
