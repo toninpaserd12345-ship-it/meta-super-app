@@ -42,8 +42,10 @@ async function saveLink(){
 watch(()=>activeAccount.value?.id,()=>{linking.value=undefined;choices.value=[];linkOrder.value='';linkConfirm.value=false;linkBusy.value=false})
 watch(linkOrder,()=>{linkConfirm.value=false})
 const today=businessDateKey()
-const from=ref(today.slice(0,8)+'01'),through=ref(today)
-const inbox=shallowRef<Inbox>(),busy=ref(false),problem=ref(''),search=ref(''),scope=ref('all'),billType=ref('all'),parcelState=ref('all'),lane=ref('all')
+const billRoute=useRoute(),queryFrom=billRoute.query.from,queryThrough=billRoute.query.through
+const validQueryDate=typeof queryFrom==='string'&&typeof queryThrough==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(queryFrom)&&/^\d{4}-\d{2}-\d{2}$/.test(queryThrough)&&queryThrough<=today&&Date.parse(queryThrough)>=Date.parse(queryFrom)&&(Date.parse(queryThrough)-Date.parse(queryFrom))/86400000<=30
+const from=ref(validQueryDate?queryFrom as string:today.slice(0,8)+'01'),through=ref(validQueryDate?queryThrough as string:today)
+const inbox=shallowRef<Inbox>(),busy=ref(false),problem=ref(''),search=ref(typeof billRoute.query.tracking==='string'?billRoute.query.tracking:''),scope=ref('all'),billType=ref('all'),parcelState=ref('all'),lane=ref('all')
 const page=ref(1),pageSize=ref(100)
 let revision=0
 const parcelKey=(p:Parcel)=>p.itemStatus==='COMPLETED'&&p.isBackward===1?'RETURN_COMPLETED':p.itemStatus
@@ -305,13 +307,7 @@ async function saveAdopt() {
  }
 }
 
-const billRoute=useRoute()
-onMounted(()=>{
- const a=billRoute.query.from,b=billRoute.query.through
- if(typeof a==='string'&&typeof b==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(a)&&/^\d{4}-\d{2}-\d{2}$/.test(b)&&b<=today&&Date.parse(b)>=Date.parse(a)&&(Date.parse(b)-Date.parse(a))/86400000<=30){from.value=a;through.value=b}
- restoreAdoption();void load()
- nextTick(()=>{const q=billRoute.query.tracking;if(typeof q==='string')search.value=q})
-})
+onMounted(()=>{restoreAdoption();void load()})
 </script>
 <template>
  <section class="carrier-inbox">
