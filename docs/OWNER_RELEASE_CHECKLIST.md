@@ -1,11 +1,11 @@
 # Packdee complete business system — acceptance tracker
-As of 2026-12-31 02:47 ICT. Scope includes all new topics agreed with Tonxay. A checkbox means its stated workflow was verified in real Web, not merely local build. Unchecked items may already have partial implementations; do not claim complete until verified. 12 modules, 48 acceptance checkpoints. 9 verified; 39 outstanding (including partial). No full module closed yet. Test fixtures must not become real sales; no duplicate carrier bookings or external messaging without scope.
+As of 2026-12-31 20:26 ICT, release 8381c1a. Scope includes all original 48 acceptance checkpoints agreed with Tonxay. A checkbox means its stated workflow was verified in production Web, not merely local build or synthetic Web. 12 modules, 48 checkpoints: 10 production-Web verified; 36 implementation candidates requiring complete workflow acceptance; 2 material provider-contract gaps. 38 checkpoints remain open; no full module closed. The 34/34 automated release gate is separate from this tracker. Test fixtures must not become real sales; no duplicate carrier bookings or external messaging without scope.
 
 ## 1. Owner Dashboard
 - [ ] 1.1 Daily/monthly overview by workspace, channel, and branch; distinct sales, actual funds, COD receivables, expenses and provisional margin.
 - [ ] 1.2 Prioritized work queue, unread messages, packing, failed sync, overdue delivery, returns and unsettled COD with drilldowns.
 - [ ] 1.3 Cash flow, working capital locked in stock/COD, payables, deadlines and reconciliation evidence.
-- [ ] 1.4 Mobile and desktop owner overview with consistent typography, compact filters, real data/freshness and no horizontal overflow.
+- [x] 1.4 Mobile and desktop owner overview with consistent typography, compact filters, real data/freshness and no horizontal overflow.
 ## 2. Ads / marketing
 - [ ] 2.1 Multiple connected Meta ad accounts with exact per-account/date/timezone/FX spend coverage.
 - [ ] 2.2 Verified Ad→Campaign→Account→Page→Product→Order attribution, unattributed and unknown costs separate.
@@ -34,7 +34,7 @@ As of 2026-12-31 02:47 ICT. Scope includes all new topics agreed with Tonxay. A 
 ## 7. Shipping
 - [x] 7.1 Real Packdee→Anousith one approved parcel, correct sender/recipient/origin/destination, carrier returned real tracking.
 - [x] 7.2 Official bill and fee checked in actual Anousith Web, carrier requested/awaiting acceptance distinct from transit.
-- [ ] 7.3 Anousith→Packdee external bills with date pagination, exact IDs, safe linking and no stock/revenue double counting. Inbox deployed; live Sync presently fails; diagnostic CI pending.
+- [ ] 7.3 Anousith→Packdee external bills with date pagination, exact IDs, safe linking and no stock/revenue double counting. Actual Dec01–31 Sync succeeded in ddb31a3: 104 distinct parcels, 1 linked and 103 unlinked. c381b58 verified provenance filters; external bill adoption/financial/stock effects still need full acceptance.
 - [ ] 7.4 Returns tracking and receipt confirmation, real fees/route, additional carrier/cross-border/home delivery/pickup per adapter.
 ## 8. Finance and COD
 - [ ] 8.1 Actual payments, deposits, cash change, transfer evidence, refund and unpaid amounts; financial dates.
@@ -63,4 +63,15 @@ As of 2026-12-31 02:47 ICT. Scope includes all new topics agreed with Tonxay. A 
 - [ ] 12.4 Backup/restore test, migrations and rollback safety, tenant security and monitoring, release CI and operational runbook.
 
 ## Release reporting
-Report counts when meaningful milestones change. Separate verified Web, passed local fixtures, and blocked/unverified. Keep user updates in Lao with technical terms English. Prioritize carrier inbox failure → external reconciliation and phone lookup → COD actual settlement/returns → profit/owner dashboard → procurement/forecast and remaining tests. Never mark a module fully complete until all four pass and no critical blocker remains.
+Report counts when meaningful milestones change. Separate verified Web, passed local fixtures, and blocked/unverified. Keep user updates in Lao with technical terms English. Prioritize external bill adoption and reconciliation → COD remittance and returns → staff and POS full flow → profit/owner dashboard → procurement/forecast and remaining tests. Never mark a module fully complete until all four pass and no critical blocker remains.
+
+
+## Evidence reconciliation at 20:26 ICT
+
+- **Production baseline 8381c1a:** GitHub Actions run 52967800421 completed, exact backend image and healthy API confirmed; Cloudflare deployment https://5e901b36.meta-super-app-frontend.pages.dev. Full isolated automated gate 34/34 passed. Production mobile chat at 390×420 rendered the focused composer at the bottom without overflow; physical iPhone layout remains awaiting owner verification.
+- **1.4:** production owner overview on desktop 1280 and mobile 390, actual source data, honest unknown cost/operating contribution, period controls and no overflow, documented in UX_REDESIGN_STATUS.md.
+- **7.3:** real Anousith Dec01–31 activity visible (104 unique parcels, 1 waiting branch acceptance, 8 accepted/in process, 89 delivered, 6 returned; 1 linked/103 unlinked); source filtering independently verified. No external bill adoption or real stock/revenue effects were performed in that production check.
+- **3.2 / 3.3 / 12.3:** Comment Inbox deployed, opens without error, new signed Page comments only. Synthetic public/private text reply, durable claim and tenant guards verified; real incoming comment and customer reply still need evidence. Plain text chat queue, delayed-response UI, distinct client UUIDs, no automatic retry on unknown outcome passed synthetic Web. Production icon v4 served; actual device notifications, media/WA/IG and iPhone physical keyboard still require device/provider checks.
+- **4.3 / 5.3 / 5.4 / 6.1–6.3 / 8.1–8.4 / 9.1 / 10.4 / 12.4:** local synthetic Web and disposable PostgreSQL evidence in OWNER_LOCAL_QA.md is meaningful but not production workflow acceptance. Production restore/payment/physical stock actions were not executed.
+- **Remaining material contract gaps:** 7.4 automatic real other-carrier, cross-border/home-delivery integrations and 8.2 external automatic COD remittance batch import/reconciliation. Manual workflows exist; do not imply real provider contracts are verified.
+- All remaining unchecked items may have code, read-only live UI smoke, local fixtures, or partial end-to-end evidence. Promote individual checkpoints only when all their stated acceptance criteria are evidenced. Do not use old history or test transactions for real profit.
