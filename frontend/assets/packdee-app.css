@@ -137,7 +137,25 @@ button.packdee-record-copy { appearance:none; border:0; background:transparent; 
   html.packdee-keyboard-open .packdee-editor-dialog .v-card-text {min-height:0;overflow-y:auto;overscroll-behavior:contain;scroll-padding-block:16px;flex:1 1 auto}
   html.packdee-keyboard-open .packdee-editor-dialog :is(.v-card-actions,.sale-footer,footer) {flex:none;padding-block:6px}
   html.packdee-keyboard-open .packdee-editor-dialog .sale-footer small {display:none}
-  html.packdee-keyboard-open .chat-layout.mobile-in-chat {top:var(--packdee-keyboard-top,0px);bottom:auto;height:var(--packdee-keyboard-height,100dvh);max-height:var(--packdee-keyboard-height,100dvh)}
+  /* iOS standalone Safari can dismiss the keyboard when a focused input is
+     inside a fixed, moving container. Full-screen chat is a normal flex
+     page, with only the message stream scrolling. */
+  .packdee-experience:has(.chat-layout.mobile-in-chat),
+  .packdee-experience:has(.chat-layout.mobile-in-chat) .v-application__wrap,
+  .app-layout.mobile-inbox-workspace:has(.chat-layout.mobile-in-chat) {
+    height:var(--packdee-visual-height,100dvh);min-height:0;
+  }
+  .app-layout.mobile-inbox-workspace:has(.chat-layout.mobile-in-chat) .app-main,
+  .app-layout.mobile-inbox-workspace:has(.chat-layout.mobile-in-chat) .content-container {
+    height:100%;min-height:0;padding:0;display:flex;flex-direction:column;
+  }
+  .app-layout.mobile-inbox-workspace:has(.chat-layout.mobile-in-chat) .mobile-navigation {display:none!important}
+  .app-layout.mobile-inbox-workspace .chat-page:has(.chat-layout.mobile-in-chat) {
+    flex:1 1 0;min-height:0;display:flex;flex-direction:column;width:100%;
+  }
+  .app-layout.mobile-inbox-workspace .chat-page .chat-layout.mobile-in-chat {
+    position:relative;inset:auto;z-index:auto;height:auto;max-height:none;min-height:0;flex:1 1 0;margin:0;
+  }
   html.packdee-keyboard-open .chat-input-wrapper {padding-bottom:4px}
   .packdee-experience :is(input:not([type=checkbox]):not([type=radio]),textarea,select) {font-size:max(16px,1em)}
 }

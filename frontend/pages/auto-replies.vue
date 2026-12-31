@@ -498,7 +498,7 @@ function confirmAction() {
 .automation-app.packdee-focus-editor:has(.editor-actions){padding-bottom:82px}
 .automation-app.packdee-focus-editor .editor-actions{position:fixed;inset:auto 0 0;margin:0;padding:9px 16px calc(9px + env(safe-area-inset-bottom));z-index:35;border-radius:0;border:0;border-top:1px solid var(--color-border)}
 .automation-app.packdee-focus-editor .editor-actions :deep(.v-btn){flex:1;min-width:0}
-:global(html.packdee-keyboard-open) .automation-app.packdee-focus-editor .editor-actions{position:static;margin-top:12px;padding:8px;border:1px solid var(--color-border);border-radius:10px}
+:global(html.packdee-keyboard-open .automation-app.packdee-focus-editor .editor-actions){position:static;margin-top:12px;padding:8px;border:1px solid var(--color-border);border-radius:10px}
 }
 .context-reply-banner>div{display:grid;min-width:0}.context-reply-banner small{color:var(--color-text-secondary)}.context-reply-banner strong{overflow-wrap:anywhere}.context-reply-banner{margin-bottom:12px}
 </style>

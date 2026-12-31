@@ -140,7 +140,7 @@ const syncMessageViewport = () => {
   const el = messagesContainer.value
   if (!el) return
   const height = el.clientHeight
-  if (height !== messageViewportHeight && pinLatest) el.scrollTop = el.scrollHeight
+  if (height !== messageViewportHeight && pinLatest && el.scrollHeight>height && Math.abs(el.scrollHeight-height-el.scrollTop)>1) el.scrollTop = el.scrollHeight-height
   messageViewportHeight = height
 }
 const onMessageScroll = () => {
@@ -1808,8 +1808,6 @@ const formatTime = (ts: string) => {
             ref="composerInput"
             v-model="inputMessage"
             @keydown.enter="onComposerEnter"
-            @click="focusComposer"
-            @touchend.passive="focusComposer"
             type="text"
             inputmode="text"
             enterkeyhint="send"
@@ -3090,12 +3088,7 @@ const formatTime = (ts: string) => {
     border-radius: 12px;
   }
   .chat-layout.mobile-in-chat {
-    height: 100dvh;
-    border-radius: 0;
-    border: none;
-    margin: -20px -14px calc(-102px - env(safe-area-inset-bottom)) -14px;
-    position: relative;
-    z-index: 90;
+    border-radius:0;border:0;margin:0;min-height:0;flex:1 1 auto;position:relative;
   }
   .chat-sidebar{width:100%!important;border-right:none}
   .chat-sidebar.mobile-hidden{display:none!important}
@@ -3927,7 +3920,7 @@ const formatTime = (ts: string) => {
 .sale-footer [role=alert]{color:var(--color-error)}
 .linked-order{padding:9px 14px;display:flex;align-items:center;gap:6px;color:var(--color-primary);background:#edf5ff;font-size:13px;overflow-wrap:anywhere}
 @media(max-width:640px){
-.chat-layout.mobile-in-chat{position:fixed;inset:0;margin:0;max-height:100dvh;min-height:0}
+.chat-layout.mobile-in-chat{position:relative;inset:auto;margin:0;max-height:none;min-height:0}
 .chat-header-actions{flex-wrap:wrap}
 .action-btn-order,.action-btn-crm{min-height:40px}
 }
@@ -4018,11 +4011,11 @@ const formatTime = (ts: string) => {
   .suggestion-label{display:none}
   .suggestion-chip{min-height:40px}
   .native-link-preview{padding:4px 8px}
-  :global(html.packdee-keyboard-open) .chat-main :is(.linked-order,.status-notice-bar,.chat-header-actions,.chat-header-sub){display:none}
-  :global(html.packdee-keyboard-open) .chat-main .chat-input-wrapper{padding-bottom:0}
-  :global(html.packdee-keyboard-open) .chat-main .chat-messages{padding:5px 10px;gap:5px}
-  :global(html.packdee-keyboard-open) .chat-main .bubble-content{padding:5px 10px}
-  :global(html.packdee-keyboard-open) .chat-main .bubble-time{margin-top:1px;font-size:11px}
+  :global(html.packdee-keyboard-open .chat-main :is(.linked-order,.status-notice-bar,.chat-header-actions,.chat-header-sub)){display:none}
+  :global(html.packdee-keyboard-open .chat-main .chat-input-wrapper){padding-bottom:0}
+  :global(html.packdee-keyboard-open .chat-main .chat-messages){padding:5px 10px;gap:5px}
+  :global(html.packdee-keyboard-open .chat-main .bubble-content){padding:5px 10px}
+  :global(html.packdee-keyboard-open .chat-main .bubble-time){margin-top:1px;font-size:11px}
 }
 /* Match the same compact reading mode in a short visual viewport, including landscape. */
 @media(max-width:640px) and (max-height:480px){
@@ -4109,12 +4102,12 @@ const formatTime = (ts: string) => {
   .mobile-business-actions{display:flex;gap:7px;overflow-x:auto;scrollbar-width:none;padding:3px 9px 4px;white-space:nowrap;background:white}
   .mobile-business-actions button{min-height:44px;padding:0 12px;display:flex;align-items:center;gap:5px;border:1px solid #e6e9ed;border-radius:22px;background:white;color:#24313c;font-size:13px;font-weight:600;flex:none}
   .mobile-business-actions button:disabled{opacity:.5}
-  :global(html.packdee-keyboard-open) .chat-main .chat-header-actions{display:flex}
-  :global(html.packdee-keyboard-open) .chat-main .chat-header-sub{display:flex}
-  :global(html.packdee-keyboard-open) .chat-main .chat-header{min-height:46px}
-  :global(html.packdee-keyboard-open) .chat-main .mobile-business-actions{display:none}
-  :global(html.packdee-keyboard-open) .chat-main .chat-messages{gap:5px;padding:5px 9px}
-  :global(html.packdee-keyboard-open) .chat-main .message-bubble.joins-previous{margin-top:-3px}
+  :global(html.packdee-keyboard-open .chat-main .chat-header-actions){display:flex}
+  :global(html.packdee-keyboard-open .chat-main .chat-header-sub){display:flex}
+  :global(html.packdee-keyboard-open .chat-main .chat-header){min-height:46px}
+  :global(html.packdee-keyboard-open .chat-main .mobile-business-actions){display:none}
+  :global(html.packdee-keyboard-open .chat-main .chat-messages){gap:5px;padding:5px 9px}
+  :global(html.packdee-keyboard-open .chat-main .message-bubble.joins-previous){margin-top:-3px}
 }
 @media(max-width:640px) and (max-height:480px){
   .chat-main .chat-header{min-height:46px}
