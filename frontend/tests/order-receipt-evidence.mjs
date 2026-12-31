@@ -37,3 +37,44 @@ assert.doesNotMatch(copied,/FAKE-TRACKING|tacking_number|120000 LAK/)
 assert.match(copied,/Refunded/)
 assert.doesNotMatch(copied,/Actual freight/)
 console.log('PASS copied customer receipt distinguishes estimate, verified bill link and refund')
+
+const noticeExports={}
+new Function('exports',ts.transpile(readFileSync(new URL('../utils/customer-notice.ts',import.meta.url),'utf8'),{module:ts.ModuleKind.CommonJS}))(noticeExports)
+const {customerNotice,officialNoticeBill}=noticeExports
+for(const state of ['pending','attempted','needs_review','sent','window_closed','manual','skipped','unknown','constructor']){
+ const notice=customerNotice(state)
+ for(const lang of ['lo','th','en'])assert.ok(notice.label[lang])
+ assert.equal(notice.tone==='success',state==='sent')
+}
+assert.match(customerNotice('attempted').hint.en,/before sending again/)
+assert.match(customerNotice('needs_review').hint.en,/before sending again/)
+const verified={carrierSyncState:'synced',deliveryCourier:'Anousith Express',deliveryTracking:'1234567890123',carrierBillUrl:'https://app.anousith.express/landing/search_tracking/bill_share?tacking_number=1234567890123'}
+assert.equal(officialNoticeBill(verified),verified.carrierBillUrl)
+for(const patch of [{carrierSyncState:'accepted'},{carrierBillUrl:'https://example.org'},{deliveryTracking:'1234567890124'},{deliveryCourier:'Other'},{carrierBillUrl:verified.carrierBillUrl+'&unexpected=1'}])assert.equal(officialNoticeBill({...verified,...patch}),'')
+assert.match(source,/data-testid="bill-notice-status"/)
+console.log('PASS customer notice status localization, no false success, official carrier link only')
+const billExports={}
+new Function('exports',ts.transpile(readFileSync(new URL('../utils/unified-bills.ts',import.meta.url),'utf8'),{module:ts.ModuleKind.CommonJS}))(billExports)
+const {unifiedBills,billSearch}=billExports
+const orders=[{id:'same',orderNumber:'SALE-1',customerPhone:'02012345678',deliveryTracking:'1234567890123',createdAt:'2026-12-30T10:00:00Z',totalAmount:110000,items:[{productName:'Shirt'}]}]
+const parcels=[{_id:'same',trackingId:'1234567890123',linkedOrderId:'same',linkedOrderNumber:'SALE-1',itemValueKIP:112000,originReceiveDate:'2026-12-31T10:00:00Z'},{_id:'same',trackingId:'1234567890123'},{_id:'unlinked',trackingId:'1234567890124',itemStatus:'REQUESTED'}]
+const batches=[{id:'same',provider:'Anousith Express',reference:'COD-1',netLak:104000,transferredAt:'2026-12-31T12:00:00Z',lines:[{orderId:'same'}]}]
+const rows=unifiedBills(orders,parcels,batches)
+assert.equal(rows.length,4)
+assert.deepEqual(rows.map(b=>b.kind),['cod','parcel','order','parcel'])
+assert.equal(new Set(rows.map(r=>r.key)).size,4)
+assert.equal(rows.filter(r=>billSearch(r,'SALE-1')).length,2)
+assert.equal(rows.filter(r=>billSearch(r,'1234567890123')).length,2)
+assert.equal(rows.filter(r=>billSearch(r,'02012345678')).length,1)
+assert.equal(rows.filter(r=>billSearch(r,'COD-1')).length,1)
+assert.equal(rows.filter(r=>billSearch(r,'shirt')).length,1)
+assert.equal(rows[0].batch.netLak,104000)
+assert.equal(rows[1].parcel.itemValueKIP,112000)
+assert.equal(rows[2].order.totalAmount,110000)
+assert.equal(unifiedBills([],[],[]).length,0)
+const register=readFileSync(new URL('../components/UnifiedBillRegister.vue',import.meta.url),'utf8')
+assert.match(register,/allowedCarrier\.value\?\$fetch/)
+assert.match(register,/allowedCOD\.value\?\$fetch/)
+assert.match(register,/key!==revision\|\|workspace!==activeAccount\.value\?\.id/)
+assert.match(register,/Anousith data is incomplete/)
+console.log('PASS unified bill register keeps distinct records, deduplicates carrier tracking and searches links without combining amounts')

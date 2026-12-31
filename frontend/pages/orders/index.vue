@@ -4,6 +4,7 @@ import {checkoutErrorCode} from "~/utils/pos-recovery"
 import {manualRecoveryKey,restoreManualOrder,clearRejectedManual,type PendingManualOrder} from "~/utils/manual-order-recovery"
 import { validOrderPhone } from "~/utils/order-phone"
 import { barcodeSvg, openParcelLabels, closeParcelLabels, validCarrierTracking, type ParcelLabel } from '~/utils/parcel-label'
+import { customerNotice, officialNoticeBill } from '~/utils/customer-notice'
 import { orderReceiptEvidence } from "~/utils/order-receipt-evidence"
 import { platformLabel } from "~/utils/chat-channel"
 import { supportsAutomaticShipping, shippingChoices } from "~/utils/shipping-providers"
@@ -45,6 +46,10 @@ function getPageName(pageId?: string) {
 const activeTab = ref<string>('all')
 const orderPaymentFilter = ref('all')
 const searchQuery = ref('')
+const billView=ref<'orders'|'bills'>('orders')
+const billRoute=useRoute()
+watch(()=>billRoute.query.view,v=>{billView.value=v==='bills'?'bills':'orders'},{immediate:true})
+const billViews=computed(()=>[{value:'orders' as const,label:l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})},{value:'bills' as const,label:l({lo:'ບິນທັງໝົດ',th:'บิลทั้งหมด',en:'All bills'})}])
 const selectedWarehouseFilter = ref<string>('all')
 const orderChannelFilter=ref('all')
 const orderPageFilter=ref('all')
@@ -898,6 +903,9 @@ async function saveStatusUpdate() {
       <button class="inline-action" @click="refresh()">{{ l({ lo: 'ລອງໃໝ່', th: 'ลองอีกครั้ง', en: 'Try again' }) }}</button>
     </v-alert>
 
+    <AppWorkflowTabs v-model="billView" :items="billViews" :label="l({lo:'ຈັດການບິນ',th:'จัดการบิล',en:'Manage bills'})"/>
+    <UnifiedBillRegister v-if="billView==='bills'" :orders="orders" :order-pending="pending" :order-error="!!error" :order-status="visibleFulfillment" :payment-status="payment" @open-order="openReceipt" @refresh-orders="refresh"/>
+    <div v-else>
     <nav class="work-lanes" data-testid="order-queue" aria-label="Order queues">
       <button v-for="lane in lanes" :key="lane" type="button" :aria-pressed="activeTab===lane" @click="activeTab=lane">{{statusNames[lane]}}</button>
     </nav>
@@ -946,12 +954,14 @@ async function saveStatusUpdate() {
           <span class="queue-desktop-stage queue-stage" :data-state="order.fulfillmentStatus">{{visibleFulfillment(order)}}</span>
           <small v-if="supportsAutomaticShipping(order.deliveryCourier)&&order.deliveryTracking&&order.carrierSyncState!=='synced'">{{l({lo:'Tracking ຍັງບໍ່ໄດ້ກວດ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'})}}</small><small class="source-line">{{orderBillDescription(order)}}</small><small v-if="order.deliveryTracking">Tracking: {{order.deliveryTracking}}</small>
           <small v-if="order.branchName">{{order.branchName}}</small>
+          <span v-if="order.carrierBillNoticeState" class="bill-notice-status" :data-tone="customerNotice(order.carrierBillNoticeState).tone" data-testid="bill-notice-status">{{l({lo:'ໃບຝາກ',th:'ใบฝาก',en:'Bill'})}}: {{l(customerNotice(order.carrierBillNoticeState).label)}}</span>
           <details v-if="order.carrierTrackingCheckedAt||order.orderNoticeState||order.carrierBillNoticeState||order.carrierSyncState" class="queue-evidence"><summary>{{l({lo:'ຂໍ້ມູນ Sync ແລະການແຈ້ງ',th:'ข้อมูล Sync และการแจ้ง',en:'Sync & notice details'})}}</summary>
           <small v-if="order.carrierTrackingCheckedAt">{{formatDate(order.carrierTrackingCheckedAt)}}</small>
-          <small v-if="order.orderNoticeState">{{l({lo:"ຢືນຢັນ Order",th:"ยืนยันออเดอร์",en:"Order confirmation"})}}: {{order.orderNoticeState}}</small>
-          <small v-if="order.carrierBillNoticeState">{{l({lo:"ສົ່ງໃບຝາກ",th:"ส่งใบฝาก",en:"Bill message"})}}: {{order.carrierBillNoticeState}}</small>
+          <small v-if="order.orderNoticeState">{{l({lo:"ຢືນຢັນ Order",th:"ยืนยันออเดอร์",en:"Order confirmation"})}}: {{l(customerNotice(order.orderNoticeState).label)}}</small>
+          <small v-if="order.carrierBillNoticeState && customerNotice(order.carrierBillNoticeState).hint">{{l(customerNotice(order.carrierBillNoticeState).hint!)}}</small>
+          <small v-if="order.carrierBillNoticeAt">{{formatDate(order.carrierBillNoticeAt)}}</small>
           <small v-if="order.carrierSyncState">{{carrierStateLabel(order)}}<template v-if="order.carrierParcelId"> · {{order.carrierParcelId}}</template></small></details>
-          <a v-if="order.carrierBillUrl && order.carrierSyncState==='synced'" :href="order.carrierBillUrl" target="_blank" rel="noopener noreferrer">{{l({lo:'ໃບຝາກ Anousith',th:'ใบฝาก Anousith',en:'Anousith shipment bill'})}}</a>
+          <a v-if="officialNoticeBill(order)" :href="officialNoticeBill(order)" target="_blank" rel="noopener noreferrer">{{l({lo:'ໃບຝາກ Anousith',th:'ใบฝาก Anousith',en:'Anousith shipment bill'})}}</a>
           <a v-if="order.labelUrl"  :href="order.labelUrl" target="_blank" rel="noopener noreferrer">Label</a>
         </div>
         <div class="queue-actions">
@@ -966,6 +976,7 @@ async function saveStatusUpdate() {
       </article>
     </section>
 
+    </div>
     <ShipmentPreparation v-if="preparing" :key="preparing.id" :order="preparing" @close="preparing=undefined" @saved="savedDraft"/>
     <!-- Create Order Dialog -->
     <AppEditorDialog v-model="createDialog" max-width="680" scrollable :persistent="creating||manualHoldBusy||!!pendingManualOrder">
@@ -1279,6 +1290,9 @@ async function saveStatusUpdate() {
             <span>{{orderBillDescription(selectedOrder)}}<template v-if="selectedOrder.deliveryTracking"> · {{supportsAutomaticShipping(selectedOrder.deliveryCourier)&&!receiptEvidence?.trackingVerified?l({lo:'Tracking ຍັງບໍ່ຢືນຢັນ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'}):'Tracking: '+selectedOrder.deliveryTracking}}</template></span>
             <span v-if="selectedOrder.shippingOriginBranchName || selectedOrder.shipmentDraft?.originBranchName">{{selectedOrder.shipmentDraft?.originBranchName || selectedOrder.shippingOriginBranchName}} → {{selectedOrder.branchName}}</span>
             <span v-if="selectedOrder.branchAddress">{{selectedOrder.branchAddress}}</span>
+            <span v-if="selectedOrder.carrierBillNoticeState" class="bill-notice-status" :data-tone="customerNotice(selectedOrder.carrierBillNoticeState).tone">{{l({lo:'ໃບຝາກ',th:'ใบฝาก',en:'Bill'})}}: {{l(customerNotice(selectedOrder.carrierBillNoticeState).label)}}</span>
+            <small v-if="selectedOrder.carrierBillNoticeState && customerNotice(selectedOrder.carrierBillNoticeState).hint">{{l(customerNotice(selectedOrder.carrierBillNoticeState).hint!)}}</small>
+            <a v-if="officialNoticeBill(selectedOrder)" :href="officialNoticeBill(selectedOrder)" target="_blank" rel="noopener noreferrer">{{l({lo:'ເບິ່ງໃບຝາກຂົນສົ່ງ',th:'ดูใบฝากขนส่ง',en:'View official carrier bill'})}}</a>
             <span v-if="selectedOrder.shipmentDraft && canPrepare(selectedOrder)">{{statusNames.drafts}} · {{selectedOrder.shipmentDraft.recipient}} · {{selectedOrder.shipmentDraft.phone}}</span>
             <button v-if="can('pages:connect') && canPrepare(selectedOrder)" type="button" @click="prepare(selectedOrder)">{{selectedOrder.shipmentDraft?statusNames.drafts:prepareLabel}} · Anousith <v-icon icon="mdi-arrow-right" size="18"/></button>
           </div>
@@ -3328,6 +3342,12 @@ async function saveStatusUpdate() {
 .queue-column-head{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr) auto;gap:12px;padding:12px 16px;border-bottom:1px solid var(--color-border-subtle);color:var(--color-text-secondary);font-size:12px;font-weight:600;background:var(--color-surface-soft);border-radius:12px 12px 0 0}
 .queue-evidence summary{font-size:12px;color:var(--color-text-secondary);cursor:pointer;min-height:44px;padding:10px 0}
 .queue-evidence small{display:block}
+.bill-notice-status{font-size:13px;line-height:1.6;font-weight:600;color:var(--color-text-secondary);overflow-wrap:anywhere}
+.bill-notice-status[data-tone="success"]{color:#107250}
+.bill-notice-status[data-tone="warning"]{color:#914b12}
+.detail-route .bill-notice-status{font-weight:600}
+.detail-route>a{display:inline-flex;align-items:center;min-height:44px;align-self:flex-start;text-decoration:underline;text-underline-offset:3px}
+
 @media(max-width:650px){.queue-column-head{display:none}}
 </style>
 

@@ -305,7 +305,13 @@ async function saveAdopt() {
  }
 }
 
-onMounted(()=>{restoreAdoption();void load()})
+const billRoute=useRoute()
+onMounted(()=>{
+ const a=billRoute.query.from,b=billRoute.query.through
+ if(typeof a==='string'&&typeof b==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(a)&&/^\d{4}-\d{2}-\d{2}$/.test(b)&&b<=today&&Date.parse(b)>=Date.parse(a)&&(Date.parse(b)-Date.parse(a))/86400000<=30){from.value=a;through.value=b}
+ restoreAdoption();void load()
+ nextTick(()=>{const q=billRoute.query.tracking;if(typeof q==='string')search.value=q})
+})
 </script>
 <template>
  <section class="carrier-inbox">

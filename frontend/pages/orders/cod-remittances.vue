@@ -8,7 +8,10 @@ type Batch={id:string;provider:string;reference:string;bankReference:string;tran
 type Line={orderId:string;grossLak:number|string;freightLak:number|string;feeLak:number|string}
 const orders=shallowRef<Order[]>([]),batches=shallowRef<Batch[]>([])
 const provider=ref(''),search=ref(''),reference=ref(''),bankReference=ref(''),transferDate=ref(businessDateKey()),net=ref<number|string>(''),confirm=ref(false)
-const view=ref<'pending'|'recorded'>('pending')
+const billRoute=useRoute()
+const selectedBatch=computed(()=>typeof billRoute.query.batch==='string'?billRoute.query.batch:'')
+const view=ref<'pending'|'recorded'>(billRoute.query.view==='recorded'?'recorded':'pending')
+const visibleBatches=computed(()=>selectedBatch.value?batches.value.filter(b=>b.id===selectedBatch.value):batches.value)
 const views=computed(()=>[{value:'pending' as const,label:l({lo:'ລໍຮັບເງິນ',th:'รอรับเงิน',en:'Outstanding'})},{value:'recorded' as const,label:l({lo:'ປະຫວັດຮັບເງິນ',th:'ประวัติรับเงิน',en:'Recorded'})}])
 const loaded=ref(false),limit=ref(50)
 const selected=ref<Line[]>([]),busy=ref(false),saving=ref(false),error=ref(''),success=ref('')
@@ -97,8 +100,9 @@ onMounted(()=>void load())
   </div>
   <div v-if="error||success" role="status" class="sheet">{{error||success}}</div>
   <div v-show="view==='recorded'" class="sheet"><h2>{{l({lo:'ປະຫວັດຍອດຮັບທີ່ບັນທຶກແລ້ວ',th:'ประวัติยอดรับที่บันทึก',en:'Recorded receipts'})}}</h2>
-   <div v-for="b in batches" :key="b.id" class="batch"><div><strong>{{b.reference}} · {{b.provider}}</strong><small>{{formatBusinessDate(b.transferredAt)}} · {{b.lines?.length||0}} Order · {{l({lo:'Owner ຢືນຢັນ',th:'Owner ยืนยัน',en:'Owner confirmed'})}}</small></div><strong>{{money(b.netLak)}}</strong></div>
-   <p v-if="loaded&&!batches.length&&!busy" class="muted">{{l({lo:'ຍັງບໍ່ມີຍອດຮັບທີ່ກວດບັນທຶກແລ້ວ.',th:'ยังไม่มียอดรับที่ตรวจและบันทึก',en:'No reconciled receipts recorded.'})}}</p>
+   <NuxtLink v-if="selectedBatch" :to="{path:'/orders/cod-remittances',query:{view:'recorded'}}">{{l({lo:"ເບິ່ງບິນທັງໝົດ",th:"ดูบิลทั้งหมด",en:"View all receipts"})}}</NuxtLink>
+   <div v-for="b in visibleBatches" :key="b.id" class="batch"><div><strong>{{b.reference}} · {{b.provider}}</strong><small>{{formatBusinessDate(b.transferredAt)}} · {{b.lines?.length||0}} Order · {{l({lo:'Owner ຢືນຢັນ',th:'Owner ยืนยัน',en:'Owner confirmed'})}}</small></div><strong>{{money(b.netLak)}}</strong></div>
+   <p v-if="loaded&&!visibleBatches.length&&!busy" class="muted">{{l({lo:'ຍັງບໍ່ມີຍອດຮັບທີ່ກວດບັນທຶກແລ້ວ.',th:'ยังไม่มียอดรับที่ตรวจและบันทึก',en:'No reconciled receipts recorded.'})}}</p>
   </div>
  </section>
 </template>
