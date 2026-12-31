@@ -45,6 +45,8 @@ const orderChannelFilter=ref('all')
 const orderPageFilter=ref('all')
 const orderCarrierFilter=ref('all')
 const orderOriginFilter=ref('all')
+const advancedFilters=ref(false)
+const extraFilterCount=computed(()=>[orderChannelFilter.value,orderPageFilter.value,orderOriginFilter.value,selectedWarehouseFilter.value,orderPaymentFilter.value].filter(value=>value!=='all').length+(activeTab.value!=='all'&&!lanes.includes(activeTab.value as typeof lanes[number])?1:0))
 const orderChannelKey=(o:Order)=>o.customerPlatform||(o.origin==='pos'?'pos':'unknown')
 const orderOriginLabel=(o:Order)=>o.origin==='carrier_import'?l({lo:'ນຳເຂົ້າຈາກບິນຂົນສົ່ງ',th:'นำเข้าจากบิลขนส่ง',en:'Carrier bill import'}):o.origin==='pos'?'POS':o.origin==='manual'?l({lo:'ສ້າງເອງໃນ Packdee',th:'สร้างใน Packdee',en:'Packdee manual'}):o.origin==='customer_checkout'?l({lo:'ລູກຄ້າສັ່ງເອງ',th:'ลูกค้าสั่งเอง',en:'Customer checkout'}):o.origin==='live_chat'?'Live Chat':platformLabel(o.customerPlatform)
 const orderPageOptions=computed(()=>[...new Set(orders.value.filter(o=>orderChannelFilter.value==='all'||orderChannelKey(o)===orderChannelFilter.value).map(o=>o.pageId).filter((id):id is string=>!!id))].map(id=>({id,name:getPageName(id)})))
@@ -844,17 +846,24 @@ async function saveStatusUpdate() {
     <nav class="work-lanes" data-testid="order-queue" aria-label="Order queues">
       <button v-for="lane in lanes" :key="lane" type="button" :aria-pressed="activeTab===lane" @click="activeTab=lane">{{statusNames[lane]}}</button>
     </nav>
-    <div class="order-source-filters">
+    <div class="queue-tools compact-order-tools">
+      <input type="search" v-model="searchQuery" aria-label="Search orders" :placeholder="l({lo:'ຄົ້ນຫາ ອໍເດີ, ຊື່, ເບີໂທ, ພັດສະດຸ',th:'ค้นหาออเดอร์ ชื่อ โทรศัพท์ พัสดุ',en:'Order, name, phone, item or tracking'})">
+      <select v-model="orderCarrierFilter" :aria-label="l({lo:'ຂົນສົ່ງ',th:'ขนส่ง',en:'Carrier'})"><option v-for="option in carrierOptions" :key="option.value" :value="option.value">{{option.title}}</option></select>
+      <button type="button" class="order-filter-toggle" :aria-expanded="advancedFilters" aria-controls="order-extra-filters" @click="advancedFilters=!advancedFilters">
+        <v-icon icon="mdi-filter-variant" size="20"/><span>{{l({lo:'ຕົວກອງເພີ່ມ',th:'ตัวกรองเพิ่ม',en:'More filters'})}}</span><strong v-if="extraFilterCount">{{extraFilterCount}}</strong><v-icon :icon="advancedFilters?'mdi-chevron-up':'mdi-chevron-down'" size="18"/>
+      </button>
+    </div>
+    <div id="order-extra-filters" v-show="advancedFilters" class="order-extra-filters">
+      <div class="order-source-filters">
       <select v-model="orderChannelFilter" :aria-label="l({lo:'ຊ່ອງທາງ',th:'ช่องทาง',en:'Channel'})"><option value="all">{{l({lo:'ທຸກຊ່ອງທາງ',th:'ทุกช่องทาง',en:'All channels'})}}</option><option value="facebook">Facebook Page</option><option value="whatsapp">WhatsApp</option><option value="instagram">Instagram</option><option value="pos">POS</option><option value="unknown">{{l({lo:'ອື່ນໆ',th:'อื่น ๆ',en:'Other / unknown'})}}</option></select>
       <select v-model="orderPageFilter" :aria-label="l({lo:'Page / ເບີ',th:'เพจ / เบอร์',en:'Page / phone'})"><option value="all">{{l({lo:'ທຸກ Page / ເບີ',th:'ทุกเพจ / เบอร์',en:'All pages / numbers'})}}</option><option v-for="p in orderPageOptions" :key="p.id" :value="p.id">{{p.name}}</option></select>
       <select v-model="orderOriginFilter" :aria-label="l({lo:'ທີ່ມາ Order',th:'ที่มาออเดอร์',en:'Order source'})"><option value="all">{{l({lo:'ທຸກແຫຼ່ງ Order',th:'ทุกแหล่งออเดอร์',en:'All order sources'})}}</option><option value="manual">{{l({lo:'ສ້າງເອງໃນ Packdee',th:'สร้างใน Packdee',en:'Packdee manual'})}}</option><option value="pos">POS</option><option value="live_chat">Live Chat</option><option value="customer_checkout">{{l({lo:'ລູກຄ້າສັ່ງເອງ',th:'ลูกค้าสั่งเอง',en:'Customer checkout'})}}</option><option value="carrier_import">{{l({lo:'ນຳເຂົ້າຈາກບິນຂົນສົ່ງ',th:'นำเข้าจากบิลขนส่ง',en:'Carrier bill import'})}}</option><option value="unknown">{{l({lo:'ບໍ່ຮູ້ທີ່ມາ',th:'ไม่ทราบที่มา',en:'Unknown source'})}}</option></select>
-      <select v-model="orderCarrierFilter" :aria-label="l({lo:'ຂົນສົ່ງ',th:'ขนส่ง',en:'Carrier'})"><option v-for="option in carrierOptions" :key="option.value" :value="option.value">{{option.title}}</option></select>
-    </div>
-    <div class="queue-tools">
-      <input type="search" v-model="searchQuery" aria-label="Search orders" :placeholder="l({lo:'ຄົ້ນຫາ ອໍເດີ, ຊື່, ເບີໂທ, ພັດສະດຸ',th:'ค้นหาออเดอร์ ชื่อ โทรศัพท์ พัสดุ',en:'Order, name, phone, item or tracking'})">
+      </div>
+      <div class="order-detail-filters">
       <OrderFilter v-model="activeTab" icon="mdi-filter-variant" label="Order status" :items="statusOptions"/>
       <OrderFilter v-model="selectedWarehouseFilter" icon="mdi-warehouse" label="Warehouse" :items="locations"/>
       <OrderFilter v-model="orderPaymentFilter" icon="mdi-cash-multiple" :label="l({lo:'ການຊຳລະ',th:'การชำระ',en:'Payment'})" :items="paymentOptions"/>
+      </div>
     </div>
     <div class="queue-count"><span aria-live="polite">{{ filteredOrders.length }} / {{ orders.length }}</span>
       <button v-if="filtered" type="button" @click="searchQuery='';activeTab='all';selectedWarehouseFilter='all';orderPaymentFilter='all';orderChannelFilter='all';orderPageFilter='all';orderCarrierFilter='all';orderOriginFilter='all'">{{ l({lo:'ລ້າງຕົວກອງ',th:'ล้างตัวกรอง',en:'Clear filters'}) }}</button>
@@ -866,6 +875,7 @@ async function saveStatusUpdate() {
       <article v-for="order in filteredOrders" :key="order.id" class="queue-line">
         <button type="button" class="queue-customer" @click="openReceipt(order)">
           <strong>{{order.customerName || order.orderNumber}}</strong>
+          <span class="queue-mobile-stage queue-stage" :data-state="order.fulfillmentStatus">{{visibleFulfillment(order)}}</span>
           <small>{{order.customerPhone}} · {{formatDate(order.createdAt)}}</small>
           <small>{{l({lo:'ເລກ Order',th:'เลขออเดอร์',en:'Order no.'})}} {{order.orderNumber}}</small>
           <small v-if="order.pageId" class="source-line" :title="order.pageId">{{platformLabel(order.customerPlatform)}} · {{getPageName(order.pageId)}} · {{orderOriginLabel(order)}}</small>
@@ -876,7 +886,7 @@ async function saveStatusUpdate() {
           <small>{{payment(order)}}</small>
         </div>
         <div>
-          <span class="queue-stage" :data-state="order.fulfillmentStatus">{{visibleFulfillment(order)}}</span>
+          <span class="queue-desktop-stage queue-stage" :data-state="order.fulfillmentStatus">{{visibleFulfillment(order)}}</span>
           <small v-if="supportsAutomaticShipping(order.deliveryCourier)&&order.deliveryTracking&&order.carrierSyncState!=='synced'">{{l({lo:'Tracking ຍັງບໍ່ໄດ້ກວດ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'})}}</small><small class="source-line">{{orderBillDescription(order)}}</small><small v-if="order.deliveryTracking">Tracking: {{order.deliveryTracking}}</small>
           <small v-if="order.branchName">{{order.branchName}}</small>
           <small v-if="order.carrierTrackingCheckedAt">{{formatDate(order.carrierTrackingCheckedAt)}}</small>
@@ -3210,6 +3220,38 @@ async function saveStatusUpdate() {
 @media(max-width:600px){.queue-actions{gap:2px}.queue-actions button{padding:6px;font-size:13px}.receipt-actions{gap:0}.receipt-actions :deep(.v-btn){padding-inline:6px}.queue-tools{grid-template-columns:repeat(2,minmax(0,1fr))}.queue-tools input,.queue-tools>:last-child{grid-column:1/-1}}
 @media(prefers-reduced-motion:no-preference){.work-lanes button{transition:color .15s,border-color .15s}}
 .order-source-filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0}.order-source-filters select{min-width:0;width:100%;min-height:44px;border:1px solid var(--color-border,#d9e1ea);border-radius:9px;background:white;color:#304966;padding:8px 10px;font-size:13px}.source-line{color:#426585!important;overflow-wrap:anywhere}@media(max-width:639px){.order-source-filters{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Mobile-first order list: high-frequency controls stay visible; detailed
+   filtering expands inline, never a bottom sheet or hidden navigation. */
+.orders-page .work-lanes{gap:6px;padding-bottom:8px}
+.orders-page .work-lanes button{appearance:none;border:1px solid transparent;border-radius:8px;background:#edf2f7;padding:8px 12px;min-height:44px;white-space:nowrap}
+.orders-page .work-lanes button[aria-pressed=true]{border-color:#adcff8;background:#e7f1ff;color:#174c96}
+.orders-page .compact-order-tools{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(150px,.65fr);gap:8px;margin-top:8px}
+.compact-order-tools :is(input,select){min-height:44px;min-width:0;font-size:14px}
+.order-filter-toggle{appearance:none;border:1px solid #dce3ee;background:#fff;color:#384960;display:flex;align-items:center;justify-content:center;gap:6px;border-radius:9px;padding:8px 10px;min-height:44px;font-size:14px;min-width:0}
+.order-filter-toggle[aria-expanded=true]{color:#174d9b;background:#edf4ff;border-color:#8eafe0}
+.order-filter-toggle strong{padding:2px 6px;background:#dceaff;color:#194b8a;border-radius:5px;font-size:12px}
+.order-filter-toggle:focus-visible{outline:2px solid #2459a5;outline-offset:2px}
+.order-extra-filters{background:#fff;border:1px solid #dce3ee;border-radius:10px;margin-top:8px;padding:10px}
+.orders-page .order-source-filters,.order-detail-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0}
+.order-detail-filters{margin-top:8px}
+.orders-page .queue-count button,.orders-page .queue-actions button{appearance:none;border:0;background:transparent;border-radius:8px}
+.orders-page .queue-actions button:first-child{background:#eaf1fc}
+.orders-page .queue-customer{appearance:none;display:block;border:0;background:transparent;min-width:0;padding:0;text-align:left;color:#2459a5}
+.orders-page .queue-customer:hover strong{text-decoration:underline;text-underline-offset:3px}
+.queue-mobile-stage{display:none}
+@media(max-width:650px){
+ .orders-page .compact-order-tools{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ .orders-page .compact-order-tools input{grid-column:1/-1}
+ .orders-page .compact-order-tools>:last-child{grid-column:auto}
+ .orders-page .order-source-filters,.order-detail-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .order-extra-filters :is(select,.filter-trigger){font-size:13px}
+ .orders-page .queue-mobile-stage{display:inline-flex;gap:5px;margin-top:5px;font-size:12px;line-height:1.5;padding:4px 6px;border-radius:6px;background:#e9f1ff;color:#194b8a;max-width:100%}
+ .orders-page .queue-mobile-stage[data-state=delivered]{color:#17663b;background:#e1f5e9}
+ .orders-page .queue-mobile-stage:is([data-state=returned],[data-state=cancelled]){color:#a02f2b;background:#fee8e7}
+ .orders-page .queue-desktop-stage{display:none}
+ .orders-page .queue-line{gap:12px}
+ .orders-page .queue-line>div:nth-child(3){gap:6px;font-size:13px;border-top:1px solid #edf0f4;padding-top:10px}
+}
 </style>
 
 <style>
