@@ -114,7 +114,7 @@ async function checkout(){
  <div class="pos-page" :class="'show-'+screen">
   <header class="pos-header">
    <div><h1>{{l({lo:'ຂາຍໜ້າຮ້ານ',th:'ขายหน้าร้าน',en:'Point of sale'})}}</h1><p>{{l({lo:'ເລືອກສິນຄ້າ ແລະ ອອກບິນ',th:'เลือกสินค้าและออกบิล',en:'Select products and issue a receipt'})}}</p></div>
-   <NuxtLink class="history" to="/orders"><v-icon icon="mdi-receipt-text-outline" size="20"/>{{l({lo:'ບິນ',th:'บิล',en:'Receipts'})}}</NuxtLink>
+   <NuxtLink class="history" :to="{path:'/orders',query:{origin:'pos'}}"><v-icon icon="mdi-receipt-text-outline" size="20"/>{{l({lo:'ປະຫວັດບິນ',th:'ประวัติบิล',en:'Receipts'})}}</NuxtLink>
   </header>
   <div class="location"><v-icon icon="mdi-warehouse" size="20"/><label for="pos-warehouse">{{l({lo:'ສາງ / ສາຂາ',th:'คลัง / สาขา',en:'Stock location'})}}</label><select id="pos-warehouse" v-model="warehouse" :disabled="locked"><option value="">—</option><option v-for="w in warehouses" :key="w.id" :value="w.id">{{w.name}}</option></select></div>
   <div v-if="warehouseError||!warehouse" class="notice" role="status">{{l({lo:'ເລືອກສາງທີ່ໃຊ້ຂາຍກ່ອນ',th:'เลือกคลังที่ใช้ขายก่อน',en:'Select an active stock location first'})}} <NuxtLink to="/warehouses">{{l({lo:'ຈັດການສາງ',th:'จัดการคลัง',en:'Manage locations'})}}</NuxtLink></div>

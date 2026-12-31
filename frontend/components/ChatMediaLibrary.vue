@@ -19,9 +19,9 @@ async function send(){if(!stable()||!selected.value||sending.value||uploading.va
 </script>
 <template>
  <AppEditorDialog v-model="open" max-width="600" :persistent="uploading||sending">
-  <v-card class="library-card"><v-card-title class="d-flex justify-space-between align-center">Media Library<v-btn icon="mdi-close" variant="text" :disabled="uploading||sending" @click="open=false"/></v-card-title>
+  <v-card class="library-card"><v-card-title class="d-flex justify-space-between align-center">Media Library<v-btn icon="mdi-close" variant="text" :aria-label="l({lo:'ປິດ',th:'ปิด',en:'Close'})" :disabled="uploading||sending" @click="open=false"/></v-card-title>
    <v-card-text class="library-body">
-    <div class="search"><input v-model.trim="search" :placeholder="l({lo:'ຄົ້ນຫາຊື່ໄຟລ໌',th:'ค้นหาชื่อไฟล์',en:'Search filenames'})" @keyup.enter="load()"><v-btn icon="mdi-magnify" variant="text" :disabled="loading||uploading" @click="load()"/></div>
+    <div class="search"><input v-model.trim="search" :placeholder="l({lo:'ຄົ້ນຫາຊື່ໄຟລ໌',th:'ค้นหาชื่อไฟล์',en:'Search filenames'})" @keyup.enter="load()"><v-btn icon="mdi-magnify" variant="text" :aria-label="l({lo:'ຄົ້ນຫາ',th:'ค้นหา',en:'Search'})" :disabled="loading||uploading" @click="load()"/></div>
     <input ref="picker" type="file" accept="image/*,audio/*,video/*" hidden @change="upload">
     <v-btn block variant="outlined" prepend-icon="mdi-upload-outline" :loading="uploading" :disabled="sending||loading" @click="picker?.click()">{{l({lo:'ເພີ່ມໄຟລ໌ໃໝ່',th:'เพิ่มไฟล์ใหม่',en:'Upload new media'})}}</v-btn>
     <p v-if="notice" role="status">{{notice}}</p><p v-if="error" role="alert">{{error}}</p><v-progress-linear v-if="loading" indeterminate/>

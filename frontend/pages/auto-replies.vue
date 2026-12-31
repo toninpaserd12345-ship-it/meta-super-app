@@ -290,8 +290,8 @@ function confirmAction() {
 <template>
   <div class="automation-app" :class="{ 'packdee-focus-editor': view === 'edit' || !!detailFlow }">
     <AppPageHeader v-if="!detailFlow" :title="view === 'list' ? t('auto.title') : draft.editingId ? t('auto.editTitle') : t('auto.newTitle')">
-      <v-btn v-if="view === 'list' && can('pages:connect')" class="automation-create" color="primary" variant="flat" icon="mdi-plus"
-        :aria-label="tr('ສ້າງກົດໃໝ່', 'สร้างกฎใหม่', 'New rule')" :disabled="pending || !!failed" @click="openEditor()"/>
+      <v-btn v-if="view === 'list' && can('pages:connect')" class="automation-create" color="primary" variant="flat" prepend-icon="mdi-plus"
+        :aria-label="tr('ສ້າງກົດໃໝ່', 'สร้างกฎใหม่', 'New rule')" :disabled="pending || !!failed" @click="openEditor()">{{tr('ສ້າງກົດໃໝ່', 'สร้างกฎใหม่', 'New rule')}}</v-btn>
       <v-btn v-else-if="view === 'edit'" variant="text" icon="mdi-close" :aria-label="t('common.close')" :disabled="saving" @click="saveDraft"/>
     </AppPageHeader>
     <v-alert v-if="notice" :type="noticeType" variant="tonal" closable class="mb-3" @click:close="notice = ''">
@@ -329,7 +329,7 @@ function confirmAction() {
     </template>
 
     <template v-else-if="view === 'list'">
-      <AppListControls v-model:search="search" v-model:filter="filter" filter-first :search-label="t('auto.search')" :options="[
+      <AppListControls v-model:search="search" v-model:filter="filter" :search-label="t('auto.search')" :options="[
         { value: 'all', label: tr('ທັງໝົດ', 'ทั้งหมด', 'All') },
         { value: 'active', label: t('common.active') },
         { value: 'paused', label: tr('ຢຸດຊົ່ວຄາວ', 'หยุดชั่วคราว', 'Paused') },
@@ -468,7 +468,7 @@ function confirmAction() {
 .message-preview{padding:12px;border-radius:12px;background:var(--color-primary-soft);max-width:100%;min-width:0}.message-preview small{display:flex;align-items:center;gap:5px}.message-preview img,.message-preview video{display:block;max-width:100%;max-height:280px;border-radius:8px;margin-top:8px}.message-preview audio{width:100%;max-width:100%;margin-top:8px}
 .editor-actions{position:sticky;bottom:12px;z-index:5;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:10px;margin-top:14px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:14px}.automation-app :deep(.v-btn){min-height:44px}.automation-app :deep(.v-btn--icon){min-width:44px}.automation-app :deep(.v-input){min-width:0}.dialog-head{white-space:normal}
 @media(max-width:800px){.editor-section{grid-template-columns:minmax(0,1fr)}.list-tools{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:640px){.automation-app:has(input:focus,textarea:focus) .editor-actions{position:static}.titlebar{align-items:flex-start;flex-wrap:wrap}.titlebar h1{font-size:22px}.titlebar .v-btn{width:100%}.titlebar .v-btn--icon{width:44px}.rule-top{padding:10px;align-items:start}.rule-controls{display:grid;grid-template-columns:auto auto;justify-items:center;gap:0}.status{grid-column:1/-1;font-size:11px}.rule-controls :deep(.v-switch){min-width:48px}.rule-controls :deep(.v-btn){min-width:44px}.rule-name strong{font-size:14px}.surface{padding:12px}.editor-actions{bottom:calc(74px + env(safe-area-inset-bottom));gap:5px;padding:8px;justify-content:stretch}.editor-actions :deep(.v-btn){flex:1;min-width:0;padding-inline:6px;font-size:12px}.editor-actions :deep(.v-btn__content){white-space:normal;text-align:center}.editor-actions :deep(.v-btn__append){display:none}.detail-pair,.detail-target{grid-template-columns:80px minmax(0,1fr)}.draft-banner{flex-wrap:wrap}.target-row{gap:8px}.thumb{width:42px;height:42px}}
+@media(max-width:640px){.automation-app:has(input:focus,textarea:focus) .editor-actions{position:static}.titlebar{align-items:flex-start;flex-wrap:wrap}.titlebar h1{font-size:22px}.titlebar .v-btn{width:100%}.titlebar .v-btn--icon{width:44px}.rule-top{padding:10px;align-items:start}.rule-controls{display:grid;grid-template-columns:auto auto;justify-items:center;gap:0}.status{grid-column:1/-1;font-size:12px}.rule-controls :deep(.v-switch){min-width:48px}.rule-controls :deep(.v-btn){min-width:44px}.rule-name strong{font-size:14px}.surface{padding:12px}.editor-actions{bottom:calc(74px + env(safe-area-inset-bottom));gap:5px;padding:8px;justify-content:stretch}.editor-actions :deep(.v-btn){flex:1;min-width:0;padding-inline:6px;font-size:12px}.editor-actions :deep(.v-btn__content){white-space:normal;text-align:center}.editor-actions :deep(.v-btn__append){display:none}.detail-pair,.detail-target{grid-template-columns:80px minmax(0,1fr)}.draft-banner{flex-wrap:wrap}.target-row{gap:8px}.thumb{width:42px;height:42px}}
 .automation-app .packdee-record-list { gap:12px; }
 .automation-detail-head { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:8px; margin-bottom:16px; }
 .automation-detail-head h1 { margin:0; font-size:clamp(20px, 4vw, 24px); overflow-wrap:anywhere; }

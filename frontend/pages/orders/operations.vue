@@ -4,6 +4,7 @@ const {can}=useAuth(),{l}=useLocale()
 if(!can('orders:read'))throw createError({statusCode:403})
 type Link={path:string;icon:string;label:string;subtitle:string;allowed:boolean}
 const t=(lo:string,th:string,en:string)=>l({lo,th,en})
+const search=ref('')
 const finance=()=>can('analytics:read')&&can('settings:update')
 const groups=computed<{title:string;links:Link[]}[]>(()=>[
  {title:t('ພາບລວມ & ການຂາຍ','ภาพรวมและการขาย','Overview & sales'),links:[
@@ -34,14 +35,17 @@ const groups=computed<{title:string;links:Link[]}[]>(()=>[
   {path:'/orders/ad-profit',icon:'mdi-chart-line',label:t('ກຳໄລ Ads','กำไร Ads','Ad contribution'),subtitle:t('Account, Campaign, Product','Account, Campaign, Product','Account, campaign, product'),allowed:finance()},
   {path:'/orders/staff-performance',icon:'mdi-account-clock-outline',label:t('ຜົນງານທີມ & Audit','ผลงานทีมและ Audit','Staff & audit'),subtitle:t('ຄ່າຄອມ ແລະປະຫວັດ','คอมและประวัติ','Commission and history'),allowed:can('analytics:read')&&can('users:read')}
  ]}
-].map(g=>({...g,links:g.links.filter(x=>x.allowed)})).filter(g=>g.links.length))
+].map(g=>({...g,links:g.links.filter(x=>x.allowed&&(!search.value.trim()||[g.title,x.label,x.subtitle].join(" ").toLowerCase().includes(search.value.trim().toLowerCase())))})).filter(g=>g.links.length))
 </script>
 <template>
- <section class="workbench"><AppPageHeader :title="t('ວຽກທັງໝົດ','งานทั้งหมด','Operations')"><v-btn variant="text" prepend-icon="mdi-arrow-left" to="/orders">Orders</v-btn></AppPageHeader>
+ <section class="workbench"><AppPageHeader :title="t('ສູນຈັດການຮ້ານ','ศูนย์จัดการร้าน','Work center')"><v-btn variant="text" prepend-icon="mdi-arrow-left" to="/">{{t('ພາບລວມ','ภาพรวม','Overview')}}</v-btn></AppPageHeader>
+ <AppListControls v-model:search="search" :search-label="t('ຄົ້ນຫາວຽກ ຫຼືໜ້າຈັດການ','ค้นหางานหรือหน้าจัดการ','Find a task or page')"/>
+ <p v-if="!groups.length" role="status">{{t('ບໍ່ພົບວຽກທີ່ຄົ້ນຫາ','ไม่พบงานที่ค้นหา','No matching tasks')}} <button class="clear-task" @click="search=''">{{t('ລ້າງ','ล้าง','Clear')}}</button></p>
  <div class="groups"><section v-for="group in groups" :key="group.title" class="group"><h2>{{group.title}}</h2><NuxtLink v-for="item in group.links" :key="item.path" :to="item.path" class="item"><v-icon :icon="item.icon" size="22"/><span><strong>{{item.label}}</strong><small>{{item.subtitle}}</small></span><v-icon icon="mdi-chevron-right" size="18"/></NuxtLink></section></div>
- <ProfitSummary v-if="can('analytics:read')"/>
+ <details v-if="can('analytics:read')&&!search" class="summary-expander"><summary>{{t('ເບິ່ງຂໍ້ມູນກຳໄລ','ดูข้อมูลกำไร','View profit summary')}}</summary><ProfitSummary/></details>
  </section>
 </template>
 <style scoped>
 .workbench{display:grid;gap:16px;max-width:1100px;margin:auto;padding-bottom:24px}.groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}.group{background:white;border:1px solid #dce2ea;border-radius:12px;padding:16px;min-width:0}.group h2{font-size:17px;margin:0 0 8px}.item{display:flex;align-items:center;min-height:58px;gap:12px;border-bottom:1px solid #e4e8ed;text-decoration:none;color:#23334a;padding:10px 0}.item:last-child{border-bottom:0}.item:focus-visible{outline:2px solid #0064e0;outline-offset:3px}.item:hover{color:#0064e0}.item>span{flex:1;min-width:0;display:grid;gap:3px}.item strong{font-size:14px}.item small{font-size:12px;color:#5c6878;line-height:1.5}.item>i:last-child{color:#748194}@media(max-width:700px){.groups{grid-template-columns:1fr;gap:12px}.group{padding:12px}}
+.workbench :deep(.packdee-page-header){margin-bottom:0}.workbench :deep(.packdee-list-controls){margin:0}.summary-expander{padding:12px;background:var(--color-surface);border:1px solid var(--color-border-subtle);border-radius:12px}.summary-expander summary{min-height:44px;cursor:pointer;padding:10px 0;font-weight:600}.clear-task{color:var(--color-primary);background:none;border:0;min-height:44px;cursor:pointer}
 </style>

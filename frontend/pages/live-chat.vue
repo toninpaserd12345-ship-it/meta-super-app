@@ -709,6 +709,8 @@ const searchQuery = ref('')
 const selectedStatusFilter = ref<string>('all')
 const selectedChannelFilter=ref('all')
 const selectedPageFilter=ref('all')
+const chatFiltersOpen=ref(false)
+const chatFilterCount=computed(()=>[selectedStaffFilter.value,selectedChannelFilter.value,selectedPageFilter.value].filter(v=>v!=='all').length)
 
 const parseTimestamp = (ts: string | number | undefined): number => {
   if (!ts) return 0
@@ -1172,7 +1174,9 @@ const formatTime = (ts: string) => {
           <span class="live-state" :class="{online:liveConnected}"><i/>{{ liveConnected ? l({lo:'Real-time',th:'Real-time',en:'Live'}) : l({lo:'ກຳລັງເຊື່ອມຕໍ່...',th:'กำลังเชื่อมต่อ...',en:'Connecting'}) }}</span>
         </AppPageHeader>
         <AppListControls v-model:search="searchQuery"
-          :search-label="l({lo:'ຄົ້ນຫາການສົນທະນາ',th:'ค้นหาการสนทนา',en:'Search conversations'})"/>
+           :search-label="l({lo:'ຄົ້ນຫາແຊັດ',th:'ค้นหาแชท',en:'Search chats'})">
+          <button type="button" class="inbox-filter-toggle" :aria-expanded="chatFiltersOpen" @click="chatFiltersOpen=!chatFiltersOpen"><v-icon icon="mdi-filter-variant" size="22"/><span>{{l({lo:'ກອງ',th:'กรอง',en:'Filter'})}}<template v-if="chatFilterCount"> ({{chatFilterCount}})</template></span></button>
+        </AppListControls>
         <!-- Pancake Status Filter Tabs -->
         <div class="status-filters">
           <button
@@ -1200,7 +1204,7 @@ const formatTime = (ts: string) => {
         </div>
 
         <!-- Pancake Staff Filter -->
-        <div class="staff-filter-row" v-if="teamMembers.length > 0">
+        <div class="staff-filter-row" v-if="chatFiltersOpen && teamMembers.length > 0">
           <button
             type="button"
             class="staff-filter-btn"
@@ -1215,7 +1219,7 @@ const formatTime = (ts: string) => {
             :class="{ active: selectedStaffFilter === 'mine' }"
             @click="selectedStaffFilter = 'mine'"
           >
-            <v-icon icon="mdi-account" size="13" class="mr-1"/>
+            <v-icon icon="mdi-account" size="18" class="mr-1"/>
             {{ l({lo:'ຂອງຂ້ອຍ',th:'ของฉัน',en:'My Chats'}) }}
           </button>
           <button
@@ -1229,7 +1233,7 @@ const formatTime = (ts: string) => {
         </div>
       </div>
 
-      <div class="channel-filters">
+      <div v-if="chatFiltersOpen" class="channel-filters">
         <select v-model="selectedChannelFilter" :aria-label="l({lo:'ຊ່ອງທາງ',th:'ช่องทาง',en:'Channel'})">
           <option value="all">{{l({lo:'ທຸກຊ່ອງທາງ',th:'ทุกช่องทาง',en:'All channels'})}}</option><option value="facebook">Facebook Page</option><option value="whatsapp">WhatsApp</option><option value="instagram">Instagram</option>
         </select>
@@ -1237,6 +1241,7 @@ const formatTime = (ts: string) => {
           <option value="all">{{l({lo:'ທຸກ Page / ເບີ',th:'ทุกเพจ / เบอร์',en:'All pages / numbers'})}}</option><option v-for="p in pageFilterOptions" :key="p.id" :value="p.id">{{p.name}}</option>
         </select>
       </div>
+      <button v-if="chatFiltersOpen&&chatFilterCount" class="inbox-clear" type="button" @click="selectedStaffFilter='all';selectedChannelFilter='all';selectedPageFilter='all'">{{l({lo:'ລ້າງຕົວກອງ',th:'ล้างตัวกรอง',en:'Clear filters'})}}</button>
       <div class="conversation-list">
         <ClientOnly>
           <div v-if="filteredConversations.length === 0" class="empty-list">
@@ -1278,7 +1283,7 @@ const formatTime = (ts: string) => {
                     borderColor: getStatusInfo(item.status).border
                   }"
                 >
-                  <v-icon :icon="getStatusInfo(item.status).icon" size="10" class="mr-1"/>
+                  <v-icon :icon="getStatusInfo(item.status).icon" size="14" class="mr-1"/>
                   {{ l(getStatusInfo(item.status).label) }}
                 </span>
                 <span class="conv-preview" :title="item.lastMessage?.message || ''">
@@ -1714,7 +1719,7 @@ const formatTime = (ts: string) => {
               :style="hasTag(t.key) ? { backgroundColor: t.bg, borderColor: t.border, color: t.color } : {}"
               @click="toggleCustomerTag(activeSender, t.key)"
             >
-              <v-icon :icon="hasTag(t.key) ? 'mdi-check-circle' : 'mdi-plus-circle-outline'" size="13" class="mr-1"/>
+              <v-icon :icon="hasTag(t.key) ? 'mdi-check-circle' : 'mdi-plus-circle-outline'" size="18" class="mr-1"/>
               {{ t.label }}
             </button>
           </div>
@@ -1835,11 +1840,11 @@ const formatTime = (ts: string) => {
                 </div>
                 <div class="canned-actions">
                   <button type="button" class="btn-insert" @click="insertPhrase(phrase, false)">
-                    <v-icon icon="mdi-pencil-outline" size="13" class="mr-1"/>
+                    <v-icon icon="mdi-pencil-outline" size="18" class="mr-1"/>
                     {{ l({lo:'ໃສ່ໃນແຊັດ',th:'ใส่ในแชท',en:'Insert'}) }}
                   </button>
                   <button type="button" class="btn-send-now" @click="insertPhrase(phrase, true)">
-                    <v-icon icon="mdi-send" size="13" class="mr-1"/>
+                    <v-icon icon="mdi-send" size="18" class="mr-1"/>
                     {{ l({lo:'ສົ່ງເລີຍ',th:'ส่งทันที',en:'Send'}) }}
                   </button>
                 </div>
@@ -3544,7 +3549,7 @@ const formatTime = (ts: string) => {
 }
 .video-sub-actions button,
 .video-sub-actions a {
-  font-size: 11px;
+  font-size:12px;
 }
 .lightbox-card {
   background: #111827 !important;
@@ -3667,6 +3672,20 @@ const formatTime = (ts: string) => {
  .channel-filters{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:6px 12px 8px;min-width:0}.channel-filters select{min-width:0;width:100%;min-height:38px;border:1px solid var(--color-border,#d9e1ea);border-radius:8px;background:var(--color-surface,#fff);padding:6px;font-size:12px;color:var(--color-text,#253c54)}.cart-line{border:1px solid #dce4ec;border-radius:10px;padding:12px;display:grid;gap:10px;margin:10px 0}.cart-line-head{display:flex;justify-content:space-between;align-items:center}.cart-line-head button{width:44px;height:44px;color:#7b3540}.add-cart-line{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:48px;border:1px solid #bdd3ee;color:#2360aa;background:#f3f8ff;border-radius:10px;font-weight:650;margin:10px 0}.conv-meta .page-tag{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 .remember-destination{display:flex!important;align-items:center;gap:8px;min-height:44px;font-weight:500}.remember-destination input{width:18px!important;height:18px!important;min-height:18px!important;accent-color:var(--color-primary,#2563eb);margin:0!important}
+.inbox-filter-toggle {display:inline-flex;align-items:center;gap:5px;min-height:44px;min-width:44px;border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-text-secondary);border-radius:8px;padding:0 9px;cursor:pointer;font-size:13px}
+.inbox-filter-toggle[aria-expanded=true]{background:var(--color-primary-soft);color:var(--color-primary)}
+.inbox-clear{min-height:44px;color:var(--color-primary);border:0;background:none;align-self:flex-end;margin-right:12px;cursor:pointer}
+.chat-layout .sidebar-header :deep(.packdee-page-header){margin-bottom:0}
+.chat-layout .sidebar-header :deep(.packdee-list-controls){margin-bottom:0}
+.chat-layout .channel-filters select{min-height:44px;font-size:13px}
+.chat-layout .conv-item.active{box-shadow:none;background:var(--color-primary-softer)}
 </style>
 
-<style scoped>.quick-fields{border:0;padding:0;margin:0;min-width:0;display:contents}</style>
+<style scoped>.quick-fields{border:0;padding:0;margin:0;min-width:0;display:contents}.inbox-filter-toggle {display:inline-flex;align-items:center;gap:5px;min-height:44px;min-width:44px;border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-text-secondary);border-radius:8px;padding:0 9px;cursor:pointer;font-size:13px}
+.inbox-filter-toggle[aria-expanded=true]{background:var(--color-primary-soft);color:var(--color-primary)}
+.inbox-clear{min-height:44px;color:var(--color-primary);border:0;background:none;align-self:flex-end;margin-right:12px;cursor:pointer}
+.chat-layout .sidebar-header :deep(.packdee-page-header){margin-bottom:0}
+.chat-layout .sidebar-header :deep(.packdee-list-controls){margin-bottom:0}
+.chat-layout .channel-filters select{min-height:44px;font-size:13px}
+.chat-layout .conv-item.active{box-shadow:none;background:var(--color-primary-softer)}
+</style>

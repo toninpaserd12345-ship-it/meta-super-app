@@ -317,6 +317,7 @@ watch(() => orderForm.paymentMethod, (method) => {
 
 // Metrics
 const route=useRoute()
+watch(()=>route.query.origin,value=>{orderOriginFilter.value=typeof value==='string'&&['manual','pos','live_chat','customer_checkout','carrier_import','unknown'].includes(value)?value:'all'},{immediate:true})
 watch(()=>route.query.carrier,value=>{orderCarrierFilter.value=typeof value==='string'&&(['manual','none',...shippingChoices.map(x=>x.value)].includes(value)||orders.value.some(o=>o.deliveryCourier===value))?value:'all'},{immediate:true})
 const carrierOptions=computed(()=>[
  {value:'all',title:l({lo:'ທຸກຂົນສົ່ງ',th:'ขนส่งทั้งหมด',en:'All carriers'})},
@@ -872,6 +873,7 @@ async function saveStatusUpdate() {
     <p v-if="pending" role="status" class="queue-empty">{{l({lo:'ກຳລັງໂຫຼດ…',th:'กำลังโหลด…',en:'Loading orders…'})}}</p>
     <p v-else-if="!filteredOrders.length && !error" class="queue-empty">{{ orders.length?l({lo:'ບໍ່ພົບອໍເດີ',th:'ไม่พบออเดอร์',en:'No matching orders'}):l({lo:'ຍັງບໍ່ມີອໍເດີ',th:'ยังไม่มีออเดอร์',en:'No orders yet'}) }}</p>
     <section v-else class="queue" aria-label="Orders">
+      <header class="queue-column-head"><span>{{l({lo:'ລູກຄ້າ / ອໍເດີ',th:'ลูกค้า / ออเดอร์',en:'Customer / order'})}}</span><span>{{l({lo:'ຍອດ ແລະສິນຄ້າ',th:'ยอดและสินค้า',en:'Total & items'})}}</span><span>{{l({lo:'ສະຖານະ / ຂົນສົ່ງ',th:'สถานะ / ขนส่ง',en:'Status / shipping'})}}</span><span>{{l({lo:'ຈັດການ',th:'จัดการ',en:'Actions'})}}</span></header>
       <article v-for="order in filteredOrders" :key="order.id" class="queue-line">
         <button type="button" class="queue-customer" @click="openReceipt(order)">
           <strong>{{order.customerName || order.orderNumber}}</strong>
@@ -889,10 +891,11 @@ async function saveStatusUpdate() {
           <span class="queue-desktop-stage queue-stage" :data-state="order.fulfillmentStatus">{{visibleFulfillment(order)}}</span>
           <small v-if="supportsAutomaticShipping(order.deliveryCourier)&&order.deliveryTracking&&order.carrierSyncState!=='synced'">{{l({lo:'Tracking ຍັງບໍ່ໄດ້ກວດ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'})}}</small><small class="source-line">{{orderBillDescription(order)}}</small><small v-if="order.deliveryTracking">Tracking: {{order.deliveryTracking}}</small>
           <small v-if="order.branchName">{{order.branchName}}</small>
+          <details v-if="order.carrierTrackingCheckedAt||order.orderNoticeState||order.carrierBillNoticeState||order.carrierSyncState" class="queue-evidence"><summary>{{l({lo:'ຂໍ້ມູນ Sync ແລະການແຈ້ງ',th:'ข้อมูล Sync และการแจ้ง',en:'Sync & notice details'})}}</summary>
           <small v-if="order.carrierTrackingCheckedAt">{{formatDate(order.carrierTrackingCheckedAt)}}</small>
           <small v-if="order.orderNoticeState">{{l({lo:"ຢືນຢັນ Order",th:"ยืนยันออเดอร์",en:"Order confirmation"})}}: {{order.orderNoticeState}}</small>
           <small v-if="order.carrierBillNoticeState">{{l({lo:"ສົ່ງໃບຝາກ",th:"ส่งใบฝาก",en:"Bill message"})}}: {{order.carrierBillNoticeState}}</small>
-          <small v-if="order.carrierSyncState">{{carrierStateLabel(order)}}<template v-if="order.carrierParcelId"> · {{order.carrierParcelId}}</template></small>
+          <small v-if="order.carrierSyncState">{{carrierStateLabel(order)}}<template v-if="order.carrierParcelId"> · {{order.carrierParcelId}}</template></small></details>
           <a v-if="order.carrierBillUrl && order.carrierSyncState==='synced'" :href="order.carrierBillUrl" target="_blank" rel="noopener noreferrer">{{l({lo:'ໃບຝາກ Anousith',th:'ใบฝาก Anousith',en:'Anousith shipment bill'})}}</a>
           <a v-if="order.labelUrl"  :href="order.labelUrl" target="_blank" rel="noopener noreferrer">Label</a>
         </div>
@@ -3252,6 +3255,10 @@ async function saveStatusUpdate() {
  .orders-page .queue-line{gap:12px}
  .orders-page .queue-line>div:nth-child(3){gap:6px;font-size:13px;border-top:1px solid #edf0f4;padding-top:10px}
 }
+.queue-column-head{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr) auto;gap:12px;padding:12px 16px;border-bottom:1px solid var(--color-border-subtle);color:var(--color-text-secondary);font-size:12px;font-weight:600;background:var(--color-surface-soft);border-radius:12px 12px 0 0}
+.queue-evidence summary{font-size:12px;color:var(--color-text-secondary);cursor:pointer;min-height:44px;padding:10px 0}
+.queue-evidence small{display:block}
+@media(max-width:650px){.queue-column-head{display:none}}
 </style>
 
 <style>

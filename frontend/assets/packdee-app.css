@@ -20,7 +20,7 @@
 .packdee-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 640px) {
   .packdee-page-title h1 { font-size:1.25rem; }
-  .packdee-page-title p { display:none; }
+  .packdee-page-title p { font-size:13px; }
   .packdee-page-actions .v-btn { min-height:44px; text-transform:none; letter-spacing:normal; }
   .packdee-page-actions { flex: 0 1 auto; }
 }
@@ -73,7 +73,7 @@
 /* Shared visual rules for authenticated pages, auth screens and their dialogs. */
 .packdee-experience {
   --packdee-control-radius: 10px;
-  --packdee-panel-radius: 16px;
+  --packdee-panel-radius: 12px;
   --packdee-target: 44px;
   color: var(--color-text);
 }
@@ -112,7 +112,7 @@ button.packdee-record-copy { appearance:none; border:0; background:transparent; 
 .automation-draft > .v-btn:first-child { min-width:0; height:auto; }
 .automation-draft > .v-btn:first-child .v-btn__content { white-space:normal; overflow-wrap:anywhere; }
 .automation-detail-actions > .v-btn { flex:1 1 0; min-width:0; }
-.packdee-experience .automation-create { border-radius:50% !important; }
+.packdee-experience .automation-create { border-radius:10px !important; }
 
 /* Shared keyboard and touch feedback; no focus indicator on ordinary pointer taps. */
 .app-main :is(button,a,input,select,textarea):focus-visible {outline:2px solid var(--color-primary);outline-offset:2px}
@@ -158,4 +158,18 @@ button.packdee-record-copy { appearance:none; border:0; background:transparent; 
 
 .app-main:has(.automation-app) {
   background: linear-gradient(155deg, #edf3fd 0, #f2f5fa 280px, var(--color-background) 620px);
+}
+
+/* Shared workbench controls: visible labels, a consistent icon grid, and quiet hierarchy. */
+.packdee-experience .v-btn--variant-outlined { border-color:var(--color-border-strong); }
+.packdee-experience .v-input .v-field__outline { --v-field-border-opacity: .65; }
+.packdee-experience .v-field__input:is(input,textarea) { font-size:16px; }
+.packdee-page-title h1 {font-weight:700}
+.packdee-page-title p {line-height:1.6}
+.packdee-experience .packdee-record-icon {background:var(--color-surface-soft);color:var(--color-text-secondary)}
+.packdee-record-card {box-shadow:none}
+.packdee-experience .app-main .v-btn--variant-text:hover {background:var(--color-surface-hover)}
+@media(max-width:640px) {
+  .packdee-page-header {gap:8px;margin-bottom:12px}
+  .packdee-page-title {flex-basis:140px}
 }

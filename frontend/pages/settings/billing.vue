@@ -437,7 +437,7 @@ onMounted(loadBilling)
         <v-card class="pa-2 bg-grey-darken-4 text-center">
           <div class="d-flex justify-space-between align-center px-2 py-1">
             <span class="text-subtitle-2 font-weight-bold text-white">{{ l({ lo: 'ຮູບສະລິບໂອນເງິນ', th: 'รูปสลิปโอนเงิน', en: 'Transfer Slip' }) }}</span>
-            <v-btn icon="mdi-close" variant="text" size="small" color="white" @click="viewFullSlip = false" />
+            <v-btn icon="mdi-close" variant="text" size="small" color="white" :aria-label="l({lo:'ປິດຮູບ',th:'ปิดรูป',en:'Close image'})" @click="viewFullSlip = false" />
           </div>
           <img :src="slipPreviewUrl" alt="Full Slip" style="max-height: 80vh; max-width: 100%; object-fit: contain; border-radius: 8px;" />
         </v-card>

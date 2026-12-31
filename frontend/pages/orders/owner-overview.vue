@@ -8,7 +8,38 @@ const tr = (lo: string, th: string, en: string) => l({ lo, th, en })
 const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10)
 const filters = reactive({ from: today.slice(0, 8) + '01', through: today, currency: 'LAK', channel: '', warehouse: '' })
 const snapshot = shallowRef<Overview>()
+const profit = shallowRef<{operatingContribution:number|null;missing:Record<string,number>}>()
+const profitPending=ref(false)
+const profitError=ref(false)
+let profitVersion=0
+watch(snapshot, async (data)=>{
+  const version=++profitVersion, workspace=activeAccount.value?.id
+  profit.value=undefined;profitPending.value=false;profitError.value=false
+  if(!data||!workspace||data.filter.channel||data.filter.warehouse)return
+  profitPending.value=true
+  const query={from:data.filter.from,through:data.filter.through,currency:data.filter.currency}
+  try{
+    const result=await $fetch<{filter:typeof query;operatingContribution:number|null;missing:Record<string,number>}>('/api/proxy/api/v1/orders/profit-statement',{headers:{'X-Packdee-Workspace':workspace},query,retry:0})
+    if(version!==profitVersion||workspace!==activeAccount.value?.id)return
+    if(!result.filter||Object.entries(query).some(([k,v])=>result.filter[k as keyof typeof query]!==v)||!(result.operatingContribution===null||Number.isFinite(result.operatingContribution))){profitError.value=true;return}
+    profit.value=result
+  }catch{if(version===profitVersion)profitError.value=true}
+  finally{if(version===profitVersion)profitPending.value=false}
+})
+const profitLink=computed(()=>({path:'/orders/profit-statement',query:snapshot.value?{from:snapshot.value.filter.from,through:snapshot.value.filter.through,currency:snapshot.value.filter.currency}:{}}))
+
 const loading = ref(false)
+const advancedFilters = ref(false)
+const preset = ref<'today'|'week'|'month'|'custom'>('month')
+function choosePeriod(value:'today'|'week'|'month') {
+  if(loading.value)return
+  const end=new Date(today+'T00:00:00Z')
+  if(value==='week')end.setUTCDate(end.getUTCDate()-6)
+  filters.from=value==='month'?today.slice(0,8)+'01':end.toISOString().slice(0,10)
+  filters.through=today
+  preset.value=value
+  void loadOverview()
+}
 const problem = ref('')
 let requestVersion = 0
 
@@ -66,40 +97,72 @@ async function loadOverview() {
   }
 }
 onMounted(loadOverview)
-onUnmounted(() => { requestVersion++ })
+onUnmounted(() => { requestVersion++; profitVersion++ })
 </script>
 
 <template>
   <section class="owner-overview">
-    <AppPageHeader :title="tr('ພາບລວມເຈົ້າຂອງຮ້ານ', 'ภาพรวมเจ้าของร้าน', 'Owner overview')">
-      <v-btn to="/orders/operations" variant="text">{{tr('ວຽກທັງໝົດ','งานทั้งหมด','Operations')}}</v-btn><v-btn to="/?view=setup" variant="text">{{tr('ຕັ້ງຄ່າຮ້ານ','ตั้งค่าร้าน','Shop setup')}}</v-btn>
+    <AppPageHeader :title="tr('ພາບລວມຮ້ານ', 'ภาพรวมร้าน', 'Shop overview')">
+      <v-btn to="/orders/operations" variant="outlined" prepend-icon="mdi-view-list-outline">{{tr('ວຽກທັງໝົດ','งานทั้งหมด','Operations')}}</v-btn>
     </AppPageHeader>
 
-    <form class="owner-filters" @submit.prevent="loadOverview">
-      <label>{{ tr('ແຕ່ວັນທີ', 'ตั้งแต่', 'From') }}<input v-model="filters.from" type="date" required :max="filters.through" :disabled="loading"/></label>
-      <label>{{ tr('ຮອດວັນທີ', 'ถึง', 'Through') }}<input v-model="filters.through" type="date" required :min="filters.from" :max="today" :disabled="loading"/></label>
-      <label>{{ tr('ສະກຸນເງິນ', 'สกุลเงิน', 'Currency') }}
-        <select v-model="filters.currency" :disabled="loading"><option>LAK</option><option>THB</option><option>USD</option></select>
-      </label>
-      <label>{{ tr('ຊ່ອງທາງ', 'ช่องทาง', 'Channel') }}
-        <select v-model="filters.channel" :disabled="loading"><option v-for="channel in channels" :key="channel.value" :value="channel.value">{{ channel.label }}</option></select>
-      </label>
-      <label>{{ tr('ສາງ', 'คลัง', 'Warehouse') }}
-        <select v-model="filters.warehouse" :disabled="loading">
-          <option value="">{{ tr('ທຸກສາງ', 'ทุกคลัง', 'All warehouses') }}</option>
-          <option v-for="warehouse in snapshot?.warehouses" :key="warehouse.id" :value="warehouse.id">{{ warehouse.name }}</option>
-        </select>
-      </label>
-      <v-btn color="primary" type="submit" :loading="loading">{{ tr('ເບິ່ງລາຍງານ', 'ดูรายงาน', 'View report') }}</v-btn>
+    <div class="owner-toolbar">
+      <div class="period-tabs" role="group" :aria-label="tr('ຊ່ວງລາຍງານ','ช่วงรายงาน','Report period')">
+        <button v-for="option in ([{value:'today',label:tr('ມື້ນີ້','วันนี้','Today')},{value:'week',label:tr('7 ມື້','7 วัน','7 days')},{value:'month',label:tr('ເດືອນນີ້','เดือนนี้','This month')}] as const)" :key="option.value" type="button" :disabled="loading" :aria-pressed="preset===option.value" @click="choosePeriod(option.value)">{{option.label}}</button>
+      </div>
+      <button type="button" class="report-filter-toggle" :aria-expanded="advancedFilters" aria-controls="overview-filters" @click="advancedFilters=!advancedFilters"><v-icon icon="mdi-calendar-filter-outline" size="22"/>{{tr('ກຳນົດເອງ','กำหนดเอง','Custom')}}<span v-if="preset==='custom'||filters.currency!=='LAK'||filters.channel||filters.warehouse" class="filter-active-dot" aria-hidden="true"/></button>
+    </div>
+    <form id="overview-filters" v-show="advancedFilters" class="owner-filters" @submit.prevent="preset='custom';loadOverview()">
+      <label>{{ tr('ແຕ່ວັນທີ','ตั้งแต่','From') }}<input v-model="filters.from" type="date" required :max="filters.through" :disabled="loading"/></label>
+      <label>{{ tr('ຮອດວັນທີ','ถึง','Through') }}<input v-model="filters.through" type="date" required :min="filters.from" :max="today" :disabled="loading"/></label>
+      <label>{{tr('ສະກຸນເງິນ','สกุลเงิน','Currency')}}<select v-model="filters.currency" :disabled="loading"><option>LAK</option><option>THB</option><option>USD</option></select></label>
+      <label>{{tr('ຊ່ອງທາງ','ช่องทาง','Channel')}}<select v-model="filters.channel" :disabled="loading"><option v-for="channel in channels" :key="channel.value" :value="channel.value">{{channel.label}}</option></select></label>
+      <label>{{tr('ສາງ','คลัง','Warehouse')}}<select v-model="filters.warehouse" :disabled="loading"><option value="">{{tr('ທຸກສາງ','ทุกคลัง','All warehouses')}}</option><option v-for="warehouse in snapshot?.warehouses" :key="warehouse.id" :value="warehouse.id">{{warehouse.name}}</option></select></label>
+      <v-btn color="primary" type="submit" :loading="loading">{{tr('ເບິ່ງລາຍງານ','ดูรายงาน','Apply')}}</v-btn>
     </form>
 
     <v-alert v-if="problem" type="error" variant="tonal" role="alert">{{ problem }}</v-alert>
     <v-skeleton-loader v-if="loading && !snapshot" type="article"/>
     <div v-if="snapshot" class="owner-results" :aria-busy="loading">
-      <p class="owner-note">{{ snapshot.filter.from }} – {{ snapshot.filter.through }} · ICT · {{ snapshot.filter.currency }}
+      <p class="owner-note owner-period">{{ snapshot.filter.from }} – {{ snapshot.filter.through }} · ICT · {{ snapshot.filter.currency }}
         <template v-if="snapshot.filter.channel"> · {{ channels.find(item => item.value === snapshot?.filter.channel)?.label }}</template>
         <template v-if="snapshot.filter.warehouse"> · {{ snapshot.warehouses.find(item => item.id === snapshot?.filter.warehouse)?.name }}</template>
       </p>
+      <section class="owner-at-a-glance" :aria-label="tr('ຍອດສຳຄັນ','ยอดสำคัญ','Key figures')">
+        <NuxtLink to="/orders" class="owner-kpi"><span>{{tr('ອໍເດີໃນຊ່ວງນີ້','ออเดอร์ช่วงนี้','Orders in period')}}</span><strong>{{snapshot.cohort.orders}}</strong><small>{{tr('ສົ່ງສຳເລັດ','ส่งสำเร็จ','Delivered')}} {{snapshot.cohort.delivered}}</small></NuxtLink>
+        <NuxtLink :to="profitLink" class="owner-kpi"><span>{{tr('ຍອດຂາຍຄາດຄະເນ','ยอดขายประมาณการ','Estimated sales')}}</span><strong>{{money(snapshot.cohort.netSalesMinor,snapshot.filter.currency)}}</strong><small>{{tr('ຍັງບໍ່ແມ່ນກຳໄລ','ยังไม่ใช่กำไร','Not profit')}}</small></NuxtLink>
+        <NuxtLink to="/orders/finance" class="owner-kpi"><span>{{tr('ເງິນສຸດທິທີ່ບັນທຶກ','เงินสุทธิที่บันทึก','Recorded net cash')}}</span><strong>{{snapshot.cash?money(snapshot.cash.netFlowMinor,snapshot.filter.currency):'—'}}</strong><small>{{snapshot.cash?tr('ຈາກບັນຊີເງິນຮັບ–ຈ່າຍ','จากบัญชีรับ–จ่าย','From cash ledger'):tr('ຍັງບໍ່ມີຫຼັກຖານ','ยังไม่มีหลักฐาน','No recorded evidence')}}</small></NuxtLink>
+        <NuxtLink to="/orders/cod-remittances" class="owner-kpi"><span>{{tr('COD ຄ້າງຮັບປັດຈຸບັນ','COD ค้างรับปัจจุบัน','COD outstanding now')}}</span><strong>{{snapshot.capital?money(snapshot.capital.codOutstandingLak,'LAK'):'—'}}</strong><small>{{tr('ຍອດປັດຈຸບັນທັງຮ້ານ','ยอดปัจจุบันทั้งร้าน','Current workspace balance')}}</small></NuxtLink>
+      </section>
+      <NuxtLink :to="profitLink" class="owner-profit-row">
+        <span class="owner-profit-icon"><v-icon icon="mdi-chart-line" size="24"/></span>
+        <div><strong>{{tr('ຜົນປະກອບການ','ผลประกอบการ','Operating contribution')}}</strong><small>{{snapshot.filter.channel||snapshot.filter.warehouse?tr('ລາຍງານກຳໄລຄິດລວມທັງຮ້ານ','รายงานกำไรทั้งร้าน','Profit report is workspace-wide'):profitPending?tr('ກຳລັງກວດຫຼັກຖານ','กำลังตรวจหลักฐาน','Checking evidence'):profitError?tr('ໂຫຼດບໍ່ສຳເລັດ','โหลดไม่สำเร็จ','Could not load'):profit?.operatingContribution==null?tr('ຫຼັກຖານຍັງບໍ່ຄົບ','หลักฐานยังไม่ครบ','Evidence incomplete'):tr('ບໍ່ລວມພາສີ ແລະຄ່າເສື່ອມ','ไม่รวมภาษีและค่าเสื่อม','Before tax and depreciation')}}</small></div>
+        <strong class="profit-value">{{profit?.operatingContribution!=null?money(profit.operatingContribution,snapshot.filter.currency):'—'}}</strong><v-icon icon="mdi-chevron-right" size="20"/>
+      </NuxtLink>
+      <section class="owner-panel owner-queue">
+        <header class="owner-section-head"><h2>{{tr('ວຽກຕ້ອງເຮັດ','งานที่ต้องทำ','Needs attention')}}</h2><NuxtLink to="/orders/operations">{{tr('ທັງໝົດ','ทั้งหมด','All tasks')}}<v-icon icon="mdi-chevron-right" size="18"/></NuxtLink></header>
+        <div class="owner-task-list">
+          <NuxtLink v-if="snapshot.capital" to="/live-chat" class="owner-task"><v-icon icon="mdi-forum-outline" size="22"/><span>{{tr('Lead ທີ່ຍັງບໍ່ອ່ານ','Lead ยังไม่อ่าน','Unread lead alerts')}}</span><strong :class="{attention:snapshot.capital.unreadLeadAlerts>0}">{{snapshot.capital.unreadLeadAlerts}}</strong><v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
+          <NuxtLink v-if="snapshot.capital" to="/orders" class="owner-task"><v-icon icon="mdi-clock-outline" size="22"/><span>{{tr('ອໍເດີເປີດເກີນ 3 ມື້','ออเดอร์ค้างเกิน 3 วัน','Open orders over 3 days')}}</span><strong :class="{attention:snapshot.capital.openOlderThan3Days>0}">{{snapshot.capital.openOlderThan3Days}}</strong><v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
+          <details v-for="(queue,key) in snapshot.queues" :key="key" class="owner-work-row">
+            <summary><v-icon :icon="({packing:'mdi-package-variant-closed',carrier:'mdi-truck-outline',returns:'mdi-backup-restore',cod:'mdi-cash-check'} as Record<string,string>)[key]||'mdi-clipboard-outline'" size="22"/><span>{{queueLabels[key as keyof typeof queueLabels]||key}}</span><strong :class="{attention:queue.count>0}">{{queue.count}}</strong><v-icon icon="mdi-chevron-down" size="18" aria-hidden="true"/></summary>
+            <div class="owner-links" v-if="queue.orders?.length"><NuxtLink v-for="order in queue.orders" :key="order.id" :to="{path:'/orders',query:{order:order.id}}">#{{order.number}}</NuxtLink><span v-if="queue.count>queue.orders.length" class="owner-note">{{tr('ສະແດງ 5 ອໍເດີທຳອິດ','แสดง 5 ออเดอร์แรก','First five orders')}}</span></div>
+            <p v-else class="owner-note queue-note">{{queue.count===0?tr('ບໍ່ມີວຽກຄ້າງ','ไม่มีงานค้าง','No pending work'):tr('ເບິ່ງຕໍ່ໃນສູນຈັດການ','ดูต่อในศูนย์จัดการ','Open work center for details')}}</p>
+          </details>
+        </div>
+      </section>
+      <section class="owner-panel owner-quick-links">
+        <h2>{{tr('ຈັດການຮ້ານ','จัดการร้าน','Manage your shop')}}</h2>
+        <nav :aria-label="tr('ຈັດການຮ້ານ','จัดการร้าน','Manage shop')">
+          <NuxtLink to="/orders"><v-icon icon="mdi-receipt-text-outline" size="22"/><span>{{tr('ອໍເດີ','ออเดอร์','Orders')}}</span><v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
+          <NuxtLink v-if="can('orders:create')" to="/pos"><v-icon icon="mdi-cash-register" size="22"/><span>POS</span><v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
+          <NuxtLink v-if="can('pages:read')" to="/products"><v-icon icon="mdi-package-variant-closed" size="22"/><span>{{tr('ສິນຄ້າ','สินค้า','Products')}}</span><v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
+          <NuxtLink :to="profitLink"><v-icon icon="mdi-chart-line" size="22"/><span>{{tr('ກຳໄລ','กำไร','Profit')}}</span><v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
+          <NuxtLink to="/orders/carrier-inbox"><v-icon icon="mdi-truck-outline" size="22"/><span>{{tr('ບິນຂົນສົ່ງ','บิลขนส่ง','Carrier bills')}}</span><v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
+          <NuxtLink to="/?view=setup"><v-icon icon="mdi-cog-outline" size="22"/><span>{{tr('ຕັ້ງຄ່າຮ້ານ','ตั้งค่าร้าน','Shop setup')}}</span><v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
+        </nav>
+      </section>
+      <details class="owner-detail-report"><summary>{{tr('ລາຍງານລະອຽດ','รายงานละเอียด','Detailed reports')}}<v-icon icon="mdi-chevron-down" size="20"/></summary>
       <div class="owner-two-columns">
 <section class="owner-panel">
           <h2>{{ tr('ອໍເດີຕາມວັນສ້າງ', 'ออเดอร์ตามวันที่สร้าง', 'Orders by creation date') }}</h2>
@@ -139,11 +202,6 @@ onUnmounted(() => { requestVersion++ })
         <p class="owner-note">{{tr('ຍອດປັດຈຸບັນ, ບໍ່ຂຶ້ນກັບໄລຍະວັນທີ; ບໍ່ແມ່ນຍອດເງິນທະນາຄານ','ยอดปัจจุบัน ไม่ขึ้นกับช่วงวันที่ ไม่ใช่ยอดธนาคาร','Current balances, not a bank balance or date-period total.')}}</p>
         <div><NuxtLink to="/orders/stock-insights">{{tr('Stock','Stock','Stock')}}</NuxtLink> · <NuxtLink to="/orders/procurement">Supplier</NuxtLink> · <NuxtLink to="/orders/cod-remittances">COD</NuxtLink></div>
       </section>
-<section v-if="snapshot.capital" class="owner-panel">
-        <h2>{{tr('ວຽກທີ່ຄວນເຮັດ','งานที่ควรทำ','Needs attention')}}</h2>
-        <p><NuxtLink to="/live-chat">{{tr('Lead ແຈ້ງເຕືອນທີ່ຍັງບໍ່ອ່ານ','แจ้งเตือน Lead ที่ยังไม่อ่าน','Unread lead alerts')}} · {{snapshot.capital.unreadLeadAlerts}}</NuxtLink></p>
-        <p><NuxtLink to="/orders">{{tr('ອໍເດີຍັງເປີດເກີນ 3 ມື້','ออเดอร์ยังเปิดเกิน 3 วัน','Open orders older than 3 days')}} · {{snapshot.capital.openOlderThan3Days}}</NuxtLink></p>
-      </section>
 <section class="owner-panel">
         <h2>Chat → Order → Delivery → Payment</h2>
         <p class="owner-note">{{tr('ຈັບຄູ່ Page, User ແລະ Channel ທີ່ກົງກັນໃນໄລຍະທີ່ເລືອກ. ເງິນຮັບຕາມຫຼັກຖານຈິງປັດຈຸບັນ. Chat ລວມທັງຮ້ານ.', 'จับคู่ Page, User และ Channel ในช่วงที่เลือก เงินรับตามหลักฐานปัจจุบัน แชทรวมทั้งร้าน', 'Exact page, user and channel match in selected date cohort. Settlement based on current evidence. Conversations are workspace-wide.')}}</p>
@@ -162,17 +220,6 @@ onUnmounted(() => { requestVersion++ })
         ]"/>
         <p class="owner-note">{{ tr('ໝາຍວ່າໂອນແລ້ວ ແຕ່ຫຼັກຖານຍັງບໍ່ຄົບ', 'ระบุว่าโอนแล้ว แต่หลักฐานยังไม่ครบ', 'Marked transferred with incomplete evidence') }} · {{ snapshot.cod.legacyOrders }} / {{ money(snapshot.cod.legacyGrossLak,'LAK') }}</p>
         <NuxtLink to="/orders/cod-remittances">{{ tr('ກວດຫຼັກຖານ COD', 'ตรวจหลักฐาน COD', 'Open COD ledger') }}</NuxtLink>
-      </section>
-
-      <section class="owner-panel">
-        <h2>{{ tr('ວຽກທີ່ຕ້ອງຈັດການ', 'งานที่ต้องจัดการ', 'Work queue') }}</h2>
-        <details v-for="(queue, key) in snapshot.queues" :key="key" class="owner-work-row">
-          <summary>{{ queueLabels[key as keyof typeof queueLabels] }} <strong>{{ queue.count }}</strong></summary>
-          <div v-if="queue.orders?.length" class="owner-links">
-            <NuxtLink v-for="order in queue.orders" :key="order.id" :to="{path:'/orders',query:{order:order.id}}">#{{ order.number }}</NuxtLink>
-            <span v-if="queue.count > queue.orders.length" class="owner-note">{{ tr('ສະແດງ 5 ອໍເດີທຳອິດ', 'แสดง 5 ออเดอร์แรก', 'Showing first five orders') }}</span>
-          </div>
-        </details>
       </section>
 
       <section class="owner-panel">
@@ -197,6 +244,7 @@ onUnmounted(() => { requestVersion++ })
         </div>
         <NuxtLink to="/warehouses">{{ tr('ເບິ່ງສາງ', 'ดูคลัง', 'Open warehouses') }}</NuxtLink>
       </section>
+      </details>
     </div>
   </section>
 </template>
@@ -213,9 +261,59 @@ onUnmounted(() => { requestVersion++ })
 .owner-data-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding-block: 8px; border-bottom: 1px solid var(--color-border-subtle); overflow-wrap: anywhere; }
 .owner-data-row small { display: block; color: var(--color-text-secondary); }
 .owner-work-row + .owner-work-row { border-top: 1px solid var(--color-border-subtle); }
-.owner-work-row summary { min-height: 44px; padding-block: 10px; cursor: pointer; }
-.owner-work-row summary strong { float: inline-end; }
+.owner-work-row summary { min-height:52px; padding-block:10px; cursor:pointer; display:grid; grid-template-columns:minmax(0,1fr) auto 20px; gap:12px; align-items:center; list-style:none; }
+.owner-work-row summary::-webkit-details-marker {display:none}
+.owner-work-row summary strong {font-size:18px;font-variant-numeric:tabular-nums;color:var(--color-text-secondary)}
+.owner-work-row summary strong.attention {color:var(--color-primary)}
+.owner-work-row[open] summary .v-icon {transform:rotate(180deg)}
+.owner-queue {padding:12px 16px}
+.owner-period {margin:0;line-height:1.5}
+.filter-active-dot {width:8px;height:8px;border-radius:50%;background:var(--color-primary);margin-left:6px}
 .owner-links { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .owner-panel a { display: inline-flex; align-items: center; min-height: 44px; color: var(--color-primary); }
-@media (min-width: 760px) { .owner-filters { grid-template-columns: repeat(6, minmax(0, 1fr)); } .owner-two-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 760px) { .owner-filters { grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); } .owner-two-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.owner-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 12px;flex-wrap:wrap}
+.period-tabs{display:flex;padding:3px;gap:3px;border:1px solid var(--color-border-subtle);border-radius:10px;background:var(--color-surface);max-width:100%}
+.period-tabs button,.report-filter-toggle{min-height:44px;border:0;border-radius:7px;background:transparent;color:var(--color-text-secondary);font-size:13px;font-weight:600;padding:8px 12px;cursor:pointer}
+.period-tabs button[aria-pressed=true]{background:var(--color-primary-soft);color:var(--color-primary)}
+.period-tabs button:disabled{opacity:.6}
+.report-filter-toggle{display:flex;align-items:center;gap:7px;border:1px solid var(--color-border);background:var(--color-surface)}
+.owner-filters{padding:12px;border:1px solid var(--color-border-subtle);border-radius:12px;background:var(--color-surface)}
+.owner-at-a-glance{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:8px 0;border:1px solid var(--color-border-subtle);border-radius:12px;background:var(--color-surface)}
+.owner-kpi{display:grid;align-content:start;gap:7px;padding:14px 16px;min-width:0;text-decoration:none;border-inline-end:1px solid var(--color-border-subtle);color:var(--color-text)}
+.owner-kpi:last-child{border-inline-end:0}
+.owner-kpi:hover{background:var(--color-surface-soft)}
+.owner-kpi span{color:var(--color-text-secondary);font-size:13px;font-weight:600}
+.owner-kpi strong{font-size:clamp(17px,1.7vw,24px);font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;line-height:1.4}
+.owner-kpi small{color:var(--color-text-secondary);font-size:12px;overflow-wrap:anywhere}
+.owner-section-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.owner-section-head h2{margin:0;font-size:18px}
+.owner-section-head a{font-size:13px;text-decoration:none;gap:4px;white-space:nowrap}
+.owner-task-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px}
+.owner-task,.owner-work-row summary{min-height:58px;display:grid!important;grid-template-columns:22px minmax(0,1fr) auto 18px;align-items:center;gap:10px;border-top:1px solid var(--color-border-subtle);color:var(--color-text)!important;text-decoration:none}
+.owner-task span,.owner-work-row summary span{font-size:14px;font-weight:500;overflow-wrap:anywhere}
+.owner-task strong,.owner-work-row summary strong{font-size:18px;font-variant-numeric:tabular-nums}
+.owner-task strong.attention,.owner-work-row strong.attention{color:var(--color-primary)}
+.owner-work-row+.owner-work-row{border-top:0}
+.owner-task .v-icon,.owner-work-row .v-icon{color:var(--color-text-secondary)}
+.owner-task:hover,.owner-work-row summary:hover{color:var(--color-primary)!important}
+.queue-note,.owner-links{padding-left:32px}
+.owner-quick-links nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 20px}
+.owner-quick-links nav a{display:grid;grid-template-columns:22px minmax(0,1fr) 18px;align-items:center;gap:8px;min-height:52px;border-top:1px solid var(--color-border-subtle);text-decoration:none;color:var(--color-text);font-size:14px}
+.owner-quick-links nav a:hover{color:var(--color-primary)}
+.owner-detail-report{border:1px solid var(--color-border-subtle);border-radius:12px;background:var(--color-surface);padding:12px;display:block}
+.owner-detail-report>summary{display:flex;align-items:center;justify-content:space-between;list-style:none;min-height:44px;cursor:pointer;font-size:16px;font-weight:600}
+.owner-detail-report>summary::-webkit-details-marker{display:none}
+.owner-detail-report[open]>summary .v-icon{transform:rotate(180deg)}
+.owner-detail-report>section,.owner-detail-report>.owner-two-columns{margin-top:10px}
+@media(max-width:800px){.owner-at-a-glance{grid-template-columns:repeat(2,minmax(0,1fr))}.owner-kpi:nth-child(2){border-inline-end:0}.owner-kpi:nth-child(-n+2){border-bottom:1px solid var(--color-border-subtle)}.owner-task-list{grid-template-columns:1fr}.owner-quick-links nav{grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}}
+@media(max-width:480px){.owner-toolbar{gap:6px}.period-tabs{flex:1}.period-tabs button{flex:1;padding-inline:8px;white-space:nowrap}.report-filter-toggle{padding-inline:8px}.owner-kpi{padding:12px}.owner-kpi strong{font-size:18px}.owner-queue{padding:10px 12px}.owner-quick-links nav a{gap:6px;font-size:13px}}
+.owner-profit-row{display:grid;grid-template-columns:40px minmax(0,1fr) auto 20px;align-items:center;gap:10px;min-height:66px;padding:12px;background:var(--color-surface);border:1px solid var(--color-border-subtle);border-radius:12px;text-decoration:none;color:var(--color-text)}
+.owner-profit-row>div{display:grid;gap:2px;min-width:0}
+.owner-profit-row>div strong{font-size:14px;font-weight:600}
+.owner-profit-row small{font-size:12px;color:var(--color-text-secondary);overflow-wrap:anywhere}
+.owner-profit-icon{width:40px;height:40px;display:grid;place-items:center;background:var(--color-primary-softer);border-radius:8px;color:var(--color-primary)}
+.profit-value{font-size:16px;font-variant-numeric:tabular-nums;max-width:120px;overflow-wrap:anywhere;text-align:right}
+@media(max-width:480px){.owner-profit-row{grid-template-columns:32px minmax(0,1fr) auto 18px;gap:8px}.owner-profit-icon{width:32px;height:36px}.profit-value{font-size:14px;max-width:90px}}
 </style>

@@ -160,17 +160,20 @@ const strategyForm = reactive<ProductAdStrategy>({
 
 const fileInput = ref<HTMLInputElement>()
 const searchQuery = ref('')
+const productCategory=ref('all')
+const categoryOptions=computed(()=>[{value:'all',label:l({lo:'ທຸກໝວດ',th:'ทุกหมวด',en:'All categories'})},...[...new Set(products.value.map(p=>p.category).filter((c):c is string=>!!c))].sort().map(c=>({value:c,label:c}))])
 const copiedCodeId = ref<string | null>(null)
 
 const filteredProducts = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
-  if (!q) return products.value
-  return products.value.filter((p) =>
+  const rows=products.value.filter(p=>productCategory.value==='all'||p.category===productCategory.value)
+  if (!q) return rows
+  return rows.filter((p) =>
     p.name.toLowerCase().includes(q) ||
     (p.code && p.code.toLowerCase().includes(q)) ||
     (p.barcode && p.barcode.toLowerCase().includes(q)) ||
     (p.category && p.category.toLowerCase().includes(q)) ||
-    p.price.toLowerCase().includes(q) ||
+    String(p.price ?? p.salePrice ?? '').toLowerCase().includes(q) ||
     (p.description && p.description.toLowerCase().includes(q))
   )
 })
@@ -659,8 +662,8 @@ function goToProductAds(productId: string) {
 
 <template>
   <div class="products-page">
-    <AppPageHeader :title="l({ lo: 'ຈັດການສິນຄ້າ (Products)', th: 'จัดการสินค้า (Products)', en: 'Product Catalog' })" :subtitle="l({ lo: 'ເກັບຊື່, ລາຄາ, ຮູບ, ບາໂຄ້ດ ແລະ ລາຍລະອຽດສະຕ໋ອກແຍກສາງ', th: 'เก็บชื่อ ราคา รูปภาพ บาร์โค้ด และรายละเอียดสต็อกแยกคลัง', en: 'Manage product details, barcodes, categories and warehouse stock balances.' })">
-        <v-btn variant="outlined" prepend-icon="mdi-robot-happy-outline" to="/auto-replies">
+    <AppPageHeader :title="l({ lo: 'ສິນຄ້າ', th: 'สินค้า', en: 'Products' })" :subtitle="l({ lo: 'ລາຄາ, SKU ແລະ Stock ຂອງຮ້ານ', th: 'ราคา SKU และสต็อกของร้าน', en: 'Prices, SKUs and stock.' })">
+        <v-btn variant="text" prepend-icon="mdi-lightning-bolt-outline" to="/auto-replies">
           {{ l({ lo: 'ຈັດການ Automation', th: 'จัดการ Automation', en: 'Automations' }) }}
         </v-btn>
         <v-btn color="primary" variant="flat" prepend-icon="mdi-plus" :disabled="!can('pages:connect')" @click="openCreate">
@@ -676,9 +679,10 @@ function goToProductAds(productId: string) {
       <button class="inline-action" @click="refresh()">{{ l({ lo: 'ລອງໃໝ່', th: 'ลองอีกครั้ง', en: 'Try again' }) }}</button>
     </v-alert>
 
-    <AppListControls v-model:search="searchQuery"
+    <AppListControls v-model:search="searchQuery" v-model:filter="productCategory" :options="categoryOptions"
       :search-label="l({lo:'ຄົ້ນຫາສິນຄ້າ',th:'ค้นหาสินค้า',en:'Search products'})"/>
 
+    <p v-if="!pending&&!error" class="catalog-result" aria-live="polite">{{filteredProducts.length}} / {{products.length}} {{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'products'})}}</p>
     <!-- Product Grid -->
     <section v-if="pending" class="product-grid">
       <v-skeleton-loader v-for="index in 3" :key="index" type="card"/>
@@ -689,7 +693,7 @@ function goToProductAds(productId: string) {
         :image="product.imageUrl" icon="mdi-package-variant-closed"
         :subtitle="product.category || product.code"
         @open="openProductDetail(product)">
-        <v-btn v-if="can('pages:connect')" variant="outlined" size="small" @click.stop="openWarehouseStock(product)">Stock</v-btn>
+        <v-btn v-if="can('pages:connect')" variant="text" size="small" prepend-icon="mdi-package-variant-closed" @click.stop="openWarehouseStock(product)">{{l({lo:'Stock',th:'สต็อก',en:'Stock'})}}</v-btn>
         <v-menu>
           <template #activator="{ props }"><v-btn v-bind="props" variant="text" icon="mdi-dots-vertical" aria-label="More"/></template>
           <v-list>
@@ -711,9 +715,9 @@ function goToProductAds(productId: string) {
 
     <section v-else-if="!error" class="empty-state">
       <div><v-icon icon="mdi-package-variant-plus" size="30"/></div>
-      <h2 v-if="searchQuery">No matching products</h2><h2 v-else>{{ l({ lo: 'ເພີ່ມສິນຄ້າທຳອິດ', th: 'เพิ่มสินค้าชิ้นแรก', en: 'Add the first product' }) }}</h2>
-      <p v-if="!searchQuery">{{ l({ lo: 'ສິນຄ້າຈະເກັບຊື່, ລາຄາ, ຮູບ ແລະ ລາຍລະອຽດທີ່ໃຊ້ໃນຊຸດຂໍ້ຄວາມ ແລະ ການຂຶ້ນອໍເດີ', th: 'สินค้าจะเก็บชื่อ ราคา รูปภาพ และรายละเอียดที่ใช้ในชุดข้อความและการสร้างออเดอร์', en: 'A product provides the name, price, image and details used in replies and orders.' }) }}</p>
-      <v-btn v-if="searchQuery" variant="outlined" @click="searchQuery = ''">Clear search</v-btn><v-btn v-else color="primary" prepend-icon="mdi-plus" :disabled="!can('pages:connect')" @click="openCreate">
+      <h2 v-if="searchQuery||productCategory!=='all'">{{l({lo:'ບໍ່ພົບສິນຄ້າ',th:'ไม่พบสินค้า',en:'No matching products'})}}</h2><h2 v-else>{{ l({ lo: 'ເພີ່ມສິນຄ້າທຳອິດ', th: 'เพิ่มสินค้าชิ้นแรก', en: 'Add the first product' }) }}</h2>
+      <p v-if="!searchQuery&&productCategory==='all'">{{ l({ lo: 'ສິນຄ້າຈະເກັບຊື່, ລາຄາ, ຮູບ ແລະ ລາຍລະອຽດທີ່ໃຊ້ໃນຊຸດຂໍ້ຄວາມ ແລະ ການຂຶ້ນອໍເດີ', th: 'สินค้าจะเก็บชื่อ ราคา รูปภาพ และรายละเอียดที่ใช้ในชุดข้อความและการสร้างออเดอร์', en: 'A product provides the name, price, image and details used in replies and orders.' }) }}</p>
+      <v-btn v-if="searchQuery||productCategory!=='all'" variant="outlined" @click="searchQuery='';productCategory='all'">{{l({lo:'ລ້າງຕົວກອງ',th:'ล้างตัวกรอง',en:'Clear filters'})}}</v-btn><v-btn v-else color="primary" prepend-icon="mdi-plus" :disabled="!can('pages:connect')" @click="openCreate">
         {{ l({ lo: 'ເພີ່ມສິນຄ້າ', th: 'เพิ่มสินค้า', en: 'Add product' }) }}
       </v-btn>
     </section>
@@ -2341,4 +2345,5 @@ function goToProductAds(productId: string) {
   .btn-del-variant{min-height:44px;min-width:44px;grid-column:2;justify-self:end}
   .variant-matrix-table{overflow:visible}
 }
+.catalog-result{margin:0 0 10px;color:var(--color-text-secondary);font-size:13px}
 </style>

@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { appNavigation, navigationSections } from '~/config/navigation'
+import { visibleNavigation, navigationActive, navigationSections } from '~/config/navigation'
 import { useNavDrawer } from '~/composables/useNavDrawer'
 const route = useRoute()
 const { can, logout } = useAuth()
 const { locale, setLocale, t } = useLocale()
 const { isOpen, close } = useNavDrawer()
 
-const items = computed(() => appNavigation.filter(item => !item.claim || can(item.claim)))
+const items = computed(() => visibleNavigation(can))
 
 const groupedItems = computed(() => {
   return navigationSections.map(section => ({
@@ -31,13 +31,13 @@ watch(() => route.path, () => {
       aria-hidden="true"
     />
 
-    <aside class="app-sidebar" :class="{ 'drawer-open': isOpen }">
+    <aside class="app-sidebar" :class="{ 'drawer-open': isOpen }" @keydown.esc="close">
       <div class="sidebar-top">
         <NuxtLink to="/" class="brand" @click="close">
-          <span>P</span>
+          <img src="/icons/packdee.svg" width="36" height="36" alt=""/>
           <div class="brand-text">
             <strong>Packdee</strong>
-            <small>{{ t('nav.overview') }}</small>
+
           </div>
         </NuxtLink>
         <button class="drawer-close-btn" :aria-label="t('common.close')" @click="close">
@@ -52,11 +52,12 @@ watch(() => route.path, () => {
             v-for="item in group.items" 
             :key="item.to" 
             :to="item.to" 
-            :class="{ active: item.to === '/' ? route.path === '/' : route.path.startsWith(item.to) }" 
+            :class="{ active: navigationActive(item.to, route.path) }"
             :title="t(item.labelKey)"
+            :aria-current="navigationActive(item.to, route.path) ? 'page' : undefined"
             @click="close"
           >
-            <v-icon :icon="item.icon" size="19"/>
+            <v-icon :icon="item.icon" size="22"/>
             <span>{{ t(item.labelKey) }}</span>
           </NuxtLink>
         </div>
@@ -98,8 +99,8 @@ watch(() => route.path, () => {
   .drawer-close-btn {
     display: grid;
     place-items: center;
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
     margin-left: auto;
     border: none;
     border-radius: 10px;
@@ -118,7 +119,7 @@ watch(() => route.path, () => {
 }
 
 .app-sidebar {
-  width: 242px;
+  width: var(--sidebar-width);
   height: 100dvh;
   max-height: 100dvh;
   position: fixed;
@@ -140,19 +141,7 @@ watch(() => route.path, () => {
   color: var(--color-text);
   text-decoration: none;
 }
-.brand span {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  color: #ffffff;
-  background: var(--gradient-brand);
-  font-weight: 850;
-  font-size: 17px;
-  flex-shrink: 0;
-  box-shadow: 0 4px 12px rgba(0, 100, 224, 0.28);
-}
+.brand img { display:block; border-radius:10px; flex-shrink:0; }
 .brand-text {
   display: flex;
   flex-direction: column;
@@ -188,24 +177,23 @@ watch(() => route.path, () => {
 }
 .nav-group-title {
   font-size: 12px;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  font-weight: 600;
+  letter-spacing: normal;
   color: var(--color-text-muted);
   padding: 6px 10px 4px;
 }
 
 .app-sidebar nav a {
-  min-height: 38px;
+  min-height: 44px;
   border-radius: 9px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 12px;
+  gap: 12px;
+  padding: 8px 12px;
   color: var(--color-text-secondary);
   text-decoration: none;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 500;
   transition: all 0.14s ease;
   flex-shrink: 0;
 }
@@ -216,7 +204,7 @@ watch(() => route.path, () => {
 .app-sidebar nav a.active {
   color: var(--color-primary);
   background: var(--color-primary-soft);
-  font-weight: 750;
+  font-weight: 600;
 }
 
 .sidebar-bottom {
@@ -319,7 +307,7 @@ watch(() => route.path, () => {
 
 .plan-name-text {
   font-size: 12px;
-  font-weight: 750;
+  font-weight: 600;
   color: var(--color-text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -327,7 +315,7 @@ watch(() => route.path, () => {
 }
 
 .plan-badge-mini {
-  font-size: 9px;
+  font-size:12px;
   font-weight: 800;
   text-transform: uppercase;
   padding: 1.5px 6px;
@@ -356,7 +344,7 @@ watch(() => route.path, () => {
 .usage-label {
   display: flex;
   justify-content: space-between;
-  font-size: 11px;
+  font-size:12px;
   color: var(--color-text-muted);
 }
 .usage-label strong {
@@ -384,7 +372,7 @@ watch(() => route.path, () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11.5px;
+  font-size:12px;
   font-weight: 700;
   color: var(--color-primary);
   text-decoration: none;
@@ -398,7 +386,7 @@ watch(() => route.path, () => {
 /* Tablet compact view (641px to 1023px) */
 @media(max-width:1023px) and (min-width:641px){
   .app-sidebar {
-    width: 74px;
+    width: var(--sidebar-compact-width);
     padding: 16px 8px 12px;
   }
   .sidebar-top {
@@ -445,12 +433,14 @@ watch(() => route.path, () => {
     width: 270px;
     max-width: 86vw;
     transform: translateX(-100%);
+    visibility:hidden;
     transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1);
     box-shadow: 16px 0 40px rgba(15,23,42,.24);
     padding: calc(16px + env(safe-area-inset-top)) 14px calc(16px + env(safe-area-inset-bottom));
   }
   .app-sidebar.drawer-open {
     transform: translateX(0);
+    visibility:visible;
   }
 }
 </style>

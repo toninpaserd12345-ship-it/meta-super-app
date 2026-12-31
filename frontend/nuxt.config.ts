@@ -6,11 +6,11 @@ export default defineNuxtConfig({
   app: {
     head: {
       title: 'Packdee — E-Commerce & Ads Intelligence',
-      link: [{rel:'manifest',href:'/manifest.webmanifest'},{rel:'apple-touch-icon',href:'/icons/packdee-192.png'}],
+      link: [{rel:'manifest',href:'/manifest.webmanifest'},{rel:'apple-touch-icon',href:'/icons/packdee-180.png'},{rel:'icon',type:'image/svg+xml',href:'/icons/packdee.svg'},{rel:'icon',type:'image/png',sizes:'32x32',href:'/icons/packdee-32.png'}],
       meta: [
         { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content' },
         { name: 'description', content: 'Packdee - ລະບົບຈັດການຮ້ານຄ້າ, ອໍເດີ, ແຊັດ ແລະ ໂຄສະນາ ຄົບຈົບໃນບ່ອນດຽວ' },
-        { name: 'theme-color', content: '#F6F7FB' },
+        { name: 'theme-color', content: '#F5F6F8' },
       ],
     },
   },

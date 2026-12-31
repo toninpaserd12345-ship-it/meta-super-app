@@ -59,10 +59,10 @@ Every meaningful image has alt text derived from the real record name. Decorativ
 
 ## 5. Visual direction: Omnichannel Workbench
 
-The product is an operational workbench, not a collection of promotional cards. Its visual model matches the official Meta Business Suite enterprise language: a clean light navigation sidebar (`#FFFFFF`), a Facebook canvas (`#F0F2F5`), crisp white working surfaces, dense but readable rows, and the canonical Meta Blue (`#0064E0`) primary brand color with Meta gradient accents. Product truth, status, and relationships have priority over decoration.
+The product is an operational workbench, not a collection of promotional cards. Its visual model matches the official Meta Business Suite enterprise language: a clean light navigation sidebar (`#FFFFFF`), a soft neutral canvas (`#F5F6F8`), crisp white working surfaces, dense but readable rows, and the canonical Meta Blue (`#0064E0`) primary brand color with restrained blue accents. Product truth, status, and relationships have priority over decoration.
 
 - Avoid the “AI dashboard” look: no rainbow metric tiles, icon-heading-text card grids, ornamental gradients, floating glass navigation, fake sparklines, decorative badges, or cards nested inside cards.
-- One Material Design Icons family is used throughout. Icons are 18–22 px in controls and 16–18 px in dense rows. A colored icon tile is only valid when it communicates a real state.
+- One Material Design Icons family is used throughout. Icons are 22 px in navigation and primary controls, 18–20 px in dense rows. A colored icon tile is only valid when it communicates a real state.
 - Surfaces use a 12 px radius; controls use 8–10 px. Use borders for containment and soft offset shadow only for overlays.
 - KPI summaries form one divided strip instead of many floating cards. Tables and lists are the default for operational records.
 - Meta Blue (`#0064E0`) is reserved for primary action, selection, focus, and links. Green, amber, and red only communicate semantic state.
@@ -172,3 +172,12 @@ Users can return to completed steps without losing input. Disabled “Continue�
 - WCAG enhanced target size: https://www.w3.org/WAI/WCAG22/Understanding/target-size-enhanced
 - MDN Cache-Control: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control
 - MDN Request cache: https://developer.mozilla.org/en-US/docs/Web/API/Request/cache
+
+## 10. Workbench entry and navigation
+
+- Login is an independent, responsive screen: labeled email/password fields first, Facebook as the alternative, with no carrier credentials. A visible language selector and one primary submission action remain accessible without scrolling on typical phones. Password visibility is a 44px labeled toggle, and errors give recovery steps without exposing raw backend data.
+- Desktop groups use task-oriented names: daily work (overview, chat, leads), sales and inventory (orders, POS, products, warehouses), and channels and automation. Active navigation is derived from the route, including the owner overview.
+- Mobile prioritizes at most four permitted daily destinations plus a labeled Menu control; all secondary destinations remain in the drawer. No bottom-sheet filters. Permissions are exactly the existing route/backend claims, not broadened by the visual redesign.
+- Design tokens in `frontend/assets/tokens.css` and Vuetify theme in `frontend/config/theme.ts` own the neutral palette, contrast and typography. No page-level competing brand palette.
+
+- App icon: Packdee’s parcel-shaped monogram, solid Meta blue ground with white geometric strokes. Exact vector source at `frontend/public/icons/packdee.svg`; opaque maskable PNGs, Apple touch icon and browser favicon use the same visual.

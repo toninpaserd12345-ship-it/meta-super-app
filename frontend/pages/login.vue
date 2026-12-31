@@ -32,6 +32,7 @@ if (facebookResult === 'expired') {
 }
 
 async function loginWithFacebook() {
+  if (facebookLoading.value || emailLoading.value) return
   facebookLoading.value = true
   errorMessage.value = ''
   try {
@@ -48,6 +49,7 @@ async function loginWithFacebook() {
 }
 
 async function loginWithEmail() {
+  if (emailLoading.value || facebookLoading.value) return
   if (!email.value.trim() || !password.value) {
     errorMessage.value = l({
       lo: 'ກະລຸນາປ້ອນອີເມວ ແລະ ລະຫັດຜ່ານໃຫ້ຄົບຖ້ວນ',
@@ -62,11 +64,12 @@ async function loginWithEmail() {
     await login(email.value.trim(), password.value)
     await navigateTo('/')
   } catch (err: any) {
-    errorMessage.value = err?.statusMessage || err?.data?.message || err?.message || l({
+    const status = err?.statusCode ?? err?.response?.status
+    errorMessage.value = status === 401 || status === 403 || status === 400 ? l({
       lo: 'ອີເມວ ຫຼື ລະຫັດຜ່ານບໍ່ຖືກຕ້ອງ ກະລຸນາກວດສອບຄືນ',
       th: 'อีเมลหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง',
-      en: 'Invalid email or password. Please try again.'
-    })
+      en: 'Check your email and password and try again.'
+    }) : l({lo:'ເຂົ້າລະບົບບໍ່ສຳເລັດ. ກວດອິນເຕີເນັດ ແລ້ວລອງໃໝ່.',th:'เข้าสู่ระบบไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่',en:'Unable to sign in. Check your connection and try again.'})
     emailLoading.value = false
   }
 }
@@ -75,47 +78,84 @@ async function loginWithEmail() {
 
 <template>
   <main class="signin-shell">
-    <section class="signin-panel">
-      <header class="signin-brand">
-        <span class="signin-mark">P</span>
-        <strong>Packdee</strong>
+    <header class="signin-top">
+      <div class="signin-brand"><img src="/icons/packdee.svg" width="40" height="40" alt=""/><strong>Packdee</strong></div>
+      <label class="signin-language">
+        <v-icon icon="mdi-web" size="20" aria-hidden="true"/>
         <select :value="locale" :aria-label="l({lo:'ພາສາ',th:'ภาษา',en:'Language'})"
           @change="setLocale(($event.target as HTMLSelectElement).value as typeof locale)">
           <option value="lo">ລາວ</option><option value="th">ไทย</option><option value="en">English</option>
         </select>
-      </header>
-      <h1>{{ l({lo:'ເຂົ້າສູ່ຮ້ານຂອງເຈົ້າ',th:'เข้าสู่ร้านของคุณ',en:'Sign in to your shop'}) }}</h1>
-      <v-alert v-if="errorMessage" type="error" variant="tonal" class="mb-4" role="alert">{{ errorMessage }}</v-alert>
-      <v-btn block color="primary" variant="flat" prepend-icon="mdi-facebook" :loading="facebookLoading" :disabled="emailLoading" @click="loginWithFacebook">
-        {{ l({lo:'ເຂົ້າດ້ວຍ Facebook',th:'เข้าสู่ระบบด้วย Facebook',en:'Continue with Facebook'}) }}
-      </v-btn>
-      <p class="signin-separator">{{ l({lo:'ຫຼື ໃຊ້ອີເມວ',th:'หรือใช้อีเมล',en:'Or use email'}) }}</p>
-      <form class="signin-form" @submit.prevent="loginWithEmail">
-        <v-text-field v-model="email" type="email" autocomplete="email" required hide-details :label="l({lo:'ອີເມວ',th:'อีเมล',en:'Email'})"/>
-        <v-text-field v-model="password" :type="showPassword ? 'text' : 'password'" autocomplete="current-password" required hide-details
-          :label="l({lo:'ລະຫັດຜ່ານ',th:'รหัสผ่าน',en:'Password'})">
-          <template #append-inner>
-            <v-btn type="button" variant="text" :icon="showPassword ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
-              :aria-label="showPassword ? l({lo:'ເຊື່ອງລະຫັດ',th:'ซ่อนรหัสผ่าน',en:'Hide password'}) : l({lo:'ສະແດງລະຫັດ',th:'แสดงรหัสผ่าน',en:'Show password'})"
-              @click="showPassword = !showPassword"/>
-          </template>
-        </v-text-field>
-        <v-btn block type="submit" variant="outlined" color="primary" :loading="emailLoading" :disabled="facebookLoading">
-          {{ l({lo:'ເຂົ້າສູ່ລະບົບ',th:'เข้าสู่ระบบ',en:'Sign in'}) }}
-        </v-btn>
-      </form>
-    </section>
+        <v-icon icon="mdi-chevron-down" size="18" aria-hidden="true"/>
+      </label>
+    </header>
+    <div class="signin-content">
+      <aside class="signin-intro" aria-labelledby="signin-intro-title">
+        <h2 id="signin-intro-title">{{ l({lo:'ທຸກວຽກຂອງຮ້ານ ຢູ່ບ່ອນດຽວ.',th:'ทุกงานของร้าน อยู่ในที่เดียว',en:'Your shop. One workspace.'}) }}</h2>
+        <p>{{ l({lo:'ຈັດການການຂາຍຕັ້ງແຕ່ແຊັດຈົນຮອດຂົນສົ່ງ.',th:'จัดการการขายตั้งแต่แชทจนถึงขนส่ง',en:'Manage your sales from the first conversation to delivery.'}) }}</p>
+        <ul class="signin-workflow">
+          <li><v-icon icon="mdi-forum-outline" size="24"/><span>{{l({lo:'ຕອບລູກຄ້າ',th:'ตอบลูกค้า',en:'Reply to customers'})}}</span></li>
+          <li><v-icon icon="mdi-receipt-text-outline" size="24"/><span>{{l({lo:'ສ້າງອໍເດີ ແລະຈັດການສິນຄ້າ',th:'สร้างออเดอร์และจัดการสินค้า',en:'Create orders and manage stock'})}}</span></li>
+          <li><v-icon icon="mdi-truck-outline" size="24"/><span>{{l({lo:'ຕິດຕາມພັດສະດຸ',th:'ติดตามพัสดุ',en:'Track shipments'})}}</span></li>
+        </ul>
+      </aside>
+      <section class="signin-panel" aria-labelledby="signin-title">
+        <h1 id="signin-title">{{ l({lo:'ເຂົ້າສູ່ລະບົບ',th:'เข้าสู่ระบบ',en:'Sign in'}) }}</h1>
+        <p class="signin-subtitle">{{ l({lo:'ເຂົ້າສູ່ຮ້ານຄ້າ Packdee ຂອງເຈົ້າ',th:'เข้าสู่ร้านค้า Packdee ของคุณ',en:'Access your Packdee workspace.'}) }}</p>
+        <div v-if="errorMessage" class="signin-error" role="alert"><v-icon icon="mdi-alert-circle-outline" size="20"/><span>{{ errorMessage }}</span></div>
+        <form class="signin-form" @submit.prevent="loginWithEmail">
+          <label for="signin-email">{{l({lo:'ອີເມວ',th:'อีเมล',en:'Email'})}}</label>
+          <input id="signin-email" v-model="email" type="email" name="email" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" required placeholder="name@example.com" :disabled="emailLoading || facebookLoading"/>
+          <label for="signin-password">{{l({lo:'ລະຫັດຜ່ານ',th:'รหัสผ่าน',en:'Password'})}}</label>
+          <div class="signin-password">
+            <input id="signin-password" v-model="password" :type="showPassword ? 'text' : 'password'" name="password" autocomplete="current-password" required :disabled="emailLoading || facebookLoading"/>
+            <button class="signin-eye" type="button" :aria-pressed="showPassword" :aria-label="showPassword ? l({lo:'ເຊື່ອງລະຫັດ',th:'ซ่อนรหัสผ่าน',en:'Hide password'}) : l({lo:'ສະແດງລະຫັດ',th:'แสดงรหัสผ่าน',en:'Show password'})" @click="showPassword = !showPassword"><v-icon :icon="showPassword ? 'mdi-eye-off-outline' : 'mdi-eye-outline'" size="22"/></button>
+          </div>
+          <v-btn class="signin-submit" block type="submit" variant="flat" color="primary" :loading="emailLoading" :disabled="facebookLoading">{{ l({lo:'ເຂົ້າສູ່ລະບົບ',th:'เข้าสู่ระบบ',en:'Sign in'}) }}</v-btn>
+        </form>
+        <div class="signin-separator"><span>{{ l({lo:'ຫຼື',th:'หรือ',en:'or'}) }}</span></div>
+        <v-btn class="signin-facebook" block variant="outlined" :loading="facebookLoading" :disabled="emailLoading" @click="loginWithFacebook"><v-icon icon="mdi-facebook" size="22" class="mr-2" color="primary"/>{{ l({lo:'ສືບຕໍ່ດ້ວຍ Facebook',th:'ดำเนินการต่อด้วย Facebook',en:'Continue with Facebook'}) }}</v-btn>
+      </section>
+    </div>
+    <footer class="signin-foot">{{ l({lo:'Packdee · ລະບົບຈັດການຮ້ານຄ້າ',th:'Packdee · ระบบจัดการร้านค้า',en:'Packdee · Commerce workspace'}) }}</footer>
   </main>
 </template>
 
 <style scoped>
-.signin-shell { min-height:100dvh; display:grid; place-items:center; padding:24px 16px; background:linear-gradient(155deg,#eaf2ff,#f8f9fc 48%); }
-.signin-panel { width:min(100%,440px); padding:clamp(20px,5vw,32px); background:var(--color-surface); border:1px solid var(--color-border-subtle); border-radius:24px; }
-.signin-brand { display:flex; align-items:center; gap:10px; }
-.signin-brand select { margin-inline-start:auto; padding-inline:8px; min-height:44px; }
-.signin-mark { display:grid; place-items:center; width:40px; height:40px; border-radius:12px; background:var(--color-primary-soft); color:var(--color-primary); font-size:21px; font-weight:700; }
-.signin-panel h1 { margin:24px 0 16px; font-size:clamp(22px,5vw,28px); }
-.signin-separator { margin:16px 0; text-align:center; color:var(--color-text-secondary); font-size:13px; }
-.signin-form { display:grid; gap:12px; }
-.signin-form :deep(input.v-field__input) { border:0; background:transparent; }
+.signin-shell { min-height:100dvh; display:flex; flex-direction:column; background:var(--color-surface); padding:0 max(24px,calc((100vw - 1120px)/2)); }
+.signin-top { min-height:82px; display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.signin-brand { display:flex; align-items:center; gap:10px; font-size:21px; font-weight:700; }
+.signin-brand img { border-radius:10px; flex:none; }
+.signin-language { display:flex; align-items:center; gap:6px; color:var(--color-text-secondary); position:relative; }
+.signin-language select { appearance:none; min-height:44px; padding:0 24px 0 4px; border:0; background:transparent; color:var(--color-text); cursor:pointer; font-size:14px; }
+.signin-language > .v-icon:last-child { position:absolute; right:0; pointer-events:none; }
+.signin-content { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,440px); align-items:center; gap:clamp(36px,7vw,100px); flex:1; padding:48px 0; }
+.signin-intro { max-width:560px; padding:40px; border-radius:16px; background:var(--color-primary-softer); color:var(--color-text); }
+.signin-intro h2 { font-size:2rem; font-weight:700; margin:0 0 14px; line-height:1.5; }
+.signin-intro p { margin:0; font-size:16px; color:var(--color-text-secondary); }
+.signin-workflow { list-style:none; margin:30px 0 0; padding:0; }
+.signin-workflow li { display:flex; align-items:center; gap:14px; min-height:58px; font-size:15px; font-weight:600; }
+.signin-workflow li + li { border-top:1px solid var(--color-primary-border); }
+.signin-workflow .v-icon { flex:none; color:var(--color-primary); }
+.signin-panel { width:100%; padding:0; }
+.signin-panel h1 { margin:0 0 6px; font-size:1.75rem; font-weight:700; }
+.signin-subtitle { margin:0 0 28px; color:var(--color-text-secondary); font-size:15px; }
+.signin-form { display:flex; flex-direction:column; gap:0; }
+.signin-form label { margin:0 0 8px; font-size:14px; font-weight:600; }
+.signin-form input { width:100%; min-width:0; min-height:52px; padding:12px 14px; border:1px solid var(--color-border-strong); border-radius:10px; color:var(--color-text); background:var(--color-surface); font-size:16px; }
+.signin-form input:focus { border-color:var(--color-primary); outline:2px solid var(--color-primary-border); outline-offset:0; }
+#signin-email { margin-bottom:20px; }
+.signin-password { position:relative; }
+.signin-password input { padding-right:58px; }
+.signin-eye { position:absolute; right:4px; top:4px; min-width:44px; min-height:44px; display:grid; place-items:center; border:0; border-radius:8px; background:transparent; color:var(--color-text-secondary); cursor:pointer; }
+.signin-eye:hover { background:var(--color-surface-soft); }
+.signin-panel :deep(.v-btn) { min-height:52px !important; font-size:15px; }
+.signin-submit { margin-top:24px; }
+.signin-facebook { color:var(--color-text) !important; border-color:var(--color-border-strong) !important; }
+.signin-separator { display:flex; align-items:center; gap:14px; margin:22px 0; font-size:13px; color:var(--color-text-secondary); }
+.signin-separator:before,.signin-separator:after { content:''; flex:1; height:1px; background:var(--color-border-subtle); }
+.signin-foot { padding:20px 0 max(24px,env(safe-area-inset-bottom)); text-align:center; font-size:12px; color:var(--color-text-secondary); }
+.signin-error { display:flex; align-items:flex-start; gap:9px; padding:12px; margin-bottom:20px; border:1px solid var(--color-error-border); border-radius:10px; color:var(--color-error); background:var(--color-error-soft); font-size:14px; }
+@media(max-width:820px) { .signin-content { grid-template-columns:minmax(0,440px); justify-content:center; align-content:center; padding:32px 0 48px; } .signin-intro { display:none; } }
+@media(max-width:480px) { .signin-shell { padding:0 20px; } .signin-top { min-height:68px; padding-top:env(safe-area-inset-top); } .signin-content { align-content:start; padding:48px 0 28px; } .signin-panel h1 { font-size:1.5rem; } .signin-subtitle { margin-bottom:24px; } }
 </style>

@@ -5,7 +5,7 @@ definePageMeta({ middleware: 'auth' })
 
 const router = useRouter()
 const { can } = useAuth()
-const { locale } = useLocale()
+const { locale, l } = useLocale()
 if (!can('pages:read')) throw createError({ statusCode: 403, statusMessage: 'You do not have permission to view Reply Sets.' })
 
 const { data: setData, pending, error, refresh } = await useApi<ReplySet[]>('/proxy/api/v1/replies')
@@ -106,9 +106,9 @@ async function deleteSet() {
 </script>
 
 <template>
-  <AppPageHeader :title="locale === 'lo' ? 'ຊຸດຂໍ້ຄວາມຕອບກັບ' : 'Reply Sets'">
-      <v-btn variant="outlined" prepend-icon="mdi-robot-happy-outline" to="/auto-replies">{{ locale==='lo'?'ຈັດການ Automation':'Manage Automations' }}</v-btn>
-      <v-btn color="primary" prepend-icon="mdi-plus" :disabled="!can('pages:connect')" @click="openCreateDialog">{{ locale==='lo'?'ສ້າງຊຸດຂໍ້ຄວາມໃໝ່':'Create Reply Set' }}</v-btn>
+  <AppPageHeader :title="l({lo:'ຊຸດຂໍ້ຄວາມ',th:'ชุดข้อความ',en:'Reply sets'})">
+      <v-btn variant="text" prepend-icon="mdi-lightning-bolt-outline" to="/auto-replies">{{ locale==='lo'?'ຈັດການ Automation':'Manage Automations' }}</v-btn>
+      <v-btn color="primary" prepend-icon="mdi-plus" :disabled="!can('pages:connect')" @click="openCreateDialog">{{l({lo:'ສ້າງຊຸດໃໝ່',th:'สร้างชุดใหม่',en:'New reply set'})}}</v-btn>
   </AppPageHeader>
 
   <v-alert v-if="notice" :type="noticeType" variant="tonal" closable class="mb-4" @click:close="notice=''">{{ notice }}</v-alert>

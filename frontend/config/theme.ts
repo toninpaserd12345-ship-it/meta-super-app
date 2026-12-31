@@ -2,8 +2,8 @@
 export const themeColors = {
   primary: '#0064E0', // Official Meta Blue
   secondary: '#1877F2', // Facebook Blue
-  background: '#F0F2F5', // Facebook Canvas Gray
+  background: '#F5F6F8', // Facebook Canvas Gray
   surface: '#FFFFFF',
-  text: '#050505',
-  error: '#FA383E',
+  text: '#17212D',
+  error: '#B4232C',
 } as const

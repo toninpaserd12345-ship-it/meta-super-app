@@ -226,7 +226,7 @@ input::placeholder{color:#677b93}
 .primary{width:100%;background:#2465bf;color:#fff;border:1px solid #2465bf;padding:11px 14px}
 .primary .v-icon:last-child{margin-left:auto}.primary .v-icon:first-child:not(:last-child){margin-right:0}
 .secondary{border:1px solid #bbd1ec;background:#f7faff;color:#20599e;padding:9px 12px}.privacy{display:flex;align-items:flex-start;gap:8px;color:#62748a;font-size:12px}.privacy .v-icon{flex:none}
-.feedback{display:flex;gap:8px;color:#9b2030;background:#fff1f2;border:1px solid #f4c7cf;border-radius:12px;padding:12px;font-size:14px}.feedback small{display:block;font-size:11px;line-height:1.5;color:#80515a}
+.feedback{display:flex;gap:8px;color:#9b2030;background:#fff1f2;border:1px solid #f4c7cf;border-radius:12px;padding:12px;font-size:14px}.feedback small{display:block;font-size:12px;line-height:1.5;color:#80515a}
 .account-row{display:grid;grid-template-columns:42px minmax(0,1fr) auto;align-items:center;gap:12px}.account-row span{color:#596b80;font-size:14px}
 .simple-flow{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;color:#576c82;font-size:12px}
 .simple-flow .v-icon{font-size:16px;color:#8194ab}
