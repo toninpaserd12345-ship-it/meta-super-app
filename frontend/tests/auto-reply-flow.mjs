@@ -49,6 +49,9 @@ const $fetch=fetchFixtures;
 `
 const tests = `
 openEditor();
+assert.equal(savedDraft.value,null);assert.equal(store.size,0);
+saveDraft();assert.equal(view.value,'list');assert.equal(savedDraft.value,null);
+openEditor();
 draft.value.name='Synthetic campaign rule';
 picker.value='page';pick('pg');
 changeTab('post');await loadTargets();

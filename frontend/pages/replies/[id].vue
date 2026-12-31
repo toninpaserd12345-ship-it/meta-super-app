@@ -1,23 +1,32 @@
 <script setup lang="ts">
 import type { ReplyItem, ReplyItemType, ReplySet } from '~/types/automation'
 import { normalizeMediaFile } from '~/composables/useMediaUpload'
+import { onBeforeRouteLeave } from 'vue-router'
 
 definePageMeta({ middleware: 'auth' })
 
 const route = useRoute()
 const router = useRouter()
-const { can } = useAuth()
+const { can, activeAccount } = useAuth()
+const editorAccountId = activeAccount.value?.id
 const { locale, l } = useLocale()
+const tr = (lo:string, th:string, en:string) => l({lo,th,en})
+const canEdit = computed(()=>can('pages:connect') && !!editorAccountId && activeAccount.value?.id===editorAccountId)
 if (!can('pages:read')) throw createError({ statusCode: 403, statusMessage: 'You do not have permission to view Reply Sets.' })
 
 const { data: replySet, pending, error, refresh } = await useApi<ReplySet>(`/proxy/api/v1/replies/${String(route.params.id)}`)
 const name = ref('')
-const items = ref<ReplyItem[]>([])
+type EditableReplyItem = ReplyItem & { editorKey: string }
+let editorSequence = 0
+const keyForEditor = () => 'reply-item-' + (++editorSequence)
+const items = ref<EditableReplyItem[]>([])
 const saving = ref(false)
 const uploadingIndex = ref(-1)
 const notice = ref('')
 const noticeType = ref<'success' | 'error'>('success')
 const previewOpen = ref(false)
+const requestingMic = ref(false)
+let editorDisposed = false
 const viewerUrl = ref('')
 const viewerType = ref<'image' | 'video'>('image')
 const viewerOpen = ref(false)
@@ -34,36 +43,50 @@ watch(replySet, (value) => {
   name.value = value.name
   items.value = [...(value.items || [])]
     .sort((first, second) => first.orderIndex - second.orderIndex)
-    .map(item => ({ ...item, isEnabled: item.isEnabled !== false }))
+    .map(item => ({ ...item, editorKey:keyForEditor(), isEnabled: item.isEnabled !== false }))
 }, { immediate: true })
 
+const validMediaUrl = (value: string) => {
+  try { const url=new URL(value.trim());return url.protocol==='https:' && !!url.hostname && !url.username && !url.password } catch { return false }
+}
+const validReplyItem = (item: ReplyItem) => !item.isEnabled || Boolean(item.content.trim() && (item.type === 'text' || validMediaUrl(item.content)))
 const canSave = computed(() => Boolean(
   name.value.trim()
   && items.value.length
   && items.value.some(item => item.isEnabled)
-  && items.value.every(item => !item.isEnabled || item.content.trim()),
+  && items.value.every(validReplyItem),
 ))
 
-const messageTypes: Array<{ type: ReplyItemType; label: string; description: string; icon: string }> = [
-  { type: 'text', label: 'Text', description: 'Message with product variables', icon: 'mdi-text' },
-  { type: 'image', label: 'Image', description: 'Upload or use an HTTPS URL', icon: 'mdi-image-outline' },
-  { type: 'video', label: 'Video', description: 'Send a product video', icon: 'mdi-video-outline' },
-  { type: 'audio', label: 'Audio', description: 'Send a voice or audio file', icon: 'mdi-microphone-outline' },
-]
+const messageTypes = computed<Array<{type:ReplyItemType;label:string;description:string;icon:string}>>(()=>[
+  {type:'text',label:tr('ຂໍ້ຄວາມ','ข้อความ','Text'),description:tr('ພິມຂໍ້ຄວາມ','พิมพ์ข้อความ','Write message'),icon:'mdi-text'},
+  {type:'image',label:tr('ຮູບ','รูปภาพ','Image'),description:tr('ເພີ່ມຮູບ','เพิ่มรูป','Add image'),icon:'mdi-image-outline'},
+  {type:'video',label:tr('ວິດີໂອ','วิดีโอ','Video'),description:tr('ເພີ່ມວິດີໂອ','เพิ่มวิดีโอ','Add video'),icon:'mdi-video-outline'},
+  {type:'audio',label:tr('ສຽງ','เสียง','Audio'),description:tr('ເພີ່ມສຽງ','เพิ่มเสียง','Add audio'),icon:'mdi-microphone-outline'},
+])
+const actionsLocked = computed(()=>!canEdit.value || saving.value || uploadingIndex.value !== -1 || recordingIndex.value !== -1 || requestingMic.value)
+const cleanItems = () => items.value.map(({editorKey,...item},index)=>({...item,orderIndex:index}))
+const changed = computed(()=>Boolean(replySet.value && (name.value.trim()!==replySet.value.name || JSON.stringify(cleanItems().map(({type,content,isEnabled})=>({type,content,isEnabled})))!==JSON.stringify([...(replySet.value.items||[])].sort((a,b)=>a.orderIndex-b.orderIndex).map(({type,content,isEnabled})=>({type,content,isEnabled:isEnabled!==false}))))))
 
 function addItem(type: ReplyItemType) {
-  items.value.push({ type, content: '', orderIndex: items.value.length, isEnabled: true })
+  if(actionsLocked.value)return
+  const editorKey=keyForEditor()
+  items.value.push({ type, content: '', orderIndex: items.value.length, isEnabled: true, editorKey })
+  if(import.meta.client)void nextTick(()=>document.getElementById(editorKey)?.scrollIntoView({block:'start',behavior:'smooth'}))
 }
 
 function removeItem(index: number) {
+  if(actionsLocked.value)return
   items.value.splice(index, 1)
 }
 
 function duplicateItem(index: number) {
+  if(actionsLocked.value)return
   const item = items.value[index]
   if (!item) return
   items.value.splice(index + 1, 0, {
     ...item,
+    editorKey:keyForEditor(),
+    id:undefined,
     content: item.content,
     orderIndex: index + 1,
     isEnabled: true,
@@ -71,11 +94,12 @@ function duplicateItem(index: number) {
 }
 
 function insertVariable(index: number, variable: string) {
-  if (!items.value[index]) return
+  if (actionsLocked.value || !items.value[index]) return
   items.value[index].content = (items.value[index].content ? items.value[index].content + ' ' : '') + variable
 }
 
 function moveItem(index: number, direction: number) {
+  if(actionsLocked.value)return
   const target = index + direction
   if (target < 0 || target >= items.value.length) return
   const current = items.value[index]
@@ -121,10 +145,16 @@ const mediaRecorder = ref<MediaRecorder | null>(null)
 const audioChunks = ref<Blob[]>([])
 const recordingTime = ref(0)
 let recordingTimer: any = null
+let recordingStream: MediaStream | null = null
 
 async function startRecording(index: number) {
+  if(actionsLocked.value || !items.value[index])return
+  const target=items.value[index].editorKey
+  requestingMic.value=true
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    if(editorDisposed || !canEdit.value || items.value[index]?.editorKey!==target){stream.getTracks().forEach(track=>track.stop());return}
+    recordingStream=stream
     const recorder = new MediaRecorder(stream)
     mediaRecorder.value = recorder
     audioChunks.value = []
@@ -137,11 +167,13 @@ async function startRecording(index: number) {
 
     recorder.onstop = async () => {
       stream.getTracks().forEach(track => track.stop())
-      if (audioChunks.value.length === 0) return
+      recordingStream=null
+      if (editorDisposed || audioChunks.value.length === 0 || items.value[index]?.editorKey!==target) {recordingIndex.value=-1;return}
       const mimeType = recorder.mimeType || 'audio/webm'
       const audioBlob = new Blob(audioChunks.value, { type: mimeType })
       const ext = mimeType.includes('mp4') || mimeType.includes('m4a') ? '.m4a' : mimeType.includes('ogg') ? '.ogg' : '.webm'
       const file = new File([audioBlob], `voice_recording_${Date.now()}${ext}`, { type: mimeType })
+      recordingIndex.value=-1
       await uploadMedia(file, index)
     }
 
@@ -150,9 +182,10 @@ async function startRecording(index: number) {
       recordingTime.value++
     }, 1000)
   } catch (err: any) {
+    recordingStream?.getTracks().forEach(track=>track.stop());recordingStream=null;recordingIndex.value=-1
     noticeType.value = 'error'
     notice.value = locale.value === 'lo' ? 'ບໍ່ສາມາດເຂົ້າເຖິງໄມໂຄຣໂຟນໄດ້ ກະລຸນາອະນຸຍາດການໃຊ້ໄມ' : 'Could not access microphone.'
-  }
+  } finally { requestingMic.value=false }
 }
 
 function stopRecording() {
@@ -163,10 +196,10 @@ function stopRecording() {
     clearInterval(recordingTimer)
     recordingTimer = null
   }
-  recordingIndex.value = -1
 }
 
 function triggerNativeUpload(index: number) {
+  if(actionsLocked.value)return
   const el = document.getElementById(`native-file-${index}`) as HTMLInputElement
   el?.click()
 }
@@ -174,7 +207,8 @@ function triggerNativeUpload(index: number) {
 async function uploadMedia(value: unknown, index: number) {
   const files = extractFiles(value)
   const rawFile = files[0]
-  if (!rawFile || !items.value[index]) return
+  if (!rawFile || !items.value[index] || actionsLocked.value || editorDisposed) return
+  const target=items.value[index].editorKey
 
   uploadingIndex.value = index
   notice.value = ''
@@ -194,11 +228,14 @@ async function uploadMedia(value: unknown, index: number) {
     return
   }
   try {
+    if(editorDisposed || !canEdit.value)return
     const formData = new FormData()
     formData.append('file', file)
     formData.append('folder', 'replies')
-    const result = await $fetch<{ url: string }>('/api/proxy/api/v1/storage/upload', { method: 'POST', body: formData })
-    items.value[index].content = result.url
+    const result = await $fetch<{ url: string }>('/api/proxy/api/v1/storage/upload', { method: 'POST', headers:{'X-Packdee-Workspace':editorAccountId!}, body: formData })
+    const item=items.value.find(i=>i.editorKey===target)
+    if(!item || editorDisposed || !canEdit.value)return
+    item.content = result.url
     noticeType.value = 'success'
     notice.value = locale.value === 'lo' ? 'ອັບໂຫລດໄຟລ໌ຂຶ້ນ Cloudflare R2 ສຳເລັດແລ້ວ!' : 'File uploaded to Cloudflare R2 successfully!'
   } catch (error) {
@@ -210,25 +247,26 @@ async function uploadMedia(value: unknown, index: number) {
 }
 
 async function saveChanges() {
-  if (!replySet.value || !canSave.value || saving.value || uploadingIndex.value !== -1 || !can('pages:connect')) return
+  if (!replySet.value || !canSave.value || !changed.value || actionsLocked.value) return
   saving.value = true
   notice.value = ''
-  const formattedItems = items.value.map((item, index) => ({ ...item, orderIndex: index }))
+  const formattedItems = cleanItems()
   try {
     if (name.value.trim() !== replySet.value.name) {
       await $fetch(`/api/proxy/api/v1/replies/${replySet.value.id}`, {
-        method: 'PUT',
+        method: 'PUT', headers:{'X-Packdee-Workspace':editorAccountId!},
         body: { name: name.value.trim() },
       })
     }
+    if(editorDisposed || !canEdit.value)return
     await $fetch(`/api/proxy/api/v1/replies/${replySet.value.id}/items`, {
-      method: 'PUT',
+      method: 'PUT', headers:{'X-Packdee-Workspace':editorAccountId!},
       body: { items: formattedItems },
     })
     clearApiCache('/proxy/api/v1/replies')
     await refresh()
     noticeType.value = 'success'
-    notice.value = 'Reply Set saved and ready to use.'
+    notice.value = tr('ບັນທຶກຊຸດຂໍ້ຄວາມແລ້ວ','บันทึกชุดข้อความแล้ว','Reply set saved.')
   } catch (error) {
     noticeType.value = 'error'
     notice.value = errorMessage(error, 'Unable to save this Reply Set.')
@@ -236,24 +274,26 @@ async function saveChanges() {
     saving.value = false
   }
 }
+onBeforeRouteLeave(()=>{
+  if(saving.value || uploadingIndex.value!==-1 || recordingIndex.value!==-1 || requestingMic.value)return false
+  return !changed.value || confirm(tr('ອອກຈາກໜ້ານີ້ໂດຍບໍ່ບັນທຶກ?','ออกโดยไม่บันทึก?','Leave without saving changes?'))
+})
+onBeforeUnmount(()=>{
+  editorDisposed=true
+  if(recordingTimer)clearInterval(recordingTimer)
+  if(mediaRecorder.value && mediaRecorder.value.state!=='inactive')mediaRecorder.value.stop()
+  recordingStream?.getTracks().forEach(track=>track.stop());recordingStream=null
+})
 </script>
 
 <template>
-  <div>
-    <div class="back-row"><v-btn variant="text" prepend-icon="mdi-arrow-left" @click="router.push('/replies')">All Reply Sets</v-btn></div>
+  <div class="reply-editor packdee-focus-editor">
+    <div class="back-row"><v-btn variant="text" prepend-icon="mdi-arrow-left" :disabled="recordingIndex!==-1 || uploadingIndex!==-1 || saving" @click="router.push('/replies')">{{tr('ຊຸດຂໍ້ຄວາມ','ชุดข้อความ','Reply sets')}}</v-btn></div>
 
     <section v-if="replySet" class="page-head">
       <div>
         <h1>{{ replySet.name }}</h1>
         <span>{{ locale==='lo'?'ຈັດລຳດັບຂໍ້ຄວາມຕາມລຳດັບທີ່ຕ້ອງການໃຫ້ລູກຄ້າໄດ້ຮັບ':'Arrange messages in the exact order customers should receive them.' }}</span>
-      </div>
-      <div class="d-flex align-center gap-2">
-        <v-btn variant="outlined" prepend-icon="mdi-eye-outline" @click="previewOpen = true">
-          {{ locale==='lo'?'ເບິ່ງຕົວຢ່າງແຊັດ':'Preview Chat' }}
-        </v-btn>
-        <v-btn color="primary" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="!can('pages:connect') || !canSave || uploadingIndex !== -1" @click="saveChanges">
-          {{ locale==='lo'?'ບັນທຶກຊຸດຂໍ້ຄວາມ':'Save changes' }}
-        </v-btn>
       </div>
     </section>
 
@@ -263,55 +303,53 @@ async function saveChanges() {
 
     <template v-else-if="replySet">
       <section class="name-panel">
-        <v-text-field v-model="name" :label="locale==='lo'?'ຊື່ຊຸດຂໍ້ຄວາມ':'Reply Set name'" variant="outlined" maxlength="120" counter hide-details/>
-        <v-alert type="info" variant="tonal" density="compact">
-          {{ locale==='lo'?'ຊຸດຂໍ້ຄວາມນີ້ໃຊ້ໄດ້ກັບທຸກຊ່ອງທາງ Messenger & WhatsApp ທີ່ຮ້ານນີ້ເຊື່ອມຕໍ່. ຄລິກປຸ່ມຕົວປ່ຽນລຸ່ມນີ້ເພື່ອດຶງຊື່/ລາຄາສິນຄ້າອັດຕະໂນມັດ.':'This Reply Set belongs to the current store and triggers across all channels. Use the variable buttons below to insert product details dynamically.' }}
-        </v-alert>
+        <v-text-field v-model="name" :readonly="actionsLocked" :label="locale==='lo'?'ຊື່ຊຸດຂໍ້ຄວາມ':'Reply Set name'" variant="outlined" maxlength="120" counter hide-details/>
+        <p class="reply-help">{{tr('ຈັດລຳດັບແຕ່ເທິງລົງລຸ່ມ. ການບັນທຶກຈະມີຜົນຕໍ່ Automation ທີ່ໃຊ້ຊຸດນີ້.','จัดลำดับจากบนลงล่าง การบันทึกมีผลกับ Automation ที่ใช้ชุดนี้','Messages are sent in order. Saving updates automations using this set.')}}</p>
       </section>
 
       <div class="builder-layout">
-        <main class="sequence" aria-label="Message sequence">
-          <div class="sequence-head">
-            <div><small>MESSAGE SEQUENCE</small><strong>{{ items.length }} step{{ items.length === 1 ? '' : 's' }}</strong></div>
-            <span>{{ locale==='lo'?'ລະບົບຈະສົ່ງຈາກເທິງລົງລຸ່ມ ພ້ອມໜ່ວງເວລາການພິມ 1-2 ວິ':'Sends top to bottom with 1-2s humanized typing simulation' }}</span>
+        <section class="sequence" :aria-label="tr('ລຳດັບຂໍ້ຄວາມ','ลำดับข้อความ','Message sequence')">
+          <div class="sequence-head"><div><h2>{{tr('ລຳດັບຂໍ້ຄວາມ','ลำดับข้อความ','Message sequence')}}</h2><span>{{items.filter(i=>i.isEnabled).length}} / {{items.length}} {{tr('ເປີດໃຊ້','เปิดใช้','enabled')}}</span></div><span v-if="changed">{{tr('ຍັງບໍ່ບັນທຶກ','ยังไม่บันทึก','Unsaved changes')}}</span></div>
+          <div v-if="canEdit" class="add-message-controls" :aria-label="tr('ເພີ່ມຂໍ້ຄວາມ','เพิ่มข้อความ','Add message')">
+            <button v-for="option in messageTypes" :key="option.type" type="button" :disabled="actionsLocked" @click="addItem(option.type)"><v-icon :icon="option.icon" size="20"/><span>{{option.label}}</span><v-icon icon="mdi-plus" size="14"/></button>
           </div>
           <section v-if="!items.length" class="sequence-empty">
             <v-icon icon="mdi-message-plus-outline" size="32"/>
             <h3>{{ locale==='lo'?'ເລີ່ມຕົ້ນເພີ່ມຂໍ້ຄວາມທຳອິດ':'Add the first message' }}</h3>
-            <p>{{ locale==='lo'?'ເລືອກປະເພດຂໍ້ຄວາມຈາກແຖບດ້ານຂວາ':'Choose a message type from the panel on the right.' }}</p>
+            <p>{{ locale==='lo'?'ເລືອກປະເພດຂໍ້ຄວາມດ້ານເທິງ':'Choose a message type above.' }}</p>
           </section>
-          <article v-for="(item,index) in items" :key="item.id || `${item.type}-${index}`" class="message-card" :class="{ disabled: !item.isEnabled }">
+          <article v-for="(item,index) in items" :key="item.editorKey" :id="item.editorKey" class="message-card" :class="{ disabled: !item.isEnabled }">
             <div class="order-controls">
-              <v-btn icon="mdi-chevron-up" variant="text" size="small" :disabled="index===0" :aria-label="`Move message ${index+1} up`" @click="moveItem(index,-1)"/>
+              <v-btn icon="mdi-chevron-up" variant="text" size="small" :disabled="actionsLocked || index===0" :aria-label="`Move message ${index+1} up`" @click="moveItem(index,-1)"/>
               <strong>{{ index + 1 }}</strong>
-              <v-btn icon="mdi-chevron-down" variant="text" size="small" :disabled="index===items.length-1" :aria-label="`Move message ${index+1} down`" @click="moveItem(index,1)"/>
+              <v-btn icon="mdi-chevron-down" variant="text" size="small" :disabled="actionsLocked || index===items.length-1" :aria-label="`Move message ${index+1} down`" @click="moveItem(index,1)"/>
             </div>
             <div class="message-editor">
               <div class="message-title">
-                <span><v-icon :icon="messageTypes.find(option=>option.type===item.type)?.icon" size="18"/>{{ item.type }}</span>
+                <span><v-icon :icon="messageTypes.find(option=>option.type===item.type)?.icon" size="18"/>{{ messageTypes.find(option=>option.type===item.type)?.label || item.type }}</span>
                 <div class="message-actions">
-                  <v-switch v-model="item.isEnabled" color="success" density="compact" hide-details :label="item.isEnabled ? (locale==='lo'?'ສົ່ງ':'Send') : (locale==='lo'?'ຂ້າມ':'Skip')"/>
-                  <v-btn icon="mdi-content-copy" variant="text" size="small" color="primary" :title="locale==='lo'?'ຄັດລອກຂັ້ນຕອນນີ້':'Duplicate'" :aria-label="`Duplicate message ${index+1}`" @click="duplicateItem(index)"/>
-                  <v-btn icon="mdi-delete-outline" variant="text" size="small" color="error" :aria-label="`Delete message ${index+1}`" @click="removeItem(index)"/>
+                  <v-switch v-model="item.isEnabled" :disabled="actionsLocked" color="success" density="compact" hide-details :label="item.isEnabled ? (locale==='lo'?'ສົ່ງ':'Send') : (locale==='lo'?'ຂ້າມ':'Skip')"/>
+                  <v-btn icon="mdi-content-copy" variant="text" size="small" color="primary" :title="locale==='lo'?'ຄັດລອກຂັ້ນຕອນນີ້':'Duplicate'" :aria-label="`Duplicate message ${index+1}`" :disabled="actionsLocked" @click="duplicateItem(index)"/>
+                  <v-btn icon="mdi-delete-outline" variant="text" size="small" color="error" :aria-label="`Delete message ${index+1}`" :disabled="actionsLocked" @click="removeItem(index)"/>
                 </div>
               </div>
 
               <!-- Variable & Emoji Helper for Text Items -->
-              <div v-if="item.type==='text'" class="d-flex align-center gap-1 flex-wrap mb-2">
+              <div v-if="item.type==='text' && canEdit" class="variable-controls d-flex align-center gap-1 flex-wrap mb-2">
                 <span class="text-caption text-medium-emphasis mr-1">{{ locale==='lo'?'ຕົວປ່ຽນ:':'Variables:' }}</span>
-                <v-chip size="x-small" variant="tonal" color="primary" @click="insertVariable(index, '{{product.name}}')">+ &#123;&#123;product.name&#125;&#125;</v-chip>
-                <v-chip size="x-small" variant="tonal" color="primary" @click="insertVariable(index, '{{product.price}}')">+ &#123;&#123;product.price&#125;&#125;</v-chip>
-                <v-chip size="x-small" variant="tonal" color="primary" @click="insertVariable(index, '{{product.description}}')">+ &#123;&#123;product.description&#125;&#125;</v-chip>
+                <v-chip size="small" variant="tonal" color="primary" :disabled="actionsLocked" @click="insertVariable(index, '{{product.name}}')">+ &#123;&#123;product.name&#125;&#125;</v-chip>
+                <v-chip size="small" variant="tonal" color="primary" :disabled="actionsLocked" @click="insertVariable(index, '{{product.price}}')">+ &#123;&#123;product.price&#125;&#125;</v-chip>
+                <v-chip size="small" variant="tonal" color="primary" :disabled="actionsLocked" @click="insertVariable(index, '{{product.description}}')">+ &#123;&#123;product.description&#125;&#125;</v-chip>
                 <span class="text-disabled mx-1">|</span>
-                <v-chip v-for="em in ['👍','❤️','😊','🙏','🔥','✅']" :key="em" size="x-small" variant="text" @click="insertVariable(index, em)">{{ em }}</v-chip>
+                <v-chip v-for="em in ['👍','❤️','😊','🙏','🔥','✅']" :key="em" size="small" variant="text" :disabled="actionsLocked" @click="insertVariable(index, em)">{{ em }}</v-chip>
               </div>
 
-              <v-textarea v-if="item.type==='text'" v-model="item.content" :label="locale==='lo'?'ເນື້ອໃນຂໍ້ຄວາມ':'Message text'" variant="outlined" rows="4" auto-grow maxlength="2000" counter hide-details/>
+              <v-textarea v-if="item.type==='text'" v-model="item.content" :readonly="actionsLocked" :label="locale==='lo'?'ເນື້ອໃນຂໍ້ຄວາມ':'Message text'" variant="outlined" rows="4" auto-grow maxlength="2000" counter hide-details/>
               <template v-else>
-                <div v-if="item.content" class="media-container mb-3">
+                <div v-if="validMediaUrl(item.content)" class="media-container mb-3">
                   <div v-if="item.type==='image'" class="position-relative">
                     <v-img
-                      :src="item.content"
+                      :src="item.content" :alt="tr('ຮູບໃນຂໍ້ຄວາມ','รูปในข้อความ','Message image')"
                       max-height="240"
                       contain
                       class="media-preview rounded-lg cursor-pointer"
@@ -371,14 +409,14 @@ async function saveChanges() {
                 </div>
 
                 <!-- Voice Recording Quick Bar if Audio -->
-                <div v-if="item.type==='audio'" class="voice-recorder-bar mb-3">
+                <div v-if="item.type==='audio' && canEdit" class="voice-recorder-bar mb-3">
                   <v-btn
                     v-if="recordingIndex !== index"
                     color="error"
                     variant="tonal"
                     prepend-icon="mdi-microphone"
                     size="small"
-                    @click="startRecording(index)"
+                    :disabled="actionsLocked" @click="startRecording(index)"
                   >
                     {{ locale==='lo'?' ກົດອັດສຽງດຽວນີ້ (Record Voice)':' Record Voice' }}
                   </v-btn>
@@ -391,9 +429,9 @@ async function saveChanges() {
                   </div>
                 </div>
 
-                <v-text-field v-model="item.content" :label="`${item.type} public HTTPS URL`" variant="outlined" prepend-inner-icon="mdi-link" hide-details class="mb-2"/>
+                <v-text-field v-model="item.content" :readonly="actionsLocked"  :label="tr('ລິ້ງສື່ HTTPS','ลิงก์สื่อ HTTPS','Media HTTPS URL')" variant="outlined" prepend-inner-icon="mdi-link" :error-messages="item.isEnabled && !!item.content && !validMediaUrl(item.content) ? [tr('ຕ້ອງເປັນ URL HTTPS ທີ່ຖືກຕ້ອງ','ต้องเป็น URL HTTPS ที่ถูกต้อง','Enter a valid HTTPS URL')] : []" hide-details="auto" class="mb-2"/>
 
-                <div class="upload-row">
+                <div v-if="canEdit" class="upload-row">
                   <input
                     :id="`native-file-${index}`"
                     type="file"
@@ -407,7 +445,7 @@ async function saveChanges() {
                     variant="outlined"
                     prepend-icon="mdi-cloud-upload-outline"
                     size="small"
-                    :loading="uploadingIndex === index"
+                     :disabled="actionsLocked" :loading="uploadingIndex === index"
                     @click="triggerNativeUpload(index)"
                   >
                     {{ locale==='lo' ? ` ເລືອກໄຟລ໌ ${item.type === 'audio' ? 'ສຽງ (Voice)' : item.type === 'video' ? 'ວິດີໂອ (Video)' : 'ຮູບພາບ'} ຂຶ້ນ Cloudflare` : ` Choose ${item.type} file` }}
@@ -417,41 +455,38 @@ async function saveChanges() {
               </template>
             </div>
           </article>
-        </main>
-
-        <aside class="toolbox">
-          <small>ADD MESSAGE</small><h3>{{ locale==='lo'?'ເລືອກປະເພດຂໍ້ຄວາມ':'Choose a type' }}</h3>
-          <button v-for="option in messageTypes" :key="option.type" @click="addItem(option.type)">
-            <span><v-icon :icon="option.icon"/></span><div><strong>{{ option.label }}</strong><small>{{ option.description }}</small></div><v-icon icon="mdi-plus" size="18"/>
-          </button>
-          <v-btn block color="primary" variant="tonal" class="mt-4" prepend-icon="mdi-robot-happy-outline" to="/auto-replies">{{ locale==='lo'?'ນຳໄປໃຊ້ໃນ Automation':'Use in Auto Reply' }}</v-btn>
-          <v-btn block variant="outlined" color="info" class="mt-2" prepend-icon="mdi-eye-outline" @click="previewOpen=true">{{ locale==='lo'?'ເບິ່ງຕົວຢ່າງລຳດັບຂໍ້ຄວາມ':'Preview sequence' }}</v-btn>
-        </aside>
+        </section>
       </div>
+      <p v-if="canEdit && changed && !canSave" class="reply-help" role="status">{{tr('ກວດຊື່ ແລະຂໍ້ຄວາມທີ່ເປີດໃຊ້. ສື່ຕ້ອງເປັນ HTTPS.','ตรวจชื่อและข้อความที่เปิดใช้ สื่อต้องเป็น HTTPS','Check the name and enabled messages; media must have valid HTTPS URLs.')}}</p>
+      <footer class="editor-actions reply-editor-actions">
+        <v-btn variant="outlined" prepend-icon="mdi-eye-outline" @click="previewOpen=true">{{tr('ຕົວຢ່າງ','ตัวอย่าง','Preview')}}</v-btn>
+        <v-btn v-if="canEdit" color="primary" variant="flat" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="actionsLocked || !canSave || !changed" @click="saveChanges">{{tr('ບັນທຶກ','บันทึก','Save')}}</v-btn>
+      </footer>
+      <NuxtLink v-if="!changed" class="reply-automation-link" to="/auto-replies">{{tr('ນຳໄປໃຊ້ໃນ Automation','ใช้ใน Automation','Use in automation')}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
 
       <!-- Live Preview Dialog -->
-      <v-dialog class="core-dialog" v-model="previewOpen" max-width="480">
+      <AppEditorDialog v-model="previewOpen" max-width="480" scrollable>
         <v-card rounded="xl" class="pa-4">
           <div class="d-flex align-center justify-between mb-3">
             <div class="d-flex align-center gap-2">
               <v-avatar color="primary" size="32"><v-icon icon="mdi-robot-outline" color="white" size="18"/></v-avatar>
               <div>
                 <strong class="text-subtitle-2">{{ replySet?.name }}</strong>
-                <div class="text-caption text-medium-emphasis">Customer Chat Preview</div>
+                <div class="text-caption text-medium-emphasis">{{tr('ຕົວຢ່າງແຊັດ · ບໍ່ໄດ້ສົ່ງຈິງ','ตัวอย่างแชท · ไม่ได้ส่งจริง','Chat preview · nothing sent')}}</div>
               </div>
             </div>
             <v-spacer/>
             <v-btn icon="mdi-close" variant="text" size="small" aria-label="Close reply preview" @click="previewOpen=false"/>
           </div>
-          <div class="chat-preview">
+          <v-card-text class="pa-0"><div class="chat-preview">
             <div v-for="(item, idx) in items.filter(i => i.isEnabled)" :key="idx" class="chat-preview-item">
-              <div class="text-caption text-disabled mb-1 font-weight-bold">Step {{ idx + 1 }} · {{ item.type }} (1-2s delay)</div>
+              <div class="text-caption text-disabled mb-1 font-weight-bold">{{idx+1}} · {{messageTypes.find(option=>option.type===item.type)?.label||item.type}}</div>
               <div v-if="item.type==='text'" class="chat-preview-bubble">
                 {{ item.content || '(empty message)' }}
               </div>
-              <v-img v-else-if="item.type==='image'" :src="item.content" max-height="180" class="rounded-lg bg-white" contain/>
-              <video v-else-if="item.type==='video'" :src="item.content" controls playsinline preload="metadata" class="chat-preview-video"/>
-              <audio v-else-if="item.type==='audio'" :src="item.content" controls class="audio-preview"/>
+              <v-img v-else-if="item.type==='image' && validMediaUrl(item.content)" :src="item.content" max-height="180" :alt="tr('ຮູບໃນຂໍ້ຄວາມ','รูปในข้อความ','Message image')" class="rounded-lg bg-white" contain/>
+              <video v-else-if="item.type==='video' && validMediaUrl(item.content)" :src="item.content" controls playsinline preload="metadata" class="chat-preview-video"/>
+              <audio v-else-if="item.type==='audio' && validMediaUrl(item.content)" :src="item.content" controls class="audio-preview"/>
               <div v-else class="pa-2 rounded bg-white text-caption text-medium-emphasis">
                 [{{ item.type }}: {{ item.content }}]
               </div>
@@ -460,8 +495,9 @@ async function saveChanges() {
           <div class="text-caption text-medium-emphasis mt-3 text-center">
             {{ locale==='lo'?'ລະບົບຈະສົ່ງຂໍ້ຄວາມຕາມລຳດັບເທື່ອລະອັນ ພ້ອມສະແດງສະຖານະກຳລັງພິມ...':'Messages send sequentially from top to bottom with natural typing indicators.' }}
           </div>
-        </v-card>
-      </v-dialog>
+        </v-card-text>
+</v-card>
+      </AppEditorDialog>
 
       <!-- Media Viewer Dialog -->
       <v-dialog class="core-dialog" v-model="viewerOpen" max-width="800">
@@ -512,4 +548,22 @@ async function saveChanges() {
 .voice-recorder-bar{display:flex;align-items:center;gap:10px}.recording-active-bar{background:var(--color-error-soft);padding:6px 12px;border-radius:20px;border:1px solid var(--color-error-border)}.recording-dot{width:10px;height:10px;background:var(--color-error);border-radius:50%;animation:pulse-red 1s infinite}@keyframes pulse-red{0%{transform:scale(0.95);box-shadow:0 0 0 0 rgba(220,38,38,0.7)}70%{transform:scale(1.1);box-shadow:0 0 0 6px rgba(220,38,38,0)}100%{transform:scale(0.95);box-shadow:0 0 0 0 rgba(220,38,38,0)}}
 @media(max-width:950px){.builder-layout{grid-template-columns:1fr}.toolbox{position:static;order:-1}.name-panel{grid-template-columns:1fr}}
 @media(max-width:640px){.page-head{display:grid;padding:20px}.page-head :deep(.v-btn){width:100%}.message-card{grid-template-columns:35px 1fr;padding:14px 10px}.upload-row{grid-template-columns:1fr}.sequence-head{align-items:flex-start}.sequence-head>span{max-width:130px;text-align:right}}
+/* One compact sequence editor, consistent with Packdee's focused flows. */
+.reply-editor{max-width:1000px;margin:auto;padding-bottom:76px}
+.reply-editor .page-head{padding:0 0 12px;background:none;border:0;border-radius:0}
+.reply-editor .page-head h1{font-size:26px;line-height:1.4;margin:0 0 6px}
+.reply-editor .back-row{margin:0 0 6px}.reply-editor .back-row :deep(.v-btn){min-height:44px;padding-inline:0}
+.reply-editor .name-panel{display:block;padding:14px;margin-bottom:14px}
+.reply-help{font-size:13px;line-height:1.6;color:var(--color-text-secondary);margin:10px 0 0}
+.reply-editor .builder-layout{display:block}
+.sequence-head{padding:15px}.sequence-head h2{font-size:17px;line-height:1.5;margin:0;font-weight:700}
+.add-message-controls{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:12px;border-bottom:1px solid var(--color-border-subtle)}
+.add-message-controls button{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:4px;min-height:44px;border:1px solid var(--color-border);border-radius:8px;color:var(--color-primary);background:var(--color-surface);font:inherit;font-size:13px}
+.add-message-controls button:disabled{opacity:.5}
+.message-card{scroll-margin-top:12px}.message-title{gap:8px}.message-actions{flex-wrap:wrap}
+.reply-editor :deep(.message-actions .v-btn),.reply-editor :deep(.order-controls .v-btn){min-width:44px;min-height:44px}
+.reply-editor :deep(.variable-controls .v-chip){min-height:36px}
+.reply-editor-actions{position:sticky;bottom:12px;display:flex;gap:8px;justify-content:flex-end;background:var(--color-surface);border:1px solid var(--color-border);padding:10px;margin-top:14px;border-radius:12px;z-index:35}
+.reply-editor-actions :deep(.v-btn){min-height:44px}.reply-automation-link{display:inline-flex;gap:6px;align-items:center;color:var(--color-primary);min-height:44px;margin-top:8px;text-decoration:none}
+@media(max-width:640px){.reply-editor .page-head h1{font-size:22px}.reply-editor .name-panel{padding:12px}.reply-editor .page-head{display:block}.message-card{grid-template-columns:minmax(0,1fr);padding:12px;gap:4px}.order-controls{flex-direction:row;gap:6px;justify-content:flex-start}.order-controls strong{background:var(--color-primary-softer);color:var(--color-primary)}.message-title{flex-wrap:wrap}.message-actions{margin-left:auto}.add-message-controls button{flex-direction:column;min-height:58px;gap:3px}.add-message-controls button :deep(.v-icon:last-child){display:none}.reply-editor-actions{position:fixed;inset:auto 0 0;margin:0;padding:9px 16px calc(9px + env(safe-area-inset-bottom));border:0;border-top:1px solid var(--color-border);border-radius:0}.reply-editor-actions :deep(.v-btn){flex:1;min-width:0}:global(html.packdee-keyboard-open) .reply-editor-actions{position:static;border:1px solid var(--color-border);border-radius:10px}}
 </style>

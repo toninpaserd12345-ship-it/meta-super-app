@@ -52,6 +52,7 @@ type Draft = {
 const emptyDraft = (): Draft => ({ editingId: '', name: '', pageId: '', productId: '', replySetId: '', targets: [], commentReplyText: '', firstMessageOnly: true, cooldownSeconds: 0 })
 const draft = ref<Draft>(emptyDraft())
 const savedDraft = ref<Draft | null>(null)
+const meaningfulDraft = computed(() => Boolean(draft.value.editingId || draft.value.name.trim() || draft.value.pageId || draft.value.productId || draft.value.replySetId || draft.value.targets.length || draft.value.commentReplyText.trim() || !draft.value.firstMessageOnly || draft.value.cooldownSeconds))
 const view = ref<'list' | 'edit'>('list')
 const search = ref('')
 const filter = ref<'all' | 'active' | 'paused'>('all')
@@ -120,6 +121,7 @@ const pickerItems = computed(() => {
 
 function persistDraft() {
   if (!import.meta.client || !can('pages:connect') || view.value !== 'edit' || activeAccount.value?.id !== workspaceId) return false
+  if (!meaningfulDraft.value) { clearDraft(); return true }
   try {
     localStorage.setItem(storageKey, JSON.stringify({ draft: draft.value }))
     savedDraft.value = JSON.parse(JSON.stringify(draft.value))
@@ -171,6 +173,7 @@ function resumeDraft() {
 function saveDraft() {
   if (!persistDraft()) return
   view.value = 'list'
+  if (!meaningfulDraft.value) { notice.value = ''; return }
   report(tr('ບັນທຶກຮ່າງໃນເຄື່ອງນີ້ແລ້ວ', 'บันทึกร่างในอุปกรณ์นี้แล้ว', 'Draft saved on this device.'))
 }
 function openPicker(type: typeof picker.value) { pickerSearch.value = ''; picker.value = type }
@@ -388,6 +391,8 @@ function confirmAction() {
         </div>
         <section class="surface targets-panel">
           <div class="section-head"><h2>{{ t('common.targets') }}</h2><button class="count-button" :class="{ chosen: selectedOnly }" :aria-pressed="selectedOnly" @click="selectedOnly = !selectedOnly">{{ draft.targets.length }} {{ tr('ເລືອກແລ້ວ', 'เลือกแล้ว', 'selected') }} <v-icon :icon="selectedOnly ? 'mdi-close' : 'mdi-chevron-down'" size="17"/></button></div>
+          <p v-if="!selectedPage && !selectedOnly" class="help">{{tr('ເລືອກ Facebook Page ກ່ອນ ເພື່ອເບິ່ງໂພສແລະໂຄສະນາ','เลือก Facebook Page ก่อนเพื่อดูโพสต์และโฆษณา','Choose a Facebook Page to view its posts and ads.')}}</p>
+          <template v-else>
           <div v-if="!selectedOnly" class="segments targets-tabs">
             <button v-for="type in (['campaign','ad','post'] as const)" :key="type" :class="{ chosen: tab === type }" :aria-pressed="tab === type" @click="changeTab(type)">{{ targetLabel(type) }} <small v-if="draft.targets.some(t => t.type === type)">{{ draft.targets.filter(t => t.type === type).length }}</small></button>
           </div>
@@ -405,6 +410,7 @@ function confirmAction() {
             </button>
           </div>
           <p v-else class="help">{{ selectedOnly ? tr('ຍັງບໍ່ເລືອກເປົ້າໝາຍ', 'ยังไม่ได้เลือกเป้าหมาย', 'No selected targets') : tr('ບໍ່ພົບເປົ້າໝາຍ', 'ไม่พบเป้าหมาย', 'No targets found') }}</p>
+          </template>
         </section>
       </section>
 
@@ -431,7 +437,7 @@ function confirmAction() {
         </section>
       </section>
       <footer class="editor-actions">
-        <v-btn variant="outlined" :disabled="saving" @click="saveDraft">{{ tr('ບັນທຶກຮ່າງ', 'บันทึกร่าง', 'Save draft') }}</v-btn>
+        <v-btn variant="outlined" :disabled="saving || !meaningfulDraft" @click="saveDraft">{{ tr('ບັນທຶກຮ່າງ', 'บันทึกร่าง', 'Save draft') }}</v-btn>
         <v-btn color="primary" variant="flat" :loading="saving" :disabled="!ready" @click="confirmation = { kind: 'activate' }">{{ tr('ເປີດໃຊ້', 'เปิดใช้งาน', 'Activate') }}</v-btn>
       </footer>
     </template>
@@ -478,6 +484,12 @@ function confirmAction() {
 .automation-detail-group { min-width:0; border:1px solid var(--color-border-subtle); border-radius:12px; background:var(--color-surface); padding-inline:16px; }
 .automation-detail-group > div { min-height:52px; padding-block:12px; }
 .automation-detail-group > div + div { border-top:1px solid var(--color-border-subtle); }
+@media(max-width:640px){
+.automation-app.packdee-focus-editor:has(.editor-actions){padding-bottom:82px}
+.automation-app.packdee-focus-editor .editor-actions{position:fixed;inset:auto 0 0;margin:0;padding:9px 16px calc(9px + env(safe-area-inset-bottom));z-index:35;border-radius:0;border:0;border-top:1px solid var(--color-border)}
+.automation-app.packdee-focus-editor .editor-actions :deep(.v-btn){flex:1;min-width:0}
+:global(html.packdee-keyboard-open) .automation-app.packdee-focus-editor .editor-actions{position:static;margin-top:12px;padding:8px;border:1px solid var(--color-border);border-radius:10px}
+}
 </style>
 <style>
 @media(max-width:640px){.auto-picker.v-dialog>.v-overlay__content{align-self:flex-end;margin:0!important;width:100%!important;max-width:100%!important;max-height:calc(85dvh - env(safe-area-inset-top))}.auto-picker.v-dialog .v-card{border-radius:20px 20px 0 0!important;padding-bottom:env(safe-area-inset-bottom)}}
