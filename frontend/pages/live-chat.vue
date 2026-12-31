@@ -10,6 +10,7 @@ import { conversationKey, platformLabel } from "~/utils/chat-channel"
 import { validOrderPhone } from "~/utils/order-phone"
 import { supportsAutomaticShipping, shippingChoices } from "~/utils/shipping-providers"
 import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { useDisplay } from 'vuetify'
 import type { ItemsResponse, Order, Product, ReplySet, Warehouse } from '~/types/automation'
 
 definePageMeta({ middleware: 'auth' })
@@ -61,6 +62,7 @@ const evtSource = ref<EventSource | null>(null)
 const sending = ref(false)
 const loadError = ref('')
 const { locale, l } = useLocale()
+const {mobile:mobileInbox}=useDisplay({mobileBreakpoint:641})
 const { user, can, activeAccount } = useAuth()
 const liveConnected = ref(false)
 const inboxPhase=ref<'loading'|'ready'|'error'>('loading')
@@ -409,6 +411,13 @@ const activeChatMessages = computed(() => {
   if (!activeSender.value) return []
   return conversations.value[activeSender.value] || []
 })
+const joinsMessage = (a?:ChatMessage,b?:ChatMessage) => {
+  if(!a||!b||isOutgoing(a)!==isOutgoing(b))return false
+  const at=normalizeChatTime(a.timestamp),bt=normalizeChatTime(b.timestamp)
+  return !!at&&!!bt&&bt>=at&&bt-at<=300000
+}
+const messageGroups = computed(()=>activeChatMessages.value.map((msg,i,list)=>({msg,joinsPrevious:joinsMessage(list[i-1],msg),joinsNext:joinsMessage(msg,list[i+1])})))
+
 
 const getSenderName = (msgs?: ChatMessage[]) => {
   if (!msgs || msgs.length === 0) return 'Unknown'
@@ -831,6 +840,8 @@ const selectedStatusFilter = ref<string>('all')
 const selectedChannelFilter=ref('all')
 const selectedPageFilter=ref('all')
 const chatFiltersOpen=ref(false)
+const mobileSearchOpen=ref(false)
+const adRepliesOnly=ref(false)
 const chatFilterCount=computed(()=>[selectedStaffFilter.value,selectedChannelFilter.value,selectedPageFilter.value].filter(v=>v!=='all').length)
 
 const parseTimestamp=normalizeChatTime
@@ -914,6 +925,7 @@ const pageFilterOptions=computed(()=>[...new Set(allConversationsList.value.filt
 watch(selectedChannelFilter,()=>{selectedPageFilter.value='all'})
 const filteredConversations = computed<ConversationSummary[]>(() => {
   let list = allConversationsList.value
+  if(adRepliesOnly.value)list=list.filter(c=>c.lead?.sourceType==='ad')
   if(readFilter.value==='unread'&&readEvidenceReady.value)list=list.filter(c=>unreadFor(c.key)>0)
   if(selectedChannelFilter.value!=='all')list=list.filter(c=>c.platform===selectedChannelFilter.value)
   if(selectedPageFilter.value!=='all')list=list.filter(c=>c.pageId===selectedPageFilter.value)
@@ -946,7 +958,7 @@ const filteredConversations = computed<ConversationSummary[]>(() => {
 })
 
 const shownConversations=computed(()=>filteredConversations.value.slice(0,conversationLimit.value))
-watch([searchQuery,selectedStatusFilter,selectedStaffFilter,selectedChannelFilter,selectedPageFilter,readFilter],()=>{conversationLimit.value=60})
+watch([searchQuery,selectedStatusFilter,selectedStaffFilter,selectedChannelFilter,selectedPageFilter,readFilter,adRepliesOnly],()=>{conversationLimit.value=60})
 const statusCounts = computed(() => {
   const counts: Record<string, number> = { all: allConversationsList.value.length }
   for (const opt of STATUS_OPTIONS) {
@@ -1356,17 +1368,24 @@ const formatTime = (ts: string) => {
     </div>
   <div class="chat-layout" :class="{ 'mobile-in-chat': activeSender }">
     <div class="chat-sidebar" :class="{ 'mobile-hidden': activeSender }">
-      <div class="sidebar-header">
-          <AppPageHeader :title="l({lo:'ກ່ອງຂໍ້ຄວາມ',th:'กล่องข้อความ',en:'Live inbox'})">
+      <div class="sidebar-header" :class="{'filters-expanded':chatFiltersOpen,'search-expanded':mobileSearchOpen||!!searchQuery}">
+        <AppHeader v-if="mobileInbox" inbox class="mobile-inbox-top">
+          <template #status><span class="mobile-connection-state" role="status" :aria-label="liveConnected?'Real-time':l({lo:'ກຳລັງເຊື່ອມຕໍ່',th:'กำลังเชื่อมต่อ',en:'Connecting'})" :title="liveConnected?'Real-time':'Connecting'" :class="{online:liveConnected}"/></template>
+          <button type="button" class="inbox-icon-action" :aria-expanded="chatFiltersOpen" :aria-label="l({lo:'ກອງ',th:'กรอง',en:'Filter'})" @click="chatFiltersOpen=!chatFiltersOpen"><v-icon icon="mdi-tune-variant" size="22"/><i v-if="chatFilterCount||selectedStatusFilter!=='all'" class="filter-indicator"/></button>
+          <button type="button" class="inbox-icon-action" :aria-expanded="mobileSearchOpen||!!searchQuery" :aria-label="l({lo:'ຄົ້ນຫາແຊັດ',th:'ค้นหาแชท',en:'Search chats'})" @click="mobileSearchOpen=!mobileSearchOpen;if(!mobileSearchOpen)searchQuery=''"><v-icon icon="mdi-magnify" size="24"/></button>
+        </AppHeader>
+          <AppPageHeader class="desktop-inbox-head" :title="l({lo:'ກ່ອງຂໍ້ຄວາມ',th:'กล่องข้อความ',en:'Live inbox'})">
           <span class="live-state" :class="{online:liveConnected}"><i/>{{ liveConnected ? l({lo:'Real-time',th:'Real-time',en:'Live'}) : l({lo:'ກຳລັງເຊື່ອມຕໍ່...',th:'กำลังเชื่อมต่อ...',en:'Connecting'}) }}</span>
         </AppPageHeader>
-        <AppListControls v-model:search="searchQuery"
+        <AppListControls class="inbox-search-controls" v-model:search="searchQuery"
            :search-label="l({lo:'ຄົ້ນຫາແຊັດ',th:'ค้นหาแชท',en:'Search chats'})">
           <button type="button" class="inbox-filter-toggle" :aria-expanded="chatFiltersOpen" @click="chatFiltersOpen=!chatFiltersOpen"><v-icon icon="mdi-filter-variant" size="22"/><span>{{l({lo:'ກອງ',th:'กรอง',en:'Filter'})}}<template v-if="chatFilterCount"> ({{chatFilterCount}})</template></span></button>
         </AppListControls>
         <div class="inbox-read-filters" role="group" :aria-label="l({lo:'ສະຖານະອ່ານ',th:'สถานะการอ่าน',en:'Read status'})">
-          <button type="button" :aria-pressed="readFilter==='all'" @click="readFilter='all'">{{l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'})}}</button>
+          <button type="button" :aria-pressed="readFilter==='all'&&!adRepliesOnly&&(!mobileInbox||selectedStatusFilter==='all')" @click="readFilter='all';adRepliesOnly=false;if(mobileInbox)selectedStatusFilter='all'">{{l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'})}}</button>
           <button type="button" :disabled="!readEvidenceReady" :aria-pressed="readFilter==='unread'" @click="readFilter='unread'">{{l({lo:'ຍັງບໍ່ອ່ານ',th:'ยังไม่ได้อ่าน',en:'Unread'})}} <span v-if="readEvidenceReady&&unreadChats" class="read-filter-count">{{unreadChats}}</span></button>
+          <button type="button" class="mobile-quick-filter" :aria-pressed="selectedStatusFilter==='new'" @click="selectedStatusFilter=selectedStatusFilter==='new'?'all':'new'">{{l({lo:'ໃໝ່',th:'ใหม่',en:'New'})}}</button>
+          <button type="button" class="mobile-quick-filter" :aria-pressed="adRepliesOnly" @click="adRepliesOnly=!adRepliesOnly">{{l({lo:'ຈາກ Ads',th:'จาก Ads',en:'Ad replies'})}}</button>
         </div>
         <p v-if="inboxPhase==='ready'&&(!readEvidenceReady||readWriteError)" class="read-evidence-warning" role="status">{{l({lo:'ຍັງກວດສະຖານະອ່ານບໍ່ໄດ້',th:'ยังตรวจสถานะการอ่านไม่ได้',en:'Read status could not be verified.'})}}</p>
         <!-- Pancake Status Filter Tabs -->
@@ -1474,9 +1493,9 @@ const formatTime = (ts: string) => {
                 <span v-if="unreadFor(item.key)" class="conv-unread-count" :aria-label="String(unreadFor(item.key))">{{unreadFor(item.key)>99?'99+':unreadFor(item.key)}}</span>
               </div>
               <div class="conv-meta">
-                <span class="status-pill-badge" :style="{color:getStatusInfo(item.status).color,backgroundColor:getStatusInfo(item.status).bg,borderColor:getStatusInfo(item.status).border}">{{l(getStatusInfo(item.status).label)}}</span>
-                <span class="meta-tag page-tag" v-if="item.pageId"><v-icon icon="mdi-flag" size="10"/> {{ platformLabel(item.platform) }} · {{channelLabel(item.pageId)}}</span>
-                <span class="meta-tag ad-tag" v-if="item.lead?.sourceType === 'ad' && item.lead.sourceId"><v-icon icon="mdi-bullhorn" size="10"/> Ad: {{ item.lead.sourceId }}</span>
+                <span class="status-pill-badge" :style="{color:getStatusInfo(item.status).color,backgroundColor:getStatusInfo(item.status).bg,borderColor:getStatusInfo(item.status).border,'--status-dot':getStatusInfo(item.status).color}">{{l(getStatusInfo(item.status).label)}}</span>
+                <span class="meta-tag page-tag" v-if="item.pageId" :title="platformLabel(item.platform)+' · '+channelLabel(item.pageId)"><span class="desktop-page-platform"><v-icon icon="mdi-flag" size="10"/> {{platformLabel(item.platform)}} · </span>{{channelLabel(item.pageId)}}</span>
+                <span class="meta-tag ad-tag" v-if="item.lead?.sourceType === 'ad' && item.lead.sourceId" :title="item.lead.sourceId"><v-icon icon="mdi-bullhorn" size="10"/> Ad: {{ item.lead.sourceId }}</span>
               </div>
             </div>
           </div>
@@ -1491,9 +1510,11 @@ const formatTime = (ts: string) => {
           <button class="mobile-chat-back" @click="goBackToList()" :title="locale === 'lo' ? 'ກັບຄືນ' : 'Back'">
             <v-icon icon="mdi-arrow-left" size="22"/>
           </button>
+          <div class="mobile-chat-avatar" aria-hidden="true"><img v-if="activeSenderSummary?.senderPic" :src="activeSenderSummary.senderPic" alt=""/><v-icon v-else icon="mdi-account-circle-outline" size="28"/></div>
           <div class="chat-header-user">
             <h3>{{ activeSenderSummary?.senderName || getSenderName(conversations[activeSender]) }}</h3>
             <div class="chat-header-sub">
+              <span class="mobile-header-status"><i :style="{background:getStatusInfo(activeLeadStatus).color}"/>{{l(getStatusInfo(activeLeadStatus).label)}}</span>
               <span class="platform-badge" :class="activeSenderSummary?.platform">
                 {{ platformLabel(activeSenderSummary?.platform) }}
               </span>
@@ -1560,6 +1581,16 @@ const formatTime = (ts: string) => {
             <span>{{ l({lo:'ສ້າງອໍເດີ',th:'สร้างออเดอร์',en:'Order'}) }}</span>
           </button>
 
+          <div class="mobile-chat-more">
+            <v-menu location="bottom end" :offset="6">
+              <template #activator="{props}"><button type="button" class="chat-more-trigger" v-bind="props" :aria-label="l({lo:'ເມນູ Chat',th:'เมนูแชท',en:'Conversation menu'})"><v-icon icon="mdi-dots-horizontal" size="24"/></button></template>
+              <v-list density="comfortable" min-width="220">
+                <v-list-item prepend-icon="mdi-account-details-outline" :title="l({lo:'ຂໍ້ມູນລູກຄ້າ (CRM)',th:'ข้อมูลลูกค้า (CRM)',en:'Customer details (CRM)'})" @click="pancakeDrawerOpen=true"/>
+                <v-list-subheader>{{l({lo:'ປ່ຽນສະຖານະ',th:'เปลี่ยนสถานะ',en:'Change status'})}}</v-list-subheader>
+                <v-list-item v-for="opt in STATUS_OPTIONS" :key="opt.key" :title="l(opt.label)" :active="activeLeadStatus===opt.key" @click="changeLeadStatus(activeSender,opt.key)"><template #prepend><span class="status-dot-menu" :style="{backgroundColor:opt.color}"/></template></v-list-item>
+              </v-list>
+            </v-menu>
+          </div>
           <!-- Pancake CRM Details Toggle -->
           <button
             type="button"
@@ -1585,11 +1616,12 @@ const formatTime = (ts: string) => {
       <div class="chat-messages" ref="messagesContainer" @scroll.passive="onMessageScroll">
         <ClientOnly>
           <div
-            v-for="msg in activeChatMessages"
+            v-for="{msg,joinsPrevious,joinsNext} in messageGroups"
             :key="msg.id"
             class="message-bubble"
-            :class="isOutgoing(msg)?'outgoing':'incoming'"
+            :class="[isOutgoing(msg)?'outgoing':'incoming',{'joins-previous':joinsPrevious,'joins-next':joinsNext}]"
           >
+            <span v-if="!isOutgoing(msg)&&!joinsNext" class="mobile-message-avatar" aria-hidden="true"><img v-if="activeSenderSummary?.senderPic" :src="activeSenderSummary.senderPic" alt=""/><v-icon v-else icon="mdi-account-circle-outline" size="23"/></span>
             <div class="bubble-content">
               <div v-if="msg.type === 'image' && msg.message" class="chat-media-wrapper">
                 <img
@@ -1646,6 +1678,11 @@ const formatTime = (ts: string) => {
       </div>
 
       <div class="chat-input-wrapper">
+        <div class="mobile-business-actions">
+          <button v-if="canOrder" type="button" :disabled="!quickRecoveryReady||!!pendingQuickOrder||submittingOrder" @click="quickOrderDialog=true"><v-icon icon="mdi-cart-plus" size="18"/>{{l({lo:'ສ້າງອໍເດີ',th:'สร้างออเดอร์',en:'Create order'})}}</button>
+          <button type="button" @click="pancakeDrawerOpen=true"><v-icon icon="mdi-account-details-outline" size="18"/>{{l({lo:'ຂໍ້ມູນລູກຄ້າ',th:'ข้อมูลลูกค้า',en:'Customer details'})}}</button>
+          <button type="button" @click="replySetsDialog=true"><v-icon icon="mdi-lightning-bolt" size="18"/>{{l({lo:'ຊຸດຂໍ້ຄວາມ',th:'ชุดข้อความ',en:'Reply sets'})}}</button>
+        </div>
         <!-- Quick 1-Tap Codes Bar: Specially optimized for iPhone 11 and Mobile -->
         <div class="quick-chips-bar" v-if="availableCodes.length">
           <div class="quick-chips-header">
@@ -1747,9 +1784,9 @@ const formatTime = (ts: string) => {
             type="text"
             :aria-label="l({ lo: 'ພິມຂໍ້ຄວາມຕອບກັບ', th: 'พิมพ์ข้อความตอบกลับ', en: 'Type a message to reply' })"
             :placeholder="l({
-              lo: 'ພິມຂໍ້ຄວາມ ຫຼື #ໂຄ້ດ',
-              th: 'พิมพ์ข้อความ หรือ #โค้ด',
-              en: 'Message or #code'
+              lo: 'ພິມຂໍ້ຄວາມ',
+              th: 'พิมพ์ข้อความ',
+              en: 'Message'
             })"
             :disabled="sending"
           />
@@ -3962,6 +3999,97 @@ const formatTime = (ts: string) => {
   .chat-main .chat-messages{padding:5px 10px;gap:5px}
   .chat-main .bubble-content{padding:5px 10px}
   .chat-main .bubble-time{margin-top:1px;font-size:11px}
+}
+/* Mobile inbox and conversation: native-feeling, white, no nested frame. */
+.mobile-inbox-top,.mobile-quick-filter,.mobile-chat-avatar,.mobile-header-status,.mobile-chat-more,.mobile-message-avatar,.mobile-business-actions{display:none}
+@media(max-width:640px){
+  .chat-layout:not(.mobile-in-chat){height:calc(100dvh - var(--packdee-mobile-nav-height) - env(safe-area-inset-bottom));max-height:calc(100dvh - var(--packdee-mobile-nav-height) - env(safe-area-inset-bottom));border:0;border-radius:0;background:white}
+  .chat-page.has-recovery .chat-layout:not(.mobile-in-chat){height:calc(100dvh - 220px - env(safe-area-inset-bottom));max-height:calc(100dvh - 220px - env(safe-area-inset-bottom))}
+  .chat-sidebar{background:white}
+  .chat-sidebar .sidebar-header{padding:env(safe-area-inset-top) 12px 4px;gap:3px;border:0;background:#fff}
+  .chat-sidebar .mobile-inbox-top{display:flex}
+  .mobile-connection-state{display:inline-block;width:7px;height:7px;border-radius:50%;background:#98a2b3;margin-left:4px;vertical-align:middle}.mobile-connection-state.online{background:#26955d}
+  .desktop-inbox-head{display:none!important}
+  .inbox-icon-action{position:relative;flex:0 0 44px;width:44px;height:44px;display:grid;place-items:center;color:#263443;border-radius:50%;background:transparent;border:0}
+  .inbox-icon-action[aria-expanded=true]{background:#edf3f8;color:var(--color-primary)}
+  .filter-indicator{position:absolute;right:8px;top:7px;width:7px;height:7px;border-radius:50%;background:var(--color-primary)}
+  .chat-sidebar .inbox-search-controls{display:none}
+  .chat-sidebar .search-expanded .inbox-search-controls{display:flex}
+  .chat-sidebar .inbox-search-controls .inbox-filter-toggle{display:none}
+  .chat-sidebar .inbox-read-filters{gap:6px;padding:3px 0 4px;overflow-x:auto;scrollbar-width:none;white-space:nowrap}
+  .chat-sidebar .inbox-read-filters button{flex:0 0 auto;min-height:44px;padding:0 11px;border:0;background:#f4f5f7;border-radius:7px;font-size:13px;color:#202d3b;font-weight:600}
+  .chat-sidebar .inbox-read-filters button[aria-pressed=true]{color:#1257ad;background:#e8f1ff}
+  .mobile-quick-filter{display:inline-flex;align-items:center}
+  .chat-sidebar .status-filters{display:none}
+  .chat-sidebar .filters-expanded .status-filters{display:flex}
+  .chat-sidebar .conversation-list{min-height:0;background:#fff}
+  .chat-sidebar .conv-item{padding:10px 14px;gap:12px;border:0;align-items:center;min-height:77px}
+  .chat-sidebar .conv-avatar,.chat-sidebar .avatar-img{width:55px;height:55px;border-radius:50%}
+  .chat-sidebar .platform-mini-badge{width:20px;height:20px;border:2px solid white;bottom:-1px;right:-1px;box-shadow:none;background:#fff}
+  .chat-sidebar .platform-mini-badge .v-icon{font-size:13px!important}
+  .chat-sidebar .conv-details{gap:1px}
+  .chat-sidebar .conv-name{font-size:15px;font-weight:600;line-height:1.35}
+  .chat-sidebar .conv-preview{font-size:14px;line-height:1.45;color:#24313c}
+  .chat-sidebar .conv-time{font-size:11px}
+  .chat-sidebar .conv-meta{margin-top:2px;display:flex;gap:4px;flex-wrap:nowrap;min-width:0;overflow:hidden}
+  .chat-sidebar .conv-meta :is(.status-pill-badge,.meta-tag){white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:0;border-radius:4px;font-size:11px;font-weight:600;padding:2px 5px;min-width:0;max-width:60%}
+  .chat-sidebar .conv-meta .status-pill-badge{flex:0 0 auto;max-width:40%;color:#253443!important;background:#f2f4f6!important;display:inline-flex}
+  .chat-sidebar .conv-meta .status-pill-badge::before{content:'';width:6px;height:6px;background:var(--status-dot,#64748b);border-radius:50%;margin-inline-end:4px;flex:none}
+  .chat-sidebar .conv-meta .page-tag{display:block;max-width:35%;background:#f2f4f7}
+  .chat-sidebar .conv-meta .ad-tag{display:block;flex:1;max-width:none;background:#e4eff8;color:#294768}
+  .desktop-page-platform{display:none}
+  .chat-sidebar .conv-item.is-unread .conv-name,.chat-sidebar .conv-item.is-unread .conv-preview{font-weight:750}
+  .chat-sidebar .conv-item.is-unread:not(.active){background:white}
+  .chat-main .chat-header{background:#fff;min-height:54px;gap:2px;border-color:#eef0f3;padding:env(safe-area-inset-top) 7px 0}
+  .chat-main .mobile-chat-avatar{display:grid;place-items:center;flex:0 0 34px;width:34px;height:34px;border-radius:50%;overflow:hidden;background:#f1f3f6;color:#536579}
+  .mobile-chat-avatar img,.mobile-message-avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}
+  .chat-main .chat-header-info{gap:5px}
+  .chat-main .chat-header-user h3{font-size:15px;font-weight:700}
+  .chat-main .chat-header-sub{gap:4px}
+  .mobile-header-status{display:inline-flex;align-items:center;gap:3px;font-size:10px;white-space:nowrap;max-width:55%;overflow:hidden}
+  .mobile-header-status i{width:6px;height:6px;border-radius:50%;flex:none}
+  .chat-header-sub .platform-badge{display:none}
+  .chat-header-sub .header-page-id{background:#edf3f8;padding:1px 4px;border-radius:3px;color:#35465a}
+  .chat-main .chat-header-actions .current-status-btn,.chat-main .chat-header-actions .action-btn-crm{display:none}
+  .mobile-chat-more{display:block}
+  .chat-main .chat-header-actions button{border:0;background:transparent;color:var(--color-primary);border-radius:50%}
+  .chat-main .chat-header-actions .action-btn-order .v-icon{font-size:22px!important}
+  .chat-main .chat-messages{background:white;padding:8px 9px;gap:7px}
+  .message-bubble{position:relative;max-width:78%}
+  .message-bubble.incoming{margin-left:30px}
+  .mobile-message-avatar{display:grid;place-items:center;position:absolute;bottom:18px;left:-30px;width:24px;height:24px;border-radius:50%;background:#f1f3f6;color:#526579}
+  .message-bubble .bubble-content{border:0;padding:6px 11px;border-radius:18px;color:#17232f;line-height:1.43}
+  .message-bubble.incoming .bubble-content{background:#f0f2f5}
+  .message-bubble.outgoing .bubble-content{background:#e4efff;color:#15263a}
+  .message-bubble.joins-next .bubble-time{display:none}
+  .message-bubble.joins-next.incoming .bubble-content{border-bottom-left-radius:5px}
+  .message-bubble.joins-previous.incoming .bubble-content{border-top-left-radius:5px}
+  .message-bubble.joins-next.outgoing .bubble-content{border-bottom-right-radius:5px}
+  .message-bubble.joins-previous.outgoing .bubble-content{border-top-right-radius:5px}
+  .message-bubble.joins-previous{margin-top:-5px}
+  .message-bubble .bubble-time{margin-top:2px;font-size:10px;color:#6a7580}
+  .chat-link-button{border:0;background:#fff;border-radius:10px;color:#1256ad;text-align:center}
+  .chat-input-wrapper{border:0;background:#fff}
+  .chat-main .chat-input{padding:2px 7px;gap:5px}
+  .chat-main .chat-input input{border:0;background:#f0f2f5;border-radius:22px;padding-inline:12px}
+  .chat-main .chat-input .mobile-tools-trigger{background:transparent;color:var(--color-primary)}
+  .chat-main .chat-input .message-send-btn{background:transparent;color:var(--color-primary)}
+  .mobile-business-actions{display:flex;gap:7px;overflow-x:auto;scrollbar-width:none;padding:3px 9px 4px;white-space:nowrap;background:white}
+  .mobile-business-actions button{min-height:44px;padding:0 12px;display:flex;align-items:center;gap:5px;border:1px solid #e6e9ed;border-radius:22px;background:white;color:#24313c;font-size:13px;font-weight:600;flex:none}
+  .mobile-business-actions button:disabled{opacity:.5}
+  :global(html.packdee-keyboard-open) .chat-main .chat-header-actions{display:flex}
+  :global(html.packdee-keyboard-open) .chat-main .chat-header-sub{display:flex}
+  :global(html.packdee-keyboard-open) .chat-main .chat-header{min-height:46px}
+  :global(html.packdee-keyboard-open) .chat-main .mobile-business-actions{display:none}
+  :global(html.packdee-keyboard-open) .chat-main .chat-messages{gap:5px;padding:5px 9px}
+  :global(html.packdee-keyboard-open) .chat-main .message-bubble.joins-previous{margin-top:-3px}
+}
+@media(max-width:640px) and (max-height:480px){
+  .chat-main .chat-header{min-height:46px}
+  .chat-main .chat-header-actions,.chat-main .chat-header-sub{display:flex}
+  .chat-main .mobile-business-actions{display:none}
+  .chat-main .chat-messages{gap:5px;padding:5px 9px}
+  .chat-main .message-bubble.joins-previous{margin-top:-3px}
 }
 </style>
 

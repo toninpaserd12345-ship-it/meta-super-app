@@ -1,13 +1,15 @@
 <script setup lang="ts">
+import { useDisplay } from 'vuetify'
 const route = useRoute()
+const {mobile}=useDisplay({mobileBreakpoint:641})
 const appRoutes = ['/', '/products', '/meta-pages', '/replies', '/auto-replies']
 const corePage = computed(() => appRoutes.some(path => path === '/' ? route.path === path : route.path === path || route.path.startsWith(path + '/')))
 </script>
 <template>
-  <div class="app-layout" :class="{ 'core-workspace': corePage, 'operator-workspace': ['/orders','/pos','/live-chat','/settings/anousith','/settings/shipping'].includes(route.path) }">
+  <div class="app-layout" :class="{ 'core-workspace': corePage, 'mobile-inbox-workspace': route.path === '/live-chat', 'operator-workspace': ['/orders','/pos','/live-chat','/settings/anousith','/settings/shipping'].includes(route.path) }">
     <AppSidebar/>
     <main class="app-main">
-      <div class="workspace-bar"><AppHeader/></div>
+      <div v-if="route.path!=='/live-chat'||!mobile" class="workspace-bar"><AppHeader/></div>
       <div class="content-container"><slot/></div>
     </main>
     <AppMobileNav/>
@@ -21,7 +23,8 @@ const corePage = computed(() => appRoutes.some(path => path === '/' ? route.path
 .app-main{margin-left:0}
 .workspace-bar{position:sticky;top:0;z-index:30;padding:env(safe-area-inset-top) 12px 0;background:var(--color-surface);border-bottom:1px solid var(--color-border-subtle)}
 .content-container{padding:16px 16px calc(var(--packdee-mobile-nav-height) + 16px + env(safe-area-inset-bottom))}
-.app-layout:has(.packdee-focus-editor) .workspace-bar{display:none}
+.app-layout:has(.packdee-focus-editor) .workspace-bar,.mobile-inbox-workspace .workspace-bar{display:none}
+.mobile-inbox-workspace .content-container{padding:0 0 calc(var(--packdee-mobile-nav-height) + env(safe-area-inset-bottom))}
 }
 .app-layout.operator-workspace{background:var(--color-background)}
 </style>
