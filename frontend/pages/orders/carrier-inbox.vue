@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {openParcelLabels,closeParcelLabels,validCarrierTracking,type ParcelLabel} from '~/utils/parcel-label'
+import {openParcelLabels,closeParcelLabels,eligibleCarrierLabel,validCarrierTracking,type ParcelLabel} from '~/utils/parcel-label'
 import { businessDateKey, formatBusinessDateTime } from "~/utils/business-time"
 import {describeAnousithError} from "~/utils/anousith-error"
 import {carrierAdoptionKey,restoreCarrierAdoption,freshAdoptionRejected,type PendingCarrierAdoption} from '~/utils/carrier-adoption-recovery'
@@ -95,7 +95,7 @@ const visible=computed(()=>filtered.value.slice((page.value-1)*pageSize.value,pa
 const labelSelection=ref<string[]>([])
 const labelError=ref('')
 function canPrintParcel(p:Parcel){
- return !p.requestedOnly&&!p.statusOnly&&validCarrierTracking(p.trackingId)&&!!p.receiverName&&!!p.receiverPhone&&!p.itemStatus.includes('BACKWARD')&&p.isBackward!==1&&!['CANCELLED','COMPLETED'].includes(p.itemStatus)
+ return eligibleCarrierLabel(p)
 }
 const printableParcels=computed(()=>visible.value.filter(canPrintParcel))
 const selectedParcels=computed(()=>printableParcels.value.filter(p=>labelSelection.value.includes(p.trackingId)))
@@ -470,8 +470,7 @@ onMounted(()=>{restoreAdoption();void load()})
     <footer class="bill-footer">
      <div class="bill-evidence"><span class="bill-source-tag" :data-source="billSource(parcel)">{{sourceLabel(parcel)}}</span><span class="link-state" :data-linked="!!parcel.linkedOrderId"><v-icon :icon="parcel.linkedOrderId?'mdi-link-variant':'mdi-link-variant-off'" size="16"/>{{parcel.linkedOrderId?l({lo:'ເຊື່ອມ Order ແລ້ວ',th:'เชื่อมออเดอร์แล้ว',en:'Linked to order'}):l({lo:'ຍັງບໍ່ເຊື່ອມ Order',th:'ยังไม่เชื่อมออเดอร์',en:'Unlinked'})}}<template v-if="parcel.linkedOrderNumber"> · {{parcel.linkedOrderNumber}}</template></span><small v-if="!parcel.requestedOnly&&!parcel.statusOnly&&String(parcel.isCod)==='1'">{{parcel.isSummary===1?l({lo:'ສະຫຼຸບ COD ແລ້ວ · ຍັງບໍ່ກວດເງິນເຂົ້າ',th:'สรุป COD แล้ว · ยังไม่ตรวจเงินเข้า',en:'COD summarized · transfer unverified'}):l({lo:'COD ຍັງບໍ່ຢືນຢັນຮັບເງິນ',th:'COD ยังไม่ยืนยันเงินเข้า',en:'COD remittance unverified'})}}<template v-if="parcel.status_pay_by_bank"> · {{parcel.status_pay_by_bank}}</template></small><small v-if="parcel.billNumber&&String(parcel.billNumber)!=='0'">{{l({lo:'ເລກອ້າງອີງຂົນສົ່ງ',th:'เลขอ้างอิงขนส่ง',en:'Carrier reference'})}} {{parcel.billNumber}}</small></div>
      <div class="bill-actions">
-      <input v-if="canPrintParcel(parcel)" v-model="labelSelection" type="checkbox" :value="parcel.trackingId" :aria-label="'Select label '+parcel.trackingId"/>
-      <v-btn v-if="canPrintParcel(parcel)" variant="text" size="small" prepend-icon="mdi-printer" @click="printParcels([parcel])">{{l({lo:'ພິມສະຕິກເກີ',th:'พิมพ์สติกเกอร์',en:'Print label'})}}</v-btn>
+      <input v-if="canPrintParcel(parcel)" v-model="labelSelection" type="checkbox" :value="parcel.trackingId" :disabled="labelSelection.length>=100&&!labelSelection.includes(parcel.trackingId)" :aria-label="'Select label '+parcel.trackingId"/>
       <v-btn v-if="carrierBillLink(parcel)" variant="text" size="small" prepend-icon="mdi-file-document-outline" :href="carrierBillLink(parcel)" target="_blank" rel="noopener noreferrer">{{l({lo:'ເບິ່ງບິນ',th:'ดูบิล',en:'View bill'})}}</v-btn>
       <v-btn v-if="parcel.linkedOrderId" variant="tonal" color="primary" size="small" :to="{path:'/orders',query:{order:parcel.linkedOrderId}}">{{l({lo:'ເປີດ Order',th:'เปิดออเดอร์',en:'Open order'})}}</v-btn>
       <v-btn v-if="!inbox?.partial&&!parcel.requestedOnly&&!parcel.statusOnly&&!parcel.linkedOrderId&&can('orders:update')" variant="text" size="small" @click="openLink(parcel)">{{l({lo:'ເຊື່ອມ Order',th:'เชื่อมออเดอร์',en:'Link order'})}}</v-btn>

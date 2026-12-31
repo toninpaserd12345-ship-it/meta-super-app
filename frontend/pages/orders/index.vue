@@ -3,7 +3,7 @@ import { formatBusinessDateTime, formatBusinessTime } from "~/utils/business-tim
 import {checkoutErrorCode} from "~/utils/pos-recovery"
 import {manualRecoveryKey,restoreManualOrder,clearRejectedManual,type PendingManualOrder} from "~/utils/manual-order-recovery"
 import { validOrderPhone } from "~/utils/order-phone"
-import { barcodeSvg, openParcelLabels, closeParcelLabels, validCarrierTracking, type ParcelLabel } from '~/utils/parcel-label'
+import { compactAddress, openParcelLabels, closeParcelLabels, validCarrierTracking, type ParcelLabel } from '~/utils/parcel-label'
 import { customerNotice, officialNoticeBill } from '~/utils/customer-notice'
 import { orderReceiptEvidence } from "~/utils/order-receipt-evidence"
 import { platformLabel } from "~/utils/chat-channel"
@@ -257,7 +257,6 @@ function applyWarehouseToSender(w: Warehouse) {
 // Packdee Packing Label Printing Modal
 const waybillDialog = ref(false)
 const waybillOrder = ref<Order | null>(null)
-const waybillPrintSize = ref<'thermal' | 'a4'>('thermal')
 
 function printableOrder(order: Order) {
   return order.origin!=='pos' && !!order.deliveryCourier && order.deliveryCourier!=='Store Pickup' &&
@@ -271,7 +270,7 @@ function orderLabel(order: Order, useCurrentSender=false): ParcelLabel {
   const cod=order.isCod===true&&order.paymentStatus==='unpaid'&&!evidence.settled
     ? evidence.cod===null?'ກວດຍອດ COD / Verify COD':formatMoney(evidence.cod,order.currency)
     : order.paymentStatus==='paid'||evidence.settled||order.isCod===false?'0 / Non-COD':'—'
-  return {code:verified?order.deliveryTracking!:order.orderNumber,codeKind:verified?'carrier':'order',carrier:order.deliveryCourier||'—',recipient:order.customerName||'',phone:order.customerPhone||'',destination:[order.branchName,order.customerAddress].filter(Boolean).join(' · '),sender:senderShopName.value,origin:[order.shippingOriginBranchName,senderShopAddress.value].filter(Boolean).join(' · '),contents:order.shipmentDraft?.parcelName||order.items?.map(i=>i.productName+' × '+i.quantity).join(', ')||'',cod,reference:order.orderNumber}
+  return {code:verified?order.deliveryTracking!:order.orderNumber,codeKind:verified?'carrier':'order',carrier:order.deliveryCourier||'—',recipient:order.customerName||'',phone:order.customerPhone||'',destination:compactAddress(order.branchName,order.customerAddress),sender:senderShopName.value,senderPhone:senderShopPhone.value,origin:compactAddress(order.shippingOriginBranchName,senderShopAddress.value),contents:order.shipmentDraft?.parcelName||order.items?.map(i=>i.productName+' × '+i.quantity).join(', ')||'',cod,reference:order.orderNumber}
 }
 function printLabels(labels: ParcelLabel[], paper:'thermal'|'a4'='thermal') {
   try { if(openParcelLabels(labels,paper))return } catch {}
@@ -287,12 +286,11 @@ function openWaybill(order: Order) {
   waybillDialog.value=true
 }
 function triggerPrint() {
-  if(waybillOrder.value)printLabels([orderLabel(waybillOrder.value,true)],waybillPrintSize.value)
+  if(waybillOrder.value){const label=orderLabel(waybillOrder.value,true);waybillDialog.value=false;printLabels([label])}
 }
 const labelSelection=ref<string[]>([])
 watch(()=>activeAccount.value?.id,()=>{labelSelection.value=[];waybillDialog.value=false;waybillOrder.value=null;closeParcelLabels()})
 onBeforeUnmount(closeParcelLabels)
-function extractDestination(address?:string){return address?.split(',')[0]||'—'}
 
 // Status Update Modal
 const statusDialog = ref(false)
@@ -904,7 +902,7 @@ async function saveStatusUpdate() {
     </v-alert>
 
     <AppWorkflowTabs v-model="billView" :items="billViews" :label="l({lo:'ຈັດການບິນ',th:'จัดการบิล',en:'Manage bills'})"/>
-    <UnifiedBillRegister v-if="billView==='bills'" :orders="orders" :order-pending="pending" :order-error="!!error" :order-status="visibleFulfillment" :payment-status="payment" @open-order="openReceipt" @refresh-orders="refresh"/>
+    <UnifiedBillRegister v-if="billView==='bills'" :orders="orders" :order-pending="pending" :order-error="!!error" :order-status="visibleFulfillment" :payment-status="payment" :can-print-order="printableOrder" :order-label="orderLabel" @open-order="openReceipt" @refresh-orders="refresh"/>
     <div v-else>
     <nav class="work-lanes" data-testid="order-queue" aria-label="Order queues">
       <button v-for="lane in lanes" :key="lane" type="button" :aria-pressed="activeTab===lane" @click="activeTab=lane">{{statusNames[lane]}}</button>
@@ -971,7 +969,6 @@ async function saveStatusUpdate() {
           <button v-if="can('pages:connect')" type="button" @click="openStatusModal(order)">{{l({lo:'ອັບເດດ',th:'อัปเดต',en:'Update'})}}</button>
           <button type="button" data-testid="edit-shipment-draft" v-if="order.shipmentDraft && canPrepare(order) && can('pages:connect')" @click="prepare(order)">{{l({lo:'ແກ້ຮ່າງ',th:'แก้ไขร่าง',en:'Edit draft'})}}</button>
           <button type="button" aria-label="Order details" @click="openReceipt(order)"><v-icon icon="mdi-chevron-right" size="20"/></button>
-          <button v-if="printableOrder(order)" type="button" aria-label="Print parcel label" title="Print parcel label" @click="openWaybill(order)"><v-icon icon="mdi-printer-outline" size="18"/></button>
         </div>
       </article>
     </section>
@@ -1556,54 +1553,22 @@ async function saveStatusUpdate() {
       <v-card v-if="waybillOrder" class="dialog-card waybill-modal-card">
         <v-card-title class="dialog-header no-print">
           <div class="d-flex align-center gap-2">
-            <span class="anousith-badge-icon">P</span>
+            <v-icon icon="mdi-package-variant-closed" size="24"/>
             <div>
               <h3 class="mb-0 text-subtitle-1 font-weight-bold">
-                {{ l({ lo: 'ໃບຕິດພັດສະດຸ Packdee', th: 'ใบติดพัสดุ Packdee', en: 'Packdee Packing Label' }) }}
+                {{ l({ lo: 'ຂໍ້ມູນຜູ້ສົ່ງ', th: 'ใบติดพัสดุ Packdee', en: 'Packdee Packing Label' }) }}
               </h3>
               <small class="text-muted">#{{ waybillOrder.orderNumber }} · {{ waybillOrder.deliveryCourier || '—' }}</small>
             </div>
           </div>
         </v-card-title>
 
-        <!-- Waybill Size Toolbar (no-print) -->
-        <div class="waybill-toolbar no-print">
-          <div class="size-btn-group">
-            <button
-              type="button"
-              class="size-toggle-btn"
-              :class="{ active: waybillPrintSize === 'thermal' }"
-              @click="waybillPrintSize = 'thermal'"
-            >
-              <v-icon icon="mdi-printer-pos" size="14" class="mr-1"/>
-              100x150 mm (Thermal)
-            </button>
-            <button
-              type="button"
-              class="size-toggle-btn"
-              :class="{ active: waybillPrintSize === 'a4' }"
-              @click="waybillPrintSize = 'a4'"
-            >
-              <v-icon icon="mdi-file-document-outline" size="14" class="mr-1"/>
-              A4 / A5 (Standard)
-            </button>
-          </div>
-          <v-btn
-            color="error"
-            prepend-icon="mdi-printer"
-            class="print-action-btn"
-            @click="triggerPrint"
-          >
-            {{ l({ lo: 'ສັ່ງພິມບິນດຽວນີ້ (Print)', th: 'สั่งพิมพ์บิลตอนนี้ (Print)', en: 'Print Now' }) }}
-          </v-btn>
-        </div>
-
         <!-- Sender Shop Customizer Toolbar (no-print) -->
         <div class="sender-customizer-toolbar no-print">
           <div class="d-flex align-center justify-space-between mb-2">
             <span class="d-inline-flex align-center gap-1 text-caption font-weight-bold text-grey-darken-3">
               <v-icon icon="mdi-storefront" size="16" color="primary"/>
-              {{ l({ lo: 'ຂໍ້ມູນຮ້ານຄ້າຜູ້ສົ່ງ (ປັບປ່ຽນໄດ້ທັນທີກ່ອນພິມ):', th: 'ข้อมูลร้านค้าผู้ส่ง (ปรับเปลี่ยนได้ทันทีก่อนพิมพ์):', en: 'Sender Shop Information (Editable):' }) }}
+              {{ l({ lo: 'ຂໍ້ມູນຮ້ານຄ້າ', th: 'ข้อมูลร้านค้าผู้ส่ง (ปรับเปลี่ยนได้ทันทีก่อนพิมพ์):', en: 'Sender Shop Information (Editable):' }) }}
             </span>
             <div class="d-flex align-center gap-1">
               <v-chip v-if="senderSavedNotice" size="x-small" color="success" variant="flat" prepend-icon="mdi-check">
@@ -1617,7 +1582,7 @@ async function saveStatusUpdate() {
           <div class="sender-customizer-inputs">
             <v-text-field
               v-model="senderShopName"
-              :label="l({ lo: 'ຊື່ຮ້ານຄ້າ (Shop Name) *', th: 'ชื่อร้านค้า (Shop Name) *', en: 'Shop Name *' })"
+              :label="l({ lo: 'ຊື່ຮ້ານຄ້າ', th: 'ชื่อร้านค้า (Shop Name) *', en: 'Shop Name *' })"
               density="compact"
               variant="outlined"
               hide-details
@@ -1626,7 +1591,7 @@ async function saveStatusUpdate() {
             />
             <v-text-field
               v-model="senderShopPhone"
-              :label="l({ lo: 'ເບີໂທຮ້ານ (Shop Tel) *', th: 'เบอร์โทรร้าน (Shop Tel) *', en: 'Shop Phone *' })"
+              :label="l({ lo: 'ເບີໂທຮ້ານ', th: 'เบอร์โทรร้าน (Shop Tel) *', en: 'Shop Phone *' })"
               density="compact"
               variant="outlined"
               hide-details
@@ -1635,7 +1600,7 @@ async function saveStatusUpdate() {
             />
             <v-text-field
               v-model="senderShopAddress"
-              :label="l({ lo: 'ທີ່ຢູ່ຮ້ານ (Address)', th: 'ที่อยู่ร้าน (Address)', en: 'Shop Address' })"
+              :label="l({ lo: 'ທີ່ຢູ່ຮ້ານ', th: 'ที่อยู่ร้าน (Address)', en: 'Shop Address' })"
               density="compact"
               variant="outlined"
               hide-details
@@ -1676,176 +1641,13 @@ async function saveStatusUpdate() {
           </div>
         </div>
 
-        <v-card-text class="waybill-dialog-body">
-          <!-- The Waybill Print Container (Styled like real Anousith Waybill) -->
-          <div
-            id="anousith-print-area"
-            class="anousith-waybill"
-            :class="{ 'size-a4': waybillPrintSize === 'a4' }"
-          >
-            <!-- 1. Header Banner -->
-            <div class="an-header">
-              <div class="an-logo-group">
-                <div class="an-logo-box">
-                  <span class="an-logo-main">PACKDEE</span>
-                  <span class="an-logo-sub">LABEL</span>
-                </div>
-                <div class="an-company-info">
-                  <strong>{{waybillOrder.deliveryCourier}}</strong>
-                  <small>Internal packing label</small>
-                  <small class="hotline"> ຮ້ານ: <strong>{{ senderShopName }}</strong> ( {{ senderShopPhone }})</small>
-                </div>
-              </div>
-              <div class="an-route-box">
-                <div class="an-express-pill">EXPRESS ດ່ວນ</div>
-                <div class="an-route-code">
-                  <span>{{ waybillOrder.warehouse?.code || '—' }}</span>
-                  <v-icon icon="mdi-arrow-right" size="14"/>
-                  <strong>{{ extractDestination(waybillOrder.customerAddress) }}</strong>
-                </div>
-              </div>
-            </div>
-
-            <!-- 2. Barcode & Tracking -->
-            <div class="an-barcode-section">
-              <div class="an-barcode-wrap">
-                <div class="an-barcode-svg" v-html="barcodeSvg(waybillOrder.orderNumber)"></div>
-                <div class="an-barcode-text">
-                  Order ID: {{ waybillOrder.orderNumber }}
-                </div>
-              </div>
-              <div class="an-track-meta">
-                <div>
-                  <small>Tracking No / ເລກພັດສະດຸ:</small>
-                  <strong>{{ waybillOrder.deliveryTracking || '—' }}</strong>
-                </div>
-                <div>
-                  <small>ວັນທີສົ່ງ / Date:</small>
-                  <span>{{ formatDate(waybillOrder.createdAt) }}</span>
-                </div>
-              </div>
-            </div>
-
-            <!-- 3. Sender & Receiver Section -->
-            <div class="an-address-grid">
-              <!-- Sender (From) -->
-              <div class="an-address-box an-from">
-                <div class="an-box-title">
-                  <span class="title-tag">FROM</span>
-                  <span>ຜູ້ຝາກສົ່ງ (Sender) · ຮ້ານຄ້າ</span>
-                </div>
-                <div class="an-address-content">
-                  <p class="an-name"><strong class="shop-title-text">{{ senderShopName }}</strong></p>
-                  <p class="an-phone"> <strong>ເບີໂທ: {{ senderShopPhone }}</strong></p>
-                  <p class="an-addr">{{ senderShopAddress }}</p>
-                </div>
-              </div>
-
-              <!-- Receiver (To) - BIG & PROMINENT -->
-              <div class="an-address-box an-to">
-                <div class="an-box-title to-title">
-                  <span class="title-tag to-tag">TO</span>
-                  <span>ຜູ້ຮັບພັດສະດຸ (Receiver)</span>
-                </div>
-                <div class="an-address-content">
-                  <div class="an-receiver-name">
-                    <strong>{{ waybillOrder.customerName }}</strong>
-                  </div>
-                  <div class="an-receiver-phone-frame">
-                    <span class="phone-label">TEL / ເບີໂທ:</span>
-                    <strong class="phone-number">{{ waybillOrder.customerPhone }}</strong>
-                  </div>
-                  <div class="an-receiver-addr">
-                    <small>ທີ່ຢູ່ຈັດສົ່ງ / ສາຂາປາຍທາງ:</small>
-                    <p>{{ waybillOrder.customerAddress || '—' }}</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- 4. COD / Payment Highlight Banner -->
-            <div class="an-cod-banner" :class="waybillOrder.paymentStatus === 'paid' ? 'is-paid' : 'is-cod'">
-              <div class="an-cod-type">
-                <span v-if="waybillOrder.paymentStatus === 'paid'" class="cod-tag paid-tag">
-                  ✓ ຊຳລະເງິນແລ້ວ (PAID) · ຫ້າມເກັບເງິນປາຍທາງ
-                </span>
-                <span v-else-if="waybillOrder.isCod" class="cod-tag cod-alert-tag">
-                   ເກັບເງິນປາຍທາງ (COD)
-                </span>
-                <small class="pay-method">({{ waybillOrder.paymentMethod || 'Bank Transfer' }})</small>
-              </div>
-              <div class="an-cod-amount">
-                <span class="cod-amt-label">ຍອດເກັບປາຍທາງ:</span>
-                <strong class="cod-amt-val">
-                  {{ waybillOrder.isCod && waybillOrder.paymentStatus === 'unpaid' && waybillOrder.codAmount != null ? formatMoney(waybillOrder.codAmount,waybillOrder.currency) : '—' }}
-                </strong>
-              </div>
-            </div>
-
-            <!-- 5. Package Items Matrix -->
-            <div class="an-items-section">
-              <div class="an-table-header">
-                <span class="col-no">#</span>
-                <span class="col-name">ລາຍການສິນຄ້າ (Item Name)</span>
-                <span class="col-var">ສີ / ເບີ</span>
-                <span class="col-qty">ຈຳນວນ</span>
-                <span class="col-price">ລາຄາ</span>
-              </div>
-              <div v-for="(item, idx) in waybillOrder.items" :key="item.id" class="an-table-row">
-                <span class="col-no">{{ idx + 1 }}</span>
-                <span class="col-name">{{ item.productName }}</span>
-                <span class="col-var">{{ [item.color ? `ສີ: ${item.color}` : '', item.size ? `ເບີ: ${item.size}` : ''].filter(Boolean).join(' ') || '-' }}</span>
-                <span class="col-qty">{{ item.quantity }}</span>
-                <span class="col-price">{{ formatMoney(item.totalPrice, waybillOrder.currency) }}</span>
-              </div>
-              <div class="an-table-footer">
-                <div class="an-footer-left">
-                  <span>ລວມຈຳນວນ: <strong>{{ (waybillOrder.items || []).reduce((s, it) => s + it.quantity, 0) }}</strong> ຊິ້ນ</span>
-                  <span> | ຄ່າຈັດສົ່ງ: <strong>{{ formatMoney(waybillOrder.shippingFee, waybillOrder.currency) }}</strong></span>
-                </div>
-                <div class="an-footer-right">
-                  <span>ຍອດລວມທັງໝົດ: <strong>{{ formatMoney(waybillOrder.totalAmount, waybillOrder.currency) }}</strong></span>
-                </div>
-              </div>
-            </div>
-
-            <!-- 6. Remarks & Signatures -->
-            <div class="an-bottom-section">
-              <div class="an-remarks-box">
-                <small class="remark-lbl">ໝາຍເຫດ (Remarks):</small>
-                <p class="remark-text">{{ waybillOrder.notes || '—' }}</p>
-                <div class="an-courier-sign">
-                  <small v-if="waybillOrder.branchId">{{waybillOrder.branchName}} · {{waybillOrder.branchAddress}}</small>
-                  <small>ຂົນສົ່ງ: {{ waybillOrder.deliveryCourier || '—' }}</small>
-                </div>
-              </div>
-              <div class="an-signatures-box">
-                <div class="sign-col">
-                  <small>ລາຍເຊັນຜູ້ຝາກສົ່ງ (Sender):</small>
-                  <div class="sign-line"></div>
-                </div>
-                <div class="sign-col">
-                  <small>ລາຍເຊັນຜູ້ຮັບ (Receiver):</small>
-                  <div class="sign-line"></div>
-                  <small class="date-lbl">ວັນທີ: ____/____/________</small>
-                </div>
-              </div>
-            </div>
-
-            <!-- 7. Footer Tagline -->
-            <div class="an-footer-tagline">
-              <small>Packdee · Internal packing label, not a carrier-issued bill</small>
-            </div>
-          </div>
-        </v-card-text>
-
         <v-card-actions class="dialog-actions no-print">
           <v-btn variant="text" @click="waybillDialog = false">
             {{ l({ lo: 'ປິດ', th: 'ปิด', en: 'Close' }) }}
           </v-btn>
           <v-spacer/>
-          <v-btn color="error" prepend-icon="mdi-printer" @click="triggerPrint">
-            {{ l({ lo: 'ສັ່ງພິມບິນດຽວນີ້ (Print)', th: 'สั่งพิมพ์บิลตอนนี้ (Print)', en: 'Print Waybill' }) }}
+          <v-btn color="primary" prepend-icon="mdi-file-pdf-box" @click="triggerPrint">
+            {{ l({ lo: 'ຕໍ່ໄປ: PDF', th: 'ถัดไป: PDF', en: 'Continue to PDF' }) }}
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -2650,45 +2452,6 @@ async function saveStatusUpdate() {
   background: var(--color-background);
 }
 
-.waybill-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 10px 16px;
-  background: var(--color-surface-soft);
-  border-bottom: 1px solid var(--color-border);
-}
-
-.size-btn-group {
-  display: inline-flex;
-  background: var(--color-border);
-  border-radius: 8px;
-  padding: 2px;
-  gap: 2px;
-}
-
-.size-toggle-btn {
-  display: inline-flex;
-  align-items: center;
-  padding: 6px 12px;
-  border: none;
-  background: transparent;
-  color: var(--color-text-secondary);
-  font-size: 12px;
-  font-weight: 600;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.size-toggle-btn.active {
-  background: var(--color-surface);
-  color: var(--color-text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
-}
-
 .sender-customizer-toolbar {
   padding: 12px 16px;
   background: var(--color-background);
@@ -2704,532 +2467,6 @@ async function saveStatusUpdate() {
 @media (max-width: 600px) {
   .sender-customizer-inputs {
     grid-template-columns: 1fr;
-  }
-}
-
-.shop-title-text {
-  font-size: 13px;
-  font-weight: 900;
-  color: #000000;
-  letter-spacing: 0.3px;
-}
-
-.waybill-dialog-body {
-  padding: 16px;
-  display: flex;
-  justify-content: center;
-  background: var(--color-border);
-}
-
-/* Base Waybill Container (Standard 100x150 mm Thermal Sticker format) */
-.anousith-waybill {
-  width: 100%;
-  max-width: 420px;
-  min-height: 590px;
-  background: var(--color-surface);
-  color: #000000;
-  border: 2px solid #000000;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
-  font-family: 'Noto Sans Lao', system-ui, -apple-system, sans-serif;
-  font-size: 12px;
-  line-height: 1.4;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-}
-
-.anousith-waybill.size-a4 {
-  max-width: 520px;
-  font-size: 12px;
-}
-
-/* 1. Header */
-.an-header {
-  display: flex;
-  align-items: stretch;
-  justify-content: space-between;
-  background: #ffd200;
-  border-bottom: 2px solid #000000;
-  padding: 8px 10px;
-  color: #000000;
-}
-
-.an-logo-group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.an-logo-box {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background: #d9251d;
-  color: var(--color-surface);
-  padding: 4px 6px;
-  border-radius: 4px;
-  line-height: 1.3;
-}
-
-.an-logo-main {
-  font-size: 13px;
-  font-weight: 900;
-  letter-spacing: 0.5px;
-}
-
-.an-logo-sub {
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.5px;
-}
-
-.an-company-info {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.4;
-}
-
-.an-company-info strong {
-  font-size: 12px;
-  font-weight: 800;
-  color: #d9251d;
-  line-height: 1.4;
-}
-
-.an-company-info small {
-  font-size: 12px;
-  color: #333333;
-  line-height: 1.4;
-}
-
-.an-company-info .hotline {
-  font-weight: 700;
-  color: #000000;
-}
-
-.an-route-box {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 2px;
-}
-
-.an-express-pill {
-  background: #d9251d;
-  color: var(--color-surface);
-  font-size: 12px;
-  font-weight: 800;
-  padding: 2px 6px;
-  border-radius: 3px;
-}
-
-.an-route-code {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 13px;
-  font-weight: 900;
-  color: #000000;
-}
-
-/* 2. Barcode & Tracking */
-.an-barcode-section {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 2px solid #000000;
-  padding: 8px 10px;
-  background: var(--color-surface);
-  gap: 12px;
-}
-
-.an-barcode-wrap {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.an-barcode-svg {
-  width: 100%;
-  max-width: 240px;
-  height: 44px;
-}
-
-.an-barcode-text {
-  font-family: monospace;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-  margin-top: 2px;
-}
-
-.an-track-meta {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  font-size: 12px;
-  text-align: right;
-  gap: 2px;
-}
-
-.an-track-meta strong {
-  font-size: 12px;
-  font-weight: 900;
-  color: #d9251d;
-}
-
-/* 3. Address Grid (Sender & Receiver) */
-.an-address-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  border-bottom: 2px solid #000000;
-}
-
-.an-address-box {
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.an-address-box.an-from {
-  border-right: 1px solid #000000;
-  background: var(--color-surface-soft);
-}
-
-.an-address-box.an-to {
-  background: var(--color-surface);
-}
-
-.an-box-title {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-weight: 800;
-  font-size: 12px;
-  border-bottom: 1px dashed #cccccc;
-  padding-bottom: 3px;
-  margin-bottom: 2px;
-}
-
-.title-tag {
-  background: #000000;
-  color: var(--color-surface);
-  font-size: 12px;
-  font-weight: 900;
-  padding: 1px 4px;
-  border-radius: 2px;
-}
-
-.an-box-title.dest-title .title-tag {
-  background: #d9251d;
-}
-
-.dest-route-pill {
-  margin-left: auto;
-  background: #ffd200;
-  color: #000000;
-  padding: 1px 5px;
-  border-radius: 3px;
-  font-size: 12px;
-  font-weight: 800;
-}
-
-.an-receiver-phone-frame {
-  margin: 4px 0;
-  padding: 4px 6px;
-  background: #fef08a;
-  border: 2px solid #000000;
-  border-radius: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.phone-label {
-  font-size: 12px;
-  font-weight: 800;
-  color: #000000;
-}
-
-.phone-number {
-  font-size: 14px;
-  font-weight: 900;
-  color: #d9251d;
-  letter-spacing: 0.5px;
-}
-
-.an-receiver-addr {
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.an-receiver-addr p {
-  margin: 2px 0 0;
-  font-weight: 700;
-  color: #000000;
-}
-
-.an-name {
-  font-size: 12px;
-  margin: 0;
-}
-
-.an-phone {
-  font-size: 12px;
-  margin: 2px 0;
-  color: #333333;
-}
-
-.an-addr {
-  font-size: 12px;
-  color: #555555;
-  margin: 0;
-}
-
-/* 4. COD Highlight Banner */
-.an-cod-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 10px;
-  border-bottom: 2px solid #000000;
-  color: var(--color-surface);
-}
-
-.an-cod-banner.is-cod {
-  background: #d9251d;
-}
-
-.an-cod-banner.is-paid {
-  background: #047857;
-}
-
-.an-cod-type {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.cod-tag {
-  font-size: 12px;
-  font-weight: 900;
-  letter-spacing: 0.3px;
-}
-
-.pay-method {
-  font-size: 12px;
-  opacity: 0.9;
-}
-
-.an-cod-amount {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.cod-amt-label {
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.cod-amt-val {
-  font-size: 15px;
-  font-weight: 900;
-  background: rgba(0, 0, 0, 0.25);
-  padding: 2px 8px;
-  border-radius: 4px;
-  letter-spacing: 0.5px;
-}
-
-/* 5. Package Items Matrix */
-.an-items-section {
-  border-bottom: 2px solid #000000;
-  display: flex;
-  flex-direction: column;
-}
-
-.an-table-header {
-  display: flex;
-  align-items: center;
-  background: var(--color-surface-soft);
-  border-bottom: 1px solid #000000;
-  font-weight: 800;
-  font-size: 12px;
-  padding: 4px 8px;
-  text-transform: uppercase;
-}
-
-.an-table-row {
-  display: flex;
-  align-items: center;
-  padding: 4px 8px;
-  border-bottom: 1px dashed var(--color-border);
-  font-size: 12px;
-}
-
-.col-no {
-  width: 20px;
-  font-weight: 700;
-}
-
-.col-name {
-  flex: 1;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.col-var {
-  width: 70px;
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
-
-.col-qty {
-  width: 35px;
-  text-align: center;
-  font-weight: 700;
-}
-
-.col-price {
-  width: 65px;
-  text-align: right;
-  font-weight: 700;
-}
-
-.an-table-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 8px;
-  background: var(--color-surface-soft);
-  font-size: 12px;
-  border-top: 1px solid #000000;
-}
-
-/* 6. Remarks & Signatures */
-.an-bottom-section {
-  display: grid;
-  grid-template-columns: 1.2fr 1fr;
-  border-bottom: 1px solid #000000;
-  flex: 1;
-}
-
-.an-remarks-box {
-  padding: 6px 8px;
-  border-right: 1px solid #000000;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-}
-
-.remark-lbl {
-  font-weight: 800;
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
-
-.remark-text {
-  margin: 2px 0 6px;
-  font-size: 12px;
-  color: #000000;
-  line-height: 1.4;
-}
-
-.an-courier-sign small {
-  font-size: 12px;
-  color: var(--color-text-muted);
-  font-weight: 600;
-}
-
-.an-signatures-box {
-  padding: 6px 8px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.sign-col small {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--color-text-secondary);
-}
-
-.sign-line {
-  border-bottom: 1px dotted var(--color-text-faint);
-  height: 14px;
-}
-
-.date-lbl {
-  font-size: 12px;
-  color: var(--color-text-faint);
-}
-
-/* 7. Footer Tagline */
-.an-footer-tagline {
-  padding: 3px 8px;
-  background: #ffd200;
-  text-align: center;
-  font-weight: 800;
-  font-size: 12px;
-  color: #000000;
-  letter-spacing: 0.3px;
-}
-
-/* ===================================================
-   PRINT STYLES FOR WAYBILL
-   =================================================== */
-
-@media print {
-  @page {
-    size: 100mm 150mm;
-    margin: 0;
-  }
-
-  body, html {
-    margin: 0 !important;
-    padding: 0 !important;
-    background: var(--color-surface) !important;
-  }
-
-  body * {
-    visibility: hidden;
-  }
-
-  #anousith-print-area,
-  #anousith-print-area * {
-    visibility: visible;
-  }
-
-  #anousith-print-area {
-    position: fixed !important;
-    left: 0 !important;
-    top: 0 !important;
-    width: 100% !important;
-    max-width: 100% !important;
-    min-height: 100% !important;
-    margin: 0 !important;
-    padding: 4mm !important;
-    box-shadow: none !important;
-    border: none !important;
-    background: var(--color-surface) !important;
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
-    box-sizing: border-box;
-  }
-
-  .no-print,
-  .v-overlay__scrim,
-  .v-overlay-container,
-  header,
-  nav {
-    display: none !important;
   }
 }
 

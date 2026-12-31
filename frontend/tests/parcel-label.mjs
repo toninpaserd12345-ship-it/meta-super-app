@@ -8,7 +8,7 @@ const pdfExports={}
 new Function('exports','require',ts.transpileModule(readFileSync(new URL('../utils/parcel-label-pdf.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText)(pdfExports,require)
 const exports={}
 new Function('exports','require',ts.transpileModule(readFileSync(new URL('../utils/parcel-label.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText)(exports,id=>id==='./parcel-label-pdf'?pdfExports:require(id))
-const {barcodeSvg,labelDocument,uniqueLabels,validCarrierTracking,openParcelLabels}=exports
+const {barcodeSvg,labelDocument,uniqueLabels,validCarrierTracking,openParcelLabels,compactAddress,eligibleCarrierLabel}=exports
 // Decode the actual SVG bars with an independent Code128 reader, including quiet zones.
 for(const code of ['1234567890123','00000123456789','ORD-20261231-QA-0001']){
  const svg=barcodeSvg(code)
@@ -20,13 +20,16 @@ for(const code of ['1234567890123','00000123456789','ORD-20261231-QA-0001']){
  assert.equal(new Code128Reader().decodeRow(0,row).getText(),code)
 }
 assert.equal(validCarrierTracking('QA-TRACKING'),false)
+const carrier={trackingId:'1234567890123',receiverName:'QA',receiverPhone:'02000000000',itemStatus:'REQUESTED',isBackward:null}
+assert.equal(eligibleCarrierLabel(carrier),true)
+for(const patch of [{requestedOnly:true},{statusOnly:true},{isBackward:1},{itemStatus:'COMPLETED'},{itemStatus:'CANCELLED'},{itemStatus:'TRANSIT_TO_ORIGIN_BRANCH_BACKWARD'},{receiverPhone:''},{trackingId:'fake'}])assert.equal(eligibleCarrierLabel({...carrier,...patch}),false)
 assert.throws(()=>barcodeSvg('ບິນ'))
 const label={code:'1234567890123',codeKind:'carrier',carrier:'Anousith Express',recipient:'<script>alert(1)</script>',phone:'00000000',destination:'QA branch',sender:'QA Shop',origin:'QA origin',contents:'QA shirt × 1',cod:'112,000 LAK',reference:'QA order'}
 const second={...label,code:'1234567890124',recipient:'Second test'}
 assert.equal(uniqueLabels([label,label,second]).length,2)
 const html=labelDocument([label,label,second])
 assert.equal((html.match(/<article class="label">/g)||[]).length,2)
-assert.match(html,/PDF 100×150 mm \(2\)/)
+assert.match(html,/ສ້າງ PDF \(2\)/)
 assert.match(html,/size:100mm 150mm/)
 assert.match(html,/page-break-after:always/)
 assert.match(html,/&lt;script&gt;/)
@@ -45,5 +48,8 @@ const [w,h]=pdfExports.parcelPdfPageSize('thermal');assert.ok(Math.abs(w-283.464
 const [aw,ah]=pdfExports.parcelPdfPageSize('a4');assert.ok(Math.abs(aw-595.2756)<.001);assert.ok(Math.abs(ah-841.8898)<.001)
 assert.doesNotMatch(implementation,/window.open\(/)
 assert.match(implementation,/LABEL_TOO_LONG/)
-assert.match(implementation,/print-a4/)
+assert.match(implementation,/paper-size/)
+assert.doesNotMatch(html,/id="print-a4"/)
+assert.equal(compactAddress("ສາຂາ A(ເມືອງ B)","ສາຂາ A(ເມືອງ B) · ເມືອງ B · ບ້ານ C"),"ສາຂາ A(ເມືອງ B) · ບ້ານ C")
+assert.equal(compactAddress("A","A, B, A"),"A · B")
 console.log('PASS independent ZXing Code128 decode; deduplicated and escaped one-label-per-page batch; in-page PDF file delivery, app font and exact paper sizes')

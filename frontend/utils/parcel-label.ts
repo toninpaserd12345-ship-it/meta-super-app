@@ -9,6 +9,7 @@ export interface ParcelLabel {
   phone: string
   destination: string
   sender: string
+  senderPhone?: string
   origin: string
   contents: string
   cod: string
@@ -17,6 +18,10 @@ export interface ParcelLabel {
 
 export function validCarrierTracking(value: unknown): value is string {
   return typeof value === 'string' && /^\d{8,30}$/.test(value)
+}
+
+export function eligibleCarrierLabel(p:{trackingId?:string;receiverName?:string;receiverPhone?:string;itemStatus?:string;isBackward?:number|null;requestedOnly?:boolean;statusOnly?:boolean}): boolean {
+  return !p.requestedOnly&&!p.statusOnly&&validCarrierTracking(p.trackingId)&&!!p.receiverName&&!!p.receiverPhone&&!!p.itemStatus&&!p.itemStatus.includes('BACKWARD')&&p.isBackward!==1&&!['CANCELLED','COMPLETED'].includes(p.itemStatus)
 }
 
 export function barcodeSvg(code: string): string {
@@ -30,6 +35,19 @@ export function barcodeSvg(code: string): string {
 }
 
 const escape = (v: string | undefined) => String(v || '—').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!))
+// Keep the complete address while dropping repeated route components.
+export function compactAddress(...values: (string | undefined)[]): string {
+  const parts=values.flatMap(v=>String(v||'').split(/\s*[·,]\s*/)).map(v=>v.trim()).filter(Boolean)
+  const normalize=(v:string)=>v.normalize('NFC').replace(/\s+/g,'').toLowerCase()
+  const result:string[]=[]
+  for(const part of parts){
+    const n=normalize(part)
+    if(result.some(previous=>normalize(previous)===n ||
+      [...previous.matchAll(/\(([^)]+)\)/g)].some(m=>normalize(m[1]||'')===n)))continue
+    result.push(part)
+  }
+  return result.join(' · ')
+}
 export function uniqueLabels(labels: ParcelLabel[]): ParcelLabel[] {
   return [...new Map(labels.map(label => [label.codeKind + ':' + label.carrier + ':' + label.code, label])).values()]
 }
@@ -38,18 +56,18 @@ export function labelDocument(labels: ParcelLabel[], paper: 'thermal' | 'a4' = '
   if (!items.length || items.length > 100) throw new Error('Select 1–100 parcels')
   const cards = items.map(label => {
     if (label.codeKind === 'carrier' && !validCarrierTracking(label.code)) throw new Error('Unverified tracking')
-    return `<article class="label"><header><strong>PACKDEE</strong><span>ໃບຕິດພັດສະດຸ / PACKING LABEL</span></header>
+    return `<article class="label"><header><strong>PACKDEE</strong><span>ໃບຕິດພັດສະດຸ</span></header>
       <div class="carrier">${escape(label.carrier)}</div>
       <div class="barcode">${barcodeSvg(label.code)}</div><div class="code">${escape(label.code)}</div>
-      <div class="kind">${label.codeKind === 'carrier' ? 'Tracking · ເລກພັດສະດຸ' : 'Order ID · ລະຫັດພາຍໃນ (ບໍ່ແມ່ນ Tracking)'}</div>
-      <section><small>ປາຍທາງ / TO</small><strong>${escape(label.recipient)}</strong><b class="phone">${escape(label.phone)}</b><div>${escape(label.destination)}</div></section>
-      <section><small>ຕົ້ນທາງ / FROM</small><b>${escape(label.sender)}</b><div>${escape(label.origin)}</div></section>
-      <section><small>COD / ຍອດເກັບ</small><b class="cod">${escape(label.cod)}</b></section>
-      <footer><small>ສິນຄ້າ / Contents</small><div>${escape(label.contents.length>120?label.contents.slice(0,117)+'…':label.contents)}</div><small>${escape(label.reference)}</small><small>Packdee label · ບໍ່ແມ່ນໃບຝາກທາງການຂອງຂົນສົ່ງ</small></footer></article>`
+      <div class="kind">${label.codeKind === 'carrier' ? 'Tracking' : 'Order ID (ບໍ່ແມ່ນ Tracking)'}</div>
+      <section><small>ຜູ້ຮັບ</small><strong>${escape(label.recipient)}</strong><b class="phone">${escape(label.phone)}</b><div>${escape(compactAddress(label.destination))}</div></section>
+      <section><small>ຜູ້ສົ່ງ</small><b>${escape(label.sender)}${label.senderPhone?' · '+escape(label.senderPhone):''}</b><div>${escape(compactAddress(label.origin))}</div></section>
+      <section><small>COD</small><b class="cod">${escape(label.cod)}</b></section>
+      <footer><small>ສິນຄ້າ</small><div>${escape(label.contents.length>120?label.contents.slice(0,117)+'…':label.contents)}</div>${label.reference&&label.reference!==label.code?'<small>'+escape(label.reference)+'</small>':''}<small>ໃບຕິດພັດສະດຸຂອງຮ້ານ · ບໍ່ແມ່ນໃບຝາກທາງການ</small></footer></article>`
   }).join('')
   return `<!doctype html><html lang="lo"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Packdee · Print labels</title><style>
-  *{box-sizing:border-box}body{margin:0;color:#111;background:#eceef2;font:12px/1.45 'Noto Sans Lao','Noto Sans Thai',Inter,system-ui,sans-serif} .toolbar{position:sticky;top:0;background:white;display:flex;align-items:center;gap:12px;padding:12px;z-index:1;flex-wrap:wrap}button{font:inherit;padding:10px 20px;border:1px solid #777;border-radius:8px;background:white}#print{background:#1655b4;color:white;border-color:#1655b4} main{display:grid;gap:12px;justify-content:center;padding:12px}.label{background:white;width:100mm;max-width:100vw;min-height:150mm;padding:3mm;display:flex;flex-direction:column;gap:1mm;border:1px solid #111;overflow-wrap:anywhere;break-inside:avoid}header{display:flex;justify-content:space-between;align-items:center;gap:5px;border-bottom:1px solid #111;padding-bottom:1mm}header strong{font-size:16px}header span,.kind,small{font-size:10px}.carrier{font-weight:700;font-size:15px;text-align:center}.barcode svg{width:100%;height:18mm;display:block}.code{text-align:center;font:700 16px/1.4 'Noto Sans Lao','Noto Sans Thai',Inter,system-ui,sans-serif}.kind{text-align:center}section{border-top:1px solid #111;padding-top:1mm;display:grid;gap:.5mm}section strong,.phone,.cod{font-size:17px}footer{border-top:1px solid #111;padding-top:1mm;display:grid;gap:.5mm}small{display:block}.toolbar p{margin:0}@page{size:${paper==='a4'?'A4':'100mm 150mm'};margin:0}@media print{body{background:#fff} .toolbar{display:none}main{display:block;padding:0}.label{width:100mm;max-width:none;min-height:0;height:auto;margin:0;border:0;break-after:page;page-break-after:always}.label:last-child{break-after:auto;page-break-after:auto}}
-  </style><style id="page-size"></style></head><body><div class="toolbar"><button id="print" type="button">PDF 100×150 mm (${items.length})</button><button id="print-a4" type="button">PDF A4</button><button id="close-print" type="button">ປິດ / Close</button><div id="pdf-actions" hidden><a id="pdf-open" target="_blank" rel="noopener noreferrer">ເປີດ PDF</a><a id="pdf-save" download>ດາວໂຫຼດ PDF</a><button id="pdf-share" type="button" hidden>ແຊຣ໌ / Share</button></div><p>PDF · ໜຶ່ງບິນຕໍ່ໜຶ່ງໜ້າ · ພິມ Scale 100%</p><p id="print-warning" role="status" aria-live="polite"></p></div><main>${cards}</main></body></html>`
+  *{box-sizing:border-box}body{margin:0;color:#111;background:#eceef2;font:12px/1.45 'Noto Sans Lao','Noto Sans Thai',Inter,system-ui,sans-serif} .toolbar{position:sticky;top:0;background:white;display:flex;align-items:center;gap:12px;padding:12px;z-index:1;flex-wrap:wrap}button{font:inherit;padding:10px 20px;border:1px solid #777;border-radius:8px;background:white}#print{background:#1655b4;color:white;border-color:#1655b4} main{display:grid;gap:12px;justify-content:center;padding:12px}.label{background:white;width:100mm;max-width:100vw;min-height:150mm;padding:4mm;display:flex;flex-direction:column;gap:1mm;border:1px solid #111;overflow-wrap:anywhere;break-inside:avoid}header{display:flex;justify-content:space-between;align-items:center;gap:5px;border-bottom:1px solid #111;padding-bottom:1mm}header strong{font-size:16px}header span,.kind,small{font-size:10px}.carrier{font-weight:700;font-size:15px;text-align:center}.barcode svg{width:100%;height:20mm;display:block}.code{text-align:center;font:700 16px/1.4 'Noto Sans Lao','Noto Sans Thai',Inter,system-ui,sans-serif}.kind{text-align:center}section{border-top:1px solid #111;padding-top:1mm;display:grid;gap:.5mm}section strong,.phone,.cod{font-size:16px}footer{border-top:1px solid #111;padding-top:1mm;display:grid;gap:.5mm}small{display:block}.toolbar p{margin:0}@page{size:${paper==='a4'?'A4':'100mm 150mm'};margin:0}@media print{body{background:#fff} .toolbar{display:none}main{display:block;padding:0}.label{width:100mm;max-width:none;min-height:0;height:auto;margin:0;border:0;break-after:page;page-break-after:always}.label:last-child{break-after:auto;page-break-after:auto}}
+  </style><style id="page-size"></style></head><body><div class="toolbar"><select id="paper-size" aria-label="ຂະໜາດເຈ້ຍ"><option value="thermal"${paper==='thermal'?' selected':''}>100 × 150 mm</option><option value="a4"${paper==='a4'?' selected':''}>A4</option></select><button id="print" type="button">ສ້າງ PDF (${items.length})</button><button id="close-print" type="button">ປິດ</button><div id="pdf-actions" hidden><a id="pdf-open" target="_blank" rel="noopener noreferrer">ເປີດ PDF</a><a id="pdf-save" download>ດາວໂຫຼດ PDF</a><button id="pdf-share" type="button" hidden>ແຊຣ໌</button></div><p id="print-warning" role="status" aria-live="polite"></p></div><main>${cards}</main></body></html>`
 }
 export function closeParcelLabels(){if(typeof document!=='undefined'){const root=document.getElementById('packdee-label-print');root?.dispatchEvent(new Event('packdee:dispose'));root?.remove()}}
 export function openParcelLabels(labels: ParcelLabel[], paper: 'thermal' | 'a4' = 'thermal'): boolean {
@@ -67,16 +85,16 @@ export function openParcelLabels(labels: ParcelLabel[], paper: 'thermal' | 'a4' 
     #packdee-label-print{position:fixed;inset:0;z-index:99999;overflow:auto;color:#111;background:#eceef2;font:12px/1.45 var(--font-family,'Noto Sans Lao','Noto Sans Thai',Inter,system-ui,sans-serif)}
     #packdee-label-print *{box-sizing:border-box}
     #packdee-label-print .toolbar{position:sticky;top:0;background:white;display:flex;align-items:center;gap:8px;padding:12px;z-index:1;flex-wrap:wrap}
-    #packdee-label-print button,#packdee-label-print #pdf-actions a{font:inherit;min-height:44px;padding:10px 16px;border:1px solid #b9c1cf;border-radius:8px;background:white;color:#111;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}#packdee-label-print button:disabled{opacity:.5;cursor:wait}#packdee-label-print [hidden]{display:none!important}#packdee-label-print #pdf-actions{display:flex;gap:8px;flex-wrap:wrap}#packdee-label-print #pdf-open{background:#1655b4;color:white;border-color:#1655b4}
+    #packdee-label-print button,#packdee-label-print select,#packdee-label-print #pdf-actions a{font:inherit;min-height:44px;padding:10px 16px;border:1px solid #b9c1cf;border-radius:8px;background:white;color:#111;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}#packdee-label-print button:disabled{opacity:.5;cursor:wait}#packdee-label-print [hidden]{display:none!important}#packdee-label-print #pdf-actions{display:flex;gap:8px;flex-wrap:wrap}#packdee-label-print #pdf-open{background:#1655b4;color:white;border-color:#1655b4}
     #packdee-label-print #print{background:#1655b4;color:white;border-color:#1655b4}
     #packdee-label-print main{display:grid;gap:12px;justify-content:center;padding:8px}
-    #packdee-label-print .label{background:white;width:min(100mm,calc(100vw - 16px));max-width:100vw;min-height:150mm;padding:3mm;display:flex;flex-direction:column;gap:1mm;border:1px solid #111;overflow-wrap:anywhere;break-inside:avoid}
+    #packdee-label-print .label{background:white;width:min(100mm,calc(100vw - 16px));max-width:100vw;min-height:150mm;padding:4mm;display:flex;flex-direction:column;gap:1mm;border:1px solid #111;overflow-wrap:anywhere;break-inside:avoid}
     #packdee-label-print header{display:flex;justify-content:space-between;align-items:center;gap:5px;border-bottom:1px solid #111;padding-bottom:1mm}
     #packdee-label-print header strong{font-size:16px}#packdee-label-print header span,#packdee-label-print .kind,#packdee-label-print small{font-size:10px}
-    #packdee-label-print .carrier{font-weight:700;font-size:15px;text-align:center}#packdee-label-print .barcode svg{width:100%;height:18mm;display:block}
+    #packdee-label-print .carrier{font-weight:700;font-size:15px;text-align:center}#packdee-label-print .barcode svg{width:100%;height:20mm;display:block}
     #packdee-label-print .code{text-align:center;font:700 16px/1.4 var(--font-family,'Noto Sans Lao','Noto Sans Thai',Inter,system-ui,sans-serif);font-variant-numeric:tabular-nums}#packdee-label-print .kind{text-align:center}
     #packdee-label-print section,#packdee-label-print footer{border-top:1px solid #111;padding-top:1mm;display:grid;gap:.5mm}
-    #packdee-label-print section strong,#packdee-label-print .phone,#packdee-label-print .cod{font-size:17px}
+    #packdee-label-print section strong,#packdee-label-print .phone,#packdee-label-print .cod{font-size:16px}
     #packdee-label-print small{display:block}#packdee-label-print .toolbar p{margin:0}
     @media print{
       html,body{margin:0!important;padding:0!important;background:#fff!important;overflow:visible!important;height:auto!important}
@@ -102,7 +120,7 @@ export function openParcelLabels(labels: ParcelLabel[], paper: 'thermal' | 'a4' 
     busy=true;root.setAttribute('aria-busy','true');revoke()
     const warning=root.querySelector<HTMLElement>('#print-warning')!
     const actions=root.querySelector<HTMLElement>('#pdf-actions')!
-    const buttons=Array.from(root.querySelectorAll<HTMLButtonElement>('#print,#print-a4'))
+    const buttons=Array.from(root.querySelectorAll<HTMLButtonElement|HTMLSelectElement>('#print,#paper-size'))
     buttons.forEach(b=>b.disabled=true);actions.hidden=true
     warning.textContent='ກຳລັງສ້າງ PDF...'
     try{
@@ -127,8 +145,9 @@ export function openParcelLabels(labels: ParcelLabel[], paper: 'thermal' | 'a4' 
       busy=false;root.removeAttribute('aria-busy');buttons.forEach(b=>b.disabled=false)
     }
   }
-  root.querySelector('#print')?.addEventListener('click',()=>void generate('thermal'))
-  root.querySelector('#print-a4')?.addEventListener('click',()=>void generate('a4'))
+  const paperSelect=root.querySelector<HTMLSelectElement>('#paper-size')!
+  root.querySelector('#print')?.addEventListener('click',()=>void generate(paperSelect.value==='a4'?'a4':'thermal'))
+  paperSelect.addEventListener('change',()=>{revoke();root.querySelector<HTMLElement>('#pdf-actions')!.hidden=true;root.querySelector<HTMLElement>('#print-warning')!.textContent=''})
   root.querySelector('#pdf-share')?.addEventListener('click',()=>{if(pdfFile&&navigator.share)void navigator.share({files:[pdfFile],title:'Packdee parcel labels'}).catch(()=>{})})
   root.querySelector('#close-print')?.addEventListener('click', close)
   root.addEventListener('keydown',event=>{if(event.key==='Escape')close()})
