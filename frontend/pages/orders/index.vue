@@ -38,6 +38,7 @@ function getPageName(pageId?: string) {
 }
 
 const activeTab = ref<string>('all')
+const orderPaymentFilter = ref('all')
 const searchQuery = ref('')
 const selectedWarehouseFilter = ref<string>('all')
 const orderChannelFilter=ref('all')
@@ -317,19 +318,21 @@ const connection=computed(()=>carrierStatus.value?.state || 'unknown')
 const connectionLabel=computed(()=>({
   connected:'Anousith connected', disconnected:'Connect Anousith', reconnect:'Reconnect Anousith',loading:'Anousith Express'
 } as Record<string,string>)[connection.value] || 'Check Anousith connection')
-const statuses=['all','confirmed','pending','shipping','delivered','returned','cancelled','cod','awaitingCOD','prepaid','paid','unpaid','refunded','prepare','drafts'] as const
+const statuses=['all','confirmed','pending','shipping','delivered','returned','cancelled','cod','awaitingCOD','prepaid','paid','unpaid','refunded','prepare','drafts','checkingBill','billCreated'] as const
 const statusNames=computed<Record<string,string>>(()=>{
   const labels=locale.value==='lo'
-    ? ['ທຸກອໍເດີ','ຢືນຢັນແລ້ວ','ລໍຖ້າ','ກຳລັງສົ່ງ','ສົ່ງແລ້ວ','ຕີກັບ','ຍົກເລີກ','COD','ລໍຖ້າເງິນ COD','ຈ່າຍລ່ວງໜ້າ','ຈ່າຍແລ້ວ','ຍັງບໍ່ຈ່າຍ','ຄືນເງິນ']
+    ? ['ທຸກອໍເດີ','ຢືນຢັນແລ້ວ','ລໍຖ້າ','ຢູ່ກັບຂົນສົ່ງ','ສົ່ງແລ້ວ','ຕີກັບ','ຍົກເລີກ','COD','ລໍຖ້າເງິນ COD','ຈ່າຍລ່ວງໜ້າ','ຈ່າຍແລ້ວ','ຍັງບໍ່ຈ່າຍ','ຄືນເງິນ']
     : locale.value==='th'
-    ? ['ทุกออเดอร์','ยืนยันแล้ว','รอดำเนินการ','กำลังส่ง','ส่งแล้ว','ตีกลับ','ยกเลิก','COD','รอเงิน COD','จ่ายล่วงหน้า','จ่ายแล้ว','ยังไม่จ่าย','คืนเงิน']
-    : ['All orders','Confirmed','Pending','In transit','Delivered','Returned','Cancelled','COD','COD to settle','Prepaid','Paid','Unpaid','Refunded']
-  labels.push(l({lo:'ລໍຖ້າຝາກ',th:'รอเตรียมส่ง',en:'To prepare'}),l({lo:'ຮ່າງໃບຝາກ',th:'ร่างใบส่ง',en:'Drafts'}))
+    ? ['ทุกออเดอร์','ยืนยันแล้ว','รอดำเนินการ','อยู่กับขนส่ง','ส่งแล้ว','ตีกลับ','ยกเลิก','COD','รอเงิน COD','จ่ายล่วงหน้า','จ่ายแล้ว','ยังไม่จ่าย','คืนเงิน']
+    : ['All orders','Confirmed','Pending','With carrier','Delivered','Returned','Cancelled','COD','COD to settle','Prepaid','Paid','Unpaid','Refunded']
+  labels.push(l({lo:'ລໍຖ້າຝາກ',th:'รอเตรียมส่ง',en:'To prepare'}),l({lo:'ຮ່າງໃບຝາກ',th:'ร่างใบส่ง',en:'Drafts'}),l({lo:'ລໍກວດການສ້າງບິນ',th:'รอตรวจการสร้างบิล',en:'Bill needs verification'}),l({lo:'ສ້າງບິນແລ້ວ · ລໍ Tracking',th:'สร้างบิลแล้ว · รอ Tracking',en:'Bill created · awaiting tracking'}))
   return {...Object.fromEntries(statuses.map((key,i)=>[key,labels[i] || key])),...Object.fromEntries(Object.entries(carrierStatusLabels).map(([key,value])=>['carrier:'+key,l(value)]))}
 })
-const statusOptions=computed(()=>[...statuses,...Object.keys(carrierStatusLabels).map(key=>'carrier:'+key)].map(value=>({value,title:statusNames.value[value] || value})))
+const paymentKeys=['all','cod','awaitingCOD','prepaid','paid','unpaid','refunded']
+const paymentOptions=computed(()=>paymentKeys.map(value=>({value,title:value==='all'?l({lo:'ທຸກການຊຳລະ',th:'การชำระทั้งหมด',en:'All payments'}):statusNames.value[value]||value})))
+const statusOptions=computed(()=>[...statuses.filter(value=>value==='all'||!paymentKeys.includes(value)),...Object.keys(carrierStatusLabels).map(key=>'carrier:'+key)].map(value=>({value,title:statusNames.value[value] || value})))
 const locations=computed(()=>[{value:'all',title:l({lo:'ທຸກສາງ',th:'ทุกคลัง',en:'All locations'})},...warehouses.value.map(w=>({value:w.id,title:w.name}))])
-const filtered=computed(()=>!!searchQuery.value || activeTab.value!=='all' || selectedWarehouseFilter.value!=='all')
+const filtered=computed(()=>!!searchQuery.value || activeTab.value!=='all' || selectedWarehouseFilter.value!=='all'||orderPaymentFilter.value!=='all' || orderChannelFilter.value!=='all'||orderPageFilter.value!=='all')
 function settled(o:Order){return o.codTransferStatus==='settled'||o.codTransferStatus==='transferred'}
 function payment(o:Order){
   if(o.paymentStatus==='refunded')return statusNames.value.refunded
@@ -343,8 +346,18 @@ watch([()=>route.query.order,orders],([id,list])=>{
   if(row&&openedReceiptId!==id){openedReceiptId=id;searchQuery.value=row.orderNumber;openReceipt(row)}
 },{immediate:true})
 
-const lanes=['all','prepare','carrier:REQUESTED','shipping','carrier:DEST_BRANCH_RECEIVED_FORWARD','delivered','awaitingCOD','returned'] as const
-function visibleFulfillment(o:Order){const code=carrierStatusKey(o);return (code&&statusNames.value['carrier:'+code])||statusNames.value[o.fulfillmentStatus]||o.fulfillmentStatus}
+const lanes=['all','prepare','drafts','checkingBill','billCreated','carrier:REQUESTED','carrier:LOCKED','shipping','carrier:DEST_BRANCH_RECEIVED_FORWARD','delivered','returned','awaitingCOD','cancelled'] as const
+function visibleFulfillment(o:Order){
+ if(o.fulfillmentStatus==='cancelled')return statusNames.value.cancelled
+ const code=carrierStatusKey(o)
+ if(code&&statusNames.value['carrier:'+code])return statusNames.value['carrier:'+code]
+ if(supportsAutomaticShipping(o.deliveryCourier)){
+  if(['submitting','ambiguous'].includes(o.carrierSyncState||''))return statusNames.value.checkingBill
+  if(o.carrierSyncState==='accepted')return statusNames.value.billCreated
+  if(canPrepare(o))return statusNames.value[o.shipmentDraft?'drafts':'prepare']
+ }
+ return statusNames.value[o.fulfillmentStatus]||o.fulfillmentStatus
+}
 const providerLocked=computed(()=>!!shipmentOrder.value&&supportsAutomaticShipping(shipmentOrder.value.deliveryCourier)&&(!!shipmentOrder.value.carrierSyncState||!!shipmentOrder.value.deliveryTracking))
 const canPrepare=(o:Order)=>!o.carrierSyncState && !o.deliveryTracking && supportsAutomaticShipping(o.deliveryCourier) && ['confirmed','pending'].includes(o.fulfillmentStatus)
 const needsCOD=(o:Order)=>o.isCod && !settled(o) && o.fulfillmentStatus==='delivered' && o.paymentStatus!=='refunded'
@@ -384,13 +397,15 @@ const filteredOrders = computed(() => {
     if(activeTab.value.startsWith('carrier:')&&carrierStatusKey(order)!==activeTab.value.slice(8))return false
     if(activeTab.value==='prepare' && (!canPrepare(order)||order.shipmentDraft))return false
     if(activeTab.value==='drafts' && (!canPrepare(order)||!order.shipmentDraft))return false
-    if (activeTab.value==='awaitingCOD' && (!order.isCod || settled(order) || order.fulfillmentStatus!=='delivered' || order.paymentStatus==='refunded'))return false
-    if (activeTab.value==='refunded' && order.paymentStatus!=='refunded')return false
+    if(activeTab.value==='checkingBill'&&!['submitting','ambiguous'].includes(order.carrierSyncState||''))return false
+    if(activeTab.value==='billCreated'&&order.carrierSyncState!=='accepted')return false
+    if ((activeTab.value==='awaitingCOD'||orderPaymentFilter.value==='awaitingCOD') && (!order.isCod || settled(order) || order.fulfillmentStatus!=='delivered' || order.paymentStatus==='refunded'))return false
+    if ((activeTab.value==='refunded'||orderPaymentFilter.value==='refunded') && order.paymentStatus!=='refunded')return false
     if (['confirmed','pending','returned'].includes(activeTab.value) && order.fulfillmentStatus!==activeTab.value)return false
-    if (activeTab.value === 'prepaid' && (order.isCod || order.paymentMethod?.toLowerCase().includes('cod'))) return false
-    if (activeTab.value === 'cod' && (!order.isCod && !order.paymentMethod?.toLowerCase().includes('cod'))) return false
-    if (activeTab.value === 'unpaid' && order.paymentStatus !== 'unpaid') return false
-    if (activeTab.value === 'paid' && order.paymentStatus !== 'paid') return false
+    if ((activeTab.value === 'prepaid'||orderPaymentFilter.value==='prepaid') && (order.isCod || order.paymentMethod?.toLowerCase().includes('cod'))) return false
+    if ((activeTab.value === 'cod'||orderPaymentFilter.value==='cod') && (!order.isCod && !order.paymentMethod?.toLowerCase().includes('cod'))) return false
+    if ((activeTab.value === 'unpaid'||orderPaymentFilter.value==='unpaid') && order.paymentStatus !== 'unpaid') return false
+    if ((activeTab.value === 'paid'||orderPaymentFilter.value==='paid') && order.paymentStatus !== 'paid') return false
     if (activeTab.value === 'shipping' && order.fulfillmentStatus !== 'shipping') return false
     if (activeTab.value === 'delivered' && order.fulfillmentStatus !== 'delivered') return false
     if (activeTab.value === 'cancelled' && order.fulfillmentStatus !== 'cancelled') return false
@@ -803,9 +818,10 @@ async function saveStatusUpdate() {
       <input type="search" v-model="searchQuery" aria-label="Search orders" :placeholder="l({lo:'ຄົ້ນຫາ ອໍເດີ, ຊື່, ເບີໂທ, ພັດສະດຸ',th:'ค้นหาออเดอร์ ชื่อ โทรศัพท์ พัสดุ',en:'Order, name, phone, item or tracking'})">
       <OrderFilter v-model="activeTab" icon="mdi-filter-variant" label="Order status" :items="statusOptions"/>
       <OrderFilter v-model="selectedWarehouseFilter" icon="mdi-warehouse" label="Warehouse" :items="locations"/>
+      <OrderFilter v-model="orderPaymentFilter" icon="mdi-cash-multiple" :label="l({lo:'ການຊຳລະ',th:'การชำระ',en:'Payment'})" :items="paymentOptions"/>
     </div>
     <div class="queue-count"><span aria-live="polite">{{ filteredOrders.length }} / {{ orders.length }}</span>
-      <button v-if="filtered" type="button" @click="searchQuery='';activeTab='all';selectedWarehouseFilter='all'">{{ l({lo:'ລ້າງຕົວກອງ',th:'ล้างตัวกรอง',en:'Clear filters'}) }}</button>
+      <button v-if="filtered" type="button" @click="searchQuery='';activeTab='all';selectedWarehouseFilter='all';orderPaymentFilter='all';orderChannelFilter='all';orderPageFilter='all'">{{ l({lo:'ລ້າງຕົວກອງ',th:'ล้างตัวกรอง',en:'Clear filters'}) }}</button>
       <button type="button" @click="refresh();checkCarrier()"><v-icon icon="mdi-refresh" :class="{'mdi-spin':pending}" size="18"/> {{ l({lo:'ໂຫຼດໃໝ່',th:'รีเฟรช',en:'Refresh'}) }}</button>
     </div>
     <p v-if="pending" role="status" class="queue-empty">{{l({lo:'ກຳລັງໂຫຼດ…',th:'กำลังโหลด…',en:'Loading orders…'})}}</p>
@@ -3091,7 +3107,7 @@ async function saveStatusUpdate() {
 }
 
 .queue-tools,.queue-line{display:grid;gap:12px;align-items:center;grid-template-columns:minmax(0,2fr) 1fr 1fr}
-.queue-tools{margin-top:16px}
+.queue-tools{margin-top:16px;grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr))}
 .queue-tools :is(input,select){min-width:0;width:100%;padding:10px;border-radius:10px;background:white;border:1px solid #dce3ee;font-size:16px}
 .queue-count,.queue-actions{display:flex;align-items:center;gap:8px}
 .queue-count{font-size:13px;color:#52627b}
@@ -3155,7 +3171,7 @@ async function saveStatusUpdate() {
 .order-editor a{display:inline-flex;min-height:44px;padding-block:10px;color:#16559d}
 .queue-actions button:last-of-type{margin-left:auto}
 .queue-line strong{font-variant-numeric:tabular-nums}
-@media(max-width:600px){.queue-actions{gap:2px}.queue-actions button{padding:6px;font-size:13px}.receipt-actions{gap:0}.receipt-actions :deep(.v-btn){padding-inline:6px}.queue-tools{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.queue-actions{gap:2px}.queue-actions button{padding:6px;font-size:13px}.receipt-actions{gap:0}.receipt-actions :deep(.v-btn){padding-inline:6px}.queue-tools{grid-template-columns:repeat(2,minmax(0,1fr))}.queue-tools input,.queue-tools>:last-child{grid-column:1/-1}}
 @media(prefers-reduced-motion:no-preference){.work-lanes button{transition:color .15s,border-color .15s}}
 .order-source-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}.order-source-filters select{min-width:0;width:100%;min-height:44px;border:1px solid var(--color-border,#d9e1ea);border-radius:9px;background:white;color:#304966;padding:8px 10px;font-size:13px}.source-line{color:#426585!important;overflow-wrap:anywhere}
 </style>

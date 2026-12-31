@@ -9,6 +9,7 @@ func TestCarrierFulfillmentEvidence(t *testing.T) {
 		previous, want string
 	}{
 		{"REQUESTED", false, "", "confirmed"},
+		{"LOCKED", false, "", "confirmed"},
 		{"ORIGIN_BRANCH_RECEIVED_FORWARD", false, "REQUESTED", "shipping"},
 		{"TRANSIT_TO_DEST_BRANCH", false, "", "shipping"},
 		{"DEST_BRANCH_RECEIVED_FORWARD", false, "", "shipping"},

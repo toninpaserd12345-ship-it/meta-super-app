@@ -114,6 +114,9 @@ func (p *MerchantParcel) UnmarshalJSON(raw []byte) error {
 	p.IsSummary = inboxFlag(wire.Summary)
 	p.IsBackward = inboxFlag(wire.Backward)
 	p.BillNumber = inboxText(wire.Bill)
+	if p.BillNumber == "0" {
+		p.BillNumber = ""
+	}
 	if v := inboxText(wire.Bank); v != "" {
 		p.BankStatus = &v
 	} else {

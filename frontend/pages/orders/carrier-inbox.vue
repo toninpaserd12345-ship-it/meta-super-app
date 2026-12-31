@@ -27,7 +27,7 @@ async function openLink(parcel:Parcel){
 }
 async function saveLink(){
  const workspace=activeAccount.value?.id;const p=linking.value
- if(!workspace||!p||!linkOrder.value||!linkConfirm.value||linkBusy.value)return
+ if(!workspace||!p||!linkOrder.value||!linkConfirm.value||linkBusy.value||inbox.value?.partial)return
  linkBusy.value=true;linkError.value=''
  try{
   await $fetch('/api/proxy/api/v1/orders/'+linkOrder.value+'/anousith/link-external',{method:'POST',headers:{'X-Packdee-Workspace':workspace},body:{workspace,tracking:p.trackingId,confirm:true},retry:0})
@@ -39,7 +39,7 @@ watch(()=>activeAccount.value?.id,()=>{linking.value=undefined;choices.value=[];
 watch(linkOrder,()=>{linkConfirm.value=false})
 const today=new Date(Date.now()+7*3600000).toISOString().slice(0,10)
 const from=ref(today.slice(0,8)+'01'),through=ref(today)
-const inbox=shallowRef<Inbox>(),busy=ref(false),problem=ref(''),search=ref(''),scope=ref('all'),billType=ref('all'),parcelState=ref('all')
+const inbox=shallowRef<Inbox>(),busy=ref(false),problem=ref(''),search=ref(''),scope=ref('all'),billType=ref('all'),parcelState=ref('all'),lane=ref('all')
 const page=ref(1),pageSize=ref(100)
 let revision=0
 const parcelKey=(p:Parcel)=>p.itemStatus==='COMPLETED'&&p.isBackward===1?'RETURN_COMPLETED':p.itemStatus
@@ -49,10 +49,26 @@ const status=(p:Parcel)=>{
 }
 const isReturn=(p:Parcel)=>p.isBackward===1||p.itemStatus.includes('BACKWARD')||p.itemStatus==='TRANSIT_TO_ORIGIN_BRANCH'
 const rows=computed(()=>inbox.value?.rows||[])
+const workflowLanes=[
+ {value:'all',label:{lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'}},
+ {value:'requested',label:{lo:'ລໍສາຂາກົດຮັບ',th:'รอสาขารับ',en:'Awaiting branch'}},
+ {value:'accepted',label:{lo:'ສາຂາໄດ້ຮັບແລ້ວ',th:'สาขารับแล้ว',en:'Branch accepted'}},
+ {value:'delivered',label:{lo:'ບິນສົ່ງສຳເລັດ',th:'ส่งสำเร็จ',en:'Delivered'}},
+ {value:'returned',label:{lo:'ພັດສະດຸຕີກັບ',th:'พัสดุตีกลับ',en:'Returns'}},
+] as const
+const acceptedStates=['LOCKED','ORIGIN_BRANCH_RECEIVED_FORWARD','TRANSIT_TO_DEST_BRANCH','DEST_BRANCH_RECEIVED_FORWARD']
+const laneMatches=(p:Parcel,key:string)=>key==='all'||key==='requested'&&p.itemStatus==='REQUESTED'&&!isReturn(p)||key==='accepted'&&acceptedStates.includes(p.itemStatus)&&!isReturn(p)||key==='delivered'&&p.itemStatus==='COMPLETED'&&!isReturn(p)||key==='returned'&&isReturn(p)
+const laneCounts=computed(()=>Object.fromEntries(workflowLanes.map(tab=>[tab.value,rows.value.filter(p=>laneMatches(p,tab.value)).length])))
+const stateOptions=computed(()=>Object.entries(carrierStatusLabels).filter(([key])=>lane.value==='all'||lane.value==='requested'&&key==='REQUESTED'||lane.value==='accepted'&&acceptedStates.includes(key)||lane.value==='delivered'&&key==='COMPLETED'||lane.value==='returned'&&(key.includes('BACKWARD')||key==='TRANSIT_TO_ORIGIN_BRANCH'||key==='RETURN_COMPLETED')))
+function selectLane(value:string){lane.value=value;parcelState.value='all';page.value=1}
+function stateTone(p:Parcel){return isReturn(p)?'return':p.itemStatus==='COMPLETED'?'success':p.itemStatus==='REQUESTED'||p.itemStatus==='LOCKED'?'pending':acceptedStates.includes(p.itemStatus)?'transit':'neutral'}
+function carrierBillLink(p:Parcel){return p.trackingId&&/^\d{8,30}$/.test(p.trackingId)?'https://app.anousith.express/landing/search_tracking/bill_share?tacking_number='+encodeURIComponent(p.trackingId):''}
+function receiptDate(p:Parcel){if(!p.originReceiveDate)return '';const date=new Date(p.originReceiveDate);return Number.isFinite(date.getTime())?date.toLocaleString('en-GB',{timeZone:'Asia/Vientiane',dateStyle:'medium',timeStyle:'short'}):''}
+
 const missing=computed(()=>rows.value.filter(p=>!p.linkedOrderId).length)
 const phone=(s:string)=>s.replace(/[^0-9]/g,'').replace(/^(00856|856)/,'').replace(/^0?(20|30)(?=\d{7,8}$)/,'')
 const filtered=computed(()=>rows.value.filter(p=>{
- if(parcelState.value!=='all'&&parcelKey(p)!==parcelState.value)return false
+ if(!laneMatches(p,lane.value)||parcelState.value!=='all'&&parcelKey(p)!==parcelState.value)return false
  if(billType.value==='cod'&&String(p.isCod)!=='1')return false
  if(scope.value==='unlinked'&&p.linkedOrderId||scope.value==='linked'&&!p.linkedOrderId||scope.value==='returned'&&!isReturn(p))return false
  const q=search.value.trim().toLowerCase()
@@ -79,7 +95,7 @@ async function load(refresh=false){
  finally{if(token===revision)busy.value=false}
 }
 watch([from,through,()=>activeAccount.value?.id],()=>{revision++;inbox.value=undefined;busy.value=false;problem.value='';page.value=1;search.value='';if(valid.value)void load()})
-watch([search,scope,billType,parcelState,pageSize],()=>{page.value=1})
+watch([search,scope,billType,parcelState,lane,pageSize],()=>{page.value=1})
 
 const tr = (lo: string, th: string, en: string) => l({ lo, th, en })
 type DraftLine = { id: string; productId: string; variant: string; quantity: number | string; unitPrice: number | string }
@@ -102,8 +118,8 @@ let adoptRequest = ''
 let adoptionVersion = 0
 
 function canAdopt(parcel: Parcel) {
- return can('orders:create') && !parcel.requestedOnly && !parcel.statusOnly && !parcel.invalidMonetaryFields && !parcel.linkedOrderId && !isReturn(parcel)
-  && ['REQUESTED', 'ORIGIN_BRANCH_RECEIVED_FORWARD', 'TRANSIT_TO_DEST_BRANCH', 'DEST_BRANCH_RECEIVED_FORWARD', 'COMPLETED'].includes(parcel.itemStatus)
+ return !inbox.value?.partial && can('orders:create') && !parcel.requestedOnly && !parcel.statusOnly && !parcel.invalidMonetaryFields && !parcel.linkedOrderId && !isReturn(parcel)
+  && ['REQUESTED', 'LOCKED', 'ORIGIN_BRANCH_RECEIVED_FORWARD', 'TRANSIT_TO_DEST_BRANCH', 'DEST_BRANCH_RECEIVED_FORWARD', 'COMPLETED'].includes(parcel.itemStatus)
   && String(parcel.isCod) === '1' && Number.isSafeInteger(parcel.itemValueKIP) && Number(parcel.itemValueKIP) > 0
   && !parcel.itemValueTHB && !parcel.itemValueUSD && !!parcel.receiverName?.trim() && !!phone(parcel.receiverPhone || '')
 }
@@ -338,21 +354,40 @@ onMounted(()=>void load())
     <p v-if="linkError" role="alert">{{linkError}}</p>
     <v-btn color="primary" :disabled="!linkOrder||!linkConfirm||linkBusy" :loading="linkBusy" @click="saveLink">{{l({lo:'ເຊື່ອມ Order',th:'เชื่อมออเดอร์',en:'Link order'})}}</v-btn><v-btn variant="text" :disabled="linkBusy" @click="linking=undefined">{{l({lo:'ຍົກເລີກ',th:'ยกเลิก',en:'Cancel'})}}</v-btn>
    </div>
-  <div v-if="inbox?.fetchedAt" class="sheet">
+  <div v-if="inbox?.fetchedAt" class="sheet bill-list">
+   <nav class="bill-lanes" :aria-label="l({lo:'ຂັ້ນຕອນພັດສະດຸ',th:'ขั้นตอนพัสดุ',en:'Parcel workflow'})">
+    <button v-for="tab in workflowLanes" :key="tab.value" type="button" :aria-pressed="lane===tab.value" @click="selectLane(tab.value)"><span>{{l(tab.label)}}</span><strong>{{laneCounts[tab.value]??0}}</strong></button>
+   </nav>
    <div class="filters">
     <label>{{l({lo:'ບິນຝາກ / COD',th:'บิลฝาก / COD',en:'Parcel / COD'})}}<select v-model="billType"><option value="all">{{l({lo:'ບິນຝາກພັດສະດຸ',th:'บิลฝากพัสดุ',en:'All parcel bills'})}}</option><option value="cod">{{l({lo:'ບິນມີ COD',th:'บิลมี COD',en:'COD bills'})}}</option></select></label>
-    <label>{{l({lo:'ສະຖານະຂົນສົ່ງ',th:'สถานะขนส่ง',en:'Carrier status'})}}<select v-model="parcelState"><option value="all">{{l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'})}}</option><option v-for="(label,key) in carrierStatusLabels" :key="key" :value="key">{{l(label)}}</option></select></label>
+    <label>{{l({lo:'ສະຖານະຂົນສົ່ງ',th:'สถานะขนส่ง',en:'Carrier status'})}}<select v-model="parcelState"><option value="all">{{l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'})}}</option><option v-for="[key,label] in stateOptions" :key="key" :value="key">{{l(label)}}</option></select></label>
     <label>{{l({lo:'ຄົ້ນຫາ Tracking / ເບີໂທ',th:'ค้นหา Tracking / เบอร์โทร',en:'Search tracking / phone'})}}<input v-model="search" type="search" autocomplete="off"></label>
     <label>{{l({lo:'ປະເພດບິນ',th:'ประเภทบิล',en:'Bill type'})}}
      <select v-model="scope"><option value="all">{{l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'})}}</option><option value="unlinked">{{l({lo:'ຍັງບໍ່ເຊື່ອມ',th:'ยังไม่เชื่อม',en:'Unlinked'})}}</option><option value="linked">{{l({lo:'ເຊື່ອມແລ້ວ',th:'เชื่อมแล้ว',en:'Linked'})}}</option><option value="returned">{{l({lo:'ຕີກັບ',th:'ตีกลับ',en:'Returns'})}}</option></select>
     </label>
    </div>
    <p class="muted">{{filtered.length?((page-1)*pageSize+1):0}}–{{Math.min(page*pageSize,filtered.length)}} / {{filtered.length}} {{l({lo:'ລາຍການ',th:'รายการ',en:'results'})}}</p>
-   <div v-for="parcel in visible" :key="parcel._id||parcel.trackingId" class="bill">
-    <div class="bill-main"><strong>{{parcel.requestedOnly?l({lo:'ບິນລໍຖ້າສາຂາຮັບ',th:'บิลรอสาขารับ',en:'Awaiting branch acceptance'}):parcel.statusOnly?l({lo:'ສະເພາະສະຖານະຂົນສົ່ງ',th:'เฉพาะสถานะขนส่ง',en:'Carrier status only'}):parcel.itemName||'—'}}</strong><small>{{parcel.trackingId||l({lo:'ລໍຖ້າ Tracking',th:'รอ Tracking',en:'Awaiting tracking'})}} <template v-if="parcel.requestedOnly">· ID {{parcel._id}}</template></small><span v-if="!parcel.requestedOnly&&!parcel.statusOnly">{{parcel.receiverName}} · {{parcel.receiverPhone}}</span><small v-if="!parcel.requestedOnly&&!parcel.statusOnly">{{parcel.originBranchId?.branch_name||'—'}} → {{parcel.destBranchId?.branch_name||'—'}}</small></div>
-    <div class="bill-state"><strong>{{status(parcel)}}</strong><span>{{parcel.linkedOrderId?l({lo:'ເຊື່ອມ Order ແລ້ວ',th:'เชื่อมออเดอร์แล้ว',en:'Linked to order'}):l({lo:'ຍັງບໍ່ເຊື່ອມ Order',th:'ยังไม่เชื่อมออเดอร์',en:'Unlinked'})}}</span><small v-if="parcel.requestedOnly">{{l({lo:"ບິນລໍຖ້າ: ຂົນສົ່ງໃຫ້ສະເພາະ ID ແລະ Tracking",th:"บิลรอรับ: ขนส่งส่งเฉพาะ ID และ Tracking",en:"Requested bill: carrier supplies only ID and tracking"})}}</small><small v-else-if="String(parcel.isCod)==='1'">{{parcel.isSummary===1?l({lo:'ສະຫຼຸບ COD ແລ້ວ (ການໂອນຍັງບໍ່ກວດ)',th:'สรุป COD แล้ว (ยังไม่ตรวจสอบการโอน)',en:'COD summarized; transfer unverified'}):l({lo:'COD ຍັງບໍ່ຢືນຢັນຮັບເງິນ',th:'COD ยังไม่ยืนยันเงินเข้า',en:'COD remittance unverified'})}}</small></div>
-    <div class="bill-cost"><v-btn v-if="!parcel.requestedOnly&&!parcel.statusOnly&&!parcel.linkedOrderId&&can('orders:update')" variant="text" size="small" @click="openLink(parcel)">{{l({lo:'ເຊື່ອມ Order',th:'เชื่อมออเดอร์',en:'Link order'})}}</v-btn><v-btn v-if="canAdopt(parcel)" variant="text" size="small" :disabled="adoptBusy || linkBusy" @click="openAdopt(parcel)">{{tr('ບັນທຶກເປັນອໍເດີ', 'บันทึกเป็นออเดอร์', 'Record as order')}}</v-btn><span>COD <strong>{{cod(parcel)}}</strong></span><small>{{l({lo:'ຄ່າຝາກຕາມບິນ',th:'ค่าขนส่งตามบิล',en:'Carrier fee'})}} {{money(parcel.packagePrice)}}</small><small v-if="String(parcel.isCod)==='1'&&parcel.status_pay_by_bank">{{l({lo:'ສະຖານະຈາກຂົນສົ່ງ',th:'สถานะจากขนส่ง',en:'Carrier-reported status'})}}: {{parcel.status_pay_by_bank}}</small><small v-if="String(parcel.isCod)==='1'&&parcel.billNumber">{{l({lo:'ເລກອ້າງອີງຂົນສົ່ງ',th:'เลขอ้างอิงขนส่ง',en:'Carrier reference'})}} {{parcel.billNumber}}</small></div>
-   </div>
+   <article v-for="parcel in visible" :key="parcel._id||parcel.trackingId" class="bill">
+    <header class="bill-head">
+     <div class="bill-identity"><v-icon icon="mdi-package-variant-closed" size="24" class="parcel-icon"/><div class="bill-title"><strong>{{parcel.requestedOnly?l({lo:'ບິນລໍຖ້າສາຂາຮັບ',th:'บิลรอสาขารับ',en:'Awaiting branch acceptance'}):parcel.statusOnly?l({lo:'ສະເພາະສະຖານະຂົນສົ່ງ',th:'เฉพาะสถานะขนส่ง',en:'Carrier status only'}):parcel.itemName||'—'}}</strong><small>Tracking: {{parcel.trackingId||'—'}}<template v-if="parcel.requestedOnly"> · ID {{parcel._id}}</template></small></div></div>
+     <span class="status-chip" :data-tone="stateTone(parcel)">{{status(parcel)}}</span>
+    </header>
+    <div v-if="!parcel.requestedOnly&&!parcel.statusOnly" class="bill-details">
+     <div class="bill-person"><small>{{l({lo:'ຜູ້ຮັບ',th:'ผู้รับ',en:'Recipient'})}}</small><strong>{{parcel.receiverName||'—'}}</strong><span>{{parcel.receiverPhone||'—'}}</span><small v-if="receiptDate(parcel)">{{l({lo:'ສາຂາຮັບ',th:'สาขารับ',en:'Branch received'})}} {{receiptDate(parcel)}}</small></div>
+     <div class="bill-route"><div><small>{{l({lo:'ຕົ້ນທາງ',th:'ต้นทาง',en:'Origin'})}}</small><strong>{{parcel.originBranchId?.branch_name||'—'}}</strong></div><v-icon icon="mdi-arrow-right" size="18"/><div><small>{{l({lo:'ປາຍທາງ',th:'ปลายทาง',en:'Destination'})}}</small><strong>{{parcel.destBranchId?.branch_name||'—'}}</strong></div></div>
+     <div class="bill-cost"><div><small>COD</small><strong class="cod-value">{{cod(parcel)}}</strong></div><div><small>{{l({lo:'ຄ່າບໍລິການ',th:'ค่าบริการ',en:'Carrier fee'})}}</small><strong>{{money(parcel.packagePrice)}}</strong></div></div>
+    </div>
+    <small v-else class="limited-copy">{{l({lo:'ຂໍ້ມູນບິນບໍ່ຄົບ; ລໍ Sync ໃໝ່',th:'ข้อมูลบิลไม่ครบ รอซิงค์ใหม่',en:'Limited carrier evidence; refresh to retrieve details.'})}}</small>
+    <footer class="bill-footer">
+     <div class="bill-evidence"><span class="link-state" :data-linked="!!parcel.linkedOrderId"><v-icon :icon="parcel.linkedOrderId?'mdi-link-variant':'mdi-link-variant-off'" size="16"/>{{parcel.linkedOrderId?l({lo:'ເຊື່ອມ Order ແລ້ວ',th:'เชื่อมออเดอร์แล้ว',en:'Linked to order'}):l({lo:'ຍັງບໍ່ເຊື່ອມ Order',th:'ยังไม่เชื่อมออเดอร์',en:'Unlinked'})}}</span><small v-if="!parcel.requestedOnly&&!parcel.statusOnly&&String(parcel.isCod)==='1'">{{parcel.isSummary===1?l({lo:'ສະຫຼຸບ COD ແລ້ວ · ຍັງບໍ່ກວດເງິນເຂົ້າ',th:'สรุป COD แล้ว · ยังไม่ตรวจเงินเข้า',en:'COD summarized · transfer unverified'}):l({lo:'COD ຍັງບໍ່ຢືນຢັນຮັບເງິນ',th:'COD ยังไม่ยืนยันเงินเข้า',en:'COD remittance unverified'})}}<template v-if="parcel.status_pay_by_bank"> · {{parcel.status_pay_by_bank}}</template></small><small v-if="parcel.billNumber&&String(parcel.billNumber)!=='0'">{{l({lo:'ເລກອ້າງອີງຂົນສົ່ງ',th:'เลขอ้างอิงขนส่ง',en:'Carrier reference'})}} {{parcel.billNumber}}</small></div>
+     <div class="bill-actions">
+      <v-btn v-if="carrierBillLink(parcel)" variant="text" size="small" prepend-icon="mdi-file-document-outline" :href="carrierBillLink(parcel)" target="_blank" rel="noopener noreferrer">{{l({lo:'ເບິ່ງບິນ',th:'ดูบิล',en:'View bill'})}}</v-btn>
+      <v-btn v-if="parcel.linkedOrderId" variant="tonal" color="primary" size="small" :to="{path:'/orders',query:{order:parcel.linkedOrderId}}">{{l({lo:'ເປີດ Order',th:'เปิดออเดอร์',en:'Open order'})}}</v-btn>
+      <v-btn v-if="!inbox?.partial&&!parcel.requestedOnly&&!parcel.statusOnly&&!parcel.linkedOrderId&&can('orders:update')" variant="text" size="small" @click="openLink(parcel)">{{l({lo:'ເຊື່ອມ Order',th:'เชื่อมออเดอร์',en:'Link order'})}}</v-btn>
+      <v-btn v-if="canAdopt(parcel)" variant="tonal" color="primary" size="small" :disabled="adoptBusy||linkBusy" @click="openAdopt(parcel)">{{tr('ບັນທຶກເປັນອໍເດີ','บันทึกเป็นออเดอร์','Record as order')}}</v-btn>
+     </div>
+    </footer>
+   </article>
    <p v-if="!filtered.length" class="muted">{{l({lo:'ບໍ່ພົບບິນຕາມການຄົ້ນຫາ.',th:'ไม่พบบิลตามการค้นหา',en:'No matching bills.'})}}</p>
    <div v-if="filtered.length>pageSize" class="pagination"><v-btn variant="text" :disabled="page===1" @click="page--">{{l({lo:'ກ່ອນໜ້າ',th:'ก่อนหน้า',en:'Previous'})}}</v-btn>{{page}} / {{Math.ceil(filtered.length/pageSize)}}<v-btn variant="text" :disabled="page*pageSize>=filtered.length" @click="page++">{{l({lo:'ຕໍ່ໄປ',th:'ถัดไป',en:'Next'})}}</v-btn></div>
   </div>
@@ -365,8 +400,32 @@ onMounted(()=>void load())
 .intro{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.intro h2{font-size:18px;margin:0 0 4px}.intro p,.muted{color:#5c6878;font-size:13px;line-height:1.6}.range,.filters{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
 label{display:grid;gap:5px;font-size:13px;min-width:0}input,select{width:100%;min-width:0;min-height:44px;border:1px solid #cbd5e1;border-radius:8px;padding:8px;background:#fff;font:inherit;color:inherit}input:focus,select:focus{outline:2px solid #0064e0;outline-offset:1px}
 .counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid #e1e6ed;border-bottom:1px solid #e1e6ed;margin:12px 0}.counts div{display:grid;gap:6px;padding:12px 8px}.counts div+div{border-left:1px solid #e1e6ed}.counts span{font-size:12px;color:#5c6878}.counts strong{font-size:22px;font-variant-numeric:tabular-nums}
-.bill{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,0.9fr);gap:16px;padding:14px 0;border-bottom:1px solid #e4e8ed;overflow-wrap:anywhere}.bill:last-of-type{border-bottom:0}.bill>div{display:grid;align-content:start;gap:4px;font-size:13px}.bill small{font-size:12px;color:#5c6878}.bill-cost{font-variant-numeric:tabular-nums}.confirm-link{display:flex;align-items:center;gap:10px;margin:12px 0}.confirm-link input{width:20px;height:20px;min-height:20px}.pagination{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:12px}
-@media(max-width:639px){.intro{flex-wrap:wrap}.sheet{padding:12px}.filters{grid-template-columns:1fr}.bill{grid-template-columns:1fr 1fr;gap:10px}.bill-main{grid-column:1/-1}.counts div{padding:8px 5px}.counts strong{font-size:20px}}
+.bill-list{padding:16px}
+.bill-lanes{display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin;border-bottom:1px solid #dce2ea;padding-bottom:8px;margin-bottom:12px}
+.bill-lanes button{display:flex;align-items:center;gap:8px;white-space:nowrap;flex:1 0 auto;justify-content:center;min-height:48px;padding:8px 14px;border:1px solid transparent;border-radius:8px;font-size:14px;font-weight:600;color:#536780;background:#f3f6fa}
+.bill-lanes button strong{font-size:12px;font-variant-numeric:tabular-nums;padding:3px 6px;border-radius:5px;background:#e4eaf2}
+.bill-lanes button[aria-pressed=true]{background:#e7f1ff;border-color:#a9ceff;color:#154a96}
+.bill-lanes button[aria-pressed=true] strong{background:#cfe3ff;color:#154a96}
+.bill-lanes button:focus-visible{outline:2px solid #1968c6;outline-offset:-2px}
+.bill-list .filters{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr)}
+.bill{display:grid;gap:12px;padding:16px 0;border-bottom:1px solid #dce2ea;overflow-wrap:anywhere;min-width:0}
+.bill:last-of-type{border-bottom:0}
+.bill-head,.bill-identity,.bill-footer,.bill-actions{display:flex;align-items:center;gap:12px;min-width:0}
+.bill-head,.bill-footer{justify-content:space-between}
+.bill-identity{flex:1;align-items:flex-start}.parcel-icon{color:#2459a5;background:#e9f1fa;border-radius:10px;padding:10px;box-sizing:content-box;flex:none}
+.bill-title,.bill-person,.bill-route>div,.bill-cost>div,.bill-evidence{display:grid;gap:4px;min-width:0}
+.bill-title strong{font-size:15px;line-height:1.45}.bill small,.limited-copy{font-size:12px;color:#536780;line-height:1.5}
+.status-chip{font-size:12px;font-weight:700;padding:6px 9px;border-radius:6px;max-width:44%;text-align:center;line-height:1.5;background:#f1f3f6;color:#44546a}
+.status-chip[data-tone=pending]{background:#fff3d2;color:#875600}.status-chip[data-tone=success]{background:#e1f5e9;color:#17663b}.status-chip[data-tone=transit]{background:#e6f0ff;color:#2058a4}.status-chip[data-tone=return]{background:#fee8e7;color:#a02f2b}
+.bill-details{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.7fr) minmax(0,1fr);align-items:start;gap:16px;padding-left:52px;font-size:13px}
+.bill-route{display:grid;grid-template-columns:minmax(0,1fr) 18px minmax(0,1fr);gap:8px;align-items:center;color:#41536b}
+.bill-cost{display:grid;gap:8px;text-align:right;font-variant-numeric:tabular-nums}.cod-value{font-size:16px;color:#17663b}
+.bill-footer{margin-left:52px;padding-top:10px;border-top:1px solid #edf0f4;flex-wrap:wrap}
+.bill-actions{gap:4px;flex-wrap:wrap}.bill-actions .v-btn{white-space:normal;min-height:44px}.bill-actions .v-btn:deep(.v-btn__content){white-space:normal}
+.link-state{display:flex;gap:4px;align-items:center;font-size:13px;color:#536780}.link-state[data-linked=true]{color:#17663b}
+.confirm-link{display:flex;align-items:center;gap:10px;margin:12px 0}.confirm-link input{width:20px;height:20px;min-height:20px}.pagination{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:12px}
+@media(max-width:850px){.bill-list .filters{grid-template-columns:repeat(2,minmax(0,1fr))}.bill-details{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.bill-route{grid-column:1/-1;grid-row:2}.bill-footer{margin-left:0}.bill-details{padding-left:0}}
+@media(max-width:639px){.intro{flex-wrap:wrap}.sheet{padding:12px}.bill-lanes{margin-inline:-4px}.bill-lanes button{padding:8px 10px}.bill-head{align-items:flex-start;gap:8px}.parcel-icon{padding:7px}.bill-details{gap:10px}.bill-title strong{font-size:14px}.bill-actions{width:100%;justify-content:flex-end}.counts div{padding:8px 5px}.counts strong{font-size:20px}}
 .adopt-fields{display:grid;gap:12px;margin:12px 0 0;padding:0;border:0;min-width:0}
 .adopt-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .adopt-line{min-width:0;border:1px solid #dce2ea;border-radius:8px;padding:0 8px 8px}

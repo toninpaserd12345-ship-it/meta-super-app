@@ -13,7 +13,7 @@ import (
 
 func carrierFulfillment(status string) string {
 	switch status {
-	case "REQUESTED":
+	case "REQUESTED", "LOCKED":
 		return "confirmed"
 	case "ORIGIN_BRANCH_RECEIVED_FORWARD", "TRANSIT_TO_DEST_BRANCH", "DEST_BRANCH_RECEIVED_FORWARD", "TRANSIT_TO_ORIGIN_BRANCH", "DEST_BRANCH_RECEIVED_BACKWARD":
 		return "shipping"
@@ -124,7 +124,8 @@ func (u *Anousith) ProcessTracking(ctx context.Context) error {
 	return nil
 }
 
-func (u *Anousith) applyTrackingBatch(ctx context.Context, session db.AnousithConnection, link db.AnousithShipment, status string, now time.Time) error {
+func (u *Anousith) applyTrackingBatch(ctx context.Context, session db.AnousithConnection, link db.AnousithShipment, evidence carrier.TrackingEvidence, now time.Time) error {
+	status := evidence.Status
 	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current db.AnousithConnection
 		if e := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("account_id=? AND revision=? AND merchant=? AND ciphertext IS NOT NULL", link.AccountID, session.Revision, link.Merchant).Take(&current).Error; e != nil {
@@ -143,7 +144,7 @@ func (u *Anousith) applyTrackingBatch(ctx context.Context, session db.AnousithCo
 		}
 		// Missing from the 30-day carrier listing is not evidence of cancellation.
 		patch := map[string]any{"carrier_tracking_checked_at": now}
-		next := carrierFulfillmentEvidence(status, false, order.CarrierTrackingStatus)
+		next := carrierFulfillmentEvidence(status, evidence.Backward, order.CarrierTrackingStatus)
 		if next != "" && !(order.FulfillmentStatus == "shipping" && next == "confirmed") {
 			if e := tx.Model(&verified).Update("carrier_status", status).Error; e != nil {
 				return e

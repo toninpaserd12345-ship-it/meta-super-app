@@ -17,39 +17,40 @@ func TestMerchantParcels(t *testing.T) {
 		c := Client{Transport: loginTransport(func(r *http.Request) (*http.Response, error) {
 			calls++
 			var req struct {
-				OperationName string
-				Query         string
-				Variables     struct {
-					Where map[string]any
-					Skip  int
+				OperationName, Query string
+				Variables            struct {
+					Where       map[string]any
+					Skip, Limit int
+					OrderBy     *string
 				}
 			}
 			if e := json.NewDecoder(r.Body).Decode(&req); e != nil {
 				t.Fatal(e)
 			}
-			w := req.Variables.Where
-			if w["customerId"] != float64(123) || req.Variables.Skip != 0 {
-				t.Fatal("incorrect merchant/pagination")
+			if req.Variables.Where["customerId"] != float64(123) || req.Variables.Skip != 0 {
+				t.Fatal("incorrect merchant scope")
 			}
-			status := "COMPLETED"
-			track := "DONE"
-			if w["itemStatus"] == "REQUESTED" {
-				if req.OperationName != "ItemsFinalCustomers" || req.Query != requestedQuery || w["isDeleted"] != nil {
-					t.Fatal("requested wire contract differs")
+			body := ""
+			if req.OperationName == "ItemsFinalCustomers" {
+				if req.Query != requestedQuery || req.Variables.Where["createdDate_gte"] != "2026-12-31" {
+					t.Fatal("requested contract differs")
 				}
-				status = "REQUESTED"
-				track = "PENDING"
-				if w["createdDate_gte"] == nil {
-					t.Fatal("no created range")
+				body = `{"data":{"itemsFinalCustomers":{"total":1,"data":[{"_id":1,"trackingId":"PENDING"}]}}}`
+			} else if req.Query == inboxRangeQuery {
+				if req.OperationName != "itemsFinalCustomers" || req.Variables.Limit != 100 || req.Variables.OrderBy == nil || *req.Variables.OrderBy != "originReceiveDate_DESC" || len(req.Variables.Where) != 4 || req.Variables.Where["isDeleted"] != float64(0) || req.Variables.Where["originReceiveDate_gte"] != "2026-12-31" || req.Variables.Where["originReceiveDate_lt"] != "2027-01-01" {
+					t.Fatal("ranged activity contract differs")
 				}
-			} else if w["originReceiveDate_gte"] == nil {
-				t.Fatal("no received range")
+				merchant := "123"
+				if foreign {
+					merchant = "999"
+				}
+				body = fmt.Sprintf(`{"data":{"itemsFinalCustomers":{"total":1,"data":[{"_id":2,"trackingId":"DONE","itemStatus":"COMPLETED","isCod":"1","itemValueKIP":110000,"originReceiveDate":"2026-12-31T01:00:00.000Z","customerId":{"id_list":%q}}]}}}`, merchant)
+			} else {
+				if req.OperationName != "itemsFinalCustomers" || req.Query != inboxQuery || req.Variables.Limit != 100 || req.Variables.OrderBy != nil || len(req.Variables.Where) != 2 || req.Variables.Where["isDeleted"] != float64(0) {
+					t.Fatal("unfiltered activity contract differs")
+				}
+				body = `{"data":{"itemsFinalCustomers":{"total":1,"data":[{"_id":1,"trackingId":"PENDING","itemStatus":"REQUESTED","isCod":"1","itemValueKIP":112000,"packagePrice":8000,"customerId":{"id_list":"123"}}]}}}`
 			}
-			merchant := "123"
-			if foreign {
-				merchant = "999"
-			}
-			body := fmt.Sprintf(`{"data":{"itemsFinalCustomers":{"total":1,"data":[{"_id":%d,"trackingId":%q,"itemStatus":%q,"isCod":"1","itemValueKIP":110000,"isSummary":1,"customerId":{"id_list":%q}}]}}}`, calls, track, status, merchant)
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 		})}
 		day := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
@@ -60,9 +61,51 @@ func TestMerchantParcels(t *testing.T) {
 			}
 			continue
 		}
-		if e != nil || len(rows) != 2 || calls != 2 || rows[0].TrackingID != "PENDING" || !rows[0].RequestedOnly || rows[0].Customer.ID != "" || rows[1].TrackingID != "DONE" || rows[1].RequestedOnly {
+		if e != nil || len(rows) != 2 || calls != 3 || rows[0].TrackingID != "PENDING" || rows[0].RequestedOnly || rows[0].Customer.ID.String() != "123" || rows[0].ItemValueKIP == nil || *rows[0].ItemValueKIP != 112000 || rows[1].TrackingID != "DONE" {
 			t.Fatalf("inbox result: %d %d %v", len(rows), calls, e)
 		}
+	}
+}
+
+func TestMerchantActivityPagination(t *testing.T) {
+	calls := 0
+	c := Client{Transport: loginTransport(func(r *http.Request) (*http.Response, error) {
+		var req struct {
+			OperationName string
+			Query         string
+			Variables     struct {
+				Skip, Limit int
+				Where       map[string]any
+			}
+		}
+		if e := json.NewDecoder(r.Body).Decode(&req); e != nil {
+			t.Fatal(e)
+		}
+		if req.OperationName == "ItemsFinalCustomers" {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"data":{"itemsFinalCustomers":{"total":0,"data":[]}}}`)), Header: make(http.Header)}, nil
+		}
+		if req.Query == inboxRangeQuery {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"errors":[{"message":"GraphQL validation rejected"}]}`)), Header: make(http.Header)}, nil
+		}
+		if req.Variables.Skip != calls*100 || req.Variables.Limit != 100 || len(req.Variables.Where) != 2 {
+			t.Fatal("unexpected page")
+		}
+		calls++
+		data := []map[string]any{}
+		for i := req.Variables.Skip; i < req.Variables.Skip+100 && i < 2030; i++ {
+			date := "2026-12-01T05:00:00Z"
+			if i == 2029 {
+				date = "2026-12-30T20:00:00Z"
+			}
+			data = append(data, map[string]any{"_id": i + 1, "trackingId": fmt.Sprintf("TRACK-%d", i+1), "itemStatus": "LOCKED", "originReceiveDate": date, "customerId": map[string]any{"id_list": "123"}})
+		}
+		b, _ := json.Marshal(map[string]any{"data": map[string]any{"itemsFinalCustomers": map[string]any{"total": 2030, "data": data}}})
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(b))), Header: make(http.Header)}, nil
+	})}
+	day := time.Date(2026, 12, 31, 0, 0, 0, 0, time.FixedZone("ICT", 7*3600))
+	rows, e := c.MerchantParcels(context.Background(), "123", "fixture", day, day)
+	if e != nil || calls != 21 || len(rows) != 1 || rows[0].TrackingID != "TRACK-2030" || rows[0].ItemStatus != "LOCKED" {
+		t.Fatalf("pagination/ICT boundary: calls=%d rows=%d err=%v", calls, len(rows), e)
 	}
 }
 
@@ -94,17 +137,15 @@ func TestMerchantParcelsPartialDetails(t *testing.T) {
 	c := Client{Transport: loginTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
 		var req struct{ Query string }
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			t.Fatal(err)
+		if e := json.NewDecoder(r.Body).Decode(&req); e != nil {
+			t.Fatal(e)
 		}
 		body := ""
 		switch req.Query {
 		case requestedQuery:
 			body = `{"data":{"itemsFinalCustomers":{"total":1,"data":[{"_id":1,"trackingId":"PENDING"}]}}}`
-		case inboxQuery:
+		case inboxQuery, inboxRangeQuery:
 			body = `{"errors":[{"message":"Cannot query field"}]}`
-		case inboxStatusQuery:
-			body = `{"data":{"itemsFinalCustomers":{"total":1,"data":[{"_id":2,"trackingId":"DONE","itemStatus":"COMPLETED","customerId":{"id_list":"123"}}]}}}`
 		default:
 			t.Fatal("unexpected GraphQL request")
 		}
@@ -112,7 +153,27 @@ func TestMerchantParcelsPartialDetails(t *testing.T) {
 	})}
 	day := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
 	rows, err := c.MerchantParcels(context.Background(), "123", "fixture", day, day)
-	if err == nil || calls != 3 || len(rows) != 2 || !rows[0].RequestedOnly || !rows[1].StatusOnly || rows[1].ItemValueKIP != nil {
+	if err == nil || calls != 3 || len(rows) != 1 || !rows[0].RequestedOnly || rows[0].ItemValueKIP != nil {
 		t.Fatalf("partial evidence: rows=%+v calls=%d error=%v", rows, calls, err)
+	}
+}
+
+func TestMerchantTrackingDirectionEvidence(t *testing.T) {
+	calls := 0
+	c := Client{Transport: loginTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		var in struct{ OperationName, Query string }
+		if e := json.NewDecoder(r.Body).Decode(&in); e != nil {
+			t.Fatal(e)
+		}
+		if in.OperationName != "itemsFinalCustomers" || in.Query != inboxQuery {
+			t.Fatal("wrong tracking activity document")
+		}
+		body := `{"data":{"itemsFinalCustomers":{"total":3,"data":[{"_id":1,"trackingId":"RETURN","itemStatus":"COMPLETED","isBackward":1,"customerId":{"id_list":"123"}},{"_id":2,"trackingId":"PREPARE","itemStatus":"LOCKED","isBackward":0,"customerId":{"id_list":"123"}},{"_id":3,"trackingId":"FOREIGN","itemStatus":"COMPLETED","customerId":{"id_list":"999"}}]}}}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+	})}
+	rows, e := c.TrackMany(context.Background(), "123", "fixture", []string{"RETURN", "PREPARE", "FOREIGN"})
+	if e != nil || calls != 1 || len(rows) != 2 || rows["RETURN"].Status != "COMPLETED" || !rows["RETURN"].Backward || rows["PREPARE"].Status != "LOCKED" || rows["PREPARE"].Backward || rows["FOREIGN"].Status != "" {
+		t.Fatal("incorrect tracking direction evidence", e)
 	}
 }

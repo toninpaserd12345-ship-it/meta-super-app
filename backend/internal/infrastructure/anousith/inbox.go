@@ -70,16 +70,263 @@ func (e *InboxFailure) Code() string {
 	return "inbox_" + e.Stage + "_" + reason
 }
 
-const inboxQuery = `query ItemsFinalCustomers($where: ItemFinalCustomerWhereInput) {
- itemsFinalCustomers(where: $where) {
- total data {_id trackingId itemName receiverName receiverPhone itemStatus isCod itemValueKIP itemValueTHB itemValueUSD realItemValueKIP packagePrice charge_on_shop isSummary isBackward billNumber status_pay_by_bank originReceiveDate sendCompleteDate originBranchId{branch_name} destBranchId{branch_name} customerId{id_list}}
- }
+// Exact activity-list contract captured from the Anousith Web request on
+// 2026-12-31. No speculative dates, enum filters, or orderBy value.
+const inboxQuery = `query itemsFinalCustomers($limit: Int, $skip: Int, $where: ItemFinalCustomerWhereInput, $orderBy: OrderByItemFinal) {
+  itemsFinalCustomers(
+    limit: $limit
+    skip: $skip
+    where: $where
+    orderBy: $orderBy
+  ) {
+    total
+    data {
+      _id
+      trackingPlatform
+      trackingId
+      itemName
+      itemValueKIP
+      itemValueTHB
+      itemValueUSD
+      realItemValueKIP
+      realItemValueTHB
+      realItemValueUSD
+      receiverName
+      receiverPhone
+      description
+      isSummary
+      destSendDate
+      charge_on_shop
+      itemStatus
+      contactStatus
+      originSendDate
+      width
+      weight
+      isCod
+      isExtraItem
+      packagePrice
+      isInsurance
+      insuranceAmount
+      originReceiveDate
+      destReceiveDate
+      sendCompleteDate
+      isBackward
+      billNumber
+      fcm_token_staff
+      status_pay_by_bank
+      originProvinceId {
+        provinceName
+      }
+      destProvinceId {
+        provinceName
+      }
+      originBranchId {
+        id_branch
+        branch_name
+        mainBranches
+        merchant_id_kip
+        merchant_id_thb
+        merchant_id_usd
+      }
+      destBranchId {
+        branch_name
+        branch_address
+        contactInfo
+      }
+      customerId {
+        id_list
+        full_name
+        contact_info
+      }
+      createdBy {
+        first_name
+        phone_number
+      }
+      originReceiveBy {
+        first_name
+        phone_number
+      }
+      providedBy {
+        _id
+      }
+    }
+  }
 }`
-const inboxStatusQuery = `query ItemsFinalCustomers($where: ItemFinalCustomerWhereInput) {
- itemsFinalCustomers(where: $where) {
- total data {_id trackingId itemStatus customerId{id_list}}
- }
+
+// Branch-received activity selection captured directly in the second request.
+// Date and ordering fields were confirmed on the actual merchant page.
+const inboxRangeQuery = `query itemsFinalCustomers($limit: Int, $skip: Int, $where: ItemFinalCustomerWhereInput, $orderBy: OrderByItemFinal) {
+  itemsFinalCustomers(
+    limit: $limit
+    skip: $skip
+    where: $where
+    orderBy: $orderBy
+  ) {
+    total
+    data {
+      _id
+      trackingId
+      trackingPlatform
+      itemName
+      itemValueKIP
+      itemValueTHB
+      itemValueUSD
+      realItemValueKIP
+      realItemValueTHB
+      realItemValueUSD
+      receiverName
+      receiverPhone
+      description
+      isSummary
+      destSendDate
+      charge_on_shop
+      itemStatus
+      contactStatus
+      originSendDate
+      width
+      weight
+      isCod
+      isExtraItem
+      isDeposit
+      packagePrice
+      isInsurance
+      insuranceAmount
+      originReceiveDate
+      destReceiveDate
+      sendCompleteDate
+      isBackward
+      billNumber
+      dest_delivery_price
+      payment_bank_pick_up_date
+      payment_bank_pick_up_status
+      originProvinceId {
+        provinceName
+      }
+      destProvinceId {
+        provinceName
+      }
+      originBranchId {
+        id_branch
+        branch_name
+        mainBranches
+        merchant_id_kip
+        merchant_id_thb
+        merchant_id_usd
+      }
+      destBranchId {
+        id_branch
+        branch_name
+        branch_address
+        contactInfo
+      }
+      customerId {
+        id_list
+        full_name
+        contact_info
+      }
+      createdBy {
+        first_name
+        phone_number
+      }
+      originReceiveBy {
+        first_name
+        phone_number
+      }
+      providedBy {
+        _id
+      }
+      fcm_token_staff
+      status_pay_by_bank
+      is_pay_service_or_cod
+      original_shipper {
+        _id
+        full_name
+      }
+      destination_shipper {
+        _id
+        full_name
+      }
+      itemStatus
+      location_id {
+        _id
+        map_lat
+        map_long
+      }
+    }
+  }
 }`
+const merchantPageSize = 100
+const merchantInboxPageLimit = 25
+const merchantTrackingPageLimit = 3
+
+type merchantPageVariables struct {
+	Where struct {
+		CustomerID int64 `json:"customerId"`
+		IsDeleted  int   `json:"isDeleted"`
+	} `json:"where"`
+	Skip  int `json:"skip"`
+	Limit int `json:"limit"`
+}
+type merchantRangeVariables struct {
+	Where struct {
+		IsDeleted          int      `json:"isDeleted"`
+		CustomerID         int64    `json:"customerId"`
+		MultipleItemStatus []string `json:"multipleItemStatus,omitempty"`
+		From               string   `json:"originReceiveDate_gte"`
+		Through            string   `json:"originReceiveDate_lt"`
+	} `json:"where"`
+	OrderBy string `json:"orderBy"`
+	Skip    int    `json:"skip"`
+	Limit   int    `json:"limit"`
+}
+type merchantPage struct {
+	Total *int
+	Data  []MerchantParcel
+}
+
+func (c Client) merchantActivityPage(ctx context.Context, token string, id int64, skip int) (merchantPage, error) {
+	vars := merchantPageVariables{Skip: skip, Limit: merchantPageSize}
+	vars.Where.CustomerID = id
+	return c.merchantQueryPage(ctx, token, inboxQuery, vars, skip)
+}
+func (c Client) merchantRangedPage(ctx context.Context, token string, id int64, skip int, from, through time.Time) (merchantPage, error) {
+	vars := merchantRangeVariables{Skip: skip, Limit: merchantPageSize, OrderBy: "originReceiveDate_DESC"}
+	vars.Where.CustomerID = id
+	vars.Where.From = from.Format(time.DateOnly)
+	vars.Where.Through = through.AddDate(0, 0, 1).Format(time.DateOnly)
+	// No itemStatus filter for the All lane: retain all provider statuses.
+	// The captured branch-specific request verifies these date/order fields.
+	return c.merchantQueryPage(ctx, token, inboxRangeQuery, vars, skip)
+}
+func (c Client) merchantQueryPage(ctx context.Context, token, query string, vars any, skip int) (merchantPage, error) {
+	var out struct {
+		Page *merchantPage `json:"itemsFinalCustomers"`
+	}
+	if err := c.call(ctx, "itemsFinalCustomers", query, token, vars, &out); err != nil {
+		return merchantPage{}, err
+	}
+	page := out.Page
+	if page == nil || page.Total == nil || *page.Total < 0 || page.Data == nil || len(page.Data) > merchantPageSize || skip+len(page.Data) > *page.Total || (skip < *page.Total && len(page.Data) == 0) {
+		return merchantPage{}, Unavailable
+	}
+	return *page, nil
+}
+
+func parcelReceivedInRange(raw *string, from, through time.Time) (bool, bool) {
+	if raw == nil || strings.TrimSpace(*raw) == "" {
+		return false, false
+	}
+	zone := time.FixedZone("ICT", 7*3600)
+	t, e := time.Parse(time.RFC3339Nano, *raw)
+	if e != nil {
+		t, e = time.ParseInLocation(time.DateOnly, *raw, zone)
+	}
+	if e != nil {
+		return false, false
+	}
+	day := t.In(zone).Format(time.DateOnly)
+	return day >= from.Format(time.DateOnly) && day <= through.Format(time.DateOnly), true
+}
 
 func (c Client) MerchantParcels(ctx context.Context, merchant, token string, from, through time.Time) ([]MerchantParcel, error) {
 	id, e := strconv.ParseInt(merchant, 10, 64)
@@ -89,101 +336,141 @@ func (c Client) MerchantParcels(ctx context.Context, merchant, token string, fro
 	if through.Before(from) || through.After(from.AddDate(0, 0, 30)) {
 		return nil, Unavailable
 	}
-	end := through.AddDate(0, 0, 1)
-	// Requested items have a different verified wire contract. The provider rejects
-	// the expanded accepted-parcel selection on the requested query. Only show
-	// IDs and tracking from the merchant-scoped request; never infer money or buyer.
+	// Requested bills have no originReceiveDate. Use the independently verified
+	// creation-date query to identify them, then enrich from the activity list.
 	requested, e := c.requestedRange(ctx, token, merchant, from, through)
 	if e != nil {
 		return nil, &InboxFailure{Stage: "requested", Cause: e}
 	}
 	rows := make([]MerchantParcel, 0, len(requested))
 	byID, byTracking := map[string]int{}, map[string]string{}
-	failRequested := func(e error) error { return &InboxFailure{Stage: "requested", Cause: e} }
 	for _, r := range requested {
-		n, e := strconv.ParseInt(r.ID, 10, 64)
-		if e != nil || n <= 0 {
-			return nil, failRequested(Unavailable)
+		rid, err := strconv.ParseInt(r.ID, 10, 64)
+		if err != nil || rid <= 0 {
+			return nil, &InboxFailure{Stage: "requested", Cause: Unavailable}
 		}
-		if _, ok := byID[r.ID]; ok {
-			return nil, failRequested(Unavailable)
+		if _, exists := byID[r.ID]; exists {
+			return nil, &InboxFailure{Stage: "requested", Cause: Unavailable}
 		}
 		tracking := strings.TrimSpace(r.Tracking)
 		if tracking != "" {
 			if other := byTracking[tracking]; other != "" && other != r.ID {
-				return nil, failRequested(Unavailable)
+				return nil, &InboxFailure{Stage: "requested", Cause: Unavailable}
 			}
 			byTracking[tracking] = r.ID
 		}
 		byID[r.ID] = len(rows)
 		rows = append(rows, MerchantParcel{RequestedOnly: true, ID: json.Number(r.ID), TrackingID: tracking, ItemStatus: "REQUESTED"})
 	}
-	// Accepted records use the verified where-only operation envelope. Date and
-	// tenant scope remain explicit. Do not guess pagination/sort arguments that
-	// the live provider has rejected; require a complete result or narrow dates.
-	filter := map[string]any{"customerId": id, "isDeleted": 0, "originReceiveDate_gte": from.Format(time.DateOnly), "originReceiveDate_lt": end.Format(time.DateOnly)}
-	vars := map[string]any{"where": filter}
-	fail := func(e error) error { return &InboxFailure{Stage: "accepted", Cause: e} }
-	type acceptedPage struct {
-		Page *struct {
-			Total *int
-			Data  []MerchantParcel
-		} `json:"itemsFinalCustomers"`
-	}
-	var out acceptedPage
-	limited := false
-	if e := c.call(ctx, "ItemsFinalCustomers", inboxQuery, token, vars, &out); e != nil {
-		// At most one fallback, only for a GraphQL rejection. Never retry provider
-		// limits, auth, transport or timeout. A minimal status row has no COD evidence.
-		if !errors.Is(e, QueryGraphQL) {
-			return rows, fail(e)
-		}
-		out = acceptedPage{}
-		if e = c.call(ctx, "ItemsFinalCustomers", inboxStatusQuery, token, vars, &out); e != nil {
-			return rows, fail(e)
-		}
-		limited = true
-	}
-	page := out.Page
-	if page == nil || page.Total == nil || *page.Total < 0 || page.Data == nil || len(page.Data) > 5000 || len(page.Data) != *page.Total {
-		return rows, fail(Unavailable)
-	}
-	// Validate every accepted identity before exposing or storing any accepted data.
-	acceptedSeen := map[string]bool{}
-	for _, r := range page.Data {
-		rid := r.ID.String()
-		if r.Customer.ID.String() != merchant {
-			return nil, Unauthorized
-		}
-		if rid == "" || strings.TrimSpace(r.TrackingID) == "" || r.ItemStatus == "" || r.RequestedOnly || acceptedSeen[rid] {
-			return rows, fail(Unavailable)
-		}
-		acceptedSeen[rid] = true
-		if other := byTracking[r.TrackingID]; other != "" && other != rid {
-			return rows, fail(Unavailable)
-		}
-		byTracking[r.TrackingID] = rid
-		if at, ok := byID[rid]; ok && (!rows[at].RequestedOnly || rows[at].TrackingID != "" && rows[at].TrackingID != r.TrackingID) {
-			return rows, fail(Unavailable)
-		}
-	}
-	for _, r := range page.Data {
-		rid := r.ID.String()
-		if limited {
-			// Keep only the exact fields returned by the fallback query.
-			limitedRow := MerchantParcel{StatusOnly: true, ID: r.ID, TrackingID: r.TrackingID, ItemStatus: r.ItemStatus}
-			limitedRow.Customer.ID = r.Customer.ID
-			r = limitedRow
-		}
-		if at, ok := byID[rid]; ok {
-			rows[at] = r
+	// Date-scoped provider query avoids scanning every historical bill. It
+	// uses the newly captured date fields, ordering and complete selection.
+	// If the All variant is rejected, fall back once to the exact unfiltered
+	// captured contract; never retry auth, transport or rate-limit failures.
+	scan, cancel := context.WithTimeout(ctx, 18*time.Second)
+	defer cancel()
+	seen := map[string]bool{}
+	expected := -1
+	skipped := 0
+	ranged := true
+	incompleteDate := false
+	fail := func(err error) ([]MerchantParcel, error) { return rows, &InboxFailure{Stage: "accepted", Cause: err} }
+	for i := 0; i < merchantInboxPageLimit; i++ {
+		var page merchantPage
+		var err error
+		if ranged {
+			page, err = c.merchantRangedPage(scan, token, id, skipped, from, through)
+			if i == 0 && errors.Is(err, QueryGraphQL) {
+				ranged = false
+				page, err = c.merchantActivityPage(scan, token, id, 0)
+			}
 		} else {
-			byID[rid] = len(rows)
-			rows = append(rows, r)
+			page, err = c.merchantActivityPage(scan, token, id, skipped)
+		}
+		if err != nil {
+			return fail(err)
+		}
+		if expected < 0 {
+			expected = *page.Total
+		} else if expected != *page.Total {
+			return fail(Unavailable)
+		}
+		// Validate every identity in a page before exposing any of its rows.
+		for _, r := range page.Data {
+			rid := r.ID.String()
+			if r.Customer.ID.String() != merchant {
+				return nil, Unauthorized
+			}
+			if n, err := strconv.ParseInt(rid, 10, 64); err != nil || n <= 0 || strings.TrimSpace(r.TrackingID) == "" || r.ItemStatus == "" || r.RequestedOnly || seen[rid] {
+				return fail(Unavailable)
+			}
+			seen[rid] = true
+			if other := byTracking[r.TrackingID]; other != "" && other != rid {
+				return fail(Unavailable)
+			}
+			byTracking[r.TrackingID] = rid
+			if at, ok := byID[rid]; ok && (!rows[at].RequestedOnly || rows[at].TrackingID != "" && rows[at].TrackingID != r.TrackingID) {
+				return fail(Unavailable)
+			}
+		}
+		for _, r := range page.Data {
+			rid := r.ID.String()
+			if at, ok := byID[rid]; ok {
+				rows[at] = r
+				continue
+			}
+			if r.ItemStatus == "REQUESTED" {
+				continue
+			}
+			inRange, known := parcelReceivedInRange(r.OriginReceiveDate, from, through)
+			if !known {
+				incompleteDate = true
+				continue
+			}
+			if inRange {
+				byID[rid] = len(rows)
+				rows = append(rows, r)
+			}
+		}
+		skipped += len(page.Data)
+		if skipped == expected {
+			if incompleteDate {
+				return fail(Unavailable)
+			}
+			// A requested lookup proves identity/date but not financial fields;
+			// enrich requested rows from the exact All query's recent page once,
+			// without redownloading 2,030 historical parcels. If older requested
+			// rows are absent, preserve the verified ID-only evidence.
+			if ranged && len(requested) > 0 {
+				pending := false
+				for _, r := range rows {
+					if r.RequestedOnly {
+						pending = true
+						break
+					}
+				}
+				if pending {
+					page, err := c.merchantActivityPage(scan, token, id, 0)
+					if err != nil {
+						var rate *RateLimit
+						if errors.As(err, &rate) || errors.Is(err, Unauthorized) {
+							return fail(err)
+						}
+						return rows, nil
+					}
+					for _, r := range page.Data {
+						if r.Customer.ID.String() != merchant {
+							return nil, Unauthorized
+						}
+					}
+					for _, r := range page.Data {
+						if at, ok := byID[r.ID.String()]; ok && rows[at].RequestedOnly && r.TrackingID != "" && r.ItemStatus != "" && (!r.RequestedOnly) && (rows[at].TrackingID == "" || rows[at].TrackingID == r.TrackingID) {
+							rows[at] = r
+						}
+					}
+				}
+			}
+			return rows, nil
 		}
 	}
-	if limited {
-		return rows, &InboxFailure{Stage: "accepted_details", Cause: QueryGraphQL}
-	}
-	return rows, nil
+	return fail(Unavailable)
 }

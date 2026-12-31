@@ -276,14 +276,15 @@ func (u *Anousith) SyncSelection(ctx context.Context, a, id, tracking string, br
 		}
 		return status, err
 	})
-	status, _ := result.(string)
+	evidence, _ := result.(carrier.TrackingEvidence)
+	status := evidence.Status
 	if errors.Is(e, carrier.Unauthorized) {
 		g.Model(&db.AnousithConnection{}).Where("account_id=? AND revision=?", a, c.Revision).Updates(map[string]any{"expires_at": time.Now(), "ciphertext": nil})
 	}
 	if e != nil {
 		return out, e
 	}
-	next := carrierFulfillmentEvidence(status, false, original.CarrierTrackingStatus)
+	next := carrierFulfillmentEvidence(status, evidence.Backward || original.FulfillmentStatus == "returned" && original.CarrierTrackingStatus == "COMPLETED", original.CarrierTrackingStatus)
 	if next == "" {
 		return out, carrier.Missing
 	}

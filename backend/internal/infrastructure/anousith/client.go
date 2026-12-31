@@ -57,11 +57,6 @@ const loginQuery = `mutation CustomerLogin($where: CustomerLoginInput!) {
     }
   }
 }`
-const trackingQuery = `query itemsFinalCustomers($where:ItemFinalCustomerWhereInput,$limit:Int,$skip:Int,$orderBy:OrderByItemFinal){
- itemsFinalCustomers(where:$where,limit:$limit,skip:$skip,orderBy:$orderBy){
- total data {trackingId itemStatus customerId {id_list}}
- }
-}`
 
 type RateLimit struct{ Until time.Time }
 
@@ -243,25 +238,30 @@ func (c Client) Login(ctx context.Context, user, password string) (string, strin
 	return strconv.FormatInt(id, 10), m.AccessToken, nil
 }
 
-func (c Client) Track(ctx context.Context, merchant, token, tracking string) (string, error) {
-	statuses, e := c.TrackMany(ctx, merchant, token, []string{tracking})
-	if e != nil {
-		return "", e
-	}
-	if status := statuses[tracking]; status != "" {
-		return status, nil
-	}
-	return "", Missing
+type TrackingEvidence struct {
+	Status   string
+	Backward bool
 }
 
-func (c Client) TrackMany(ctx context.Context, merchant, token string, requested []string) (map[string]string, error) {
+func (c Client) Track(ctx context.Context, merchant, token, tracking string) (TrackingEvidence, error) {
+	statuses, e := c.TrackMany(ctx, merchant, token, []string{tracking})
+	if e != nil {
+		return TrackingEvidence{}, e
+	}
+	if status := statuses[tracking]; status.Status != "" {
+		return status, nil
+	}
+	return TrackingEvidence{}, Missing
+}
+
+func (c Client) TrackMany(ctx context.Context, merchant, token string, requested []string) (map[string]TrackingEvidence, error) {
 	wanted := map[string]bool{}
 	for _, tracking := range requested {
 		if tracking != "" {
 			wanted[tracking] = true
 		}
 	}
-	found := map[string]string{}
+	found := map[string]TrackingEvidence{}
 	if len(wanted) == 0 {
 		return found, nil
 	}
@@ -269,40 +269,34 @@ func (c Client) TrackMany(ctx context.Context, merchant, token string, requested
 	if e != nil || id <= 0 || token == "" {
 		return nil, Unauthorized
 	}
-	end := time.Now().In(time.FixedZone("ICT", 7*3600)).AddDate(0, 0, 1)
-	filter := map[string]any{"customerId": id, "originReceiveDate_gte": end.AddDate(0, 0, -30).Format(time.DateOnly), "originReceiveDate_lt": end.Format(time.DateOnly), "isDeleted": 0, "searchMultipleCOD": []string{"0", "1"}, "multipleItemStatus": []string{"TRANSIT_TO_DEST_BRANCH", "TRANSIT_TO_ORIGIN_BRANCH", "DEST_BRANCH_RECEIVED_FORWARD", "ORIGIN_BRANCH_RECEIVED_BACKWARD", "DEST_BRANCH_RECEIVED_BACKWARD", "ORIGIN_BRANCH_RECEIVED_FORWARD", "COMPLETED"}}
-	for skip := 0; skip < 5000; {
-		var out struct {
-			ItemsFinalCustomers *struct {
-				Total *int
-				Data  []struct {
-					TrackingID, ItemStatus string
-					CustomerID             struct {
-						ID json.Number `json:"id_list"`
-					}
-				}
-			}
+	scan, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	skip := 0
+	total := -1
+	for i := 0; i < merchantTrackingPageLimit; i++ {
+		page, err := c.merchantActivityPage(scan, token, id, skip)
+		if err != nil {
+			return nil, err
 		}
-		e := c.call(ctx, "itemsFinalCustomers", trackingQuery, token, map[string]any{"where": filter, "orderBy": "originReceiveDate_DESC", "skip": skip, "limit": 500}, &out)
-		if e != nil {
-			return nil, e
-		}
-		page := out.ItemsFinalCustomers
-		if page == nil || page.Total == nil || *page.Total < 0 || page.Data == nil || len(page.Data) > 500 || (len(page.Data) == 0 && skip < *page.Total) {
+		if total < 0 {
+			total = *page.Total
+		} else if total != *page.Total {
 			return nil, Unavailable
 		}
 		for _, row := range page.Data {
-			if wanted[row.TrackingID] && row.CustomerID.ID.String() == merchant && row.ItemStatus != "" {
-				found[row.TrackingID] = row.ItemStatus
-				if len(found) == len(wanted) {
-					return found, nil
+			if wanted[row.TrackingID] && row.Customer.ID.String() == merchant && row.ItemStatus != "" {
+				evidence := TrackingEvidence{Status: row.ItemStatus, Backward: row.IsBackward != nil && *row.IsBackward == 1}
+				if prior, ok := found[row.TrackingID]; ok && prior != evidence {
+					return nil, Unavailable
 				}
+				found[row.TrackingID] = evidence
 			}
 		}
 		skip += len(page.Data)
-		if skip >= *page.Total {
+		if len(found) == len(wanted) || skip == total {
 			return found, nil
 		}
 	}
-	return nil, Unavailable
+	// Missing from the bounded scan is not evidence of cancellation or delivery.
+	return found, nil
 }

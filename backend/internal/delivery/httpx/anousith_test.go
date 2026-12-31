@@ -156,10 +156,8 @@ func (f *fixtureCarrier) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 	case "itemsFinalCustomers":
 		w := in.Variables.Where
-		start, _ := time.Parse(time.DateOnly, w.TrackingStart)
-		end, _ := time.Parse(time.DateOnly, w.TrackingEnd)
-		if end.Sub(start) != 30*24*time.Hour || in.Variables.Limit != 500 || in.Variables.OrderBy != "originReceiveDate_DESC" || len(w.MultipleItemStatus) != 7 || strings.Join(w.SearchMultipleCOD, ",") != "0,1" || w.Deleted == nil || *w.Deleted != 0 {
-			return nil, fmt.Errorf("tracking filter")
+		if in.Variables.Limit != 100 || in.Variables.Skip != 0 || in.Variables.OrderBy != "" || w.TrackingStart != "" || w.TrackingEnd != "" || len(w.MultipleItemStatus) != 0 || len(w.SearchMultipleCOD) != 0 || w.Deleted == nil || *w.Deleted != 0 {
+			return nil, fmt.Errorf("activity tracking filter")
 		}
 		if r.Header.Get("Authorization") != "synthetic-token" || in.Variables.Where.CustomerID != 771 {
 			return nil, fmt.Errorf("wrong tracking contract")
