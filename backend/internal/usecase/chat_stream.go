@@ -150,6 +150,9 @@ func (s *ChatStream) canSendBill(ctx context.Context, a, page, sender, platform 
 		if e != nil {
 			return false, e
 		}
+		if m.AccountID != a || m.PageID != page || m.SenderID != sender || m.Platform != platform {
+			return false, nil
+		}
 		_, ok = window(m, now)
 		return ok, nil
 	}

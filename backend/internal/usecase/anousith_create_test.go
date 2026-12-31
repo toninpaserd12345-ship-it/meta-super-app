@@ -136,6 +136,11 @@ func TestCarrierCreateDB(t *testing.T) {
 		t.Fatal(e)
 	}
 	o := testCarrierOrder(a)
+	o.Origin = "live_chat"
+	o.PageID = "fixture-page"
+	o.SenderID = "self"
+	o.CustomerPlatform = "facebook"
+	o.ShipmentDraft.AutoSendBill = true
 	cod := testCarrierOrder(a)
 	cod.IsCOD = true
 	cod.CODAmount = 18000
@@ -174,6 +179,10 @@ func TestCarrierCreateDB(t *testing.T) {
 	if e != nil || got.State != "accepted" || got.ParcelID != "parcel-123" || got.Tracking != "" {
 		t.Fatalf("accepted: %+v %v", got, e)
 	}
+	var preTracking db.OrderModel
+	if e = g.Where("account_id=? AND id=?", a, o.ID).Take(&preTracking).Error; e != nil || preTracking.CarrierBillNoticeState != "" {
+		t.Fatalf("queued before verified tracking: %s %v", preTracking.CarrierBillNoticeState, e)
+	}
 	fake.tracking.Store(true)
 	got, e = svc.CreateShipment(ctx, a, o.ID)
 	if e != nil || got.State != "synced" || got.Tracking != "TRACK123" {
@@ -185,6 +194,21 @@ func TestCarrierCreateDB(t *testing.T) {
 	var stored db.OrderModel
 	if e = g.Where("id=?", o.ID).First(&stored).Error; e != nil || stored.FulfillmentStatus != "confirmed" || stored.DeliveryTracking != "TRACK123" {
 		t.Fatalf("order tracking/state mismatch: %v", e)
+	}
+	if stored.CarrierBillNoticeState != "pending" || stored.CarrierBillURL != AnousithBillURL("TRACK123") {
+		t.Fatalf("bill not queued after verified tracking: %s %s", stored.CarrierBillNoticeState, stored.CarrierBillURL)
+	}
+	billSender := &billTestSender{}
+	for i := 0; i < 2; i++ {
+		if e = svc.ProcessBillNotices(ctx, NewChatStream(confirmationChat{}), billSender); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if len(billSender.calls) != 1 || billSender.fallback != 0 || billSender.calls[0].recipient != "self" || billSender.calls[0].account != a || billSender.calls[0].link != AnousithBillURL("TRACK123") {
+		t.Fatalf("carrier creation to native bill send not exactly once: %+v", billSender.calls)
+	}
+	if e = g.Where("account_id=? AND id=?", a, o.ID).Take(&stored).Error; e != nil || stored.CarrierBillNoticeState != "sent" {
+		t.Fatalf("bill state %s %v", stored.CarrierBillNoticeState, e)
 	}
 	// Verify one read-only batch covers both linked shipments, no duplicate carrier
 	// mutation, no payment change, and no repoll until the lease expires.

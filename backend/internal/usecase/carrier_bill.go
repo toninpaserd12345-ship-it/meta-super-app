@@ -2,11 +2,13 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"strings"
 	"time"
 
 	db "github.com/meta-super-app/backend/internal/infrastructure/database"
+	"gorm.io/gorm"
 	"strconv"
 )
 
@@ -48,21 +50,43 @@ func (u *Anousith) ProcessBillNotices(ctx context.Context, chat *ChatStream, sen
 	}
 	g := u.db.WithContext(ctx)
 	var rows []db.OrderModel
-	if e := g.Where("carrier_bill_notice_state=? AND carrier_bill_url<>? AND delivery_tracking<>?", "pending", "", "").Order("updated_at").Limit(8).Find(&rows).Error; e != nil {
+	if e := g.Where("carrier_bill_notice_state=?", "pending").Order("updated_at").Limit(8).Find(&rows).Error; e != nil {
 		return e
 	}
 	for _, o := range rows {
+		// Invalid durable rows must not occupy the first eight queue slots
+		// forever. Quarantine them, but never retry an ambiguous network send.
+		set := func(state string) error {
+			return g.Model(&db.OrderModel{}).Where("account_id=? AND id=? AND carrier_bill_notice_state=? AND updated_at=?", o.AccountID, o.ID, "pending", o.UpdatedAt).Update("carrier_bill_notice_state", state).Error
+		}
+		if o.FulfillmentStatus == "cancelled" || o.FulfillmentStatus == "returned" || o.PaymentStatus == "refunded" {
+			if e := set("skipped"); e != nil {
+				return e
+			}
+			continue
+		}
+		if o.CarrierSyncState != "synced" || o.DeliveryCourier != "Anousith Express" || o.ShipmentDraft == nil || !o.ShipmentDraft.AutoSendBill || o.DeliveryTracking == "" || o.CarrierBillURL == "" {
+			if e := set("needs_review"); e != nil {
+				return e
+			}
+			continue
+		}
 		var link db.AnousithShipment
 		if e := g.Where("account_id=? AND order_id=? AND tracking=?", o.AccountID, o.ID, o.DeliveryTracking).Take(&link).Error; e != nil {
+			if !errors.Is(e, gorm.ErrRecordNotFound) {
+				return e
+			}
+			if e = set("needs_review"); e != nil {
+				return e
+			}
 			continue
 		}
-		if o.FulfillmentStatus == "cancelled" || o.FulfillmentStatus == "returned" {
-			_ = g.Model(&o).Where("carrier_bill_notice_state=?", "pending").Update("carrier_bill_notice_state", "skipped").Error
-			continue
-		}
-		// Re-derive the URL from a verified shipment. No arbitrary stored URL is sent.
+		// Re-derive from the verified registry, never send an arbitrary stored URL.
 		expected := AnousithBillURL(link.Tracking)
-		if expected == "" || expected != o.CarrierBillURL {
+		if expected == "" || expected != o.CarrierBillURL || link.Merchant == "" || o.CarrierMerchant != "" && o.CarrierMerchant != link.Merchant {
+			if e := set("needs_review"); e != nil {
+				return e
+			}
 			continue
 		}
 		eligible, e := chat.canSendBill(ctx, o.AccountID, o.PageID, o.SenderID, o.CustomerPlatform, time.Now())
@@ -70,11 +94,13 @@ func (u *Anousith) ProcessBillNotices(ctx context.Context, chat *ChatStream, sen
 			continue
 		}
 		if !eligible {
-			_ = g.Model(&o).Where("carrier_bill_notice_state=?", "pending").Update("carrier_bill_notice_state", "window_closed").Error
+			if e = set("window_closed"); e != nil {
+				return e
+			}
 			continue
 		}
 		// Claim before doing any external send. An uncertain response is never replayed.
-		claim := g.Model(&db.OrderModel{}).Where("account_id=? AND id=? AND carrier_bill_notice_state=? AND delivery_tracking=? AND page_id=? AND sender_id=? AND customer_platform=? AND carrier_bill_url=? AND fulfillment_status NOT IN ?", o.AccountID, o.ID, "pending", o.DeliveryTracking, o.PageID, o.SenderID, o.CustomerPlatform, expected, []string{"cancelled", "returned"}).Updates(map[string]any{"carrier_bill_notice_state": "attempted", "carrier_bill_notice_at": time.Now()})
+		claim := g.Model(&db.OrderModel{}).Where("account_id=? AND id=? AND carrier_bill_notice_state=? AND delivery_tracking=? AND page_id=? AND sender_id=? AND customer_platform=? AND carrier_bill_url=? AND carrier_sync_state=? AND updated_at=? AND fulfillment_status NOT IN ? AND payment_status<>?", o.AccountID, o.ID, "pending", o.DeliveryTracking, o.PageID, o.SenderID, o.CustomerPlatform, expected, "synced", o.UpdatedAt, []string{"cancelled", "returned"}, "refunded").Updates(map[string]any{"carrier_bill_notice_state": "attempted", "carrier_bill_notice_at": time.Now()})
 		if claim.Error != nil {
 			return claim.Error
 		}

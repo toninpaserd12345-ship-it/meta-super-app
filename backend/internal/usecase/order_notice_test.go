@@ -25,7 +25,11 @@ func (confirmationChat) LatestInboundText(_ context.Context, a, p, s, platform s
 	if s == "closed" {
 		return ChatEvent{}, nil
 	}
-	return ChatEvent{AccountID: a, PageID: p, SenderID: s, Platform: platform, Inbound: true, MID: "fixture", Type: "text", Message: "fixture", Timestamp: strconv.FormatInt(time.Now().Add(-time.Hour).UnixMilli(), 10)}, nil
+	stamp := time.Now().Add(-time.Hour).UnixMilli()
+	if platform == "whatsapp" {
+		stamp = time.Now().Add(-time.Hour).Unix()
+	}
+	return ChatEvent{AccountID: a, PageID: p, SenderID: s, Platform: platform, Inbound: true, MID: "fixture", Type: "text", Message: "fixture", Timestamp: strconv.FormatInt(stamp, 10)}, nil
 }
 
 type confirmationSender struct{ calls map[string]int }
