@@ -4,8 +4,10 @@ import {createRequire} from 'node:module'
 import ts from 'typescript'
 import {BitArray,Code128Reader} from '@zxing/library'
 const require=createRequire(import.meta.url)
+const pdfExports={}
+new Function('exports','require',ts.transpileModule(readFileSync(new URL('../utils/parcel-label-pdf.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText)(pdfExports,require)
 const exports={}
-new Function('exports','require',ts.transpileModule(readFileSync(new URL('../utils/parcel-label.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText)(exports,require)
+new Function('exports','require',ts.transpileModule(readFileSync(new URL('../utils/parcel-label.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText)(exports,id=>id==='./parcel-label-pdf'?pdfExports:require(id))
 const {barcodeSvg,labelDocument,uniqueLabels,validCarrierTracking,openParcelLabels}=exports
 // Decode the actual SVG bars with an independent Code128 reader, including quiet zones.
 for(const code of ['1234567890123','00000123456789','ORD-20261231-QA-0001']){
@@ -24,7 +26,7 @@ const second={...label,code:'1234567890124',recipient:'Second test'}
 assert.equal(uniqueLabels([label,label,second]).length,2)
 const html=labelDocument([label,label,second])
 assert.equal((html.match(/<article class="label">/g)||[]).length,2)
-assert.match(html,/Print \(2\)/)
+assert.match(html,/PDF 100×150 mm \(2\)/)
 assert.match(html,/size:100mm 150mm/)
 assert.match(html,/page-break-after:always/)
 assert.match(html,/&lt;script&gt;/)
@@ -35,8 +37,13 @@ assert.match(labelDocument([label],'a4'),/size:A4/)
 const implementation=readFileSync(new URL('../utils/parcel-label.ts',import.meta.url),'utf8')
 assert.match(implementation,/document.body.append\(root\)/)
 assert.match(implementation,/body > \*:not\(#packdee-label-print\)/)
-assert.match(implementation,/window.print\(\)/)
+assert.doesNotMatch(implementation,/window.print\(\)/)
+assert.match(implementation,/URL.createObjectURL\(pdfFile\)/)
+assert.match(implementation,/navigator.share/)
+assert.match(implementation,/var\(--font-family/)
+const [w,h]=pdfExports.parcelPdfPageSize('thermal');assert.ok(Math.abs(w-283.4646)<.001);assert.ok(Math.abs(h-425.1969)<.001)
+const [aw,ah]=pdfExports.parcelPdfPageSize('a4');assert.ok(Math.abs(aw-595.2756)<.001);assert.ok(Math.abs(ah-841.8898)<.001)
 assert.doesNotMatch(implementation,/window.open\(/)
-assert.match(implementation,/Label exceeds paper/)
+assert.match(implementation,/LABEL_TOO_LONG/)
 assert.match(implementation,/print-a4/)
-console.log('PASS independent ZXing Code128 decode; deduplicated and escaped one-label-per-page batch; in-page print and paper overflow guard')
+console.log('PASS independent ZXing Code128 decode; deduplicated and escaped one-label-per-page batch; in-page PDF file delivery, app font and exact paper sizes')
