@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { businessDateKey, formatBusinessDateTime } from "~/utils/business-time"
 definePageMeta({middleware:'auth'})
 const {can,activeAccount}=useAuth(),{l}=useLocale()
 if(!can('analytics:read')||!can('users:read'))throw createError({statusCode:403})
@@ -7,7 +8,7 @@ type Rate={staffId:string;bps:number;effectiveAt:string}
 type Audit={id:string;actorId:string;action:string;targetId:string;detail:string;createdAt:string}
 type Result={rows:StaffRow[];rates:Rate[];audit:Audit[]}
 type Member={user:{id:string;name:string};role:string}
-const today=new Date(Date.now()+7*3600000).toISOString().slice(0,10)
+const today=businessDateKey()
 const from=ref(today.slice(0,8)+'01'),through=ref(today),data=shallowRef<Result>(),members=shallowRef<Member[]>([]),staff=ref(''),percent=ref<number|string>(''),confirm=ref(false),busy=ref(false),saving=ref(false),error=ref('')
 let request=0
 const base='/api/proxy/api/v1/orders'
@@ -37,7 +38,7 @@ onMounted(()=>void load())
   </div>
   <details v-if="editable" class="sheet"><summary>{{l({lo:'ກຳນົດຄ່າຄອມສຳລັບ Order ໃໝ່',th:'ตั้งคอมสำหรับออเดอร์ใหม่',en:'Commission rate for new orders'})}}</summary><form @submit.prevent="save"><div class="fields"><label>{{l({lo:'ພະນັກງານ',th:'พนักงาน',en:'Staff'})}}<select v-model="staff"><option value="">—</option><option v-for="m in members" :key="m.user.id" :value="m.user.id">{{m.user.name}} · {{rates.get(m.user.id)?rates.get(m.user.id)!.bps/100+'%':'—'}}</option></select></label><label>{{l({lo:'ຄ່າຄອມ %',th:'คอมมิชชัน %',en:'Commission %'})}}<input v-model="percent" type="number" min="0" max="100" step="0.01" required></label></div><label class="confirm"><input v-model="confirm" type="checkbox">{{l({lo:'ໃຊ້ອັດຕາໃໝ່ສະເພາະ Order ຕໍ່ໄປ ບໍ່ແກ້ອັດຕາເກົ່າ.',th:'ใช้อัตราใหม่เฉพาะออเดอร์ถัดไป ไม่แก้ประวัติ',en:'New rate applies only to future orders, not historical payouts.'})}}</label><v-btn color="primary" type="submit" :disabled="!staff||percent===''||!confirm||saving" :loading="saving">{{l({lo:'ບັນທຶກອັດຕາ',th:'บันทึกอัตรา',en:'Save rate'})}}</v-btn></form></details>
   <div v-if="error" class="sheet" role="alert">{{error}}</div>
-  <div class="sheet"><h2>Audit Log</h2><div class="row" v-for="a in data?.audit||[]" :key="a.id"><div><strong>{{a.action}}</strong><small>{{name(a.actorId)}} · {{new Date(a.createdAt).toLocaleString()}}</small></div><small>{{a.detail}} · {{a.targetId}}</small></div><p class="muted" v-if="!data?.audit.length">{{l({lo:'ບໍ່ມີ Audit Log ໃນຊ່ວງນີ້.',th:'ไม่มี Audit Log ในช่วงนี้',en:'No audit events for this period.'})}}</p></div>
+  <div class="sheet"><h2>Audit Log</h2><div class="row" v-for="a in data?.audit||[]" :key="a.id"><div><strong>{{a.action}}</strong><small>{{name(a.actorId)}} · {{formatBusinessDateTime(a.createdAt)}}</small></div><small>{{a.detail}} · {{a.targetId}}</small></div><p class="muted" v-if="!data?.audit.length">{{l({lo:'ບໍ່ມີ Audit Log ໃນຊ່ວງນີ້.',th:'ไม่มี Audit Log ในช่วงนี้',en:'No audit events for this period.'})}}</p></div>
  </section>
 </template>
 <style scoped>

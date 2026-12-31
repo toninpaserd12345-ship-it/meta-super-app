@@ -1,0 +1,34 @@
+// Commerce's backend closes the sales day in ICT (+07:00). Render the same
+// date in SSR, on a Lao phone, and on a device set to another timezone.
+export const BUSINESS_TIME_ZONE = 'Asia/Vientiane'
+const formatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: BUSINESS_TIME_ZONE, calendar: 'gregory', numberingSystem: 'latn',
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+})
+type DateInput = string | number | Date | null | undefined
+function dateParts(value: DateInput) {
+  if(value == null || value === '') return null
+  if(typeof value === 'string' && !/^\d{4}-\d{2}-\d{2}$/.test(value) && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)) return null
+  const instant=new Date(value)
+  if(!Number.isFinite(instant.getTime()))return null
+  if(typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && instant.toISOString().slice(0,10)!==value)return null
+  const parts=Object.fromEntries(formatter.formatToParts(instant).map(x=>[x.type,x.value]))
+  return {year:parts.year,month:parts.month,day:parts.day,hour:parts.hour,minute:parts.minute}
+}
+export function formatBusinessDate(value:DateInput):string {
+  const p=dateParts(value)
+  return p ? `${p.day}/${p.month}/${p.year}` : '—'
+}
+export function formatBusinessTime(value:DateInput):string {
+  const p=dateParts(value)
+  return p ? `${p.hour}:${p.minute}` : '—'
+}
+export function formatBusinessDateTime(value:DateInput):string {
+  const p=dateParts(value)
+  return p ? `${p.day}/${p.month}/${p.year}, ${p.hour}:${p.minute}` : '—'
+}
+export function businessDateKey(value:DateInput=Date.now()):string {
+  const p=dateParts(value)
+  return p ? `${p.year}-${p.month}-${p.day}` : ''
+}

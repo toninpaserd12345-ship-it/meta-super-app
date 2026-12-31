@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatBusinessDate } from "~/utils/business-time"
 import type { ItemsResponse, Product, Warehouse } from '~/types/automation'
 
 definePageMeta({ middleware: 'auth' })
@@ -247,7 +248,7 @@ watch(() => activeAccount.value?.id, () => {
           <v-btn variant="outlined" :disabled="!docFile||docFile.size>2*1024*1024||docBusy" :loading="docBusy" @click="uploadDocument">ແນບເອກະສານ</v-btn>
           <p v-for="doc in documents" :key="doc.id"><v-btn variant="text" :disabled="docBusy" prepend-icon="mdi-download" @click="downloadDocument(doc)">{{doc.filename}}</v-btn></p>
           <h3>ປະຫວັດ</h3>
-      <ul><li v-for="event in selected.events || []" :key="event.id">{{ event.kind === 'receipt' ? 'ຮັບເຂົ້າ ' + event.quantity : event.kind === 'return' ? 'ສົ່ງຄືນ ' + event.quantity : 'ຈ່າຍ' }} · {{ money(event.amount, selected.currency) }} {{ event.reference }} · {{ event.paymentDate || (event.createdAt ? new Date(event.createdAt).toLocaleDateString('lo-LA', { timeZone: 'Asia/Vientiane' }) : '—') }}
+      <ul><li v-for="event in selected.events || []" :key="event.id">{{ event.kind === 'receipt' ? 'ຮັບເຂົ້າ ' + event.quantity : event.kind === 'return' ? 'ສົ່ງຄືນ ' + event.quantity : 'ຈ່າຍ' }} · {{ money(event.amount, selected.currency) }} {{ event.reference }} · {{ event.paymentDate || (event.createdAt ? formatBusinessDate(event.createdAt) : '—') }}
         <span v-if="event.kind === 'payment'">{{ event.moneyEventId ? (event.paymentMethod === 'cash' ? '· ເງິນສົດ · ລົງບັນຊີແລ້ວ' : '· ໂອນເງິນ · ລົງບັນຊີແລ້ວ') : '· ລາຍການເກົ່າ ຍັງບໍ່ຢືນຢັນຫຼັກຖານ' }}</span></li></ul>
     </section>
 

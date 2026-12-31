@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { businessDateKey, formatBusinessDateTime } from "~/utils/business-time"
 import {describeAnousithError} from "~/utils/anousith-error"
 import {carrierStatusLabels} from "~/utils/carrier-status"
 import type {Order,ItemsResponse,Product,ProductVariant,Warehouse,ExternalOrderAdoption,ExternalOrderStockMode} from "~/types/automation"
@@ -37,7 +38,7 @@ async function saveLink(){
 }
 watch(()=>activeAccount.value?.id,()=>{linking.value=undefined;choices.value=[];linkOrder.value='';linkConfirm.value=false;linkBusy.value=false})
 watch(linkOrder,()=>{linkConfirm.value=false})
-const today=new Date(Date.now()+7*3600000).toISOString().slice(0,10)
+const today=businessDateKey()
 const from=ref(today.slice(0,8)+'01'),through=ref(today)
 const inbox=shallowRef<Inbox>(),busy=ref(false),problem=ref(''),search=ref(''),scope=ref('all'),billType=ref('all'),parcelState=ref('all'),lane=ref('all')
 const page=ref(1),pageSize=ref(100)
@@ -267,7 +268,7 @@ onMounted(()=>void load())
    </div>
    <p v-if="!valid" role="alert">{{l({lo:'ເລືອກຊ່ວງວັນທີບໍ່ເກີນ 31 ມື້.',th:'เลือกช่วงวันที่ไม่เกิน 31 วัน',en:'Select up to 31 days.'})}}</p>
    <p v-if="inbox?.partial" role="alert" class="muted">{{l({lo:"ດຶງໄດ້ພຽງບາງສ່ວນ. ບໍ່ນັບເປັນບິນທັງໝົດ; ຂໍ້ມູນຊຸດເກົ່າຍັງຮັກສາໄວ້.",th:"ซิงค์ได้บางส่วน ไม่ใช่ข้อมูลบิลทั้งหมด ข้อมูลชุดเดิมยังคงอยู่",en:"Partial carrier results only. The last complete snapshot is preserved."})}} ({{inbox.warningCode}})</p>
-   <p v-if="inbox?.fetchedAt" class="muted">{{l({lo:'Sync ຫຼ້າສຸດ',th:'ซิงค์ล่าสุด',en:'Last synced'})}}: {{new Date(inbox.fetchedAt).toLocaleString()}}</p>
+   <p v-if="inbox?.fetchedAt" class="muted">{{l({lo:'Sync ຫຼ້າສຸດ',th:'ซิงค์ล่าสุด',en:'Last synced'})}}: {{formatBusinessDateTime(inbox.fetchedAt)}}</p>
    <div v-if="inbox?.fetchedAt" class="counts">
     <div><span>{{inbox?.partial?l({lo:'ບິນທີ່ດຶງໄດ້',th:'บิลที่ดึงได้',en:'Retrieved bills'}):l({lo:'ບິນທັງໝົດ',th:'บิลทั้งหมด',en:'All bills'})}}</span><strong>{{rows.length}}</strong></div>
     <div><span>{{l({lo:'ຍັງບໍ່ເຊື່ອມ Order',th:'ยังไม่เชื่อมออเดอร์',en:'Unlinked'})}}</span><strong>{{missing}}</strong></div>

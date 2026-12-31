@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { businessDateKey, formatBusinessDate } from "~/utils/business-time"
 import type {ItemsResponse,Order} from '~/types/automation'
 definePageMeta({middleware:'auth'})
 const {can,activeAccount}=useAuth(),{l}=useLocale()
@@ -6,7 +7,7 @@ if(!can('analytics:read')||!can('settings:update'))throw createError({statusCode
 type Total={currency:string;receiptsMinor:number;refundsMinor:number;expenseMinor:number;codNetMinor:number;netFlowMinor:number}
 type Event={id:string;kind:string;reference:string;category:string;method:string;currency:string;amountMinor:number;occurredAt:string;note:string}
 type Overview={totals:Total[];events:Event[];from:string;through:string}
-const today=new Date(Date.now()+7*3600000).toISOString().slice(0,10)
+const today=businessDateKey()
 const route=useRoute()
 const dateParam=(value:unknown,fallback:string)=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&value<=today?value:fallback
 const from=ref(dateParam(route.query.from,today.slice(0,8)+'01')),through=ref(dateParam(route.query.through,today)),overview=shallowRef<Overview>(),orders=shallowRef<Order[]>([])
@@ -82,7 +83,7 @@ onMounted(()=>void load())
    <label>{{l({lo:'ວິທີຈ່າຍ',th:'วิธีจ่าย',en:'Method'})}}<select v-model="method"><option value="cash">{{l({lo:'ເງິນສົດ',th:'เงินสด',en:'Cash'})}}</option><option value="transfer">{{l({lo:'ໂອນ',th:'โอน',en:'Transfer'})}}</option></select></label><label>{{l({lo:'ສະກຸນເງິນ',th:'สกุลเงิน',en:'Currency'})}}<select v-model="currency" :disabled="kind!=='expense'&&!!orderID"><option>LAK</option><option>THB</option><option>USD</option></select></label>
    <label>{{l({lo:'ຈຳນວນເງິນ',th:'จำนวนเงิน',en:'Amount'})}}<input v-model="amount" type="number" :step="currency==='LAK'?1:0.01" min="0" required></label><label>{{l({lo:'ວັນທີຈິງ',th:'วันที่จริง',en:'Actual date'})}}<input v-model="date" type="date" :max="today" required></label><label>{{l({lo:'ເລກອ້າງອີງ',th:'เลขอ้างอิง',en:'Receipt / transfer reference'})}}<input v-model.trim="reference" maxlength="120" required></label></div><label>{{l({lo:'ໝາຍເຫດ',th:'หมายเหตุ',en:'Note'})}}<textarea v-model="note" maxlength="500" :required="kind==='expense'"></textarea></label><label class="confirm"><input v-model="confirmed" type="checkbox">{{l({lo:'ກວດສອບຫຼັກຖານເງິນແທ້ແລ້ວ. ບໍ່ແມ່ນຄຳສັ່ງໂອນ.',th:'ตรวจหลักฐานเงินจริงแล้ว ไม่ใช่คำสั่งโอน',en:'I checked the actual funds. This records evidence, not a transfer.'})}}</label><v-btn color="primary" type="submit" :loading="saving" :disabled="!valid||saving">{{l({lo:'ບັນທຶກ',th:'บันทึก',en:'Record'})}}</v-btn></form>
   </div>
-  <div v-show="view==='overview'" class="sheet"><h2>{{l({lo:'ລາຍການຮັບ-ຈ່າຍຫຼ້າສຸດ',th:'รายการรับจ่ายล่าสุด',en:'Recent cash events'})}}</h2><p v-if="overview&&!overview.events.length" class="muted">{{l({lo:'ຍັງບໍ່ມີລາຍການ',th:'ยังไม่มีรายการ',en:'No recorded events'})}}</p><div v-for="e in overview?.events||[]" :key="e.id" class="row"><div><strong>{{e.kind==='expense'?catLabel(e.category):e.kind}}</strong><small>{{new Date(e.occurredAt).toLocaleDateString()}} · {{e.reference}}</small><small>{{e.note}}</small></div><strong>{{e.kind==='receipt'?'+':'−'}} {{fmt(e.amountMinor,e.currency)}}</strong></div></div>
+  <div v-show="view==='overview'" class="sheet"><h2>{{l({lo:'ລາຍການຮັບ-ຈ່າຍຫຼ້າສຸດ',th:'รายการรับจ่ายล่าสุด',en:'Recent cash events'})}}</h2><p v-if="overview&&!overview.events.length" class="muted">{{l({lo:'ຍັງບໍ່ມີລາຍການ',th:'ยังไม่มีรายการ',en:'No recorded events'})}}</p><div v-for="e in overview?.events||[]" :key="e.id" class="row"><div><strong>{{e.kind==='expense'?catLabel(e.category):e.kind}}</strong><small>{{formatBusinessDate(e.occurredAt)}} · {{e.reference}}</small><small>{{e.note}}</small></div><strong>{{e.kind==='receipt'?'+':'−'}} {{fmt(e.amountMinor,e.currency)}}</strong></div></div>
  </section>
 </template>
 <style scoped>

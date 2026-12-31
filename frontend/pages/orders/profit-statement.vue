@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { businessDateKey } from "~/utils/business-time"
 definePageMeta({ middleware: 'auth' })
 const { can, activeAccount } = useAuth()
 if (!can('analytics:read') || !can('settings:update')) throw createError({ statusCode: 403 })
@@ -13,7 +14,7 @@ interface Statement {
   missing: Record<string, number>
   uncoveredAdAccounts: string[]
 }
-const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10)
+const today = businessDateKey()
 const route=useRoute()
 const dateParam=(value:unknown,fallback:string)=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&value<=today?value:fallback
 const from = ref(dateParam(route.query.from,today.slice(0,8)+'01')), through = ref(dateParam(route.query.through,today)), currency = ref(typeof route.query.currency==='string'&&['LAK','THB','USD'].includes(route.query.currency)?route.query.currency:'LAK')

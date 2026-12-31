@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import { businessDateKey } from "~/utils/business-time"
 definePageMeta({ middleware: 'auth' })
 const { activeAccount, can } = useAuth()
 const { l, t, locale } = useLocale()
 if (!can('orders:read') || !can('analytics:read') || !can('settings:update')) throw createError({ statusCode: 403 })
 
 const tr = (lo: string, th: string, en: string) => l({ lo, th, en })
-const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10)
+const today = businessDateKey()
 const filters = reactive({ from: today.slice(0, 8) + '01', through: today, currency: 'LAK', channel: '', warehouse: '' })
 const snapshot = shallowRef<Overview>()
 const profit = shallowRef<{operatingContribution:number|null;missing:Record<string,number>}>()

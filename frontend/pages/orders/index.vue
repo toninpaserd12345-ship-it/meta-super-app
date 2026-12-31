@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatBusinessDateTime, formatBusinessTime } from "~/utils/business-time"
 import { validOrderPhone } from "~/utils/order-phone"
 import { orderReceiptEvidence } from "~/utils/order-receipt-evidence"
 import { platformLabel } from "~/utils/chat-channel"
@@ -473,17 +474,7 @@ function formatMoney(amount?: number | null, currency = 'LAK') {
   return new Intl.NumberFormat().format(amount) + ' ' + currency
 }
 
-function formatDate(iso?: string) {
-  if (!iso) return ''
-  const d = new Date(iso)
-  return d.toLocaleString('lo-LA', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
+function formatDate(iso?: string) { return iso ? formatBusinessDateTime(iso) : '' }
 
 function openCreateOrder() {
   if(pendingManualOrder.value){createDialog.value=true;return}
@@ -1047,7 +1038,7 @@ async function saveStatusUpdate() {
           <strong>{{formatMoney(formSubtotal,orderForm.currency)}}</strong>
           </section>
           <section v-show="manualStep===2" data-testid="manual-order-delivery">
- <p v-if="orderForm.reservationId" class="text-caption" role="status">{{l({lo:"ຈອງ Stock ໄວ້ຮອດ",th:"จองสต็อกถึง",en:"Stock held until"})}} {{new Date(orderForm.reservationExpiresAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}}</p>
+ <p v-if="orderForm.reservationId" class="text-caption" role="status">{{l({lo:"ຈອງ Stock ໄວ້ຮອດ",th:"จองสต็อกถึง",en:"Stock held until"})}} {{formatBusinessTime(orderForm.reservationExpiresAt)}}</p>
           <div class="order-step-summary"><div><strong>{{orderForm.items.length}} {{l({lo:'ລາຍການ',th:'รายการ',en:'items'})}} · {{formatMoney(formSubtotal,orderForm.currency)}}</strong><small v-for="(it,index) in orderForm.items" :key="index">{{it.productName}} · {{[it.color,it.size].filter(Boolean).join(' / ')}} × {{it.quantity}}</small></div><button type="button" @click="changeManualStep(1)">{{l({lo:'ແກ້ໄຂສິນຄ້າ',th:'แก้ไขสินค้า',en:'Edit items'})}}</button></div>
           <div class="fields-row-2 mb-2">
             <v-text-field

@@ -1,0 +1,29 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import ts from 'typescript'
+const source=ts.transpile(readFileSync(new URL('../utils/business-time.ts',import.meta.url),'utf8'),{module:ts.ModuleKind.CommonJS})
+const js=source+`
+const t='2026-12-30T19:00:00Z'
+const result=[
+exports.formatBusinessDateTime(t),
+exports.formatBusinessDate(t),
+exports.formatBusinessTime(t),
+exports.businessDateKey(t),
+exports.businessDateKey('2026-12-31T16:59:59Z'),
+exports.businessDateKey('2026-12-31T17:00:00Z'),
+exports.formatBusinessDate('2026-12-31'),
+exports.formatBusinessDateTime('2026-12-31T02:00:00+07:00'),
+exports.formatBusinessDateTime('2026-12-31T02:00:00'),
+exports.formatBusinessDate('2026-02-30'),
+exports.formatBusinessDateTime(null)]
+console.log(JSON.stringify(result))
+`
+const expected=['31/12/2026, 02:00','31/12/2026','02:00','2026-12-31','2026-12-31','2027-01-01','31/12/2026','31/12/2026, 02:00','—','—','—']
+for(const TZ of ['UTC','Asia/Vientiane','America/Los_Angeles','Asia/Tokyo']){
+ const result=JSON.parse(execFileSync(process.execPath,['-e',js],{env:{...process.env,TZ},encoding:'utf8'}))
+ assert.deepEqual(result,expected,TZ)
+}
+const orderSource=readFileSync(new URL('../pages/orders/index.vue',import.meta.url),'utf8')
+assert.match(orderSource,/formatBusinessDateTime\(iso\)/)
+console.log('PASS commerce dates are consistent in SSR/device timezones and ICT year boundary')

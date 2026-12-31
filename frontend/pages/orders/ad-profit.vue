@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { businessDateKey, formatBusinessDate, formatBusinessDateTime } from "~/utils/business-time"
 definePageMeta({ middleware: 'auth' })
 const { can, activeAccount } = useAuth()
 if (!can('analytics:read') || !can('settings:update')) throw createError({ statusCode: 403 })
@@ -17,7 +18,7 @@ interface Report {
   zone: string; rows: Row[]; unattributed: Row
   unperiodizedSpendRows: number; otherCurrencyOrders: number; uncoveredAccounts: string[]; observedAccounts?: {adAccount:string;lastObservedAt:string}[]
 }
-const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10)
+const today = businessDateKey()
 const route=useRoute()
 const dateParam=(value:unknown,fallback:string)=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&value<=today?value:fallback
 const through=ref(dateParam(route.query.through,today)),from=ref(dateParam(route.query.from,today.slice(0,8)+'01')),currency=ref(typeof route.query.currency==='string'&&['LAK','THB','USD'].includes(route.query.currency)?route.query.currency:'LAK')
@@ -100,7 +101,7 @@ onMounted(load)
       <div class="panel">
         <strong>{{ report.filter.from }} – {{ report.filter.through }} · {{ report.zone }}</strong>
         <p>ເລືອກອໍເດີຕາມວັນສ້າງ. ລວມຫຼັກຖານຮັບເງິນທີ່ບັນທຶກຮອດປັດຈຸບັນ. ສ່ວນຕ່າງຫຼັງຕົ້ນທຶນແລະໂຄສະນາຍັງບໍ່ລວມລາຍຈ່າຍປະຈຳ. ຄ່າຫຸ້ມຫໍ່ໃຊ້ຍອດທີ່ບັນທຶກໃນອໍເດີ.</p>
-        <p v-if="report.observedAccounts?.length">ບັນຊີໂຄສະນາທີ່ກວດເຫັນຈາກ Meta: {{report.observedAccounts.length}} · ບໍ່ລວມບັນຊີທີ່ບໍ່ເຄີຍໂຫຼດ</p><p v-for="account in report.observedAccounts||[]" :key="account.adAccount">{{account.adAccount}} · {{new Date(account.lastObservedAt).toLocaleDateString()}} · {{report.uncoveredAccounts.includes(account.adAccount)?'ຂາດລາຍງານຕົງຊ່ວງ':'ມີຫຼັກຖານລາຍງານ'}}</p><p v-if="report.uncoveredAccounts.length">ຂາດຄ່າໂຄສະນາຕົງຊ່ວງ · {{ report.uncoveredAccounts.join(' · ') }}</p>
+        <p v-if="report.observedAccounts?.length">ບັນຊີໂຄສະນາທີ່ກວດເຫັນຈາກ Meta: {{report.observedAccounts.length}} · ບໍ່ລວມບັນຊີທີ່ບໍ່ເຄີຍໂຫຼດ</p><p v-for="account in report.observedAccounts||[]" :key="account.adAccount">{{account.adAccount}} · {{formatBusinessDate(account.lastObservedAt)}} · {{report.uncoveredAccounts.includes(account.adAccount)?'ຂາດລາຍງານຕົງຊ່ວງ':'ມີຫຼັກຖານລາຍງານ'}}</p><p v-if="report.uncoveredAccounts.length">ຂາດຄ່າໂຄສະນາຕົງຊ່ວງ · {{ report.uncoveredAccounts.join(' · ') }}</p>
         <p v-if="report.unperiodizedSpendRows">ລາຍການຄ່າໂຄສະນາບໍ່ລະບຸຊ່ວງວັນທີ {{ report.unperiodizedSpendRows }} ລາຍການຖືກແຍກອອກ.</p>
         <p v-if="report.otherCurrencyOrders">ອໍເດີສະກຸນອື່ນ {{ report.otherCurrencyOrders }}</p>
       </div>
@@ -123,7 +124,7 @@ onMounted(load)
           <dt>ຄ່າໂຄສະນາ</dt><dd>{{ fmt(row.spendMinor) }}</dd>
           <dt>ສ່ວນຕ່າງຫຼັງຄ່າໂຄສະນາ</dt><dd>{{ fmt(row.contributionMinor) }}</dd>
         </dl>
-        <p v-if="row.importedAt">{{ row.spendSource }} {{ row.spendCurrency }} · FX → LAK {{ row.fxToLak }} · {{ new Date(row.importedAt).toLocaleString() }}</p>
+        <p v-if="row.importedAt">{{ row.spendSource }} {{ row.spendCurrency }} · FX → LAK {{ row.fxToLak }} · {{ formatBusinessDateTime(row.importedAt) }}</p>
         <ul v-if="row.missing?.length"><li v-for="reason in row.missing" :key="reason">{{ labels[reason] || reason }}</li></ul>
         <p v-if="row.suggestion">{{ row.suggestion === 'review_stop' ? 'ພິຈາລະນາຢຸດ ແລະກວດສາເຫດຂາດທຶນ' : 'ພິຈາລະນາເພີ່ມງົບທີລະນ້ອຍ ແລະຕິດຕາມສ່ວນຕ່າງ' }}</p>
         <dl v-if="row.details?.length">

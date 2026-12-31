@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import { businessDateKey, formatBusinessDateTime } from "~/utils/business-time"
 definePageMeta({ middleware: 'auth' })
 const { can, activeAccount } = useAuth()
 const { l, t } = useLocale()
 if (!can('orders:read') || !can('analytics:read') || !can('settings:update')) throw createError({ statusCode: 403 })
 
 const tr = (lo: string, th: string, en: string) => l({ lo, th, en })
-const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10)
+const today = businessDateKey()
 const from = ref(today.slice(0, 8) + '01')
 const through = ref(today)
 const pending = ref(false)
@@ -139,7 +140,7 @@ function orderStatus(status: string) {
         <h2>{{ tr('ລາຍການທີ່ຄວນກວດ', 'รายการที่ควรตรวจ', 'Exceptions to review') }}</h2>
         <div class="insight-row"><NuxtLink to="/orders">{{ tr('ກຸ່ມເລກ Tracking ອາດຊ້ຳ · ທັງຮ້ານ', 'กลุ่มเลขพัสดุอาจซ้ำ · ทั้งร้าน', 'Potential duplicate tracking groups · workspace') }}</NuxtLink><strong>{{ report.alerts.potentialDuplicateTracking }}</strong></div>
         <div class="insight-row"><NuxtLink to="/orders/carrier-inbox">{{ tr('ພັດສະດຸບໍ່ທັນຜູກອໍເດີ · Sync ຫຼ້າສຸດ', 'พัสดุยังไม่ผูกออเดอร์ · ซิงก์ล่าสุด', 'Unlinked parcels · latest saved sync') }}</NuxtLink><strong>{{ report.alerts.unlinkedCarrierParcels ?? '—' }}</strong></div>
-        <p v-if="report.alerts.carrierSnapshotAt" class="insight-note">{{ report.alerts.carrierFrom }} – {{ report.alerts.carrierThrough }} · Sync {{ new Date(report.alerts.carrierSnapshotAt).toLocaleString() }}</p>
+        <p v-if="report.alerts.carrierSnapshotAt" class="insight-note">{{ report.alerts.carrierFrom }} – {{ report.alerts.carrierThrough }} · Sync {{ formatBusinessDateTime(report.alerts.carrierSnapshotAt) }}</p>
         <p v-else class="insight-note">{{ tr('ຍັງບໍ່ມີຂໍ້ມູນ Sync ສຳລັບບັນຊີຂົນສົ່ງປັດຈຸບັນ', 'ยังไม่มีข้อมูลซิงก์สำหรับบัญชีขนส่งปัจจุบัน', 'No saved sync coverage for the current carrier account.') }}</p>
         <div class="insight-row"><NuxtLink to="/orders/cod-remittances">{{ tr('COD ສົ່ງແລ້ວ ບໍ່ພົບຫຼັກຖານໂອນ · ຊ່ວງທີ່ເລືອກ', 'COD ส่งแล้วไม่พบหลักฐานโอน · ช่วงที่เลือก', 'Delivered COD with no recorded remittance · selected cohort') }}</NuxtLink><strong>{{ report.alerts.codWithoutRemittance }}</strong></div>
         <div class="insight-row"><NuxtLink to="/warehouses">{{ tr('ຍອດສະຕັອກຕິດລົບ · ທັງຮ້ານ', 'ยอดสต็อกติดลบ · ทั้งร้าน', 'Negative stock balances · workspace') }}</NuxtLink><strong>{{ report.alerts.negativeStockBalances }}</strong></div>

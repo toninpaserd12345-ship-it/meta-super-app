@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { businessDateKey, formatBusinessDate } from "~/utils/business-time"
 import type {Order,ItemsResponse} from '~/types/automation'
 definePageMeta({middleware:'auth'})
 const {can,activeAccount}=useAuth(),{l}=useLocale()
@@ -6,7 +7,7 @@ if(!can('analytics:read')||!can('settings:update'))throw createError({statusCode
 type Batch={id:string;provider:string;reference:string;bankReference:string;transferredAt:string;grossLak:number;freightLak:number;feeLak:number;netLak:number;lines:{orderId:string}[]}
 type Line={orderId:string;grossLak:number|string;freightLak:number|string;feeLak:number|string}
 const orders=shallowRef<Order[]>([]),batches=shallowRef<Batch[]>([])
-const provider=ref(''),search=ref(''),reference=ref(''),bankReference=ref(''),transferDate=ref(new Date(Date.now()+7*3600000).toISOString().slice(0,10)),net=ref<number|string>(''),confirm=ref(false)
+const provider=ref(''),search=ref(''),reference=ref(''),bankReference=ref(''),transferDate=ref(businessDateKey()),net=ref<number|string>(''),confirm=ref(false)
 const view=ref<'pending'|'recorded'>('pending')
 const views=computed(()=>[{value:'pending' as const,label:l({lo:'ລໍຮັບເງິນ',th:'รอรับเงิน',en:'Outstanding'})},{value:'recorded' as const,label:l({lo:'ປະຫວັດຮັບເງິນ',th:'ประวัติรับเงิน',en:'Recorded'})}])
 const loaded=ref(false),limit=ref(50)
@@ -96,7 +97,7 @@ onMounted(()=>void load())
   </div>
   <div v-if="error||success" role="status" class="sheet">{{error||success}}</div>
   <div v-show="view==='recorded'" class="sheet"><h2>{{l({lo:'ປະຫວັດຍອດຮັບທີ່ບັນທຶກແລ້ວ',th:'ประวัติยอดรับที่บันทึก',en:'Recorded receipts'})}}</h2>
-   <div v-for="b in batches" :key="b.id" class="batch"><div><strong>{{b.reference}} · {{b.provider}}</strong><small>{{new Date(b.transferredAt).toLocaleDateString()}} · {{b.lines?.length||0}} Order · {{l({lo:'Owner ຢືນຢັນ',th:'Owner ยืนยัน',en:'Owner confirmed'})}}</small></div><strong>{{money(b.netLak)}}</strong></div>
+   <div v-for="b in batches" :key="b.id" class="batch"><div><strong>{{b.reference}} · {{b.provider}}</strong><small>{{formatBusinessDate(b.transferredAt)}} · {{b.lines?.length||0}} Order · {{l({lo:'Owner ຢືນຢັນ',th:'Owner ยืนยัน',en:'Owner confirmed'})}}</small></div><strong>{{money(b.netLak)}}</strong></div>
    <p v-if="loaded&&!batches.length&&!busy" class="muted">{{l({lo:'ຍັງບໍ່ມີຍອດຮັບທີ່ກວດບັນທຶກແລ້ວ.',th:'ยังไม่มียอดรับที่ตรวจและบันทึก',en:'No reconciled receipts recorded.'})}}</p>
   </div>
  </section>
