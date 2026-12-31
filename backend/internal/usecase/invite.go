@@ -15,6 +15,20 @@ type CheckoutSender interface {
 	SendMessage(context.Context, string, string, string, string) error
 }
 
+// A link-capable sender uses the channel's native CTA, while an older
+// sender receives exactly the same plain text. Never retry as text after
+// an uncertain button send: that could create a duplicate customer message.
+type linkButtonSender interface {
+	SendLinkButton(context.Context, string, string, string, string, string, string, string) error
+}
+
+func sendCustomerLink(ctx context.Context, sender CheckoutSender, a, page, recipient, platform, text, title, link string) error {
+	if native, ok := sender.(linkButtonSender); ok {
+		return native.SendLinkButton(ctx, a, page, recipient, platform, text, title, link)
+	}
+	return sender.SendMessage(ctx, a, page, recipient, text)
+}
+
 var unavailable = errors.New("checkout unavailable")
 
 func window(m ChatEvent, now time.Time) (time.Time, bool) {
@@ -89,7 +103,8 @@ func (u *Orders) Invite(ctx context.Context, a, id, warehouse string, sender Che
 		if claimed.Error != nil || claimed.RowsAffected != 1 {
 			return nil, unavailable
 		}
-		if err := sender.SendMessage(ctx, a, l.PageID, l.SenderID, "Review and confirm your COD order: "+origin+"/checkout#"+inv.Token); err != nil {
+		link := origin + "/checkout#" + inv.Token
+		if err := sendCustomerLink(ctx, sender, a, l.PageID, l.SenderID, inv.Platform, "Review and confirm your COD order: "+link, "Confirm order", link); err != nil {
 			return nil, unavailable
 		}
 	}

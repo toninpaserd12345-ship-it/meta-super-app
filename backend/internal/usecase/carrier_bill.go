@@ -83,7 +83,7 @@ func (u *Anousith) ProcessBillNotices(ctx context.Context, chat *ChatStream, sen
 		}
 		text := "ສະບາຍດີ! ໃບຝາກພັດສະດຸ Anousith ຂອງທ່ານ\nເລກຕິດຕາມ: " + link.Tracking + "\nກວດໃບຝາກ ແລະຕິດຕາມ: " + expected
 		state := "sent"
-		if e = sender.SendMessage(ctx, o.AccountID, o.PageID, o.SenderID, text); e != nil {
+		if e = sendCustomerLink(ctx, sender, o.AccountID, o.PageID, o.SenderID, o.CustomerPlatform, text, "ກວດໃບຝາກ", expected); e != nil {
 			state = "needs_review"
 		}
 		if e = g.Model(&db.OrderModel{}).Where("account_id=? AND id=? AND carrier_bill_notice_state=?", o.AccountID, o.ID, "attempted").Update("carrier_bill_notice_state", state).Error; e != nil {

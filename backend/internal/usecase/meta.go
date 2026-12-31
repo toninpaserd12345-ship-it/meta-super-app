@@ -220,6 +220,13 @@ func (u *Meta) SendMessage(ctx context.Context, accountID, pageID, recipientID, 
 	return u.connector.SendMessage(ctx, accountID, pageID, recipientID, text)
 }
 
+func (u *Meta) SendLinkButton(ctx context.Context, accountID, pageID, recipientID, platform, text, title, link string) error {
+	if native, ok := u.connector.(linkButtonSender); ok {
+		return native.SendLinkButton(ctx, accountID, pageID, recipientID, platform, text, title, link)
+	}
+	return u.connector.SendMessage(ctx, accountID, pageID, recipientID, text)
+}
+
 func (u *Meta) SendSenderAction(ctx context.Context, pageID, recipientID, action string) error {
 	return u.connector.SendSenderAction(ctx, pageID, recipientID, action)
 }

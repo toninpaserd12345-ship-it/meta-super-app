@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {isInbound,isOutgoing,normalizeChatTime,mergeChatSeq,unreadCount,latestInboundSeq,type ReadCursor} from '~/utils/chat-unread'
+import {splitChatLinks} from '~/utils/chat-links'
 import {businessDateKey,formatBusinessTime} from '~/utils/business-time'
 import {checkoutErrorCode} from '~/utils/pos-recovery'
 import {clearRejectedManual} from '~/utils/manual-order-recovery'
@@ -1571,7 +1572,7 @@ const formatTime = (ts: string) => {
               </div>
               <audio v-else-if="msg.type === 'audio' && msg.message" :src="msg.message" controls class="message-audio"/>
               <span v-else-if="msg.type === 'image'" class="media-placeholder">{{locale==='lo'?'ຮູບພາບ':'Image'}}</span>
-              <span v-else>{{ msg.message }}</span>
+              <span v-else class="chat-text-parts"><template v-for="(part,i) in splitChatLinks(msg.message)" :key="i"><a v-if="part.url" class="chat-link-button" :href="part.url" target="_blank" rel="noopener noreferrer" :title="part.text"><v-icon icon="mdi-link" size="16"/><span>{{l({lo:'ເປີດ Link',th:'เปิดลิงก์',en:'Open link'})}}<small>{{part.host}}</small></span><v-icon icon="mdi-open-in-new" size="16"/></a><span v-else>{{part.text}}</span></template></span>
             </div>
             <div class="bubble-time">{{ formatTime(msg.timestamp) }}</div>
           </div>
@@ -2101,6 +2102,10 @@ const formatTime = (ts: string) => {
 </template>
 
 <style scoped>
+.chat-text-parts{white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-link-button{display:flex;align-items:center;gap:8px;max-width:100%;min-height:44px;padding:7px 10px;margin:6px 0;border-radius:8px;background:var(--color-surface);border:1px solid var(--color-border);color:var(--color-primary);font-weight:700;text-decoration:none}
+.chat-link-button>span{flex:1;min-width:0}.chat-link-button small{display:block;color:var(--color-text-muted);font-size:11px;font-weight:500;overflow-wrap:anywhere}
+
 .chat-page{min-width:0}
 .quick-recovery{padding:10px 12px;margin-bottom:10px;border:1px solid #ead3a4;background:#fff8e9;border-radius:12px;color:var(--color-text);font-size:13px;overflow-wrap:anywhere}
 .quick-recovery p{margin:4px 0}
