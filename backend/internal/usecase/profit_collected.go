@@ -48,7 +48,7 @@ func loadCollectedCarrierEvidence(tx *gorm.DB, account string, orders []db.Order
 	out := map[string]carrier.MerchantParcel{}
 	tracks := []string{}
 	for _, o := range orders {
-		if o.IsCOD && o.FulfillmentStatus == "delivered" && o.DeliveryCourier == "Anousith Express" && o.DeliveryTracking != "" {
+		if o.DeliveryCourier == "Anousith Express" && o.DeliveryTracking != "" {
 			tracks = append(tracks, o.DeliveryTracking)
 		}
 	}

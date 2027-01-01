@@ -56,6 +56,7 @@ type ProfitStatementCohort struct {
 }
 
 type ProfitStatement struct {
+	CarrierFreight        ProfitCarrierFreight  `json:"carrierFreight"`
 	Filter                ProfitStatementFilter `json:"filter"`
 	Zone                  string                `json:"zone"`
 	Cash                  ProfitStatementCash   `json:"cash"`
@@ -230,7 +231,12 @@ func loadStatementCohort(tx *gorm.DB, account string, orders []db.OrderModel, ou
 	if err != nil {
 		return err
 	}
+	children, err := carrierProfitChildren(tx, account, orders)
+	if err != nil {
+		return err
+	}
 	for _, o := range orders {
+		o = out.CarrierFreight.apply(o, carrierEvidence[o.DeliveryTracking], cod[o.ID], children[o.ID])
 		out.addCohortOrder(o, cash[o.ID], cod[o.ID], recovered)
 		out.Collected.add(o, cash[o.ID], cod[o.ID], carrierEvidence[o.DeliveryTracking], recovered)
 		out.Forecast.add(o, recovered)
