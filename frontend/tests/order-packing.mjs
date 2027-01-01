@@ -7,6 +7,9 @@ const {packingLane,matchesDispatchDate,scheduledDispatchDate}=load('order-packin
 const order={fulfillmentStatus:'confirmed',paymentStatus:'unpaid',deliveryCourier:'Anousith Express',createdAt:'2026-12-31T18:00:00Z',carrierSyncState:'synced',carrierTrackingStatus:'REQUESTED'}
 assert.equal(packingLane(order),'packing')
 assert.equal(packingLane({...order,carrierTrackingStatus:'LOCKED'}),'packing')
+assert.equal(packingLane({...order,packedAt:'2027-01-01T01:00:00Z',dispatchHandoffAt:'2027-01-01T02:00:00Z'}),'handedOff')
+assert.match(ordersPageDummy(),/actual-carrier-status/)
+function ordersPageDummy(){return readFileSync(new URL('../pages/orders/index.vue',import.meta.url),'utf8')}
 assert.equal(packingLane({...order,packedAt:'2027-01-01T01:00:00Z'}),'packed')
 assert.equal(packingLane({...order,carrierTrackingStatus:'ORIGIN_BRANCH_RECEIVED_FORWARD'}),'handedOff')
 assert.equal(packingLane({...order,carrierTrackingStatus:'ORIGIN_BRANCH_RECEIVED_FORWARD',carrierSyncState:'accepted'}),'packing')

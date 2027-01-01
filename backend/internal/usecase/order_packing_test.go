@@ -55,7 +55,25 @@ func TestOrderPackingIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = change(b.ID, "handoff", ""); err == nil {
-		t.Fatal("carrier acceptance forged")
+		t.Fatal("unverified carrier handoff allowed")
+	}
+	// A verified carrier collection records only our dispatch timestamp.
+	if err = g.Model(&b).Updates(map[string]any{"delivery_tracking": "8260000000009", "carrier_merchant": "123", "carrier_parcel_id": "987"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err = g.Create(&db.AnousithShipment{AccountID: account, OrderID: b.ID, Tracking: "8260000000009", Merchant: "123", CarrierStatus: "REQUESTED"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	got, err = change(b.ID, "handoff", "")
+	if err != nil || got.DispatchHandoffAt == nil || got.FulfillmentStatus != "confirmed" || got.CarrierTrackingStatus != "REQUESTED" || got.CarrierSyncState != "synced" {
+		t.Fatalf("local carrier handoff changed delivery evidence: %+v %v", got, err)
+	}
+	again, err = change(b.ID, "handoff", "")
+	if err != nil || !again.DispatchHandoffAt.Equal(*got.DispatchHandoffAt) {
+		t.Fatal("handoff replay changed timestamp", err)
+	}
+	if _, err = change(b.ID, "unpack", ""); err == nil {
+		t.Fatal("handed over parcel unpacked")
 	}
 	if err = g.Model(&b).Update("carrier_tracking_status", "ORIGIN_BRANCH_RECEIVED_FORWARD").Error; err != nil {
 		t.Fatal(err)

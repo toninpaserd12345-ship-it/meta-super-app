@@ -434,7 +434,7 @@ function orderWorkflow(o:Order){
  const raw=carrierStatusKey(o)
  if(['returned','cancelled'].includes(o.fulfillmentStatus)||raw.includes('BACKWARD')||raw==='TRANSIT_TO_ORIGIN_BRANCH'||raw==='RETURN_COMPLETED')return 'exceptions'
  if(o.fulfillmentStatus==='delivered')return 'delivered'
- if(raw==='REQUESTED'||['submitting','ambiguous','accepted'].includes(o.carrierSyncState||''))return 'awaitCarrier'
+ if(raw==='REQUESTED'||supportsAutomaticShipping(o.deliveryCourier)&&o.carrierSyncState==='synced'&&!raw||['submitting','ambiguous','accepted'].includes(o.carrierSyncState||''))return 'awaitCarrier'
  if(o.fulfillmentStatus==='shipping'||['LOCKED','ORIGIN_BRANCH_RECEIVED_FORWARD','TRANSIT_TO_DEST_BRANCH','DEST_BRANCH_RECEIVED_FORWARD'].includes(raw))return 'carrierActive'
  return 'toProcess'
 }
@@ -448,10 +448,11 @@ function packingDisplay(o:Order){
 function visibleFulfillment(o:Order){
  if(o.fulfillmentStatus==='cancelled')return statusNames.value.cancelled
  const code=carrierStatusKey(o)
- if(code&&statusNames.value['carrier:'+code])return statusNames.value['carrier:'+code]
+ if(code)return statusNames.value['carrier:'+code]||code
  if(supportsAutomaticShipping(o.deliveryCourier)){
   if(['submitting','ambiguous'].includes(o.carrierSyncState||''))return statusNames.value.checkingBill
   if(o.carrierSyncState==='accepted')return statusNames.value.billCreated
+  if(o.carrierSyncState==='synced')return l({lo:'ລໍຖ້າສະຖານະ Anousith',th:'รอสถานะอานุสิทธิ์',en:'Awaiting carrier status'})
   if(canPrepare(o))return statusNames.value[o.shipmentDraft?'drafts':'prepare']
  }
  return statusNames.value[o.fulfillmentStatus]||o.fulfillmentStatus
@@ -1014,6 +1015,7 @@ async function saveStatusUpdate() {
           <div><strong>{{order.deliveryCourier==='Store Pickup'?l({lo:'ຮັບເອງທີ່ຮ້ານ',th:'รับเองที่ร้าน',en:'Store pickup'}):order.deliveryCourier||l({lo:'ຍັງບໍ່ເລືອກຂົນສົ່ງ',th:'ยังไม่เลือกขนส่ง',en:'No carrier selected'})}}</strong><small v-if="order.branchName">{{order.branchName}}</small><small v-else-if="order.customerAddress">{{order.customerAddress}}</small>
           <small v-if="!Object.hasOwn(packingLabels,activeTab)" class="source-line">{{orderBillDescription(order)}}</small>
           <div v-if="verifiedAnousithNumber(order)" class="queue-carrier-number" data-testid="primary-carrier-number"><v-icon icon="mdi-barcode" size="18"/><span>{{verifiedAnousithNumber(order)}}</span></div>
+          <small v-if="verifiedAnousithNumber(order)" data-testid="actual-carrier-status">Anousith · {{visibleFulfillment(order)}}</small>
           <small v-else-if="supportsAutomaticShipping(order.deliveryCourier)" class="queue-carrier-pending" data-testid="unsynced-carrier-number">{{l({lo:'ຍັງບໍ່ມີເລກບິນຂົນສົ່ງ',th:'ยังไม่มีเลขบิลขนส่งที่ยืนยัน',en:'No verified carrier bill number'})}}</small><small v-else-if="order.deliveryTracking">Tracking: {{order.deliveryTracking}}</small>
           <span v-if="!Object.hasOwn(packingLabels,activeTab)&&order.carrierBillNoticeState" class="bill-notice-status" :data-tone="customerNotice(order.carrierBillNoticeState).tone" data-testid="bill-notice-status">{{l({lo:'ໃບຝາກ',th:'ใบฝาก',en:'Bill'})}}: {{l(customerNotice(order.carrierBillNoticeState).label)}}</span></div>
         </div>
@@ -1022,7 +1024,7 @@ async function saveStatusUpdate() {
         <label v-if="printSelecting" class="queue-print-choice"><input v-model="labelSelection" type="checkbox" :value="order.id" :disabled="labelSelection.length>=100&&!labelSelection.includes(order.id)" :aria-label="'Select label '+order.orderNumber"/><span>{{l({lo:'ເລືອກພິມບິນ',th:'เลือกพิมพ์บิล',en:'Select label'})}}</span></label>
         <div v-else class="queue-actions" data-testid="packing-status-actions">
           <button v-if="can('orders:update')&&packingLane(order)==='packing'" type="button" :disabled="!!packingBusy" @click="updatePacking(order,'pack')">{{l({lo:'ແພັກແລ້ວ',th:'แพ็กแล้ว',en:'Mark packed'})}}</button>
-          <button v-if="can('orders:update')&&packingLane(order)==='packed'&&order.deliveryCourier&&!supportsAutomaticShipping(order.deliveryCourier)&&!order.carrierSyncState" type="button" :disabled="!!packingBusy" @click="updatePacking(order,'handoff')">{{l({lo:'ຢືນຢັນສົ່ງມອບ',th:'ยืนยันส่งมอบ',en:'Confirm handover'})}}</button>
+          <button v-if="can('orders:update')&&packingLane(order)==='packed'&&order.deliveryCourier&&(!supportsAutomaticShipping(order.deliveryCourier)&&!order.carrierSyncState||!!verifiedAnousithNumber(order))" type="button" :disabled="!!packingBusy" @click="updatePacking(order,'handoff')">{{supportsAutomaticShipping(order.deliveryCourier)?l({lo:'ຂົນສົ່ງເອົາຂອງແລ້ວ',th:'ขนส่งมารับของแล้ว',en:'Courier collected'}):l({lo:'ສົ່ງແລ້ວ',th:'ส่งแล้ว',en:'Sent'})}}</button>
           <button v-if="can('orders:update')&&packingLane(order)==='packed'" type="button" :disabled="!!packingBusy" @click="updatePacking(order,'unpack')">{{l({lo:'ກັບໄປແພັກ',th:'กลับไปรอแพ็ก',en:'Undo packed'})}}</button>
           <button v-if="order.carrierSyncState==='accepted' && can('pages:connect')" type="button" :disabled="carrierChecking===order.id" @click="reconcileCarrier(order)">{{l({lo:'ກວດ Tracking',th:'ตรวจเลขพัสดุ',en:'Check tracking'})}}</button>
           <button v-if="can('pages:connect') && canPrepare(order) && !order.shipmentDraft" type="button" data-testid="prepare-shipment" @click="prepare(order)">{{prepareLabel}}</button>

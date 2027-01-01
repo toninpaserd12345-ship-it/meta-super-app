@@ -13,9 +13,8 @@ export const carrierStatusLabels:Record<string,Label>={
  RETURN_COMPLETED:{lo:'ພັດສະດຸຕີກັບສຳເລັດ',th:'พัสดุตีกลับสำเร็จ',en:'Carrier return completed'},
 }
 export function carrierStatusKey(order:Pick<Order,'deliveryCourier'|'carrierTrackingStatus'|'carrierSyncState'|'fulfillmentStatus'>):string{
- if(order.deliveryCourier!=='Anousith Express')return ''
+ if(order.deliveryCourier!=='Anousith Express'||order.carrierSyncState!=='synced')return ''
  if(order.carrierTrackingStatus==='COMPLETED'&&order.fulfillmentStatus==='returned')return 'RETURN_COMPLETED'
  if(order.carrierTrackingStatus)return order.carrierTrackingStatus
- if(order.carrierSyncState==='synced'&&['pending','confirmed'].includes(order.fulfillmentStatus))return 'REQUESTED'
  return ''
 }

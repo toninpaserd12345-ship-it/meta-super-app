@@ -47,6 +47,7 @@ let requestVersion = 0
 
 type Link = { id: string; number: string }
 type Overview = {
+ dailyDispatch?:{date:string;newOrders:number;packedToday:number;sentToday:number;pickupToday:number;awaitPacking:number;packedAwaitingHandoff:number;carrierAwaiting:number;carrierOrigin:number;carrierTransit:number;carrierDestination:number;carrierDelivered:number;carrierReturning:number}
   capital: {stockMinor:number;knownStockUnits:number;unknownStockUnits:number;supplierOutstandingMinor:number;supplierOverdueMinor:number;nextDueDate?:string;codOutstandingLak:number;unreadLeadAlerts:number;openOlderThan3Days:number}
   funnel?: {rows:{channel:string;conversations:number;convertedConversations:number;orders:number;delivered:number;settled:number}[];unanswered30Days?:number}
   filter: typeof filters
@@ -126,6 +127,31 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
     <v-alert v-if="problem" type="error" variant="tonal" role="alert">{{ problem }}</v-alert>
     <v-skeleton-loader v-if="loading && !snapshot" type="article"/>
     <div v-if="snapshot" class="owner-results" :aria-busy="loading">
+      <section v-if="snapshot.dailyDispatch" class="owner-panel" data-testid="daily-dispatch">
+        <header class="owner-section-head"><h2>{{tr('ວຽກມື້ນີ້','งานวันนี้','Today’s shop activity')}}</h2><small>{{snapshot.dailyDispatch.date}} · ICT</small></header>
+        <p class="owner-note">{{tr('ທັງຮ້ານ · ນັບຕາມເວລາທີ່ເຮັດຈິງ','ทั้งร้าน · นับตามเวลาที่ทำจริง','Whole shop · recorded event times')}}</p>
+        <div class="daily-dispatch-metrics">
+          <div><strong>{{snapshot.dailyDispatch.newOrders}}</strong><span>{{tr('ອໍເດີໃໝ່','ออเดอร์ใหม่','New orders')}}</span></div>
+          <div><strong>{{snapshot.dailyDispatch.packedToday}}</strong><span>{{tr('ແພັກມື້ນີ້','แพ็กวันนี้','Packed today')}}</span></div>
+          <div><strong>{{snapshot.dailyDispatch.sentToday}}</strong><span>{{tr('ສົ່ງມອບມື້ນີ້','ส่งมอบวันนี้','Sent from shop today')}}</span></div>
+          <div><strong>{{snapshot.dailyDispatch.pickupToday}}</strong><span>{{tr('ຮັບເອງມື້ນີ້','รับเองวันนี้','Store pickup today')}}</span></div>
+        </div>
+        <div class="daily-backlog"><span>{{tr('ລໍແພັກຕອນນີ້','รอแพ็กตอนนี้','To pack now')}} <b>{{snapshot.dailyDispatch.awaitPacking}}</b></span><span>{{tr('ແພັກແລ້ວ ລໍສົ່ງ','แพ็กแล้ว รอส่ง','Packed, awaiting handover')}} <b>{{snapshot.dailyDispatch.packedAwaitingHandoff}}</b></span></div>
+        <NuxtLink to="/orders">{{tr('ຈັດການອໍເດີ','จัดการออเดอร์','Manage orders')}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
+      </section>
+      <section v-if="snapshot.dailyDispatch" class="owner-panel" data-testid="carrier-current">
+        <header class="owner-section-head"><h2>Anousith · {{tr('ສະຖານະຈິງ','สถานะจริง','Actual carrier status')}}</h2></header>
+        <p class="owner-note">{{tr('ສະຖານະປັດຈຸບັນຂອງ Order ທີ່ Sync ແລ້ວ · ບໍ່ແມ່ນຍອດມື້ນີ້','สถานะปัจจุบันของออเดอร์ที่ซิงค์แล้ว · ไม่ใช่ยอดวันนี้','Current linked-order status · not daily event counts')}}</p>
+        <div class="daily-dispatch-metrics">
+          <div><strong>{{snapshot.dailyDispatch.carrierAwaiting}}</strong><span>{{tr('ລໍຮັບ/ກຽມສົ່ງ','รอรับ/เตรียมส่ง','Awaiting / preparing')}}</span></div>
+          <div><strong>{{snapshot.dailyDispatch.carrierOrigin}}</strong><span>{{tr('ສາຂາຮັບແລ້ວ','สาขารับแล้ว','Origin accepted')}}</span></div>
+          <div><strong>{{snapshot.dailyDispatch.carrierTransit}}</strong><span>{{tr('ກຳລັງຂົນສົ່ງ','กำลังขนส่ง','In transit')}}</span></div>
+          <div><strong>{{snapshot.dailyDispatch.carrierDestination}}</strong><span>{{tr('ຮອດປາຍທາງ','ถึงปลายทาง','At destination')}}</span></div>
+          <div><strong>{{snapshot.dailyDispatch.carrierDelivered}}</strong><span>{{tr('ສົ່ງສຳເລັດ','ส่งสำเร็จ','Delivered')}}</span></div>
+          <div><strong>{{snapshot.dailyDispatch.carrierReturning}}</strong><span>{{tr('ຕີກັບ','ตีกลับ','Returns')}}</span></div>
+        </div>
+        <NuxtLink to="/orders/carrier-history">{{tr('ບິນເກົ່າ ແລະ Tracking ທັງໝົດ','บิลเก่าและ Tracking ทั้งหมด','All carrier history')}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
+      </section>
       <p class="owner-note owner-period">{{ snapshot.filter.from }} – {{ snapshot.filter.through }} · ICT · {{ snapshot.filter.currency }}
         <template v-if="snapshot.filter.channel"> · {{ channels.find(item => item.value === snapshot?.filter.channel)?.label }}</template>
         <template v-if="snapshot.filter.warehouse"> · {{ snapshot.warehouses.find(item => item.id === snapshot?.filter.warehouse)?.name }}</template>
@@ -259,6 +285,7 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
 .owner-filters label { display: grid; gap: 4px; min-width: 0; font-size: 13px; }
 .owner-filters :is(input,select) { width: 100%; min-width: 0; min-height: 44px; padding-inline: 8px; }
 .owner-panel { min-width: 0; padding: 14px; border: 1px solid var(--color-border-subtle); border-radius: 12px; background: var(--color-surface); }
+.daily-dispatch-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}.daily-dispatch-metrics>div{padding:14px 0;border-bottom:1px solid var(--color-border-subtle);display:grid;gap:4px}.daily-dispatch-metrics strong{font-size:24px;font-variant-numeric:tabular-nums}.daily-dispatch-metrics span,.daily-backlog{font-size:13px;color:var(--color-text-secondary)}.daily-backlog{display:grid;gap:7px;padding:12px 0}.daily-backlog b{color:var(--color-text)}@media(min-width:700px){.daily-dispatch-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .owner-panel h2 { margin: 0 0 8px; font-size: 16px; overflow-wrap: anywhere; }
 .owner-note { margin: 4px 0 8px; font-size: 12px; color: var(--color-text-secondary); overflow-wrap: anywhere; }
 .owner-data-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding-block: 8px; border-bottom: 1px solid var(--color-border-subtle); overflow-wrap: anywhere; }

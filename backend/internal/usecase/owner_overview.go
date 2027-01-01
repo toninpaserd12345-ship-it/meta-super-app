@@ -89,17 +89,18 @@ type OwnerCapital struct {
 	OpenOlderThan3Days       int64   `json:"openOlderThan3Days"`
 }
 type OwnerOverview struct {
-	Funnel      *FunnelEvidence       `json:"funnel,omitempty"`
-	Capital     OwnerCapital          `json:"capital"`
-	Filter      OwnerOverviewFilter   `json:"filter"`
-	GeneratedAt time.Time             `json:"generatedAt"`
-	Cohort      OwnerCohort           `json:"cohort"`
-	Cash        *CashTotals           `json:"cash,omitempty"`
-	COD         OwnerCOD              `json:"cod"`
-	Queues      map[string]OwnerQueue `json:"queues"`
-	Spend       []OwnerSpend          `json:"spend"`
-	LowStock    []OwnerStock          `json:"lowStock"`
-	Warehouses  []OwnerWarehouse      `json:"warehouses"`
+	DailyDispatch OwnerDailyDispatch    `json:"dailyDispatch"`
+	Funnel        *FunnelEvidence       `json:"funnel,omitempty"`
+	Capital       OwnerCapital          `json:"capital"`
+	Filter        OwnerOverviewFilter   `json:"filter"`
+	GeneratedAt   time.Time             `json:"generatedAt"`
+	Cohort        OwnerCohort           `json:"cohort"`
+	Cash          *CashTotals           `json:"cash,omitempty"`
+	COD           OwnerCOD              `json:"cod"`
+	Queues        map[string]OwnerQueue `json:"queues"`
+	Spend         []OwnerSpend          `json:"spend"`
+	LowStock      []OwnerStock          `json:"lowStock"`
+	Warehouses    []OwnerWarehouse      `json:"warehouses"`
 }
 
 type ownerRemittance struct {
@@ -197,6 +198,9 @@ func (u *Orders) OwnerOverview(ctx context.Context, account string, f OwnerOverv
 			return err
 		}
 		if err := loadOwnerStock(tx, account, now.In(ownerZone), &out); err != nil {
+			return err
+		}
+		if err := loadOwnerDailyDispatch(tx, account, now, &out.DailyDispatch); err != nil {
 			return err
 		}
 		return loadOwnerCapital(ctx, &worker, tx, account, f, now.In(ownerZone), &out.Capital)

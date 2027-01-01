@@ -19,6 +19,9 @@ type OrderPackingInput struct {
 }
 
 func carrierHandedOff(o database.OrderModel) bool {
+	if o.DispatchHandoffAt != nil {
+		return true
+	}
 	if o.DeliveryCourier != "Anousith Express" {
 		return o.DispatchHandoffAt != nil || o.FulfillmentStatus == "shipping" || o.FulfillmentStatus == "delivered"
 	}
@@ -63,7 +66,7 @@ func (u *Orders) UpdateOrderPacking(ctx context.Context, accountID, id string, i
 		}
 		// An already-completed handoff is immutable. Retry is a no-op, never another audit or shipment.
 		if carrierHandedOff(o) {
-			if action == "handoff" && o.DeliveryCourier != "Anousith Express" {
+			if action == "handoff" && (o.DispatchHandoffAt != nil || o.DeliveryCourier != "Anousith Express") {
 				return nil
 			}
 			return errors.New("already handed over")
@@ -87,7 +90,7 @@ func (u *Orders) UpdateOrderPacking(ctx context.Context, accountID, id string, i
 			}
 			updates["packed_at"] = nil
 		case "handoff":
-			if o.DeliveryCourier == "Anousith Express" || o.CarrierSyncState != "" || o.DeliveryCourier == "" {
+			if o.DeliveryCourier == "" {
 				return errors.New("provider receipt or manual delivery method required")
 			}
 			if o.PackedAt == nil {
@@ -95,6 +98,22 @@ func (u *Orders) UpdateOrderPacking(ctx context.Context, accountID, id string, i
 			}
 			if o.CODRecordedGrossLAK > 0 {
 				return ErrRemittanceConflict
+			}
+			// For a synced Anousith parcel, pickup from the shop is a local
+			// timestamp only. Do not write the provider status or fulfillment.
+			if o.DeliveryCourier == "Anousith Express" {
+				if o.CarrierSyncState != "synced" || !numericHistoryTracking.MatchString(o.DeliveryTracking) || o.CarrierMerchant == "" || o.CarrierParcelID == "" {
+					return errors.New("verified carrier bill required")
+				}
+				var linked database.AnousithShipment
+				if err := tx.Where("account_id=? AND order_id=? AND merchant=? AND tracking=?", accountID, id, o.CarrierMerchant, o.DeliveryTracking).Take(&linked).Error; err != nil {
+					return errors.New("verified carrier registry required")
+				}
+				updates["dispatch_handoff_at"] = now
+				break
+			}
+			if o.CarrierSyncState != "" {
+				return errors.New("provider shipment already exists")
 			}
 			// A legacy provider registry must not be bypassed by a manual carrier label.
 			var registered int64
