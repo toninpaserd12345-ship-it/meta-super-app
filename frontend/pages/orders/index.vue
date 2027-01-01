@@ -69,7 +69,7 @@ const orderPageFilter=ref('all')
 const orderCarrierFilter=ref('all')
 const orderOriginFilter=ref('all')
 const advancedFilters=ref(false)
-const extraFilterCount=computed(()=>[orderChannelFilter.value,orderPageFilter.value,orderOriginFilter.value,selectedWarehouseFilter.value,orderPaymentFilter.value].filter(value=>value!=='all').length+(activeTab.value!=='all'&&!lanes.includes(activeTab.value as typeof lanes[number])?1:0))
+const extraFilterCount=computed(()=>[orderCarrierFilter.value,orderChannelFilter.value,orderPageFilter.value,orderOriginFilter.value,selectedWarehouseFilter.value,orderPaymentFilter.value].filter(value=>value!=='all').length+(activeTab.value!=='all'&&!lanes.includes(activeTab.value as typeof lanes[number])?1:0))
 const orderChannelKey=(o:Order)=>o.customerPlatform||(o.origin==='pos'?'pos':'unknown')
 const orderOriginLabel=(o:Order)=>o.origin==='carrier_import'?l({lo:'ນຳເຂົ້າຈາກບິນຂົນສົ່ງ',th:'นำเข้าจากบิลขนส่ง',en:'Carrier bill import'}):o.origin==='pos'?'POS':o.origin==='manual'?l({lo:'ສ້າງເອງໃນ Packdee',th:'สร้างใน Packdee',en:'Packdee manual'}):o.origin==='customer_checkout'?l({lo:'ລູກຄ້າສັ່ງເອງ',th:'ลูกค้าสั่งเอง',en:'Customer checkout'}):o.origin==='live_chat'?'Live Chat':platformLabel(o.customerPlatform)
 const orderPageOptions=computed(()=>[...new Set(orders.value.filter(o=>orderChannelFilter.value==='all'||orderChannelKey(o)===orderChannelFilter.value).map(o=>o.pageId).filter((id):id is string=>!!id))].map(id=>({id,name:getPageName(id)})))
@@ -486,9 +486,10 @@ watch(()=>activeAccount.value?.id,()=>{preparing.value=undefined;statusDialog.va
 const packingPrintableOrder=(o:Order)=>!!o.orderNumber&&packingLane(o)!==null&&o.origin!=='pos'
 const printEligible=computed(()=>filteredOrders.value.filter(packingPrintableOrder))
 const selectedPrintOrders=computed(()=>printEligible.value.filter(o=>labelSelection.value.includes(o.id)))
-watch([searchQuery,activeTab,dispatchFilter,selectedWarehouseFilter,orderPaymentFilter,orderChannelFilter,orderPageFilter,orderCarrierFilter,orderOriginFilter],()=>{labelSelection.value=[]})
-function selectPrintOrders(){labelSelection.value=printEligible.value.slice(0,100).map(o=>o.id)}
-function printSelectedOrders(){printLabels(selectedPrintOrders.value.map(o=>orderLabel(o)))}
+function cancelPrintMode(){labelSelection.value=[];printSelecting.value=false}
+watch([billView,searchQuery,activeTab,dispatchFilter,selectedWarehouseFilter,orderPaymentFilter,orderChannelFilter,orderPageFilter,orderCarrierFilter,orderOriginFilter],cancelPrintMode)
+function selectPrintOrders(){if(printSelecting.value)labelSelection.value=printEligible.value.slice(0,100).map(o=>o.id)}
+function printSelectedOrders(){if(printSelecting.value&&selectedPrintOrders.value.length&&!pending.value)printLabels(selectedPrintOrders.value.map(o=>orderLabel(o)))}
 const filteredOrders = computed(() => {
   return orders.value.filter((order) => {
     if(Object.hasOwn(packingLabels,activeTab.value)&&(packingLane(order)!==activeTab.value||(!searchQuery.value.trim()&&!matchesDispatchDate(order,dispatchFilter.value,businessDateKey()))))return false
@@ -949,19 +950,21 @@ async function saveStatusUpdate() {
     <AppWorkflowTabs v-model="billView" :items="billViews" :label="l({lo:'ຈັດການບິນ',th:'จัดการบิล',en:'Manage bills'})"/>
     <UnifiedBillRegister v-if="billView==='bills'" :orders="orders" :order-pending="pending" :order-error="!!error" :order-status="visibleFulfillment" :payment-status="payment" :can-print-order="printableOrder" :order-label="orderLabel" @open-order="openReceipt" @refresh-orders="refresh"/>
     <div v-else>
+    <div v-show="!printSelecting" class="order-work-controls">
     <nav class="work-lanes" data-testid="order-queue" aria-label="Order queues">
       <button v-for="lane in lanes" :key="lane" type="button" :aria-pressed="activeTab===lane" @click="activeTab=lane">{{statusNames[lane]}} · {{packingCounts[lane]||0}}</button>
     </nav>
     <div class="dispatch-filter"><label>{{l({lo:'ວັນສົ່ງ',th:'วันส่ง',en:'Dispatch date'})}} <input type="date" v-model="dispatchFilter" :aria-label="l({lo:'ວັນສົ່ງ',th:'วันส่ง',en:'Dispatch date'})"></label><button type="button" @click="dispatchFilter=businessDateKey()">{{l({lo:'ມື້ນີ້',th:'วันนี้',en:'Today'})}}</button><button type="button" @click="dispatchFilter=''">{{l({lo:'ທຸກວັນ',th:'ทุกวัน',en:'All dates'})}}</button></div>
     <div class="queue-tools compact-order-tools">
-      <input type="search" v-model="searchQuery" aria-label="Search orders" :placeholder="l({lo:'ຄົ້ນຫາ ອໍເດີ, ຊື່, ເບີໂທ, ພັດສະດຸ',th:'ค้นหาออเดอร์ ชื่อ โทรศัพท์ พัสดุ',en:'Order, name, phone, item or tracking'})">
-      <select v-model="orderCarrierFilter" :aria-label="l({lo:'ຂົນສົ່ງ',th:'ขนส่ง',en:'Carrier'})"><option v-for="option in carrierOptions" :key="option.value" :value="option.value">{{option.title}}</option></select>
+      <input type="search" v-model="searchQuery" aria-label="Search orders" :placeholder="l({lo:'ຄົ້ນຫາອໍເດີ ຫຼື ສິນຄ້າ',th:'ค้นหาออเดอร์หรือสินค้า',en:'Search orders or products'})">
+
       <button type="button" class="order-filter-toggle" :aria-expanded="advancedFilters" aria-controls="order-extra-filters" @click="advancedFilters=!advancedFilters">
-        <v-icon icon="mdi-filter-variant" size="20"/><span>{{l({lo:'ຕົວກອງເພີ່ມ',th:'ตัวกรองเพิ่ม',en:'More filters'})}}</span><strong v-if="extraFilterCount">{{extraFilterCount}}</strong><v-icon :icon="advancedFilters?'mdi-chevron-up':'mdi-chevron-down'" size="18"/>
+        <v-icon icon="mdi-filter-variant" size="20"/><span>{{l({lo:'ກອງ',th:'ตัวกรอง',en:'Filters'})}}</span><strong v-if="extraFilterCount">{{extraFilterCount}}</strong><v-icon :icon="advancedFilters?'mdi-chevron-up':'mdi-chevron-down'" size="18"/>
       </button>
     </div>
     <div id="order-extra-filters" v-show="advancedFilters" class="order-extra-filters">
       <div class="order-source-filters">
+      <select v-model="orderCarrierFilter" :aria-label="l({lo:'ຂົນສົ່ງ',th:'ขนส่ง',en:'Carrier'})"><option v-for="option in carrierOptions" :key="option.value" :value="option.value">{{option.title}}</option></select>
       <select v-model="orderChannelFilter" :aria-label="l({lo:'ຊ່ອງທາງ',th:'ช่องทาง',en:'Channel'})"><option value="all">{{l({lo:'ທຸກຊ່ອງທາງ',th:'ทุกช่องทาง',en:'All channels'})}}</option><option value="facebook">Facebook Page</option><option value="whatsapp">WhatsApp</option><option value="instagram">Instagram</option><option value="pos">POS</option><option value="unknown">{{l({lo:'ອື່ນໆ',th:'อื่น ๆ',en:'Other / unknown'})}}</option></select>
       <select v-model="orderPageFilter" :aria-label="l({lo:'Page / ເບີ',th:'เพจ / เบอร์',en:'Page / phone'})"><option value="all">{{l({lo:'ທຸກ Page / ເບີ',th:'ทุกเพจ / เบอร์',en:'All pages / numbers'})}}</option><option v-for="p in orderPageOptions" :key="p.id" :value="p.id">{{p.name}}</option></select>
       <select v-model="orderOriginFilter" :aria-label="l({lo:'ທີ່ມາ Order',th:'ที่มาออเดอร์',en:'Order source'})"><option value="all">{{l({lo:'ທຸກແຫຼ່ງ Order',th:'ทุกแหล่งออเดอร์',en:'All order sources'})}}</option><option value="manual">{{l({lo:'ສ້າງເອງໃນ Packdee',th:'สร้างใน Packdee',en:'Packdee manual'})}}</option><option value="pos">POS</option><option value="live_chat">Live Chat</option><option value="customer_checkout">{{l({lo:'ລູກຄ້າສັ່ງເອງ',th:'ลูกค้าสั่งเอง',en:'Customer checkout'})}}</option><option value="carrier_import">{{l({lo:'ນຳເຂົ້າຈາກບິນຂົນສົ່ງ',th:'นำเข้าจากบิลขนส่ง',en:'Carrier bill import'})}}</option><option value="unknown">{{l({lo:'ບໍ່ຮູ້ທີ່ມາ',th:'ไม่ทราบที่มา',en:'Unknown source'})}}</option></select>
@@ -974,40 +977,40 @@ async function saveStatusUpdate() {
     </div>
     <div class="queue-count"><span aria-live="polite">{{ filteredOrders.length }} / {{ orders.length }}</span>
       <button v-if="filtered" type="button" @click="searchQuery='';activeTab='packing';dispatchFilter=businessDateKey();selectedWarehouseFilter='all';orderPaymentFilter='all';orderChannelFilter='all';orderPageFilter='all';orderCarrierFilter='all';orderOriginFilter='all'">{{ l({lo:'ລ້າງຕົວກອງ',th:'ล้างตัวกรอง',en:'Clear filters'}) }}</button>
-      <button v-if="printEligible.length&&!printSelecting" type="button" @click="printSelecting=true" :aria-label="l({lo:'ພິມສະຕິກເກີ',th:'พิมพ์สติกเกอร์',en:'Print labels'})"><v-icon icon="mdi-printer-outline" size="18"/></button><button type="button" @click="refresh();checkCarrier()"><v-icon icon="mdi-refresh" :class="{'mdi-spin':pending}" size="18"/> {{ l({lo:'ໂຫຼດໃໝ່',th:'รีเฟรช',en:'Refresh'}) }}</button>
+      <button v-if="printEligible.length&&!printSelecting" type="button" @click="printSelecting=true" :aria-label="l({lo:'ພິມສະຕິກເກີ',th:'พิมพ์สติกเกอร์',en:'Print labels'})"><v-icon icon="mdi-printer-outline" size="18"/> {{l({lo:'ພິມ',th:'พิมพ์',en:'Print'})}}</button><button type="button" @click="refresh();checkCarrier()"><v-icon icon="mdi-refresh" :class="{'mdi-spin':pending}" size="18"/> {{ l({lo:'ໂຫຼດໃໝ່',th:'รีเฟรช',en:'Refresh'}) }}</button>
     </div>
+    </div>
+    <section v-if="printSelecting" class="print-selection-toolbar" data-testid="packing-print-mode" aria-label="Print labels">
+      <div class="print-selection-heading"><strong><v-icon icon="mdi-printer-outline" size="20"/> {{l({lo:'ເລືອກບິນພິມ',th:'เลือกบิลพิมพ์',en:'Select labels to print'})}}</strong><button type="button" class="print-cancel" @click="cancelPrintMode">{{l({lo:'ຍົກເລີກ',th:'ยกเลิก',en:'Cancel'})}}</button></div>
+      <div class="print-selection-actions"><span aria-live="polite">{{selectedPrintOrders.length}} / {{printEligible.length}}</span><button type="button" :disabled="!printEligible.length||pending" @click="selectPrintOrders">{{printEligible.length>100?l({lo:'ເລືອກ 100 ບິນ',th:'เลือก 100 บิล',en:'Select 100'}):l({lo:'ເລືອກທັງໝົດ',th:'เลือกทั้งหมด',en:'Select all'})}}</button><button type="button" class="print-submit" :disabled="!selectedPrintOrders.length||pending" @click="printSelectedOrders">PDF ({{selectedPrintOrders.length}})</button></div>
+    </section>
     <p v-if="pending" role="status" class="queue-empty">{{l({lo:'ກຳລັງໂຫຼດ…',th:'กำลังโหลด…',en:'Loading orders…'})}}</p>
-    <p v-else-if="!filteredOrders.length && !error" class="queue-empty">{{ orders.length?l({lo:'ບໍ່ພົບອໍເດີ',th:'ไม่พบออเดอร์',en:'No matching orders'}):l({lo:'ຍັງບໍ່ມີອໍເດີ',th:'ยังไม่มีออเดอร์',en:'No orders yet'}) }}</p>
-    <section v-else class="queue" aria-label="Orders">
-      <div v-if="printSelecting&&printEligible.length" class="queue-count print-mode"><button type="button" @click="selectPrintOrders">{{l({lo:'ເລືອກທັງໝົດ',th:'เลือกทั้งหมด',en:'Select all'})}}</button><button type="button" @click="labelSelection=[];printSelecting=false">{{l({lo:'ຍົກເລີກ',th:'ยกเลิก',en:'Cancel'})}}</button><button type="button" :disabled="!selectedPrintOrders.length" @click="printSelectedOrders">PDF ({{selectedPrintOrders.length}})</button></div>
-      <header class="queue-column-head"><span>{{l({lo:'ລູກຄ້າ / ອໍເດີ',th:'ลูกค้า / ออเดอร์',en:'Customer / order'})}}</span><span>{{l({lo:'ຍອດ ແລະສິນຄ້າ',th:'ยอดและสินค้า',en:'Total & items'})}}</span><span>{{l({lo:'ສະຖານະ / ຂົນສົ່ງ',th:'สถานะ / ขนส่ง',en:'Status / shipping'})}}</span><span>{{l({lo:'ຈັດການ',th:'จัดการ',en:'Actions'})}}</span></header>
-      <article v-for="order in filteredOrders" :key="order.id" class="queue-line">
-        <button type="button" class="queue-customer" @click="openReceipt(order)">
-          <strong>{{order.customerName || order.orderNumber}}</strong>
-          <span class="queue-mobile-stage queue-stage" :data-state="order.fulfillmentStatus">{{packingDisplay(order)}}</span>
-          <small>{{order.customerPhone}}</small>
-          <small class="queue-order-id" :title="order.orderNumber">{{order.orderNumber}}</small>
-          <small v-if="order.pageId" class="source-line" :title="order.pageId">{{platformLabel(order.customerPlatform)}} · {{getPageName(order.pageId)}}</small>
-          <small v-else class="source-line">{{orderOriginLabel(order)}}</small>
-        </button>
-        <div><strong>{{formatMoney(order.totalAmount,order.currency)}}</strong>
-          <small>{{order.items?.[0]?.productName}} × {{order.items?.[0]?.quantity}} {{(order.items?.length||0)>1?' + '+(order.items.length-1):''}}</small>
-          <small>{{payment(order)}}</small>
+    <p v-else-if="!(printSelecting?printEligible:filteredOrders).length && !error" class="queue-empty">{{ printSelecting?l({lo:'ບໍ່ມີບິນພິມໄດ້ໃນລາຍການນີ້',th:'ไม่มีบิลพิมพ์ได้ในรายการนี้',en:'No printable labels in this list'}):orders.length?l({lo:'ບໍ່ພົບອໍເດີ',th:'ไม่พบออเดอร์',en:'No matching orders'}):l({lo:'ຍັງບໍ່ມີອໍເດີ',th:'ยังไม่มีออเดอร์',en:'No orders yet'}) }}</p>
+    <section v-else class="queue packing-queue" :class="{'is-print-selecting':printSelecting}" aria-label="Orders">
+      <header class="queue-column-head"><span>{{l({lo:'ສິນຄ້າ & ຈຳນວນ',th:'สินค้าและจำนวน',en:'Products & quantity'})}}</span><span>{{l({lo:'ຂົນສົ່ງ / ປາຍທາງ',th:'ขนส่ง / ปลายทาง',en:'Carrier / destination'})}}</span><span>{{l({lo:'ລູກຄ້າ',th:'ลูกค้า',en:'Customer'})}}</span><span>{{l({lo:'ຍອດ & ຊຳລະ',th:'ยอดและชำระ',en:'Total & payment'})}}</span><span>{{printSelecting?l({lo:'ເລືອກພິມ',th:'เลือกพิมพ์',en:'Select print'}):l({lo:'ຈັດການ',th:'จัดการ',en:'Actions'})}}</span></header>
+      <article v-for="order in (printSelecting?printEligible:filteredOrders)" :key="order.id" class="queue-line packing-card" :class="{'is-label-selected':printSelecting&&labelSelection.includes(order.id)}">
+        <div class="queue-items">
+          <div class="queue-items-head"><span class="queue-stage" :data-state="order.fulfillmentStatus">{{packingDisplay(order)}}</span><small>{{(order.items||[]).reduce((n,item)=>n+Number(item.quantity||0),0)}} {{l({lo:'ອັນ',th:'ชิ้น',en:'items'})}}</small></div>
+          <ul v-if="order.items?.length" class="queue-product-list"><li v-for="(item,i) in order.items" :key="item.id||i"><div><strong>{{item.productName||item.productCode||l({lo:'ສິນຄ້າບໍ່ມີຊື່',th:'สินค้าไม่มีชื่อ',en:'Unnamed product'})}}</strong><small v-if="item.color||item.size||item.productCode">{{[item.color,item.size,item.productCode].filter(Boolean).join(' · ')}}</small></div><b class="queue-product-qty">×{{item.quantity}}</b></li></ul>
+          <small v-else>{{l({lo:'ບໍ່ມີລາຍການສິນຄ້າ',th:'ไม่มีรายการสินค้า',en:'No item details'})}}</small>
         </div>
-        <div>
-          <span class="queue-desktop-stage queue-stage" :data-state="order.fulfillmentStatus">{{packingDisplay(order)}}</span>
-          <small v-if="!Object.hasOwn(packingLabels,activeTab)&&supportsAutomaticShipping(order.deliveryCourier)&&order.deliveryTracking&&order.carrierSyncState!=='synced'">{{l({lo:'Tracking ຍັງບໍ່ໄດ້ກວດ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'})}}</small><small class="source-line">{{orderBillDescription(order)}}</small><small v-if="!Object.hasOwn(packingLabels,activeTab)&&order.deliveryTracking">Tracking: {{order.deliveryTracking}}</small>
-          <small v-if="order.branchName">{{order.branchName}}</small>
-          <span v-if="!Object.hasOwn(packingLabels,activeTab)&&order.carrierBillNoticeState" class="bill-notice-status" :data-tone="customerNotice(order.carrierBillNoticeState).tone" data-testid="bill-notice-status">{{l({lo:'ໃບຝາກ',th:'ใบฝาก',en:'Bill'})}}: {{l(customerNotice(order.carrierBillNoticeState).label)}}</span>
+        <div class="queue-shipping">
+          <v-icon icon="mdi-truck-outline" size="20" aria-hidden="true"/>
+          <div><strong>{{order.deliveryCourier==='Store Pickup'?l({lo:'ຮັບເອງທີ່ຮ້ານ',th:'รับเองที่ร้าน',en:'Store pickup'}):order.deliveryCourier||l({lo:'ຍັງບໍ່ເລືອກຂົນສົ່ງ',th:'ยังไม่เลือกขนส่ง',en:'No carrier selected'})}}</strong><small v-if="order.branchName">{{order.branchName}}</small><small v-else-if="order.customerAddress">{{order.customerAddress}}</small>
+          <small v-if="!Object.hasOwn(packingLabels,activeTab)" class="source-line">{{orderBillDescription(order)}}</small>
+          <small v-if="supportsAutomaticShipping(order.deliveryCourier)&&order.deliveryTracking&&order.carrierSyncState!=='synced'">{{l({lo:'Tracking ຍັງບໍ່ໄດ້ກວດ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'})}}</small><small v-if="!Object.hasOwn(packingLabels,activeTab)&&order.deliveryTracking">Tracking: {{order.deliveryTracking}}</small>
+          <span v-if="!Object.hasOwn(packingLabels,activeTab)&&order.carrierBillNoticeState" class="bill-notice-status" :data-tone="customerNotice(order.carrierBillNoticeState).tone" data-testid="bill-notice-status">{{l({lo:'ໃບຝາກ',th:'ใบฝาก',en:'Bill'})}}: {{l(customerNotice(order.carrierBillNoticeState).label)}}</span></div>
         </div>
-        <div class="queue-actions">
-          <input v-if="printSelecting&&packingPrintableOrder(order)" v-model="labelSelection" type="checkbox" :value="order.id" :disabled="labelSelection.length>=100&&!labelSelection.includes(order.id)" :aria-label="'Select label '+order.orderNumber" />
+        <div class="queue-customer"><strong>{{order.customerName || order.orderNumber}}</strong><small>{{order.customerPhone}}</small><small class="queue-order-id" :title="order.orderNumber">{{order.orderNumber}}</small><small v-if="order.pageId" class="source-line" :title="order.pageId">{{platformLabel(order.customerPlatform)}} · {{getPageName(order.pageId)}}</small><small v-else class="source-line">{{orderOriginLabel(order)}}</small></div>
+        <div class="queue-total"><strong>{{formatMoney(order.totalAmount,order.currency)}}</strong><small>{{payment(order)}}</small></div>
+        <label v-if="printSelecting" class="queue-print-choice"><input v-model="labelSelection" type="checkbox" :value="order.id" :disabled="labelSelection.length>=100&&!labelSelection.includes(order.id)" :aria-label="'Select label '+order.orderNumber"/><span>{{l({lo:'ເລືອກພິມບິນ',th:'เลือกพิมพ์บิล',en:'Select label'})}}</span></label>
+        <div v-else class="queue-actions" data-testid="packing-status-actions">
           <button v-if="can('orders:update')&&packingLane(order)==='packing'" type="button" :disabled="!!packingBusy" @click="updatePacking(order,'pack')">{{l({lo:'ແພັກແລ້ວ',th:'แพ็กแล้ว',en:'Mark packed'})}}</button>
           <button v-if="can('orders:update')&&packingLane(order)==='packed'&&order.deliveryCourier&&!supportsAutomaticShipping(order.deliveryCourier)&&!order.carrierSyncState" type="button" :disabled="!!packingBusy" @click="updatePacking(order,'handoff')">{{l({lo:'ຢືນຢັນສົ່ງມອບ',th:'ยืนยันส่งมอบ',en:'Confirm handover'})}}</button>
           <button v-if="can('orders:update')&&packingLane(order)==='packed'" type="button" :disabled="!!packingBusy" @click="updatePacking(order,'unpack')">{{l({lo:'ກັບໄປແພັກ',th:'กลับไปรอแพ็ก',en:'Undo packed'})}}</button>
           <button v-if="order.carrierSyncState==='accepted' && can('pages:connect')" type="button" :disabled="carrierChecking===order.id" @click="reconcileCarrier(order)">{{l({lo:'ກວດ Tracking',th:'ตรวจเลขพัสดุ',en:'Check tracking'})}}</button>
           <button v-if="can('pages:connect') && canPrepare(order) && !order.shipmentDraft" type="button" data-testid="prepare-shipment" @click="prepare(order)">{{prepareLabel}}</button>
-          <button v-if="can('pages:connect')" type="button" @click="openStatusModal(order)">{{l({lo:'ອັບເດດ',th:'อัปเดต',en:'Update'})}}</button>
+          <button v-if="can('pages:connect')" type="button" @click="openStatusModal(order)">{{l({lo:'ອັບເດດສະຖານະ',th:'อัปเดตสถานะ',en:'Update status'})}}</button>
           <button type="button" data-testid="edit-shipment-draft" v-if="order.shipmentDraft && canPrepare(order) && can('pages:connect')" @click="prepare(order)">{{l({lo:'ແກ້ຮ່າງ',th:'แก้ไขร่าง',en:'Edit draft'})}}</button>
           <button type="button" aria-label="Order details" @click="openReceipt(order)"><v-icon icon="mdi-chevron-right" size="20"/></button>
         </div>
@@ -2662,4 +2665,85 @@ async function saveStatusUpdate() {
 
 <style scoped>
 @media(max-width:600px){.orders-page .order-links a.connected{display:none}.orders-page .order-links{margin:0 0 4px;gap:6px}.orders-page .queue-count{min-height:40px}.orders-page .work-lanes{margin-block:8px 4px}.orders-page .dispatch-filter{margin:4px 0}}
+</style>
+
+<style scoped>
+/* Packing staff need products, variants and carrier first; separate print mode
+   is intentionally exclusive from the operational status buttons. */
+.orders-page .compact-order-tools{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:6px}
+.orders-page .compact-order-tools input{grid-column:auto;border-radius:10px;padding:8px 12px}
+.orders-page .compact-order-tools input::placeholder{color:var(--color-text-secondary)}
+.orders-page .order-source-filters{grid-template-columns:repeat(4,minmax(0,1fr))}
+.orders-page .dispatch-filter button{background:transparent;border-color:transparent;color:var(--color-primary);font-weight:600}
+.orders-page .queue-count button,.orders-page .queue-actions button,.print-selection-toolbar button,.queue-print-choice{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
+.orders-page .packing-queue{display:grid;gap:10px;background:transparent;border:0;border-radius:0;color:var(--color-text)}
+.orders-page .packing-queue .queue-column-head,.orders-page .packing-queue .packing-card{grid-template-columns:minmax(0,1.5fr) minmax(0,1.1fr) minmax(0,1.1fr) minmax(0,.8fr) auto;gap:12px}
+.orders-page .packing-queue .queue-column-head{background:transparent;padding:0 10px;border:0}
+.orders-page .packing-queue .packing-card{background:var(--color-surface);border:1px solid var(--color-border);border-radius:12px;padding:14px;align-items:start;min-width:0}
+.orders-page .packing-queue .packing-card.is-label-selected{border-color:var(--color-primary);background:var(--color-primary-softer)}
+.queue-items,.queue-shipping,.queue-customer,.queue-total{min-width:0}
+.queue-items-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;min-width:0}
+.queue-items-head .queue-stage{border-radius:6px;background:var(--color-primary-softer);padding:3px 7px;font-size:12px;line-height:1.5;gap:5px;flex:none}
+.queue-items-head .queue-stage[data-state=delivered]{color:#17663b;background:#e1f5e9}
+.queue-items-head .queue-stage:is([data-state=returned],[data-state=cancelled]){color:var(--color-error);background:var(--color-error-soft)}
+.queue-items-head>small{margin:0;font-size:12px;white-space:nowrap}
+.queue-product-list{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.queue-product-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:10px;color:var(--color-text)}
+.queue-product-list li+li{border-top:1px solid var(--color-border-subtle);padding-top:8px}
+.queue-product-list strong{font-size:15px;line-height:1.5;overflow-wrap:anywhere;font-weight:650}
+.queue-product-list small{margin:1px 0 0;font-size:12px;line-height:1.5;color:var(--color-text-secondary)}
+.queue-product-qty{font-variant-numeric:tabular-nums;color:var(--color-text);font-size:16px;white-space:nowrap}
+.orders-page .packing-card .queue-shipping{display:flex;gap:8px;flex-wrap:nowrap;align-items:flex-start;min-width:0}
+.queue-shipping>.v-icon{color:var(--color-primary);margin-top:2px;flex:none}
+.queue-shipping>div{min-width:0}
+.queue-shipping strong{font-size:14px;font-weight:700;overflow-wrap:anywhere}
+.queue-shipping small{font-size:12px;color:var(--color-text-secondary);margin-top:1px;overflow-wrap:anywhere}
+.orders-page .packing-card .queue-customer{min-height:0;color:var(--color-text);font-size:13px;display:block;text-align:left;overflow:hidden}
+.orders-page .packing-card .queue-customer strong{font-size:13px;line-height:1.45;font-weight:650}
+.orders-page .packing-card .queue-customer small{font-size:12px;margin-top:2px;line-height:1.5;color:var(--color-text-secondary)}
+.orders-page .packing-card .queue-total{text-align:right;font-size:14px;font-weight:650;white-space:normal}
+.queue-total small{font-size:12px;margin-top:2px;color:var(--color-text-secondary);font-weight:500}
+.orders-page .packing-card .queue-actions{align-self:end;display:flex;gap:4px;flex-wrap:wrap}
+.orders-page .packing-card .queue-actions button:last-child{margin-left:auto;background:transparent}
+.orders-page .packing-card .queue-actions button{min-height:44px;font-size:13px;padding:6px 9px}
+.orders-page .packing-card .queue-actions button:first-child{background:var(--color-primary-softer);color:var(--color-primary)}
+.orders-page .packing-card .queue-actions button:disabled{opacity:.48}
+.print-selection-toolbar{background:var(--color-surface);border:1px solid var(--color-border);border-radius:12px;padding:10px 12px;margin:8px 0 10px;color:var(--color-text)}
+.print-selection-heading,.print-selection-actions{display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap}
+.print-selection-heading strong{display:flex;align-items:center;gap:6px;color:var(--color-text);font-size:15px}
+.print-selection-heading button,.print-selection-actions button{min-height:44px;color:var(--color-primary);font-weight:600;padding:4px 10px;border-radius:8px;background:transparent;border:0}
+.print-selection-actions{border-top:1px solid var(--color-border-subtle);padding-top:4px;font-size:13px}
+.print-selection-actions button.print-submit{background:var(--color-primary);color:white;margin-left:auto}
+.print-selection-actions button:disabled{opacity:.45}
+.queue-print-choice{display:flex;min-height:44px;align-items:center;justify-content:center;gap:10px;padding:8px 12px;border-radius:8px;background:var(--color-primary-softer);color:var(--color-primary);font-size:14px;font-weight:650;cursor:pointer}
+.queue-print-choice input{width:20px;height:20px;accent-color:var(--color-primary);flex:none;cursor:pointer}
+@media(max-width:900px){
+ .orders-page .packing-queue .queue-column-head{display:none}
+ .orders-page .packing-queue .packing-card{grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;padding:12px;align-items:start}
+ .orders-page .packing-card .queue-items,.orders-page .packing-card .queue-shipping,.orders-page .packing-card .queue-actions,.orders-page .packing-card .queue-print-choice{grid-column:1/-1}
+ .orders-page .packing-card .queue-shipping{padding:8px 0;border-block:1px solid var(--color-border-subtle);gap:8px;align-items:flex-start}
+ .orders-page .packing-card .queue-customer,.orders-page .packing-card .queue-total{grid-column:auto;text-align:left}
+ .orders-page .packing-card .queue-total{text-align:right}
+ .orders-page .packing-card .queue-customer .queue-order-id{display:none}
+ .orders-page .packing-card .queue-customer .source-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .orders-page .packing-card .queue-actions{justify-content:flex-start;border-top:1px solid var(--color-border-subtle);padding-top:4px}
+ .orders-page .order-source-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:650px){
+ .orders-page .order-links{margin-block:0 4px;justify-content:space-between}
+ .orders-page .order-links a{font-size:13px;gap:5px}
+ .orders-page .work-lanes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:0;gap:5px;padding:0;margin:8px 0 4px;overflow:visible}
+ .orders-page .work-lanes button{font-size:12px;line-height:1.5;min-width:0;min-height:44px;white-space:normal;padding:5px 3px}
+ .orders-page .dispatch-filter{gap:4px;margin:4px 0}
+ .orders-page .dispatch-filter label{gap:6px;min-width:0;font-size:12px;flex:1}
+ .orders-page .dispatch-filter input{width:100%;min-width:0;padding:4px 6px;font-size:16px}
+ .orders-page .dispatch-filter button{padding:4px 8px;font-size:13px;white-space:nowrap}
+ .orders-page .compact-order-tools{grid-template-columns:minmax(0,1fr) auto;margin-top:4px;gap:6px}
+ .orders-page .compact-order-tools input{font-size:16px;grid-column:auto;height:44px}
+ .orders-page .order-filter-toggle{font-size:13px;padding:5px 8px;gap:3px}
+ .orders-page .queue-count{min-height:44px}
+ .orders-page .packing-card .queue-total strong{font-size:13px}
+ .orders-page .packing-card .queue-shipping{grid-column:1/-1;display:flex;gap:8px;flex-wrap:nowrap;border-block:1px solid var(--color-border-subtle);padding:8px 0;text-align:left}
+ .orders-page .packing-card .queue-shipping div{min-width:0;text-align:left}
+}
 </style>
