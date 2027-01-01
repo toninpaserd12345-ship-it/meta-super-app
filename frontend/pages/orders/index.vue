@@ -24,12 +24,12 @@ if (!can('orders:read')) {
 
 const [
   { data: ordersData, pending, error, refresh },
-  { data: warehousesData },
+  { data: warehousesData, refresh: refreshWarehouses },
   { data: productsData },
   { data: pagesData },
 ] = await Promise.all([
   useApi<ItemsResponse<Order>>('/proxy/api/v1/orders'),
-  useApi<ItemsResponse<Warehouse>>('/proxy/api/v1/warehouses'),
+  useApi<ItemsResponse<Warehouse>>('/proxy/api/v1/warehouses',{clientCacheTtl:0}),
   useApi<ItemsResponse<Product>>('/proxy/api/v1/products'),
   useApi<ItemsResponse<MetaPage>>('/proxy/api/v1/meta/pages?source=saved',{immediate:can('pages:read')}),
 ])
@@ -191,7 +191,7 @@ const orderForm = reactive<{
 }>({
   pageId: '',reservationId:'',reservationExpiresAt:'',
   warehouseId: '',
-  shippingOriginBranchId:'',rememberOrigin:true,
+  shippingOriginBranchId:'',rememberOrigin:false,
   customerName: '',
   customerPhone: '',
   customerAddress: '',
@@ -485,7 +485,7 @@ async function savedDraft(result?:{state:string;parcelId?:string;trackingId?:str
  noticeType.value='success'
  notice.value=result?carrierStateLabel({carrierSyncState:result.state} as Order):l({lo:'ບັນທຶກຮ່າງແລ້ວ · ຍັງບໍ່ໄດ້ Sync',th:'บันทึกร่างแล้ว · ยังไม่ได้ Sync',en:'Draft saved. Not synced yet.'})
  if(result){activeTab.value='packing';if(['ambiguous','submitting'].includes(result.state))noticeType.value='error'}
- await refresh()
+ await Promise.all([refresh(),refreshWarehouses()])
 }
 watch(()=>activeAccount.value?.id,()=>{preparing.value=undefined;statusDialog.value=false;receiptDialog.value=false;createDialog.value=false})
 // Filtered Orders
@@ -856,8 +856,8 @@ ${o.notes ? `ໝາຍເຫດ: ${o.notes}\n` : ''}============================
   }, 2500)
 }
 
-const manualOriginName=computed(()=>warehouses.value.find(w=>w.id===orderForm.warehouseId)?.defaultAnousithOriginName||'')
-watch([()=>orderForm.warehouseId,createDialog],()=>{if(createDialog.value){orderForm.shippingOriginBranchId=warehouses.value.find(w=>w.id===orderForm.warehouseId)?.defaultAnousithOriginId||'';orderForm.rememberOrigin=true}})
+const manualOriginName=computed(()=>{const w=warehouses.value.find(w=>w.id===orderForm.warehouseId);return w?.defaultAnousithOriginId===orderForm.shippingOriginBranchId?w?.defaultAnousithOriginName||'':''})
+watch([()=>orderForm.warehouseId,createDialog],()=>{if(createDialog.value){orderForm.shippingOriginBranchId=warehouses.value.find(w=>w.id===orderForm.warehouseId)?.defaultAnousithOriginId||'';orderForm.rememberOrigin=false}})
 const draftBranch=ref('')
 const draftCategory=ref('')
 const shipment = reactive({ branch:'',category:'',saved:'', labelUrl:'', actualShipping:'', fees:'', returnFee:'', codTransferStatus:'', link:'' })

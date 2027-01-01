@@ -23,7 +23,7 @@ function review(value:boolean){
 }
 const pending=ref(false)
 const error=ref('')
-const rememberOrigin=ref(true)
+const rememberOrigin=ref(false)
 const editingRecipient=ref(!order.customerName||!order.customerPhone)
 const estimatedWeight=order.items?.length&&order.items.every(x=>typeof x.weightKg==='number'&&x.weightKg>0)?Math.round(order.items.reduce((sum,x)=>sum+Number(x.weightKg)*x.quantity,0)*100)/100:null
 // Conservative stacking estimate: keep the largest footprint and add heights
@@ -68,13 +68,6 @@ const feeLabel=computed(()=>draft.feePaid?l({lo:'ຈ່າຍຄ່າຝາກ�
 const draftLabel=computed(()=>l({lo:'ຮ່າງໃບຝາກ',th:'ร่างใบส่ง',en:'Shipment draft'}))
 const customSize=computed(()=>category.value==='46')
 const effectiveParcelName=computed(()=>customSize.value?draft.parcelName:(destination.value?.parcel?.title || (category.value===order.carrierCategoryId?order.carrierCategoryTitle:'') || draft.parcelName))
-const originPreference=workspace&&order.warehouseId?'packdee:shipping:anousith:origin:'+workspace+':'+order.warehouseId:''
-const legacyOriginPreference=workspace?'packdee:shipping:anousith:origin:'+workspace:''
-onMounted(()=>{
- if(originPreference&&!draft.originBranchId){
-  try{draft.originBranchId=localStorage.getItem(originPreference)||localStorage.getItem(legacyOriginPreference)||''}catch{}
- }
-})
 const totalSize=computed(()=>Math.ceil(Number(draft.lengthCm||0)+Number(draft.widthCm||0)+Number(draft.heightCm||0)))
 async function save(sync=false){
   if(pending.value || !workspace || workspace!==activeAccount.value?.id)return
@@ -91,7 +84,6 @@ async function save(sync=false){
     await $fetch('/api/proxy/api/v1/orders/'+order.id+'/status',{method:'PUT',retry:0,headers:{'X-Packdee-Workspace':workspace},
       body:{deliveryCourier:'Anousith Express',branchId:branch.value,carrierCategoryId:category.value,rememberOrigin:rememberOrigin.value,
         shipmentDraft:{...draft,parcelName:effectiveParcelName.value,...(!customSize.value?{weightKg:0,lengthCm:0,widthCm:0,heightCm:0}:{}),phone:'+856'+phone.value,codAmount:draft.cod?draft.codAmount:0}}})
-    if(originPreference&&rememberOrigin.value){try{localStorage.setItem(originPreference,draft.originBranchId)}catch{}}
     if(sync){
       if(workspace!==activeAccount.value?.id){emit('saved');return}
       const result=await $fetch<{state:string;parcelId?:string;trackingId?:string}>('/api/shipping/'+order.id,{method:'POST',retry:0,credentials:'same-origin',headers:{'X-Packdee-Workspace':workspace},body:{workspace,confirm:true}})

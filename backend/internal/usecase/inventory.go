@@ -342,3 +342,29 @@ func (u *Inventory) SetProductStock(ctx context.Context, accountID, productID, w
 		return tx.Model(&database.ProductModel{}).Where("id = ? AND account_id = ?", productID, accountID).Update("quantity", totalQty).Error
 	})
 }
+
+// UpdateAnousithOrigin changes only the default for subsequent warehouse orders.
+// It deliberately does not alter existing orders, shipment drafts or carrier bills.
+func (u *Inventory) UpdateAnousithOrigin(ctx context.Context, accountID, warehouseID, branchID string) (*database.WarehouseModel, error) {
+	var wh database.WarehouseModel
+	branchID = strings.TrimSpace(branchID)
+	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if e := requireRequestWarehouses(ctx, tx, accountID, warehouseID); e != nil {
+			return e
+		}
+		if e := tx.Where("account_id=? AND id=? AND is_active=true", accountID, warehouseID).Take(&wh).Error; e != nil {
+			return e
+		}
+		fields, e := branchFields(tx, accountID, "Anousith Express", branchID, "")
+		if e != nil {
+			return e
+		}
+		if e = tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND id=? AND is_active=true", accountID, warehouseID).Take(&wh).Error; e != nil {
+			return e
+		}
+		wh.DefaultAnousithOriginID = branchID
+		wh.DefaultAnousithOriginName = fields["branch_name"].(string)
+		return tx.Model(&wh).Updates(map[string]any{"default_anousith_origin_id": wh.DefaultAnousithOriginID, "default_anousith_origin_name": wh.DefaultAnousithOriginName}).Error
+	})
+	return &wh, err
+}

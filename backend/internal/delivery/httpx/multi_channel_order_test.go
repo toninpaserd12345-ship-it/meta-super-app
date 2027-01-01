@@ -368,7 +368,7 @@ func TestMultiChannelCartDB(t *testing.T) {
 	check(g.AutoMigrate(&db.AnousithDirectory{}, &db.AnousithConnection{}))
 	revision := uuid.NewString()
 	check(g.Create(&db.AnousithConnection{AccountID: a, Merchant: "1", Ciphertext: []byte("synthetic"), Revision: revision, ExpiresAt: time.Now().Add(time.Hour)}).Error)
-	dir := carrier.Directory{Branches: []carrier.Location{{ID: "12", Name: "Fixture branch", ProvinceID: "1", Province: "Fixture province", District: "Fixture district"}, {ID: "11", Name: "Fixture origin", ProvinceID: "1", Province: "Fixture province"}}, Categories: []carrier.Category{{ID: "46", Title: "Custom"}}}
+	dir := carrier.Directory{Branches: []carrier.Location{{ID: "12", Name: "Fixture branch", ProvinceID: "1", Province: "Fixture province", District: "Fixture district"}, {ID: "11", Name: "Fixture origin", ProvinceID: "1", Province: "Fixture province"}, {ID: "13", Name: "Other province origin", ProvinceID: "2", Province: "Other province"}}, Categories: []carrier.Category{{ID: "46", Title: "Custom"}}}
 	rawDir, err := json.Marshal(dir)
 	check(err)
 	check(g.Create(&db.AnousithDirectory{AccountID: a, Revision: revision, Expires: time.Now().Add(time.Hour), Data: rawDir}).Error)
@@ -426,6 +426,43 @@ func TestMultiChannelCartDB(t *testing.T) {
 	shipped := post(external, 201)
 	if !shipped.IsCOD || shipped.CODAmount != 210 || shipped.DeliveryCourier != "HAL Logistics" || shipped.BranchID != "" {
 		t.Fatal("other carrier checkout incorrectly required Anousith")
+	}
+
+	originURL := "/api/v1/warehouses/" + w + "/anousith-origin"
+	roleCall("member", a, "PUT", originURL, map[string]string{"branchId": "13"}, 403)
+	roleCall("owner", a, "PUT", originURL, map[string]string{"branchId": "missing"}, 400)
+	roleCall("owner", a, "PUT", "/api/v1/warehouses/"+uuid.NewString()+"/anousith-origin", map[string]string{"branchId": "13"}, 400)
+	updatedOrigin := roleCall("owner", a, "PUT", originURL, map[string]string{"branchId": "13", "branchName": "forged"}, 200)
+	if !strings.Contains(updatedOrigin, `"defaultAnousithOriginId":"13"`) || !strings.Contains(updatedOrigin, "Other province origin") || strings.Contains(updatedOrigin, "forged") {
+		t.Fatal("origin settings did not use verified directory")
+	}
+	var unchanged db.OrderModel
+	check(g.Where("account_id=? AND id=?", a, newOrder.ID).Take(&unchanged).Error)
+	if unchanged.ShippingOriginBranchID != "11" {
+		t.Fatal("default changed historical order")
+	}
+	fallback := savedDefault
+	fallback.Key = uuid.NewString()
+	fallback.BranchID = "12"
+	fallback.ShippingOriginBranchID = ""
+	fallback.RememberOrigin = false
+	fallback.RememberDestination = false
+	automatic := post(fallback, 201)
+	if automatic.ShippingOriginBranchID != "13" || automatic.ShippingOriginBranchName != "Other province origin" {
+		t.Fatal("new order did not receive saved default")
+	}
+	override := fallback
+	override.Key = uuid.NewString()
+	override.ShippingOriginBranchID = "11"
+	specific := post(override, 201)
+	if specific.ShippingOriginBranchID != "11" || specific.Warehouse == nil || specific.Warehouse.DefaultAnousithOriginID != "13" {
+		t.Fatal("one-off origin overwrote warehouse default")
+	}
+	roleCall("owner", a, "PUT", originURL, map[string]string{"branchId": ""}, 200)
+	var cleared db.WarehouseModel
+	check(g.Where("account_id=? AND id=?", a, w).Take(&cleared).Error)
+	if cleared.DefaultAnousithOriginID != "" || cleared.DefaultAnousithOriginName != "" {
+		t.Fatal("clear did not persist")
 	}
 
 	ownerProducts := roleCall("owner", a, "GET", "/api/v1/products", nil, 200)

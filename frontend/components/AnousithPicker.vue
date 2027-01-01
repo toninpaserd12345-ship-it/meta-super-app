@@ -35,11 +35,9 @@ const routeLabel=computed(()=>props.origin?l({lo:'ຕົ້ນທາງ',th:'ต
 function setProvince(id:string|null){
   province.value=id || ''
   district.value=''
-  if(province.value && selected.value?.provinceId!==province.value)branch.value=''
 }
 function setDistrict(name:string|null){
   district.value=name || ''
-  if(district.value && selected.value?.district!==district.value)branch.value=''
 }
 async function load(refresh=false){
   const workspace=activeAccount.value?.id
@@ -56,8 +54,8 @@ async function load(refresh=false){
     directory.value={...data,provinces,branches:data.branches.filter(b=>!!b.provinceId&&allowed.has(b.provinceId))}
     directoryCache.value[workspace]={value:directory.value,at:Date.now()}
     if(!props.origin&&!category.value&&data.categories.some(c=>c.id==='46'))category.value='46'
-    if(selected.value)province.value=data.provinces.some(p=>p.id===selected.value?.provinceId)?selected.value.provinceId || '':''
-    district.value=''
+    // The current branch is a selection, not a hidden province filter.
+    if(!showFilters.value){province.value='';district.value=''}
     if((branch.value&&!selected.value)||(category.value&&!parcel.value))error.value=l({lo:'ທາງເລືອກເດີມບໍ່ຮອງຮັບ. ເລືອກໃໝ່.',th:'ตัวเลือกเดิมไม่รองรับ กรุณาเลือกใหม่',en:'Saved option unavailable. Choose another.'})
   }catch(e:any){
     if(workspace!==activeAccount.value?.id)return
@@ -72,6 +70,7 @@ watch(()=>activeAccount.value?.id,()=>{
   branch.value=category.value=province.value=district.value=error.value=diagnostic.value=''
 })
 onMounted(()=>{if(props.compact||branch.value)void load()})
+function toggleFilters(){showFilters.value=!showFilters.value;if(!showFilters.value){province.value='';district.value=''}}
 function toggle(){
   open.value=!open.value
   if(open.value&&!directory.value)load()
@@ -81,7 +80,7 @@ function toggle(){
  <section class="directory" :aria-busy="pending">
   <button type="button" class="summary" :aria-expanded="open" @click="toggle">
    <v-icon :icon="origin?'mdi-store-outline':'mdi-map-marker-outline'" size="20"/>
-   <span><small>{{routeLabel}}</small>{{summary}}</span><v-icon :icon="open?'mdi-chevron-up':'mdi-chevron-down'" size="18"/>
+   <span><small>{{routeLabel}}</small>{{summary}}</span><small v-if="origin&&branch&&!open" class="edit-cue">{{l({lo:'ປ່ຽນ',th:'เปลี่ยน',en:'Change'})}}</small><v-icon :icon="open?'mdi-chevron-up':'mdi-chevron-down'" size="18"/>
   </button>
   <div v-if="open" class="fields">
    <div role="status" v-if="pending">{{l({lo:'ກຳລັງໂຫຼດສາຂາ…',th:'กำลังโหลดสาขา…',en:'Loading directory…'})}}</div>
@@ -93,12 +92,12 @@ function toggle(){
    <template v-if="directory">
     <small v-if="!options.length" role="status">{{l({lo:'ບໍ່ພົບສາຂາ ກະລຸນາປ່ຽນແຂວງ ຫຼື ເມືອງ',th:'ไม่พบสาขา ลองเปลี่ยนจังหวัดหรืออำเภอ',en:'No branches here. Change province or district.'})}}</small>
     <small v-if="directory.fetchedAt">Directory · {{new Date(directory.fetchedAt).toLocaleString()}}</small>
-    <button type="button" class="filter-link" @click="showFilters=!showFilters">{{showFilters?l({lo:'ເຊື່ອງຕົວກອງ',th:'ซ่อนตัวกรอง',en:'Hide filters'}):l({lo:'ກອງແຂວງ/ເມືອງ',th:'กรองจังหวัด/อำเภอ',en:'Filter province/district'})}}</button>
+    <button type="button" class="filter-link" @click="toggleFilters">{{showFilters?l({lo:'ເຊື່ອງຕົວກອງ',th:'ซ่อนตัวกรอง',en:'Hide filters'}):l({lo:'ກອງແຂວງ/ເມືອງ',th:'กรองจังหวัด/อำเภอ',en:'Filter province/district'})}}</button>
     <div v-if="showFilters" class="area">
     <v-autocomplete :model-value="province" :items="directory.provinces" item-title="name" item-value="id" :label="l({lo:'ແຂວງ',th:'จังหวัด',en:'Province'})" @update:model-value="setProvince" clearable hide-details variant="outlined" density="comfortable"/>
     <v-autocomplete v-if="districts.length" :model-value="district" :items="districts" :label="l({lo:'ເມືອງ',th:'อำเภอ',en:'District'})" @update:model-value="setDistrict" clearable hide-details variant="outlined" density="comfortable"/>
     </div>
-    <v-autocomplete :model-value="branch" :items="options" :label="l({lo:'ສາຂາ / ລະຫັດ',th:'สาขา / รหัส',en:'Branch / code'})" @update:model-value="branch=$event || ''" clearable hide-details variant="outlined" density="comfortable">
+    <v-autocomplete :model-value="branch" :items="options" :label="origin?l({lo:'ຄົ້ນຫາສາຂາຕົ້ນທາງ',th:'ค้นหาสาขาต้นทาง',en:'Search origin branch'}):l({lo:'ສາຂາ / ລະຫັດ',th:'สาขา / รหัส',en:'Branch / code'})" @update:model-value="branch=$event || ''" clearable hide-details variant="outlined" density="comfortable">
       <template #item="{props:item}"><v-list-item v-bind="item" lines="three"/></template>
     </v-autocomplete>
     <small v-if="selected">{{[selected.code,selected.province,selected.district,selected.address].filter(Boolean).join(' · ')}}</small>
@@ -126,5 +125,6 @@ small{color:#52627b;line-height:1.6}small span{display:block}button:active{backg
 .directory [role=alert]{color:#9f302a}
 @media(prefers-reduced-motion:no-preference){.summary{transition:background .15s}}
 
+.edit-cue{font-weight:700;color:var(--color-primary,#2563eb)}
 .filter-link{min-height:36px;justify-self:start;color:var(--color-primary,#2563eb);font-size:13px;text-align:left}
 </style>

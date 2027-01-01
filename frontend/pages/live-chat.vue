@@ -233,7 +233,7 @@ const [
 ] = await Promise.all([
   useApi<ReplySet[]>('/proxy/api/v1/replies'),
   useApi<ItemsResponse<Product>>('/proxy/api/v1/products'),
-  useApi<ItemsResponse<Warehouse>>('/proxy/api/v1/warehouses').catch(() => ({ value: { items: [] } } as any)),
+  useApi<ItemsResponse<Warehouse>>('/proxy/api/v1/warehouses',{clientCacheTtl:0}).catch(() => ({ value: { items: [] } } as any)),
   useApi<any[]>('/proxy/api/v1/team').catch(() => ({ value: [] } as any)),
   useApi<ItemsResponse<{id:string;name:string;category?:string;phoneNumber?:string}>>('/proxy/api/v1/meta/pages?source=saved'),
 ])
@@ -280,7 +280,7 @@ const resumeRejectedQuick=ref(false)
 const quickOrderForm = reactive({
   reservationId:'',reservationExpiresAt:'',
   branchId:'',carrierCategoryId:'',
-  shippingOriginBranchId:'',rememberOrigin:true,
+  shippingOriginBranchId:'',rememberOrigin:false,
   warehouseId: '',
   productId: '',
   color: '',
@@ -897,8 +897,8 @@ const selectedOrderTotal=computed(()=> (cartSubtotal.value+Number(quickOrderForm
 const quickStock=useCartStock()
 const {loading:quickStockLoading,failed:quickStockFailed}=quickStock
 const quickWarehouse=computed(()=>quickOrderForm.warehouseId||warehouses.value.find((w:Warehouse)=>w.isDefault)?.id||warehouses.value[0]?.id||'')
-const quickOriginName=computed(()=>warehouses.value.find((w:Warehouse)=>w.id===quickWarehouse.value)?.defaultAnousithOriginName||'')
-watch([quickWarehouse,quickOrderDialog],()=>{if(quickOrderDialog.value&&!resumeRejectedQuick.value){quickOrderForm.shippingOriginBranchId=warehouses.value.find((w:Warehouse)=>w.id===quickWarehouse.value)?.defaultAnousithOriginId||'';quickOrderForm.rememberOrigin=true}})
+const quickOriginName=computed(()=>{const w=warehouses.value.find((w:Warehouse)=>w.id===quickWarehouse.value);return w?.defaultAnousithOriginId===quickOrderForm.shippingOriginBranchId?w?.defaultAnousithOriginName||'':''})
+watch([quickWarehouse,quickOrderDialog],()=>{if(quickOrderDialog.value&&!resumeRejectedQuick.value){quickOrderForm.shippingOriginBranchId=warehouses.value.find((w:Warehouse)=>w.id===quickWarehouse.value)?.defaultAnousithOriginId||'';quickOrderForm.rememberOrigin=false}})
 const quickIds=computed(()=>[...new Set(cartItems.value.map(i=>i.line.productId).filter(Boolean))].sort())
 watch([()=>quickIds.value.join(','),quickWarehouse,quickOrderDialog],()=>{if(quickOrderDialog.value)void quickStock.refresh(quickIds.value,quickWarehouse.value)})
 watch(quickStockLoading,loading=>{

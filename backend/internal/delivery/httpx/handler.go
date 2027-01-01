@@ -197,6 +197,7 @@ func (h *Handler) App() *fiber.App {
 	auth.Post("/api/v1/stock-transfers", requireAccount(h.auth, domain.ClaimPagesConnect), h.warehouseOperation, h.stockTransfer)
 	auth.Get("/api/v1/warehouses", requireAccount(h.auth, domain.ClaimPagesRead, "orders:create"), h.warehouseOperation, h.listWarehouses)
 	auth.Post("/api/v1/warehouses", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, h.createWarehouse)
+	auth.Put("/api/v1/warehouses/:id/anousith-origin", requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.updateWarehouseAnousithOrigin)
 	auth.Put("/api/v1/warehouses/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, h.updateWarehouse)
 	auth.Delete("/api/v1/warehouses/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, h.deleteWarehouse)
 

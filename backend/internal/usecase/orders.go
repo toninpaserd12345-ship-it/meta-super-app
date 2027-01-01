@@ -351,6 +351,15 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			return fmt.Errorf("resolve order warehouse: %w", err)
 		}
 		originName := ""
+		// The warehouse is the authoritative default for new Anousith orders.
+		// Do not override an explicitly selected branch or silently trust an
+		// old default after a merchant/directory change.
+		if in.DeliveryCourier == "Anousith Express" && in.ShippingOriginBranchID == "" && warehouse.DefaultAnousithOriginID != "" {
+			if fields, e := branchFields(tx, accountID, in.DeliveryCourier, warehouse.DefaultAnousithOriginID, ""); e == nil {
+				in.ShippingOriginBranchID = warehouse.DefaultAnousithOriginID
+				originName = fields["branch_name"].(string)
+			}
+		}
 		if in.ShippingOriginBranchID != "" {
 			fields, e := branchFields(tx, accountID, in.DeliveryCourier, in.ShippingOriginBranchID, "")
 			if e != nil {

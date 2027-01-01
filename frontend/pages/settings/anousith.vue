@@ -171,6 +171,7 @@ watch(()=>activeAccount.value?.id,()=>{
    <div class="simple-flow"><span>{{l({lo:'Order',th:'ออเดอร์',en:'Order'})}}</span><v-icon icon="mdi-chevron-right"/><span>{{l({lo:'ກວດຂໍ້ມູນ',th:'ตรวจสอบ',en:'Review'})}}</span><v-icon icon="mdi-chevron-right"/><span>Sync</span></div>
   </section>
 
+  <AnousithOriginSettings v-if="connected&&manager"/>
   <section v-if="connected&&manager" class="panel parcel-panel">
    <div class="section-heading"><div><h2>{{l({lo:'ຕິດຕາມພັດສະດຸ',th:'ติดตามพัสดุ',en:'Find parcels'})}}</h2><p>{{l({lo:'ລາຍການທີ່ສ້າງຕາມວັນທີ',th:'รายการสร้างตามวันที่',en:'Requested parcels by date'})}}</p></div><span v-if="parcels" class="count">{{parcels.length}}</span></div>
    <form class="lookup" @submit.prevent="requested">

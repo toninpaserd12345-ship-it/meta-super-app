@@ -51,6 +51,24 @@ func (h *Handler) updateWarehouse(c fiber.Ctx) error {
 	return c.JSON(wh)
 }
 
+func (h *Handler) updateWarehouseAnousithOrigin(c fiber.Ctx) error {
+	accountID := c.Locals("accountID").(string)
+	var in struct {
+		BranchID *string `json:"branchId"`
+	}
+	if len(c.Body()) > 1024 || c.Bind().JSON(&in) != nil || in.BranchID == nil || len(*in.BranchID) > 100 {
+		return c.Status(400).JSON(fiber.Map{"error": "Invalid origin branch"})
+	}
+	wh, err := h.Inventory.UpdateAnousithOrigin(c.Context(), accountID, c.Params("id"), *in.BranchID)
+	if err != nil {
+		if errors.Is(err, usecase.ErrWarehouseScopeDenied) {
+			return warehouseScopeError(c, err)
+		}
+		return c.Status(400).JSON(fiber.Map{"error": "Warehouse or carrier branch not available"})
+	}
+	return c.JSON(wh)
+}
+
 func (h *Handler) deleteWarehouse(c fiber.Ctx) error {
 	accountID := c.Locals("accountID").(string)
 	id := c.Params("id")
