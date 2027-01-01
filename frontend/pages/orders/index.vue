@@ -57,6 +57,26 @@ async function updatePacking(o:Order,action:'pack'|'unpack'|'handoff'|'schedule'
  catch{if(activeAccount.value?.id===workspace){noticeType.value='error';notice.value=l({lo:'ອັບເດດການແພັກບໍ່ສຳເລັດ. ກວດຄືນໃໝ່.',th:'อัปเดตการแพ็กไม่สำเร็จ ตรวจสอบอีกครั้ง',en:'Packing update failed. Refresh to check.'})}}
  finally{packingBusy.value=undefined}
 }
+const unpaidPickup=ref<{workspace:string;id:string}>()
+const unpaidPickupOrder=computed(()=>unpaidPickup.value?.workspace===activeAccount.value?.id?orders.value.find(o=>o.id===unpaidPickup.value?.id):undefined)
+watch(()=>activeAccount.value?.id,()=>{unpaidPickup.value=undefined})
+function requestHandoff(order:Order){
+ if(order.deliveryCourier==='Store Pickup'&&order.paymentStatus==='unpaid'&&order.totalAmount>0&&activeAccount.value?.id){
+  unpaidPickup.value={workspace:activeAccount.value.id,id:order.id}
+  return
+ }
+ void updatePacking(order,'handoff')
+}
+function confirmUnpaidPickup(){
+ const order=unpaidPickupOrder.value
+ unpaidPickup.value=undefined
+ if(order&&packingLane(order)==='packed')void updatePacking(order,'handoff')
+}
+function reviewPickupPayment(){
+ const order=unpaidPickupOrder.value
+ unpaidPickup.value=undefined
+ if(order&&can('pages:connect')){openStatusModal(order);editMode.value='payment'}
+}
 const orderPaymentFilter = ref('all')
 const searchQuery = ref('')
 const billRoute=useRoute(),billRouter=useRouter()
@@ -1204,7 +1224,7 @@ async function saveStatusUpdate() {
         <label v-if="printSelecting" class="queue-print-choice"><input v-model="labelSelection" type="checkbox" :value="order.id" :disabled="labelSelection.length>=100&&!labelSelection.includes(order.id)" :aria-label="'Select label '+order.orderNumber"/><span>{{l({lo:'ເລືອກພິມບິນ',th:'เลือกพิมพ์บิล',en:'Select label'})}}</span></label>
         <div v-else class="queue-actions" data-testid="packing-status-actions">
           <button v-if="can('orders:update')&&packingLane(order)==='packing'" type="button" :disabled="!!packingBusy" @click="updatePacking(order,'pack')">{{l({lo:'ແພັກແລ້ວ',th:'แพ็กแล้ว',en:'Mark packed'})}}</button>
-          <button v-if="can('orders:update')&&packingLane(order)==='packed'&&order.deliveryCourier&&(!supportsAutomaticShipping(order.deliveryCourier)&&!order.carrierSyncState||!!verifiedAnousithNumber(order))" type="button" :disabled="!!packingBusy" @click="updatePacking(order,'handoff')">{{order.deliveryCourier==='Store Pickup'?l({lo:'ລູກຄ້າຮັບເຄື່ອງແລ້ວ',th:'ลูกค้ามารับแล้ว',en:'Customer picked up'}):supportsAutomaticShipping(order.deliveryCourier)?l({lo:'ຂົນສົ່ງເອົາຂອງແລ້ວ',th:'ขนส่งมารับของแล้ว',en:'Courier collected'}):l({lo:'ສົ່ງແລ້ວ',th:'ส่งแล้ว',en:'Sent'})}}</button>
+          <button v-if="can('orders:update')&&packingLane(order)==='packed'&&order.deliveryCourier&&(!supportsAutomaticShipping(order.deliveryCourier)&&!order.carrierSyncState||!!verifiedAnousithNumber(order))" type="button" :disabled="!!packingBusy" @click="requestHandoff(order)">{{order.deliveryCourier==='Store Pickup'?l({lo:'ລູກຄ້າຮັບເຄື່ອງແລ້ວ',th:'ลูกค้ามารับแล้ว',en:'Customer picked up'}):supportsAutomaticShipping(order.deliveryCourier)?l({lo:'ຂົນສົ່ງເອົາຂອງແລ້ວ',th:'ขนส่งมารับของแล้ว',en:'Courier collected'}):l({lo:'ສົ່ງແລ້ວ',th:'ส่งแล้ว',en:'Sent'})}}</button>
           <button v-if="can('orders:update')&&packingLane(order)==='packed'" type="button" :disabled="!!packingBusy" @click="updatePacking(order,'unpack')">{{l({lo:'ກັບໄປແພັກ',th:'กลับไปรอแพ็ก',en:'Undo packed'})}}</button>
           <button v-if="order.carrierSyncState==='accepted' && can('pages:connect')" type="button" :disabled="carrierChecking===order.id" @click="reconcileCarrier(order)">{{l({lo:'ກວດ Tracking',th:'ตรวจเลขพัสดุ',en:'Check tracking'})}}</button>
           <button v-if="can('pages:connect') && canPrepare(order) && !order.shipmentDraft" type="button" data-testid="prepare-shipment" @click="prepare(order)">{{prepareLabel}}</button>
@@ -1676,6 +1696,14 @@ async function saveStatusUpdate() {
         <p>{{payment(selectedOrder)}} · {{selectedOrder.paymentMethod}}</p>
       </section>
     </Teleport>
+
+    <AppEditorDialog :model-value="!!unpaidPickupOrder" max-width="440" @update:model-value="value=>{if(!value)unpaidPickup=undefined}">
+      <v-card v-if="unpaidPickupOrder">
+        <v-card-title>{{l({lo:'ລູກຄ້າຮັບແລ້ວ ແຕ່ຍັງບໍ່ຈ່າຍ',th:'ลูกค้ารับแล้ว แต่ยังไม่ชำระ',en:'Pickup payment still outstanding'})}}</v-card-title>
+        <v-card-text><strong>{{unpaidPickupOrder.customerName}} · {{unpaidPickupOrder.totalAmount.toLocaleString('en-US')}} {{unpaidPickupOrder.currency}}</strong><p class="mt-2">{{l({lo:'ຢືນຢັນຮັບສິນຄ້າຈະບໍ່ນັບເປັນເງິນຮັບ. ຖ້າຈ່າຍແລ້ວ ບັນທຶກການຊຳລະກ່ອນ.',th:'ยืนยันรับสินค้าไม่ใช่รับเงิน หากจ่ายแล้วให้บันทึกเงินก่อน',en:'Pickup does not record payment. If money was received, record it first.'})}}</p></v-card-text>
+        <v-card-actions class="flex-wrap"><v-btn variant="text" @click="unpaidPickup=undefined">{{l({lo:'ຍົກເລີກ',th:'ยกเลิก',en:'Cancel'})}}</v-btn><v-btn v-if="can('pages:connect')" color="primary" variant="tonal" @click="reviewPickupPayment">{{l({lo:'ກວດຊຳລະ',th:'ตรวจชำระ',en:'Check payment'})}}</v-btn><v-btn color="warning" variant="tonal" @click="confirmUnpaidPickup">{{l({lo:'ຮັບແລ້ວ · ຍັງຄ້າງເງິນ',th:'รับแล้ว · ยังไม่จ่าย',en:'Picked up · unpaid'})}}</v-btn></v-card-actions>
+      </v-card>
+    </AppEditorDialog>
 
     <!-- Change Status Dialog -->
     <AppEditorDialog v-model="statusDialog" max-width="560" :persistent="updatingStatus || carrierBusy">
