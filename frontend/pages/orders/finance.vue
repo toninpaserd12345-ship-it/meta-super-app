@@ -6,7 +6,9 @@ const {can,activeAccount}=useAuth(),{l}=useLocale()
 if(!can('analytics:read')||!can('settings:update'))throw createError({statusCode:403})
 type Total={currency:string;receiptsMinor:number;refundsMinor:number;expenseMinor:number;codNetMinor:number;netFlowMinor:number}
 type Event={id:string;kind:string;reference:string;category:string;method:string;currency:string;amountMinor:number;occurredAt:string;note:string}
-type Overview={totals:Total[];events:Event[];from:string;through:string}
+type ExpenseGroup={currency:string;category:string;amountMinor:number}
+type CODBreakdown={grossLak:number;freightLak:number;feeLak:number;netLak:number}
+type Overview={totals:Total[];events:Event[];from:string;through:string;expenseBreakdown?:ExpenseGroup[];codSettled?:CODBreakdown}
 const today=businessDateKey()
 const route=useRoute()
 const dateParam=(value:unknown,fallback:string)=>reportDateParam(value,fallback,today)
@@ -56,8 +58,8 @@ async function exportCash(){
  catch{problem.value=l({lo:'Export ບໍ່ສຳເລັດ',th:'ส่งออกไม่สำเร็จ',en:'Unable to export.'})}finally{exporting.value=false}
 }
 const base='/api/proxy/api/v1/orders'
-const categories=['rent','salary','utilities','equipment','purchase_payment','tax','other','ads_payment','shipping_payment','return_shipping_payment','insurance_payment','packaging_purchase']
-const catLabel=(x:string)=>({rent:l({lo:'ຄ່າເຊົ່າ',th:'ค่าเช่า',en:'Rent'}),salary:l({lo:'ເງິນເດືອນ',th:'เงินเดือน',en:'Salary'}),utilities:l({lo:'ນ້ຳ/ໄຟ',th:'ค่าน้ำไฟ',en:'Utilities'}),equipment:l({lo:'ອຸປະກອນ',th:'อุปกรณ์',en:'Equipment'}),purchase_payment:l({lo:'ຈ່າຍຊື້ເຂົ້າ',th:'จ่ายซื้อเข้า',en:'Purchase payment'}),tax:l({lo:'ພາສີ',th:'ภาษี',en:'Tax'}),other:l({lo:'ອື່ນໆ',th:'อื่นๆ',en:'Other'}),ads_payment:l({lo:'ຈ່າຍ Ads',th:'จ่าย Ads',en:'Ads payment'}),shipping_payment:l({lo:'ຈ່າຍຂົນສົ່ງ',th:'จ่ายขนส่ง',en:'Shipping payment'}),return_shipping_payment:l({lo:'ຄ່າຕີກັບ',th:'ค่าตีกลับ',en:'Return freight payment'}),insurance_payment:l({lo:'ຄ່າປະກັນຂົນສົ່ງ',th:'ประกันขนส่ง',en:'Carrier insurance payment'}),packaging_purchase:l({lo:'ຊື້ວັດສະດຸຫຸ້ມຫໍ່',th:'ซื้อบรรจุภัณฑ์',en:'Packaging purchase'})}[x]||x)
+const categories=['rent','salary','utilities','office_supplies','maintenance','general_operating','equipment','purchase_payment','tax','other','ads_payment','shipping_payment','return_shipping_payment','insurance_payment','packaging_purchase']
+const catLabel=(x:string)=>({rent:l({lo:'ຄ່າເຊົ່າ',th:'ค่าเช่า',en:'Rent'}),salary:l({lo:'ເງິນເດືອນ',th:'เงินเดือน',en:'Salary'}),utilities:l({lo:'ນ້ຳ/ໄຟ',th:'ค่าน้ำไฟ',en:'Utilities'}),office_supplies:l({lo:'ວັດສະດຸໃຊ້ສອຍ',th:'วัสดุสิ้นเปลืองสำนักงาน',en:'Office supplies'}),maintenance:l({lo:'ຄ່າສ້ອມແປງ',th:'ค่าซ่อมบำรุง',en:'Maintenance'}),general_operating:l({lo:'ລາຍຈ່າຍດຳເນີນງານທົ່ວໄປ',th:'ค่าใช้จ่ายดำเนินงานทั่วไป',en:'General operating expense'}),equipment:l({lo:'ອຸປະກອນ',th:'อุปกรณ์',en:'Equipment'}),purchase_payment:l({lo:'ຈ່າຍຊື້ເຂົ້າ',th:'จ่ายซื้อเข้า',en:'Purchase payment'}),tax:l({lo:'ພາສີ',th:'ภาษี',en:'Tax'}),other:l({lo:'ອື່ນໆ',th:'อื่นๆ',en:'Other'}),ads_payment:l({lo:'ຈ່າຍ Ads',th:'จ่าย Ads',en:'Ads payment'}),shipping_payment:l({lo:'ຈ່າຍຂົນສົ່ງ',th:'จ่ายขนส่ง',en:'Shipping payment'}),return_shipping_payment:l({lo:'ຄ່າຕີກັບ',th:'ค่าตีกลับ',en:'Return freight payment'}),insurance_payment:l({lo:'ຄ່າປະກັນຂົນສົ່ງ',th:'ประกันขนส่ง',en:'Carrier insurance payment'}),packaging_purchase:l({lo:'ຊື້ວັດສະດຸຫຸ້ມຫໍ່',th:'ซื้อบรรจุภัณฑ์',en:'Packaging purchase'})}[x]||x)
 const eligible=computed(()=>orders.value.filter(o=>!o.isCod&&o.fulfillmentStatus!=='cancelled'))
 const scale=(c:string)=>c==='LAK'?1:100
 const fmt=(n:number,c:string)=>(n/scale(c)).toLocaleString('en-US',{maximumFractionDigits:c==='LAK'?0:2})+' '+c
@@ -98,6 +100,15 @@ onMounted(()=>void load())
    <v-skeleton-loader v-if="busy&&!overview" type="article" aria-busy="true"/>
    <p v-if="overview" class="muted">{{overview.from}} – {{overview.through}} · ICT</p>
    <div v-for="r in overview?.totals||[]" :key="r.currency" class="totals"><h3>{{r.currency}}</h3><span>{{l({lo:'ຮັບເງິນຂາຍ',th:'เงินรับขาย',en:'Sales receipts'})}}</span><strong>{{fmt(r.receiptsMinor,r.currency)}}</strong><span>COD net</span><strong>{{fmt(r.codNetMinor,r.currency)}}</strong><span>{{l({lo:'ຄືນເງິນ',th:'คืนเงิน',en:'Refunds'})}}</span><strong>− {{fmt(r.refundsMinor,r.currency)}}</strong><span>{{l({lo:'ລາຍຈ່າຍ',th:'รายจ่าย',en:'Expenses'})}}</span><strong>− {{fmt(r.expenseMinor,r.currency)}}</strong><span>{{l({lo:'ເງິນໝູນວຽນສຸດທິ',th:'กระแสเงินสดสุทธิ',en:'Net cash movement'})}}</span><strong>{{fmt(r.netFlowMinor,r.currency)}}</strong></div>
+   <section v-if="overview?.codSettled && overview.codSettled.grossLak>0" class="cash-detail" data-testid="cod-cash-breakdown">
+    <h3>{{l({lo:'COD ກວດຮັບເງິນແລ້ວ',th:'COD ที่ตรวจสอบเงินรับแล้ว',en:'Reconciled COD'})}}</h3>
+    <dl class="cash-lines"><dt>{{l({lo:'ຍອດເກັບເງິນລວມ',th:'ยอดเก็บเงินรวม',en:'Gross collected'})}}</dt><dd>{{fmt(overview.codSettled.grossLak,'LAK')}}</dd><dt>{{l({lo:'ຄ່າສົ່ງຫັກໃນ COD',th:'ค่าส่งหักจาก COD',en:'Freight deducted'})}}</dt><dd>− {{fmt(overview.codSettled.freightLak,'LAK')}}</dd><dt>{{l({lo:'ຄ່າທຳນຽມຫັກໃນ COD',th:'ค่าธรรมเนียมหักจาก COD',en:'Fees deducted'})}}</dt><dd>− {{fmt(overview.codSettled.feeLak,'LAK')}}</dd><dt class="cash-emphasis">{{l({lo:'ເງິນຮັບສຸດທິ',th:'เงินรับสุทธิ',en:'Net received'})}}</dt><dd class="cash-emphasis">{{fmt(overview.codSettled.netLak,'LAK')}}</dd></dl>
+    <p class="muted">{{l({lo:'ລວມໃນ COD net ແລ້ວ; ບໍ່ຫັກຄ່າສົ່ງຊ້ຳ.',th:'รวมอยู่ใน COD net แล้ว ไม่หักค่าส่งซ้ำ',en:'Already included in COD net; do not deduct again.'})}}</p>
+   </section>
+   <section v-if="overview?.expenseBreakdown?.length" class="cash-detail" data-testid="expense-cash-breakdown">
+    <h3>{{l({lo:'ລາຍຈ່າຍຕາມປະເພດ',th:'รายจ่ายตามประเภท',en:'Expenses by category'})}}</h3>
+    <dl class="cash-lines"><template v-for="e in overview.expenseBreakdown" :key="e.currency+':'+e.category"><dt>{{catLabel(e.category)}}</dt><dd>{{fmt(e.amountMinor,e.currency)}}</dd></template></dl>
+   </section>
    <p v-if="overview&&!overview.totals.length" class="muted">{{l({lo:'ຍັງບໍ່ມີເງິນຮັບ/ຈ່າຍທີ່ບັນທຶກໃນຊ່ວງນີ້.',th:'ไม่มีรายการบันทึกในช่วงนี้',en:'No recorded cash events in this period.'})}}</p>
   </div>
   <section v-show="view==='close'" class="sheet cash-close" data-testid="cash-close-panel">
@@ -131,7 +142,7 @@ onMounted(()=>void load())
 <style scoped>
 .finance{max-width:1100px;margin:auto;display:grid;gap:16px;padding-bottom:24px}.sheet{background:#fff;border:1px solid #dce2ea;border-radius:12px;padding:16px;min-width:0}.sheet h2{font-size:17px;margin:0 0 10px}.muted{font-size:13px;color:#5c6878;line-height:1.6}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px;align-items:end}label{display:grid;gap:5px;font-size:13px;min-width:0}input:not([type=checkbox]),select,textarea{min-height:44px;border:1px solid #cbd5e1;border-radius:8px;padding:8px;background:#fff;font:inherit;width:100%;min-width:0}.totals{display:grid;grid-template-columns:1fr auto;gap:8px;padding:12px 0;border-top:1px solid #e4e8ed}.totals h3{grid-column:1/-1;font-size:14px}.totals strong,.row>strong{font-variant-numeric:tabular-nums}.confirm{display:flex;min-height:44px;gap:10px;align-items:center;margin:12px 0}.confirm input{width:20px;height:20px;flex-shrink:0}.row{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #e4e8ed;font-size:14px}.row div{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}.row small{font-size:12px;color:#5c6878}@media(max-width:639px){.sheet{padding:12px}}
 .finance :deep(.packdee-page-header){margin-bottom:0}.period-fields{margin:12px 0;grid-template-columns:repeat(4,minmax(0,1fr))}@media(max-width:640px){.period-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.finance :deep(.workflow-tabs){overflow:hidden}}
-.finance-export{display:flex;justify-content:flex-end}
+.cash-detail{border-top:1px solid #e4e8ed;padding-top:14px;margin-top:12px}.cash-detail h3{font-size:15px;margin:0 0 10px}.cash-lines{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;margin:0;font-size:14px}.cash-lines dt{min-width:0;overflow-wrap:anywhere}.cash-lines dd{margin:0;text-align:end;font-variant-numeric:tabular-nums}.cash-emphasis{font-weight:700}.finance-export{display:flex;justify-content:flex-end}
 .ledger-block{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
 .close-warning{color:#845a11;font-size:13px;margin:12px 0}.close-complete{display:flex;align-items:center;gap:6px;color:#24633e;font-size:13px;margin:12px 0}
 .close-preview{margin:16px 0;padding:12px 0 4px;border-block:1px solid var(--color-border-subtle)}

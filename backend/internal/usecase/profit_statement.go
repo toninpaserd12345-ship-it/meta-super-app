@@ -135,7 +135,7 @@ func (out *ProfitStatement) addCash(event statementMoney) {
 		out.Cash.Refunds += event.Amount
 	case "expense":
 		switch event.Category {
-		case "rent", "salary", "utilities":
+		case "rent", "salary", "utilities", "office_supplies", "maintenance", "general_operating":
 			out.Cash.Overhead += event.Amount
 			out.OverheadByCategory[event.Category] += event.Amount
 		case "equipment":

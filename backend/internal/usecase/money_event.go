@@ -71,7 +71,7 @@ func (u *Orders) RecordMoney(ctx context.Context, a, actor string, in MoneyInput
 			return out, ErrMoneyEvidence
 		}
 		switch in.Category {
-		case "rent", "salary", "utilities", "equipment", "purchase_payment", "tax", "other", "ads_payment", "shipping_payment", "return_shipping_payment", "insurance_payment", "packaging_purchase":
+		case "rent", "salary", "utilities", "equipment", "purchase_payment", "tax", "other", "ads_payment", "shipping_payment", "return_shipping_payment", "insurance_payment", "packaging_purchase", "office_supplies", "maintenance", "general_operating":
 		default:
 			return out, ErrMoneyEvidence
 		}
@@ -145,15 +145,28 @@ type CashTotals struct {
 	CODNetMinor   int64  `json:"codNetMinor"`
 	NetFlowMinor  int64  `json:"netFlowMinor"`
 }
+type CashExpenseCategory struct {
+	Currency    string `json:"currency"`
+	Category    string `json:"category"`
+	AmountMinor int64  `json:"amountMinor"`
+}
+type CashCODBreakdown struct {
+	GrossLAK   int64 `json:"grossLak"`
+	FreightLAK int64 `json:"freightLak"`
+	FeeLAK     int64 `json:"feeLak"`
+	NetLAK     int64 `json:"netLak"`
+}
 type CashOverview struct {
-	Totals  []CashTotals    `json:"totals"`
-	Events  []db.MoneyEvent `json:"events"`
-	From    string          `json:"from"`
-	Through string          `json:"through"`
+	ExpenseBreakdown []CashExpenseCategory `json:"expenseBreakdown"`
+	CODSettled       CashCODBreakdown      `json:"codSettled"`
+	Totals           []CashTotals          `json:"totals"`
+	Events           []db.MoneyEvent       `json:"events"`
+	From             string                `json:"from"`
+	Through          string                `json:"through"`
 }
 
 func (u *Orders) CashOverview(ctx context.Context, a, from, through string) (CashOverview, error) {
-	out := CashOverview{Totals: []CashTotals{}, Events: []db.MoneyEvent{}, From: from, Through: through}
+	out := CashOverview{ExpenseBreakdown: []CashExpenseCategory{}, Totals: []CashTotals{}, Events: []db.MoneyEvent{}, From: from, Through: through}
 	zone := time.FixedZone("ICT", 7*3600)
 	start, e := time.ParseInLocation(time.DateOnly, from, zone)
 	if e != nil {
@@ -170,10 +183,10 @@ func (u *Orders) CashOverview(ctx context.Context, a, from, through string) (Cas
 		return out, e
 	}
 	var grouped []struct {
-		Currency, Kind string
-		Amount         int64
+		Currency, Kind, Category string
+		Amount                   int64
 	}
-	if e = q.Select("currency,kind,SUM(amount_minor) AS amount").Group("currency,kind").Scan(&grouped).Error; e != nil {
+	if e = q.Session(&gorm.Session{}).Select("currency,kind,category,SUM(amount_minor) AS amount").Group("currency,kind,category").Order("currency,category").Scan(&grouped).Error; e != nil {
 		return out, e
 	}
 	total := map[string]*CashTotals{}
@@ -192,14 +205,14 @@ func (u *Orders) CashOverview(ctx context.Context, a, from, through string) (Cas
 			r.RefundsMinor += g.Amount
 		case "expense":
 			r.ExpenseMinor += g.Amount
+			out.ExpenseBreakdown = append(out.ExpenseBreakdown, CashExpenseCategory{Currency: g.Currency, Category: g.Category, AmountMinor: g.Amount})
 		}
 	}
-	var cod int64
-	if e = g.Model(&db.CODRemittanceBatch{}).Where("account_id=? AND transferred_at>=? AND transferred_at<?", a, start, end).Select("COALESCE(SUM(net_lak),0)").Scan(&cod).Error; e != nil {
+	if e = g.Model(&db.CODRemittanceBatch{}).Where("account_id=? AND transferred_at>=? AND transferred_at<?", a, start, end).Select("COALESCE(SUM(gross_lak),0) AS gross_lak, COALESCE(SUM(freight_lak),0) AS freight_lak, COALESCE(SUM(fee_lak),0) AS fee_lak, COALESCE(SUM(net_lak),0) AS net_lak").Scan(&out.CODSettled).Error; e != nil {
 		return out, e
 	}
-	if cod > 0 {
-		row("LAK").CODNetMinor = cod
+	if out.CODSettled.GrossLAK > 0 {
+		row("LAK").CODNetMinor = out.CODSettled.NetLAK
 	}
 	for _, currency := range []string{"LAK", "THB", "USD"} {
 		if r := total[currency]; r != nil {

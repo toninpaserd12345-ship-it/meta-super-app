@@ -21,7 +21,7 @@ func TestCODRemittanceDB(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = g.AutoMigrate(&db.OrderModel{}, &db.CashDayClose{}, &db.CODRemittanceBatch{}, &db.CODRemittanceLine{}); e != nil {
+	if e = g.AutoMigrate(&db.OrderModel{}, &db.CashDayClose{}, &db.CODRemittanceBatch{}, &db.CODRemittanceLine{}, &db.MoneyEvent{}); e != nil {
 		t.Fatal(e)
 	}
 	ctx := context.Background()
@@ -80,6 +80,25 @@ func TestCODRemittanceDB(t *testing.T) {
 	next.Items = []CODRemittanceItem{{OrderID: foreign.ID, GrossLAK: 40000, FeeLAK: 1000}}
 	if _, e = u.RecordCODRemittance(ctx, a, "owner", next); !errors.Is(e, ErrRemittanceConflict) {
 		t.Fatal("foreign order accepted", e)
+	}
+	expense := MoneyInput{Kind: "expense", Category: "general_operating", Note: "Fixture general expense", Reference: "FIXTURE-GENERAL", AmountMinor: 9000, Currency: "LAK", Method: "cash", Date: in.TransferDate, Confirmed: true}
+	if _, e := u.RecordMoney(ctx, a, "owner", expense); e != nil {
+		t.Fatal(e)
+	}
+	expense.Category, expense.Reference, expense.AmountMinor = "ads_payment", "FIXTURE-ADS", 20000
+	if _, e := u.RecordMoney(ctx, a, "owner", expense); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := u.RecordMoney(ctx, b, "owner", expense); e != nil {
+		t.Fatal(e)
+	}
+	overview, e := u.CashOverview(ctx, a, in.TransferDate, in.TransferDate)
+	if e != nil || len(overview.Totals) != 1 || overview.Totals[0].NetFlowMinor != 150000 || overview.Totals[0].ExpenseMinor != 29000 || overview.CODSettled != (CashCODBreakdown{GrossLAK: 200000, FreightLAK: 10000, FeeLAK: 11000, NetLAK: 179000}) || len(overview.ExpenseBreakdown) != 2 || overview.ExpenseBreakdown[0].Category != "ads_payment" || overview.ExpenseBreakdown[0].AmountMinor != 20000 || overview.ExpenseBreakdown[1].Category != "general_operating" || overview.ExpenseBreakdown[1].AmountMinor != 9000 {
+		t.Fatalf("cash breakdown %+v %v", overview, e)
+	}
+	foreignCash, e := u.CashOverview(ctx, b, in.TransferDate, in.TransferDate)
+	if e != nil || foreignCash.CODSettled.GrossLAK != 0 || len(foreignCash.Totals) != 1 || foreignCash.Totals[0].ExpenseMinor != 20000 {
+		t.Fatalf("foreign cash %+v %v", foreignCash, e)
 	}
 	lists, e := u.ListCODRemittances(ctx, b)
 	if e != nil || len(lists) != 0 {
