@@ -210,7 +210,7 @@ func TestAnousithDB(t *testing.T) {
 	}
 	g, e := gorm.Open(postgres.Open("host="+sock+" dbname=postgres sslmode=disable"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
 	check(e)
-	check(g.AutoMigrate(&db.OrderItemModel{}, &db.WarehouseModel{}, &db.AnousithDirectory{}, &db.AnousithCooldown{}, &db.AnousithConnection{}, &db.AnousithShipment{}, &db.OrderModel{}))
+	check(g.AutoMigrate(&db.OrderItemModel{}, &db.WarehouseModel{}, &db.AnousithDirectory{}, &db.AnousithCooldown{}, &db.AnousithConnection{}, &db.AnousithShipment{}, &db.CarrierRedispatch{}, &db.CarrierRedispatchItem{}, &db.OrderModel{}))
 	a, b := uuid.NewString(), uuid.NewString()
 	order := db.OrderModel{ID: uuid.NewString(), OrderNumber: uuid.NewString(), AccountID: a, WarehouseID: uuid.NewString(), FulfillmentStatus: "confirmed", IsCOD: true, CODTransferStatus: "pending", PaymentStatus: "unpaid"}
 	check(g.Create(&db.WarehouseModel{ID: order.WarehouseID, AccountID: a, Name: "Fixture warehouse"}).Error)
