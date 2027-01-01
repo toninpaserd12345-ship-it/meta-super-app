@@ -2,6 +2,8 @@ package usecase
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"math"
@@ -16,6 +18,7 @@ import (
 )
 
 var ErrProcurement = errors.New("invalid purchase, supplier, SKU, quantity or amount")
+var ErrPurchaseCreateConflict = errors.New("purchase request already used with different evidence")
 
 func (u *Inventory) Suppliers(ctx context.Context, account string) ([]db.Supplier, error) {
 	var rows []db.Supplier
@@ -147,9 +150,46 @@ func (u *Inventory) CreatePurchase(ctx context.Context, account, actor string, i
 		return row, err
 	}
 	row.Total = total
+	// Optional key preserves older clients and prevents an uncertain network
+	// retry from creating a duplicate purchase/payable.
+	if in.CreateRequestKey != nil {
+		key := strings.TrimSpace(*in.CreateRequestKey)
+		if _, e := uuid.Parse(key); e != nil {
+			return row, ErrProcurement
+		}
+		row.CreateRequestKey = &key
+		type line struct {
+			ProductID, Color, Size string
+			Quantity, UnitCost     int64
+		}
+		lines := make([]line, 0, len(row.Items))
+		for _, i := range row.Items {
+			lines = append(lines, line{i.ProductID, i.Color, i.Size, i.Quantity, i.UnitCost})
+		}
+		raw, _ := json.Marshal([]any{row.SupplierID, row.WarehouseID, row.Currency, row.Reference, row.Document, row.PurchaseDate, row.DueDate, row.Freight, row.Duty, row.Discount, lines})
+		sum := sha256.Sum256(raw)
+		row.CreateFingerprint = hex.EncodeToString(sum[:])
+	}
 	err = u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := requireRequestWarehouses(ctx, tx, account, row.WarehouseID); err != nil {
 			return err
+		}
+		if row.CreateRequestKey != nil {
+			if e := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "purchase:create:"+account+":"+*row.CreateRequestKey).Error; e != nil {
+				return e
+			}
+			var existing db.Purchase
+			e := tx.Where("account_id=? AND create_request_key=?", account, *row.CreateRequestKey).Preload("Items").Preload("Events").Take(&existing).Error
+			if e == nil {
+				if existing.CreateFingerprint != row.CreateFingerprint || existing.ActorID != actor {
+					return ErrPurchaseCreateConflict
+				}
+				row = existing
+				return nil
+			}
+			if !errors.Is(e, gorm.ErrRecordNotFound) {
+				return e
+			}
 		}
 		if err := tx.Where("account_id=? AND id=? AND archived=false", account, row.SupplierID).Take(&db.Supplier{}).Error; err != nil {
 			return err

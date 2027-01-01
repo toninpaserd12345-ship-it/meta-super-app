@@ -1,6 +1,9 @@
 package usecase
 
 import (
+	"context"
+	"errors"
+	"github.com/google/uuid"
 	"testing"
 	"time"
 
@@ -120,5 +123,45 @@ func TestPurchasePaymentRequiresConfirmedEvidence(t *testing.T) {
 	prior.MoneyEventID = nil
 	if samePurchasePayment(prior, input) {
 		t.Fatal("historical unverified payment treated as linked")
+	}
+}
+
+func TestPurchaseCreationIdempotencyDB(t *testing.T) {
+	g := openOwnerLedgerFixture(t)
+	if e := g.AutoMigrate(&db.Supplier{}, &db.Purchase{}, &db.PurchaseItem{}, &db.PurchaseEvent{}); e != nil {
+		t.Fatal(e)
+	}
+	account, foreign := uuid.NewString(), uuid.NewString()
+	supplier := db.Supplier{ID: uuid.NewString(), AccountID: account, Name: "Fixture supplier"}
+	warehouse := db.WarehouseModel{ID: uuid.NewString(), AccountID: account, Name: "Fixture warehouse", IsActive: true}
+	product := db.ProductModel{ID: uuid.NewString(), AccountID: account, Name: "Fixture product", Price: "100"}
+	insertOwnerFixtures(t, g, &supplier, &warehouse, &product)
+	key := uuid.NewString()
+	purchase := db.Purchase{SupplierID: supplier.ID, WarehouseID: warehouse.ID, Currency: "LAK", PurchaseDate: "2027-01-02", Freight: 10000, CreateRequestKey: &key, Items: []db.PurchaseItem{{ProductID: product.ID, Quantity: 2, UnitCost: 45000}}}
+	u := NewInventory(g)
+	ctx := context.Background()
+	type answer struct {
+		row db.Purchase
+		err error
+	}
+	ch := make(chan answer, 2)
+	for i := 0; i < 2; i++ {
+		go func() { row, e := u.CreatePurchase(ctx, account, "fixture-owner", purchase); ch <- answer{row, e} }()
+	}
+	first, second := <-ch, <-ch
+	if first.err != nil || second.err != nil || first.row.ID != second.row.ID || first.row.Total != 100000 {
+		t.Fatalf("duplicate/retry mismatch: %v %v", first.err, second.err)
+	}
+	changed := purchase
+	changed.Freight++
+	if _, e := u.CreatePurchase(ctx, account, "fixture-owner", changed); !errors.Is(e, ErrPurchaseCreateConflict) {
+		t.Fatalf("changed retry accepted %v", e)
+	}
+	if _, e := u.CreatePurchase(ctx, foreign, "fixture-owner", purchase); e == nil {
+		t.Fatal("foreign purchase created")
+	}
+	var count int64
+	if e := g.Model(&db.Purchase{}).Where("account_id=?", account).Count(&count).Error; e != nil || count != 1 {
+		t.Fatalf("purchase duplicated %d %v", count, e)
 	}
 }

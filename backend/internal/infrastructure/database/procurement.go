@@ -13,27 +13,29 @@ type Supplier struct {
 }
 
 type Purchase struct {
-	ID             string          `gorm:"type:uuid;primaryKey" json:"id"`
-	AccountID      string          `gorm:"type:uuid;index;not null" json:"-"`
-	SupplierID     string          `gorm:"type:uuid;not null" json:"supplierId"`
-	WarehouseID    string          `gorm:"type:uuid;not null" json:"warehouseId"`
-	Currency       string          `json:"currency"`
-	Reference      string          `json:"reference"`
-	Document       string          `json:"document"`
-	PurchaseDate   string          `json:"purchaseDate"`
-	DueDate        string          `json:"dueDate"`
-	SupplierCredit int64           `json:"supplierCredit"`
-	Status         string          `json:"status"`
-	ActorID        string          `json:"actorId"`
-	Freight        int64           `json:"freight"`
-	Duty           int64           `json:"duty"`
-	Discount       int64           `json:"discount"`
-	Total          int64           `json:"total"`
-	ReceivedCost   int64           `json:"receivedCost"`
-	Paid           int64           `json:"paid"`
-	Items          []PurchaseItem  `gorm:"foreignKey:PurchaseID" json:"items"`
-	Events         []PurchaseEvent `gorm:"foreignKey:PurchaseID" json:"events,omitempty"`
-	CreatedAt      time.Time       `json:"createdAt"`
+	ID                string          `gorm:"type:uuid;primaryKey" json:"id"`
+	AccountID         string          `gorm:"type:uuid;index;uniqueIndex:purchase_create_key;not null" json:"-"`
+	CreateRequestKey  *string         `gorm:"size:100;uniqueIndex:purchase_create_key" json:"requestKey,omitempty"`
+	CreateFingerprint string          `gorm:"size:64" json:"-"`
+	SupplierID        string          `gorm:"type:uuid;not null" json:"supplierId"`
+	WarehouseID       string          `gorm:"type:uuid;not null" json:"warehouseId"`
+	Currency          string          `json:"currency"`
+	Reference         string          `json:"reference"`
+	Document          string          `json:"document"`
+	PurchaseDate      string          `json:"purchaseDate"`
+	DueDate           string          `json:"dueDate"`
+	SupplierCredit    int64           `json:"supplierCredit"`
+	Status            string          `json:"status"`
+	ActorID           string          `json:"actorId"`
+	Freight           int64           `json:"freight"`
+	Duty              int64           `json:"duty"`
+	Discount          int64           `json:"discount"`
+	Total             int64           `json:"total"`
+	ReceivedCost      int64           `json:"receivedCost"`
+	Paid              int64           `json:"paid"`
+	Items             []PurchaseItem  `gorm:"foreignKey:PurchaseID" json:"items"`
+	Events            []PurchaseEvent `gorm:"foreignKey:PurchaseID" json:"events,omitempty"`
+	CreatedAt         time.Time       `json:"createdAt"`
 }
 
 type PurchaseItem struct {

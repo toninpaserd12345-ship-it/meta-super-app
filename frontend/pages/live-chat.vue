@@ -70,21 +70,28 @@ function waAttachmentLabel(message:string){
 function whatsappPhone(platform:string|undefined,sender:string|undefined){
   return platform==='whatsapp'&&sender&&/^[1-9][0-9]{7,14}$/.test(sender)?'+'+sender:''
 }
-const waOpened=ref<Record<string,{url:string;mime:string}>>({})
+const waOpened=ref<Record<string,{url:string;mime:string;name:string}>>({})
 const waLoading=ref('')
 const waMediaError=ref('')
 function resetWaMedia(){for(const file of Object.values(waOpened.value))URL.revokeObjectURL(file.url);waOpened.value={};waMediaError.value=''}
 async function openWaMedia(msg:ChatMessage){
   if(!msg.mid||!msg.page_id||waLoading.value)return
-  const workspace=activeAccount.value?.id,key=activeSender.value,mid=msg.mid
+  const workspace=activeAccount.value?.id,actor=user.value?.id,key=activeSender.value,mid=msg.mid
   if(!workspace||!key)return
   waLoading.value=mid;waMediaError.value=''
   try{
-    const blob=await $fetch<Blob>('/api/proxy/api/v1/chat/whatsapp-attachment',{query:{pageId:msg.page_id,mid},headers:{'X-Packdee-Workspace':workspace},responseType:'blob',retry:0})
-    if(workspace!==activeAccount.value?.id||key!==activeSender.value)return
+    const response=await $fetch.raw<Blob>('/api/proxy/api/v1/chat/whatsapp-attachment',{query:{pageId:msg.page_id,mid},headers:{'X-Packdee-Workspace':workspace},responseType:'blob',retry:0})
+    if(workspace!==activeAccount.value?.id||actor!==user.value?.id||key!==activeSender.value)return
+    const blob=response._data
+    if(!blob)throw Error('Missing attachment')
+    const ext:Record<string,string>={'image/jpeg':'.jpg','image/png':'.png','image/webp':'.webp','video/mp4':'.mp4','video/3gpp':'.3gp','audio/ogg':'.ogg','audio/mpeg':'.mp3','audio/mp4':'.m4a','audio/aac':'.aac','audio/amr':'.amr','application/pdf':'.pdf','application/msword':'.doc','application/vnd.openxmlformats-officedocument.wordprocessingml.document':'.docx','application/vnd.ms-excel':'.xls','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'.xlsx','text/plain':'.txt'}
+    const suffix=ext[blob.type.split(';')[0]||'']||'.bin'
+    const proposed=waAttachment(msg.message).filename||''
+    // A webhook-supplied filename must not override the verified file type.
+    const safeName=proposed.length<=180&&/^[^\\/\x00-\x1f]+$/.test(proposed)&&proposed.toLowerCase().endsWith(suffix)?proposed:'whatsapp-attachment'+suffix
     const objectUrl=URL.createObjectURL(blob)
-    waOpened.value={...waOpened.value,[mid]:{url:objectUrl,mime:blob.type}}
-  }catch{waMediaError.value=mid}
+    waOpened.value={...waOpened.value,[mid]:{url:objectUrl,mime:blob.type,name:safeName}}
+  }catch{if(workspace===activeAccount.value?.id&&actor===user.value?.id&&key===activeSender.value)waMediaError.value=mid}
   finally{waLoading.value=''}
 }
 const leads = ref<Record<string, Lead>>({})
@@ -176,6 +183,7 @@ const loadError = ref('')
 const { locale, l } = useLocale()
 const {mobile:mobileInbox}=useDisplay({mobileBreakpoint:641})
 const { user, can, activeAccount } = useAuth()
+watch(()=>[activeAccount.value?.id,user.value?.id],()=>{if(import.meta.client)resetWaMedia()})
 const liveConnected = ref(false)
 const inboxPhase=ref<'loading'|'ready'|'error'>('loading')
 const inboxProblem=ref(false)
@@ -1832,7 +1840,7 @@ const formatTime = (ts: string) => {
                   <img v-if="waOpened[msg.mid]?.mime.startsWith('image/')" :src="waOpened[msg.mid]?.url" class="message-image" :alt="waAttachmentLabel(msg.message)"/>
                   <video v-else-if="waOpened[msg.mid]?.mime.startsWith('video/')" :src="waOpened[msg.mid]?.url" controls playsinline class="message-video"/>
                   <audio v-else-if="waOpened[msg.mid]?.mime.startsWith('audio/')" :src="waOpened[msg.mid]?.url" controls class="message-audio"/>
-                  <a :href="waOpened[msg.mid]?.url" :download="waAttachment(msg.message).filename||'whatsapp-attachment'">{{l({lo:'ດາວໂຫຼດ',th:'ดาวน์โหลด',en:'Download'})}}</a>
+                  <a :href="waOpened[msg.mid]?.url" :download="waOpened[msg.mid]?.name">{{l({lo:'ດາວໂຫຼດ',th:'ดาวน์โหลด',en:'Download'})}}</a>
                 </template>
                 <button v-else type="button" class="wa-media-open" :disabled="!msg.mid||!!waLoading" @click="openWaMedia(msg)">{{waLoading===msg.mid?l({lo:'ກຳລັງໂຫຼດ',th:'กำลังโหลด',en:'Loading'}):l({lo:'ເປີດໄຟລ໌',th:'เปิดไฟล์',en:'Open attachment'})}}</button>
                 <small v-if="waMediaError===msg.mid" role="status">{{l({lo:'ດຶງໄຟລ໌ຈາກ WhatsApp ບໍ່ໄດ້ · ລອງອີກຄັ້ງ',th:'ดึงไฟล์จาก WhatsApp ไม่ได้ · ลองอีกครั้ง',en:'WhatsApp file unavailable · retry'})}}</small>

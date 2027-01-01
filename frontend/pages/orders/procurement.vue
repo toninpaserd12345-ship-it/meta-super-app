@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { formatBusinessDate } from "~/utils/business-time"
+import { businessDateKey, formatBusinessDate } from "~/utils/business-time"
 import type { ItemsResponse, Product, Warehouse } from '~/types/automation'
 
 definePageMeta({ middleware: 'auth' })
@@ -45,7 +45,13 @@ async function downloadDocument(doc:PurchaseDocument){
 
 const supplier = ref({ id: '', name: '', phone: '', note: '', archived: false })
 const blankItem = (): DraftItem => ({ productId: '', color: '', size: '', quantity: 1, unitCost: 0 })
-const form = ref({ supplierId: '', warehouseId: '', currency: 'LAK', reference: '', document: '', purchaseDate: '', dueDate: '', freight: 0, duty: 0, discount: 0, items: [blankItem()] })
+const blankPurchase=()=>({supplierId:'',warehouseId:'',currency:'LAK',reference:'',document:'',purchaseDate:businessDateKey(),dueDate:'',freight:0,duty:0,discount:0,items:[blankItem()]})
+const form=ref(blankPurchase())
+const createRequestKey=ref('')
+const draftSubtotal=computed(()=>form.value.items.reduce((sum,item)=>sum+(Number(item.quantity)||0)*(Number(item.unitCost)||0),0))
+const draftTotal=computed(()=>draftSubtotal.value+Number(form.value.freight||0)+Number(form.value.duty||0)-Number(form.value.discount||0))
+const draftValid=computed(()=>!!form.value.supplierId&&!!form.value.warehouseId&&/^[A-Za-z]{3}$/.test(form.value.currency)&&form.value.items.every(i=>i.productId&&Number.isInteger(i.quantity)&&i.quantity>0&&i.quantity<=10000&&Number.isInteger(i.unitCost)&&i.unitCost>=0)&&Number.isSafeInteger(draftTotal.value)&&draftTotal.value>=0)
+const receiptMaximum=computed(()=>{const item=selected.value?.items.find(i=>i.id===receipt.value.itemId);return item?item.quantity-item.received:0})
 const receipt = ref({ itemId: '', quantity: 1, reference: '' })
 const supplierReturn = ref({ itemId: '', quantity: 1, amount: 0, reference: '' })
 const blankPayment = () => ({ amountMinor: 0, reference: '', method: '', date: '', confirmed: false })
@@ -85,7 +91,7 @@ async function load() {
       $fetch<ItemsResponse<(typeof payables.value)[number]>>(base + '/payables'),
     ])
     if (version !== loadVersion || workspace !== activeAccount.value?.id) return
-    suppliers.value = s.items || []; purchases.value = o.items || []; products.value = p.items || []; warehouses.value = w.items || []; payables.value = payableResult.items || []
+    suppliers.value = s.items || []; purchases.value = o.items || []; products.value = p.items || []; warehouses.value = w.items || []; payables.value = payableResult.items || []; if(!form.value.warehouseId)form.value.warehouseId=warehouses.value.find(x=>x.isActive&&x.isDefault)?.id||warehouses.value.find(x=>x.isActive)?.id||''
   } catch (failure) {
     if (version === loadVersion) error.value = message(failure)
   }
@@ -115,9 +121,17 @@ async function saveSupplier(archive = false) {
   })
 }
 async function createPurchase() {
+  const workspace=activeAccount.value?.id
+  if(!workspace||!draftValid.value)return
   await run(async () => {
-    const row = await $fetch<Purchase>(base + '/purchases', { method: 'POST', body: form.value })
-    form.value.items = [blankItem()]
+    if(!createRequestKey.value)createRequestKey.value=crypto.randomUUID()
+    let row:Purchase
+    try{row=await $fetch<Purchase>(base + '/purchases', { method: 'POST', body: {...form.value,requestKey:createRequestKey.value},headers:{'X-Packdee-Workspace':workspace},retry:0 })}
+    catch(e){if((e as {statusCode?:number}).statusCode===400)createRequestKey.value='';throw e}
+    if(workspace!==activeAccount.value?.id)return
+    const supplierId=form.value.supplierId,warehouseId=form.value.warehouseId
+    form.value={...blankPurchase(),supplierId,warehouseId}
+    createRequestKey.value=''
     selected.value = row
     view.value='list'
     notice.value = 'ສ້າງໃບສັ່ງຊື້ແລ້ວ'
@@ -125,17 +139,18 @@ async function createPurchase() {
   })
 }
 async function record(kind: 'receipts' | 'payments' | 'returns') {
-  const row = selected.value
-  if (!row) return
+  const row = selected.value,workspace=activeAccount.value?.id
+  if (!row||!workspace) return
   await run(async () => {
     const payload = { ...(kind === 'receipts' ? receipt.value : kind === 'returns' ? supplierReturn.value : payment.value) }
     const signature = JSON.stringify([activeAccount.value?.id, row.id, kind, payload])
     const key = pendingKeys.get(signature) || crypto.randomUUID()
     pendingKeys.set(signature, key)
     const updated = await $fetch<Purchase>(base + '/purchases/' + encodeURIComponent(row.id) + '/' + kind, {
-      method: 'POST', body: { ...payload, requestKey: key }, retry: 0,
+      method: 'POST', body: { ...payload, requestKey: key }, headers:{'X-Packdee-Workspace':workspace},retry: 0,
     })
     pendingKeys.delete(signature)
+    if(workspace!==activeAccount.value?.id||selected.value?.id!==row.id)return
     selected.value = updated
     if (kind === 'receipts') receipt.value = { itemId: '', quantity: 1, reference: '' }
     else if (kind === 'returns') supplierReturn.value = { itemId: '', quantity: 1, amount: 0, reference: '' }
@@ -148,7 +163,7 @@ onMounted(load)
 watch(() => activeAccount.value?.id, () => {
   suppliers.value = []; purchases.value = []; products.value = []; warehouses.value = []; payables.value = []; selected.value = undefined
   supplier.value = { id: '', name: '', phone: '', note: '', archived: false }
-  form.value = { supplierId: '', warehouseId: '', currency: 'LAK', reference: '', document: '', purchaseDate: '', dueDate: '', freight: 0, duty: 0, discount: 0, items: [blankItem()] }
+  form.value = blankPurchase();createRequestKey.value=''
   receipt.value = { itemId: '', quantity: 1, reference: '' }
   payment.value = blankPayment()
   supplierReturn.value = { itemId: '', quantity: 1, amount: 0, reference: '' }
@@ -158,7 +173,7 @@ watch(() => activeAccount.value?.id, () => {
 </script>
 
 <template>
-  <main class="procurement">
+  <div class="procurement">
     <AppPageHeader :title="l({lo:'ຈັດຊື້ & ຜູ້ສະໜອງ',th:'จัดซื้อและผู้ขาย',en:'Purchasing & suppliers'})"><AppBackButton/></AppPageHeader>
     <AppWorkflowTabs v-model="view" :items="tabs" :label="l({lo:'ຈັດຊື້',th:'จัดซื้อ',en:'Purchasing'})" :disabled="busy"/>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
@@ -205,7 +220,8 @@ watch(() => activeAccount.value?.id, () => {
           </div>
           <button v-if="form.items.length > 1" type="button" @click="form.items.splice(index, 1)">ລຶບລາຍການ</button>
         </fieldset>
-        <div class="row"><button type="button" :disabled="busy || form.items.length >= 100" @click="form.items.push(blankItem())">ເພີ່ມລາຍການ</button><button type="submit" class="primary-action" :disabled="busy">ສ້າງໃບສັ່ງຊື້</button></div>
+        <div class="purchase-summary" aria-live="polite"><div><small>{{l({lo:'ລວມສິນຄ້າ',th:'รวมสินค้า',en:'Items subtotal'})}}</small><strong>{{money(draftSubtotal,form.currency)}}</strong></div><div><small>{{l({lo:'ຍອດສັ່ງຊື້ລວມ',th:'ยอดสั่งซื้อรวม',en:'Purchase total'})}}</small><strong>{{money(draftTotal,form.currency)}}</strong></div></div>
+        <div class="row"><button type="button" :disabled="busy || form.items.length >= 100" @click="form.items.push(blankItem())">ເພີ່ມລາຍການ</button><button type="submit" class="primary-action" :disabled="busy||!draftValid">ສ້າງໃບສັ່ງຊື້</button></div>
       </form>
     </section>
 
@@ -218,13 +234,13 @@ watch(() => activeAccount.value?.id, () => {
       <p v-if="selected.supplierCredit">ຍອດຫັກຈາກຜູ້ສະໜອງ {{ money(selected.supplierCredit, selected.currency) }}</p>
       <ul><li v-for="item in selected.items" :key="item.id">{{ productName(item.productId) }} {{ item.color }} {{ item.size }} · {{ item.received }}/{{ item.quantity }} · ສົ່ງຄືນ {{ item.returned || 0 }} · {{ money(item.landedTotal, selected.currency) }}</li></ul>
 
-      <form v-if="selected.status !== 'received' " @submit.prevent="record('receipts')">
+      <form v-if="selected.status !== 'received' " @submit.prevent="record('receipts')" class="purchase-action"><h3>{{l({lo:"ຮັບສິນຄ້າ",th:"รับสินค้า",en:"Receive inventory"})}}</h3>
         <label>ລາຍການທີ່ຮັບ<select v-model="receipt.itemId" required><option value="">ເລືອກ</option><option v-for="item in selected.items.filter(i => i.received < i.quantity)" :key="item.id" :value="item.id">{{ productName(item.productId) }} {{ item.color }} {{ item.size }} · {{ item.quantity - item.received }}</option></select></label>
-        <label>ຈຳນວນທີ່ຮັບ<NumericInput v-model.number="receipt.quantity"  min="1" required/></label>
+        <label>ຈຳນວນທີ່ຮັບ<NumericInput v-model.number="receipt.quantity" min="1" :max="receiptMaximum" required/></label>
         <label>ເລກອ້າງອີງ<input v-model="receipt.reference"></label>
-        <button :disabled="busy">ບັນທຶກຮັບສິນຄ້າ</button>
+        <button :disabled="busy||!receipt.itemId||receipt.quantity<1||receipt.quantity>receiptMaximum">ບັນທຶກຮັບສິນຄ້າ</button>
       </form>
-      <form v-if="can('analytics:read') && selected.total - selected.paid - (selected.supplierCredit || 0) > 0" @submit.prevent="record('payments')">
+      <form v-if="can('analytics:read') && selected.total - selected.paid - (selected.supplierCredit || 0) > 0" @submit.prevent="record('payments')" class="purchase-action"><h3>{{l({lo:'ບັນທຶກເງິນຈ່າຍ',th:'บันทึกเงินจ่าย',en:'Record payment'})}}</h3>
         <label>ຈຳນວນທີ່ຈ່າຍແລ້ວ · {{selected.currency}}{{!['LAK','THB','USD'].includes(selected.currency.toUpperCase())?' (minor units)':''}}<NumericInput :scale="minorScale(selected.currency)" :step="minorScale(selected.currency)===100?0.01:1" v-model.number="payment.amountMinor"  min="1" :max="selected.total - selected.paid - (selected.supplierCredit || 0)" required/></label>
         <label>ວິທີຈ່າຍ<select v-model="payment.method" required><option value="">ເລືອກ</option><option value="cash">ເງິນສົດ</option><option value="transfer">ໂອນເງິນ</option></select></label>
         <label>ວັນທີຈ່າຍຈິງ<input v-model="payment.date" type="date" required></label>
@@ -265,7 +281,7 @@ watch(() => activeAccount.value?.id, () => {
       <p v-if="!purchases.length">ຍັງບໍ່ມີໃບສັ່ງຊື້</p>
       <button v-for="order in purchases" :key="order.id" type="button" class="purchase" :disabled="busy" @click="run(() => open(order.id))">{{ supplierName(order.supplierId) }} · {{ statuses[order.status] || order.status }} · {{ money(order.total, order.currency) }} ›</button>
     </section>
-  </main>
+  </div>
 </template>
 
 <style scoped>
@@ -283,5 +299,5 @@ button:disabled { opacity: .6; }
 .purchase { width: 100%; text-align: start; margin-top: 8px; }
 .error { color: #a52a38; }
 ul { padding-inline-start: 22px; }
-.procurement :deep(.packdee-page-header){margin-bottom:0}.panel h2{font-size:17px;margin:0 0 8px}.primary-action{background:var(--color-primary);color:white;border-color:var(--color-primary);font-weight:600}
+.purchase-summary{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:14px;background:rgba(var(--v-theme-primary),.05);border:1px solid var(--color-border-subtle);border-radius:12px}.purchase-summary>div{display:grid;gap:4px;min-width:0}.purchase-summary strong{font-size:clamp(15px,3.8vw,20px);font-variant-numeric:tabular-nums}.purchase-action{border-top:1px solid var(--color-border-subtle);padding-top:12px}.purchase-action h3{font-size:15px;margin:0}.procurement :deep(.packdee-page-header){margin-bottom:0}.panel h2{font-size:17px;margin:0 0 8px}.primary-action{background:var(--color-primary);color:white;border-color:var(--color-primary);font-weight:600}
 </style>

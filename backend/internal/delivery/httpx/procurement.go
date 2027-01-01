@@ -40,6 +40,8 @@ func procurementResponse(c fiber.Ctx, value any, err error) error {
 		return fail(c, 404, "procurement_not_found", "Supplier, warehouse, product or purchase was not found.")
 	case errors.Is(err, usecase.ErrClosedCashDate):
 		return fail(c, 409, "closed_cash_date", "The payment date is closed.")
+	case errors.Is(err, usecase.ErrPurchaseCreateConflict):
+		return fail(c, 409, "purchase_create_conflict", "This purchase may already exist. Check the purchase list before entering it again.")
 	case errors.Is(err, usecase.ErrMoneyConflict):
 		return fail(c, 409, "purchase_payment_conflict", "The payment reference already exists or the amount exceeds the balance.")
 	case errors.Is(err, usecase.ErrMoneyEvidence):
