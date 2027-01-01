@@ -6,7 +6,8 @@ if(!can('orders:read'))throw createError({statusCode:403})
 type OrderHistory={isCod:boolean;id:string;orderNumber:string;customerName:string;customerPhone:string;platform:string;origin:string;pageId:string;fulfillmentStatus:string;paymentStatus:string;codTransferStatus:string;tracking:string;totalAmount:number;currency:string;createdAt:string}
 type CarrierRow={trackingId:string;itemName:string;itemStatus:string;receiverName:string;receiverPhone:string;linkedOrderId?:string;isCod?:string|number;itemValueKIP?:number|null}
 type History={summary?:{currency:string;orders:number;delivered:number;returned:number;active:number;recordedNetMinor?:number}[];orders:OrderHistory[];total:number;carrier?:{rows:CarrierRow[];from:string;through:string;fetchedAt?:string}}
-const phone=ref(typeof useRoute().query.phone==='string'?useRoute().query.phone as string:''),searched=ref(''),offset=ref(0),result=shallowRef<History>(),pending=ref(false),error=ref('')
+const route=useRoute()
+const phone=ref(typeof route.query.phone==='string'?route.query.phone:'') ,searched=ref(''),offset=ref(0),result=shallowRef<History>(),pending=ref(false),error=ref('')
 let sequence=0
 const valid=computed(()=>/^\+?[0-9\s()-]{7,22}$/.test(phone.value.trim())&&phone.value.replace(/\D/g,'').length>=7)
 async function lookup(nextOffset=0){
@@ -21,6 +22,15 @@ async function lookup(nextOffset=0){
  finally{if(token===sequence)pending.value=false}
 }
 watch([phone,()=>activeAccount.value?.id],()=>{sequence++;result.value=undefined;searched.value='';offset.value=0;error.value='';pending.value=false})
+// A customer-list history link already specifies the exact phone. Load once
+// when the authorized workspace is ready; never auto-query on typed digits.
+watch([()=>route.query.phone,()=>activeAccount.value?.id],async ([value,workspace],previous)=>{
+ if(!workspace||typeof value!=='string')return
+ if(previous?.[1]&&previous[1]!==workspace&&previous[0]===value)return
+ phone.value=value
+ await nextTick()
+ if(valid.value)await lookup()
+},{immediate:true,flush:'post'})
 const orderStatus=(s:string)=>({pending:l({lo:'ລໍຖ້າ',th:'รอ',en:'Pending'}),confirmed:l({lo:'ຢືນຢັນ',th:'ยืนยัน',en:'Confirmed'}),shipping:l({lo:'ກຳລັງສົ່ງ',th:'กำลังส่ง',en:'Shipping'}),delivered:l({lo:'ສົ່ງສຳເລັດ',th:'ส่งสำเร็จ',en:'Delivered'}),returned:l({lo:'ຕີກັບ',th:'ตีกลับ',en:'Returned'}),cancelled:l({lo:'ຍົກເລີກ',th:'ยกเลิก',en:'Cancelled'})}[s]||s)
 </script>
 <template>
@@ -30,7 +40,7 @@ const orderStatus=(s:string)=>({pending:l({lo:'ລໍຖ້າ',th:'รอ',en:'
   <div class="sheet">
    <form class="search" @submit.prevent="lookup()">
     <label>{{l({lo:'ເບີໂທລູກຄ້າ',th:'เบอร์โทรลูกค้า',en:'Customer phone'})}}<input v-model="phone" type="tel" autocomplete="off" inputmode="tel" placeholder="020 …"></label>
-    <v-btn type="submit" color="primary" prepend-icon="mdi-magnify" :disabled="!valid||pending" :loading="pending">{{l({lo:'ຄົ້ນຫາ',th:'ค้นหา',en:'Search'})}}</v-btn>
+    <v-btn type="submit" color="primary" prepend-icon="mdi-magnify" :disabled="!valid||pending||!activeAccount?.id" :loading="pending">{{l({lo:'ຄົ້ນຫາ',th:'ค้นหา',en:'Search'})}}</v-btn>
    </form>
    <p class="muted">{{l({lo:'ຄົ້ນຫາເລກເຕັມ ຈາກ Order ຂອງຮ້ານນີ້. ເບີດຽວກັນອາດເປັນຫຼາຍຄົນ.',th:'ค้นหาเบอร์เต็มจากออเดอร์ร้านนี้ เบอร์เดียวอาจใช้หลายคน',en:'Search exact phone variants within this workspace. A shared phone is not a verified identity.'})}}</p>
    <p v-if="error" role="alert">{{error}}</p>

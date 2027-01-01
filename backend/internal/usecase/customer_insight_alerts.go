@@ -50,7 +50,7 @@ func loadCustomerInsightAlerts(tx *gorm.DB, account string, start, end time.Time
 		return err
 	}
 	period := start.In(ownerZone).Format(time.DateOnly) + "/" + end.In(ownerZone).AddDate(0, 0, -1).Format(time.DateOnly)
-	if err := tx.Model(&db.AdAccountObservation{}).Where("account_id=?", account).Where("NOT EXISTS (SELECT 1 FROM insight_snapshots s WHERE s.account_id=ad_account_observations.account_id AND s.ad_account=ad_account_observations.ad_account AND s.period=?)", period).Count(&out.MissingAdAccountSpend).Error; err != nil {
+	if err := tx.Model(&db.AdAccountObservation{}).Where("account_id=?", account).Where("NOT EXISTS (SELECT 1 FROM insight_snapshots s WHERE s.account_id=? AND s.ad_account=ad_account_observations.ad_account AND s.period=?)", account, period).Count(&out.MissingAdAccountSpend).Error; err != nil {
 		return err
 	}
 

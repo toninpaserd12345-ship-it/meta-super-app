@@ -46,6 +46,7 @@ async function load() {
   const request = new AbortController()
   controller = request
   pending.value = true
+  report.value = undefined
   problem.value = ''
   try {
     const result = await $fetch<Insight>('/api/proxy/api/v1/orders/customer-insights', {
@@ -93,7 +94,7 @@ function orderStatus(status: string) {
   <AppCustomerNav/>
 
     <AppReportPeriod v-model:from="from" v-model:through="through" :today="today" :busy="pending" @apply="load"/>
-    <v-alert v-if="problem" type="error" variant="tonal" role="alert">{{ problem }}</v-alert>
+    <v-alert v-if="problem" type="error" variant="tonal" role="alert">{{ problem }} <v-btn size="small" variant="text" :disabled="pending" @click="load">{{tr('ລອງໃໝ່','ลองใหม่','Retry')}}</v-btn></v-alert>
     <v-skeleton-loader v-if="pending && !report" type="article"/>
 
     <div v-if="report" class="insight-results" :aria-busy="pending">
