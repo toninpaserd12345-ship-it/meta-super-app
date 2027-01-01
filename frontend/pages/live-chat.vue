@@ -2,7 +2,7 @@
 import {isInbound,isOutgoing,normalizeChatTime,mergeChatSeq,unreadCount,latestInboundSeq,type ReadCursor} from '~/utils/chat-unread'
 import {splitChatLinks,singleNativeChatLink} from '~/utils/chat-links'
 import {canSubmitComposer,shouldClearComposerDraft} from '~/utils/chat-composer'
-import {applyKeyboardEdit,preferWebKeyboard} from '~/utils/web-keyboard'
+import {applyKeyboardEdit,preferWebKeyboard,shouldOpenWebKeyboardOnConversation} from '~/utils/web-keyboard'
 import {businessDateKey,formatBusinessTime} from '~/utils/business-time'
 import {initialCheckoutVariant} from '~/utils/checkout-variant'
 import {checkoutErrorCode} from '~/utils/pos-recovery'
@@ -505,6 +505,7 @@ const scrollToBottom = () => {
 
 watch(activeSender, () => {
   closeWebKeyboard()
+  webKeyboardOpen.value=shouldOpenWebKeyboardOnConversation(activeSender.value,mobileInbox.value,webKeyboardMode.value)
   scrollToBottom()
 })
 
@@ -1452,6 +1453,7 @@ onMounted(() => {
   if (import.meta.server) return
   let savedKeyboard:string|null=null;try{savedKeyboard=localStorage.getItem('packdee.chat.keyboard.mode')}catch{}
   webKeyboardMode.value=preferWebKeyboard(navigator.userAgent,savedKeyboard)
+  webKeyboardOpen.value=shouldOpenWebKeyboardOnConversation(activeSender.value,mobileInbox.value,webKeyboardMode.value)
   restorePendingQuick()
   if (route.query.c && typeof route.query.c === 'string') {
     activeSender.value = String(route.query.c);readTarget.value=activeSender.value
