@@ -16,19 +16,41 @@ const view=ref<'overview'|'record'|'close'>('overview')
 const sections=computed(()=>[{value:'overview' as const,label:l({lo:'ຮັບ-ຈ່າຍ',th:'รับ-จ่าย',en:'Cash flow'})},{value:'record' as const,label:l({lo:'ບັນທຶກ',th:'บันทึก',en:'Record'})},{value:'close' as const,label:l({lo:'ປິດຍອດ',th:'ปิดยอด',en:'Close day'})}])
 
 const kind=ref('expense'),reference=ref(''),orderID=ref(''),category=ref('rent'),method=ref('transfer'),currency=ref('LAK'),amount=ref<number|string>(''),date=ref(today),note=ref(''),confirmed=ref(false),busy=ref(false),saving=ref(false),problem=ref(''),done=ref('')
-let seq=0
+let seq=0,previewSeq=0
+const ledgerReady=ref(false),previewBusy=ref(false),previewError=ref(false),closePreview=shallowRef<Overview>()
+const validDate=(d:unknown)=>!!reportDateParam(d,'',today)
+const validPeriod=computed(()=>validDate(from.value)&&validDate(through.value)&&from.value<=through.value)
 type Close={businessDate:string;closedAt:string;note:string;totals:Total[]}
 const closes=shallowRef<Close[]>([]),closeDate=ref(today),closeNote=ref(''),closeConfirm=ref(false),closeBusy=ref(false),exporting=ref(false)
+const priorClose=computed(()=>closes.value.find(c=>c.businessDate===closeDate.value))
+const closeDateValid=computed(()=>validDate(closeDate.value))
+const closePreviewReady=computed(()=>ledgerReady.value&&!busy.value&&!previewBusy.value&&!previewError.value&&closePreview.value?.from===closeDate.value&&closePreview.value?.through===closeDate.value)
+const closeAllowed=computed(()=>closeDateValid.value&&!priorClose.value&&closePreviewReady.value&&!saving.value&&!closeBusy.value)
 watch([closeDate,closeNote],()=>{closeConfirm.value=false})
+watch([closeDate,view,ledgerReady],()=>{void previewClose()})
+async function previewClose(){
+ const key=++previewSeq;const workspace=activeAccount.value?.id;const day=closeDate.value
+ closeConfirm.value=false;closePreview.value=undefined;previewError.value=false;previewBusy.value=false
+ if(!workspace||view.value!=='close'||!ledgerReady.value||!validDate(day)||priorClose.value)return
+ if(overview.value?.from===day&&overview.value?.through===day){closePreview.value=overview.value;return}
+ previewBusy.value=true
+ try{
+  const result=await $fetch<Overview>(base+'/cash-overview',{query:{from:day,through:day},headers:{'X-Packdee-Workspace':workspace},retry:0})
+  if(key===previewSeq&&workspace===activeAccount.value?.id&&day===closeDate.value){
+   if(result.from!==day||result.through!==day)throw new Error('period mismatch')
+   closePreview.value=result
+  }
+ }catch{if(key===previewSeq)previewError.value=true}finally{if(key===previewSeq)previewBusy.value=false}
+}
 watch(view,()=>{closeConfirm.value=false;confirmed.value=false})
 async function closeDay(){
- const workspace=activeAccount.value?.id;if(!workspace||!closeConfirm.value||closeBusy.value)return
- closeBusy.value=true;problem.value=''
- try{await $fetch(base+'/cash-closes',{method:'POST',headers:{'X-Packdee-Workspace':workspace},body:{date:closeDate.value,note:closeNote.value,confirmed:true},retry:0});if(workspace===activeAccount.value?.id){closeConfirm.value=false;done.value=l({lo:'ປິດຍອດເງິນແລ້ວ',th:'ปิดยอดแล้ว',en:'Cash day closed.'});await load()}}
- catch{problem.value=l({lo:'ປິດຍອດບໍ່ໄດ້',th:'ปิดยอดไม่ได้',en:'Unable to close day.'})}finally{closeBusy.value=false}
+ const workspace=activeAccount.value?.id;if(!workspace||!closeConfirm.value||!closeAllowed.value)return
+ closeBusy.value=true;problem.value='';done.value=''
+ try{const result=await $fetch<Close>(base+'/cash-closes',{method:'POST',headers:{'X-Packdee-Workspace':workspace},body:{date:closeDate.value,note:closeNote.value,confirmed:true},retry:0});if(workspace===activeAccount.value?.id){closes.value=[result,...closes.value.filter(c=>c.businessDate!==result.businessDate)];closeConfirm.value=false;done.value=l({lo:'ປິດຍອດເງິນແລ້ວ',th:'ปิดยอดแล้ว',en:'Cash day closed.'});await load()}}
+ catch{if(workspace===activeAccount.value?.id){closeConfirm.value=false;await load();problem.value=l({lo:'ຍັງບໍ່ຢືນຢັນຜົນການປິດຍອດ. ກວດລາຍການກ່ອນລອງໃໝ່.',th:'ยังไม่ยืนยันผลปิดยอด ตรวจรายการก่อนลองใหม่',en:'Close result unconfirmed. Check closed days before retrying.'})}}finally{closeBusy.value=false}
 }
 async function exportCash(){
- const workspace=activeAccount.value?.id;if(!workspace||exporting.value)return
+ const workspace=activeAccount.value?.id;if(!workspace||exporting.value||!ledgerReady.value||busy.value||!validPeriod.value)return
  exporting.value=true
  try{const text=await $fetch<string>(base+'/cash-export',{query:{from:from.value,through:through.value},headers:{'X-Packdee-Workspace':workspace},retry:0});if(workspace!==activeAccount.value?.id)return;const url=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));const el=document.createElement('a');el.href=url;el.download='packdee-cash-'+from.value+'-'+through.value+'.csv';el.click();URL.revokeObjectURL(url)}
  catch{problem.value=l({lo:'Export ບໍ່ສຳເລັດ',th:'ส่งออกไม่สำเร็จ',en:'Unable to export.'})}finally{exporting.value=false}
@@ -41,24 +63,26 @@ const scale=(c:string)=>c==='LAK'?1:100
 const fmt=(n:number,c:string)=>(n/scale(c)).toLocaleString('en-US',{maximumFractionDigits:c==='LAK'?0:2})+' '+c
 const minor=computed(()=>Math.round(Number(amount.value)*scale(currency.value)))
 const dateClosed=computed(()=>closes.value.some(x=>x.businessDate===date.value))
-const valid=computed(()=>!dateClosed.value&&confirmed.value&&!!reference.value.trim()&&amount.value!==''&&minor.value>0&&Math.abs(minor.value-Number(amount.value)*scale(currency.value))<0.00001&&!!date.value&&(kind.value==='expense'?!!note.value.trim():!!orderID.value))
+const valid=computed(()=>ledgerReady.value&&!busy.value&&!dateClosed.value&&validDate(date.value)&&confirmed.value&&!!reference.value.trim()&&amount.value!==''&&Number.isSafeInteger(minor.value)&&minor.value>0&&Math.abs(minor.value-Number(amount.value)*scale(currency.value))<0.00001&&(kind.value==='expense'?!!note.value.trim():eligible.value.some(o=>o.id===orderID.value&&o.currency===currency.value)))
 watch([kind,reference,orderID,category,method,currency,amount,date,note],()=>{confirmed.value=false})
 watch(orderID,()=>{const o=eligible.value.find(o=>o.id===orderID.value);if(o)currency.value=o.currency})
 async function load(){
  const workspace=activeAccount.value?.id
- if(!workspace||!from.value||!through.value||from.value>through.value)return
- const key=++seq;busy.value=true;problem.value=''
- try{const headers={'X-Packdee-Workspace':workspace};const [m,o,c]=await Promise.all([$fetch<Overview>(base+'/cash-overview',{query:{from:from.value,through:through.value},headers,retry:0}),$fetch<ItemsResponse<Order>>(base,{headers,retry:0}),$fetch<{items:Close[]}>(base+'/cash-closes',{headers,retry:0})]);if(key===seq&&workspace===activeAccount.value?.id){overview.value=m;orders.value=o.items||[];closes.value=c.items||[]}}
- catch{if(key===seq)problem.value=l({lo:'ໂຫຼດ Ledger ບໍ່ສຳເລັດ',th:'โหลดบัญชีไม่สำเร็จ',en:'Unable to load ledger.'})}finally{if(key===seq)busy.value=false}
+ if(!workspace)return
+ const key=++seq;ledgerReady.value=false;overview.value=undefined;orders.value=[];closes.value=[];confirmed.value=false;closeConfirm.value=false;problem.value=''
+ if(!validPeriod.value){busy.value=false;problem.value=l({lo:'ກວດຊ່ວງວັນທີ',th:'ตรวจช่วงวันที่',en:'Check the date range.'});return}
+ busy.value=true
+ try{const headers={'X-Packdee-Workspace':workspace};const [m,o,c]=await Promise.all([$fetch<Overview>(base+'/cash-overview',{query:{from:from.value,through:through.value},headers,retry:0}),$fetch<ItemsResponse<Order>>(base,{headers,retry:0}),$fetch<{items:Close[]}>(base+'/cash-closes',{headers,retry:0})]);if(key===seq&&workspace===activeAccount.value?.id){if(m.from!==from.value||m.through!==through.value)throw new Error('period mismatch');overview.value=m;orders.value=o.items||[];closes.value=c.items||[];ledgerReady.value=true}}
+ catch{if(key===seq){ledgerReady.value=false;problem.value=l({lo:'ໂຫຼດ Ledger ບໍ່ສຳເລັດ',th:'โหลดบัญชีไม่สำเร็จ',en:'Unable to load ledger.'})}}finally{if(key===seq)busy.value=false}
 }
 async function save(){
  const workspace=activeAccount.value?.id
  if(!workspace||saving.value||!valid.value)return
  saving.value=true;problem.value='';done.value=''
  try{await $fetch(base+'/cash-events',{method:'POST',headers:{'X-Packdee-Workspace':workspace},retry:0,body:{kind:kind.value,reference:reference.value.trim(),orderId:kind.value==='expense'?'':orderID.value,category:kind.value==='expense'?category.value:'',method:method.value,currency:currency.value,amountMinor:minor.value,date:date.value,note:note.value.trim(),confirmed:true}});if(workspace!==activeAccount.value?.id)return;reference.value='';amount.value='';note.value='';confirmed.value=false;done.value=l({lo:'ບັນທຶກເງິນແທ້ແລ້ວ.',th:'บันทึกเงินเรียบร้อย',en:'Cash evidence recorded.'});await load()}
- catch{problem.value=l({lo:'ບັນທຶກບໍ່ສຳເລັດ. ກວດຍອດ, ເລກອ້າງອີງ ແລະ Order.',th:'บันทึกไม่สำเร็จ ตรวจยอด เลขอ้างอิง และออเดอร์',en:'Not recorded. Check amount, reference and order.'})}finally{saving.value=false}
+ catch{if(workspace===activeAccount.value?.id){confirmed.value=false;await load();problem.value=l({lo:'ຍັງບໍ່ຢືນຢັນຜົນບັນທຶກ. ກວດຍອດ ແລະເລກອ້າງອີງກ່ອນລອງໃໝ່.',th:'ยังไม่ยืนยันผลบันทึก ตรวจยอดและเลขอ้างอิงก่อนลองใหม่',en:'Record result unconfirmed. Check amount and reference before retrying.'})}}finally{saving.value=false}
 }
-watch(()=>activeAccount.value?.id,()=>{seq++;overview.value=undefined;orders.value=[];closes.value=[];closeConfirm.value=false;reference.value='';orderID.value='';amount.value='';note.value='';confirmed.value=false;done.value='';problem.value='';void load()})
+watch(()=>activeAccount.value?.id,()=>{seq++;previewSeq++;ledgerReady.value=false;overview.value=undefined;orders.value=[];closes.value=[];closePreview.value=undefined;previewBusy.value=false;previewError.value=false;closeDate.value=today;closeNote.value='';closeConfirm.value=false;reference.value='';orderID.value='';amount.value='';note.value='';confirmed.value=false;done.value='';problem.value='';void load()})
 onMounted(()=>void load())
 </script>
 <template>
@@ -67,15 +91,33 @@ onMounted(()=>void load())
   <AppFinanceNav :from="from" :through="through"/>
   <AppWorkflowTabs v-model="view" :items="sections" :label="l({lo:'ການເງິນ',th:'การเงิน',en:'Finance'})" :disabled="saving||closeBusy"/>
   <p v-if="problem||done" class="sheet" role="status">{{problem||done}}</p>
+  <div v-if="!ledgerReady&&!busy" class="sheet ledger-block" role="status"><span>{{l({lo:'ກວດບັນຊີບໍ່ສຳເລັດ. ກະລຸນາໂຫຼດໃໝ່ກ່ອນບັນທຶກ.',th:'ยังตรวจบัญชีไม่สำเร็จ กรุณาโหลดใหม่ก่อนบันทึก',en:'Ledger not verified. Reload before recording or closing.'})}}</span><v-btn variant="tonal" color="primary" @click="load">{{l({lo:'ໂຫຼດໃໝ່',th:'โหลดใหม่',en:'Reload'})}}</v-btn></div>
   <div v-show="view==='overview'" class="sheet"><h2>{{l({lo:'ເງິນຮັບ-ຈ່າຍທີ່ກວດບັນທຶກແລ້ວ',th:'เงินรับจ่ายที่ตรวจแล้ว',en:'Recorded cash flow'})}}</h2><p class="muted">{{l({lo:'ຕາມວັນທີເງິນເຂົ້າ/ອອກ ບໍ່ແມ່ນວັນສ້າງ Order. ບໍ່ແມ່ນກຳໄລ; ບໍ່ລວມລາຍການຍັງບໍ່ກວດເງິນ.',th:'ตามวันที่เงินจริงเข้าออก ไม่ใช่วันสร้างออเดอร์ ไม่ใช่กำไร ไม่รวมรายการที่ยังไม่ตรวจเงิน',en:'Actual receipt/payment dates, not order dates. This is cash flow, not profit; unrecorded payments are excluded.'})}}</p>
    <AppReportPeriod v-model:from="from" v-model:through="through" :today="today" :busy="busy" @apply="load"/>
-   <div class="finance-export"><v-btn variant="text" :loading="exporting" prepend-icon="mdi-download" @click="exportCash">CSV</v-btn></div>
+   <div class="finance-export"><v-btn variant="text" :loading="exporting" :disabled="!ledgerReady||busy||!validPeriod" prepend-icon="mdi-download" @click="exportCash">CSV</v-btn></div>
    <v-skeleton-loader v-if="busy&&!overview" type="article" aria-busy="true"/>
    <p v-if="overview" class="muted">{{overview.from}} – {{overview.through}} · ICT</p>
    <div v-for="r in overview?.totals||[]" :key="r.currency" class="totals"><h3>{{r.currency}}</h3><span>{{l({lo:'ຮັບເງິນຂາຍ',th:'เงินรับขาย',en:'Sales receipts'})}}</span><strong>{{fmt(r.receiptsMinor,r.currency)}}</strong><span>COD net</span><strong>{{fmt(r.codNetMinor,r.currency)}}</strong><span>{{l({lo:'ຄືນເງິນ',th:'คืนเงิน',en:'Refunds'})}}</span><strong>− {{fmt(r.refundsMinor,r.currency)}}</strong><span>{{l({lo:'ລາຍຈ່າຍ',th:'รายจ่าย',en:'Expenses'})}}</span><strong>− {{fmt(r.expenseMinor,r.currency)}}</strong><span>{{l({lo:'ເງິນໝູນວຽນສຸດທິ',th:'กระแสเงินสดสุทธิ',en:'Net cash movement'})}}</span><strong>{{fmt(r.netFlowMinor,r.currency)}}</strong></div>
    <p v-if="overview&&!overview.totals.length" class="muted">{{l({lo:'ຍັງບໍ່ມີເງິນຮັບ/ຈ່າຍທີ່ບັນທຶກໃນຊ່ວງນີ້.',th:'ไม่มีรายการบันทึกในช่วงนี้',en:'No recorded cash events in this period.'})}}</p>
   </div>
-  <div v-show="view==='close'" class="sheet"><h2>{{l({lo:'ປິດຍອດປະຈຳວັນ',th:'ปิดยอดประจำวัน',en:'Close cash day'})}}</h2><p class="muted">{{l({lo:'ປິດຍອດທີ່ບັນທຶກແລ້ວຕາມຫຼັກຖານ; ບໍ່ແມ່ນການປິດກຳໄລທັງໝົດ.',th:'ปิดยอดที่บันทึกตามหลักฐาน ไม่ใช่การปิดกำไรทั้งหมด',en:'Close the recorded cash day, not the full profit statement.'})}}</p><div class="fields"><label>{{l({lo:'ວັນທີ',th:'วันที่',en:'Date'})}}<input v-model="closeDate" type="date" :max="today"></label><label>{{l({lo:'ໝາຍເຫດ',th:'หมายเหตุ',en:'Note'})}}<input v-model="closeNote" maxlength="500"></label></div><label class="confirm"><input v-model="closeConfirm" type="checkbox">{{l({lo:'ຢືນຢັນການປິດຍອດວັນນີ້',th:'ยืนยันปิดยอดวันนี้',en:'Confirm this day’s cash close'})}}</label><v-btn color="primary" :disabled="!closeConfirm||closeBusy" :loading="closeBusy" @click="closeDay">{{l({lo:'ປິດຍອດ',th:'ปิดยอด',en:'Close day'})}}</v-btn><div v-for="c in closes" :key="c.businessDate" class="row"><strong>{{c.businessDate}}</strong><small>{{c.totals.map(x=>fmt(x.netFlowMinor,x.currency)).join(' · ')||'—'}}</small></div></div>
+  <section v-show="view==='close'" class="sheet cash-close" data-testid="cash-close-panel">
+   <h2>{{l({lo:'ປິດຍອດປະຈຳວັນ',th:'ปิดยอดประจำวัน',en:'Close cash day'})}}</h2>
+   <p class="muted">{{l({lo:'ກວດຍອດເງິນຮັບ-ຈ່າຍຕາມວັນທີ່ເລືອກ ກ່ອນປິດຍອດ. ບໍ່ແມ່ນກຳໄລທັງໝົດ.',th:'ตรวจยอดรับจ่ายตามวันที่เลือกก่อนปิดยอด ไม่ใช่กำไรทั้งหมด',en:'Review recorded cash for the selected date before closing. Not the full profit statement.'})}}</p>
+   <div class="fields"><label>{{l({lo:'ວັນທີ',th:'วันที่',en:'Date'})}}<input v-model="closeDate" data-testid="close-date" type="date" :max="today" :disabled="closeBusy"></label><label>{{l({lo:'ໝາຍເຫດ',th:'หมายเหตุ',en:'Note'})}}<input v-model="closeNote" maxlength="500" :disabled="closeBusy||!!priorClose"></label></div>
+   <p v-if="!closeDateValid" role="alert" class="close-warning">{{l({lo:'ເລືອກວັນທີ່ຖືກຕ້ອງ ແລະບໍ່ເກີນມື້ນີ້.',th:'เลือกวันที่ถูกต้องและไม่เกินวันนี้',en:'Choose a valid date no later than today.'})}}</p>
+   <p v-else-if="priorClose" role="status" class="close-complete" data-testid="already-closed"><v-icon icon="mdi-check-circle-outline" size="18"/> {{l({lo:'ປິດຍອດວັນນີ້ແລ້ວ',th:'ปิดยอดวันนี้แล้ว',en:'This day is already closed.'})}} · {{formatBusinessDate(priorClose.closedAt)}}</p>
+   <p v-else-if="previewBusy||busy" class="muted" role="status">{{l({lo:'ກຳລັງກວດຍອດ…',th:'กำลังตรวจยอด…',en:'Checking recorded cash…'})}}</p>
+   <div v-else-if="previewError" role="alert" class="ledger-block close-warning"><span>{{l({lo:'ກວດຍອດວັນນີ້ບໍ່ໄດ້',th:'ตรวจยอดวันที่เลือกไม่ได้',en:'Unable to verify this date’s totals.'})}}</span><v-btn variant="tonal" @click="previewClose">{{l({lo:'ລອງໃໝ່',th:'ลองใหม่',en:'Retry'})}}</v-btn></div>
+   <div v-if="priorClose||closePreviewReady" class="close-preview" data-testid="close-preview">
+    <h3>{{formatBusinessDate(closeDate)}} · {{priorClose?l({lo:'ຍອດທີ່ປິດແລ້ວ',th:'ยอดที่ปิดแล้ว',en:'Closed snapshot'}):l({lo:'ຍອດກ່ອນປິດ',th:'ยอดก่อนปิด',en:'Cash preview'})}}</h3>
+    <div v-for="r in priorClose?.totals||closePreview?.totals||[]" :key="r.currency" class="totals"><h3>{{r.currency}}</h3><span>{{l({lo:'ຮັບເງິນຂາຍ',th:'เงินรับขาย',en:'Sales receipts'})}}</span><strong>{{fmt(r.receiptsMinor,r.currency)}}</strong><span>COD net</span><strong>{{fmt(r.codNetMinor,r.currency)}}</strong><span>{{l({lo:'ຄືນເງິນ',th:'คืนเงิน',en:'Refunds'})}}</span><strong>− {{fmt(r.refundsMinor,r.currency)}}</strong><span>{{l({lo:'ລາຍຈ່າຍ',th:'รายจ่าย',en:'Expenses'})}}</span><strong>− {{fmt(r.expenseMinor,r.currency)}}</strong><span>{{l({lo:'ສຸດທິ',th:'สุทธิ',en:'Net cash'})}}</span><strong>{{fmt(r.netFlowMinor,r.currency)}}</strong></div>
+    <p v-if="!(priorClose?.totals||closePreview?.totals||[]).length" class="muted">{{l({lo:'ບໍ່ມີຍອດຮັບ-ຈ່າຍທີ່ບັນທຶກໃນວັນນີ້.',th:'ไม่มีรายการรับจ่ายที่บันทึกในวันนี้',en:'No recorded cash events for this date.'})}}</p>
+   </div>
+   <label v-if="!priorClose" class="confirm"><input v-model="closeConfirm" data-testid="close-confirm" type="checkbox" :disabled="!closeAllowed"> {{l({lo:'ຢືນຢັນຍອດຕາມວັນທີ່ເລືອກ',th:'ยืนยันยอดตามวันที่เลือก',en:'Confirm cash for the selected date'})}}</label>
+   <v-btn v-if="!priorClose" color="primary" data-testid="close-submit" :disabled="!closeConfirm||!closeAllowed" :loading="closeBusy" @click="closeDay">{{l({lo:'ປິດຍອດ',th:'ปิดยอด',en:'Close day'})}}</v-btn>
+   <h3 v-if="closes.length" class="close-history-title">{{l({lo:'ປະຫວັດປິດຍອດ',th:'ประวัติปิดยอด',en:'Closed days'})}}</h3>
+   <button v-for="c in closes" :key="c.businessDate" type="button" class="row closed-day-row" :disabled="closeBusy" @click="closeDate=c.businessDate"><strong>{{c.businessDate}}</strong><small>{{c.totals.map(x=>fmt(x.netFlowMinor,x.currency)).join(' · ')||'—'}}</small><v-icon icon="mdi-chevron-right" size="18"/></button>
+  </section>
   <div v-show="view==='record'" class="sheet"><h2>{{l({lo:'ບັນທຶກການເງິນ',th:'บันทึกการเงิน',en:'Record cash evidence'})}}</h2>
    <form @submit.prevent="save"><div class="fields"><label>{{l({lo:'ປະເພດ',th:'ประเภท',en:'Type'})}}<select v-model="kind"><option value="expense">{{l({lo:'ລາຍຈ່າຍ',th:'รายจ่าย',en:'Expense'})}}</option><option value="receipt">{{l({lo:'ຮັບເງິນ',th:'รับเงิน',en:'Receipt'})}}</option><option value="refund">{{l({lo:'ຄືນເງິນ',th:'คืนเงิน',en:'Refund'})}}</option></select></label>
    <p v-if="dateClosed" role="alert">{{l({lo:'ວັນທີນີ້ປິດຍອດແລ້ວ. ເລືອກວັນທີທີ່ຍັງເປີດ.',th:'วันที่นี้ปิดยอดแล้ว เลือกวันที่ยังเปิด',en:'This cash date is closed. Choose an open date.'})}}</p><label v-if="kind==='expense'">{{l({lo:'ປະເພດລາຍຈ່າຍ',th:'ประเภทรายจ่าย',en:'Expense category'})}}<select v-model="category"><option v-for="c in categories" :key="c" :value="c">{{catLabel(c)}}</option></select></label>
@@ -90,4 +132,9 @@ onMounted(()=>void load())
 .finance{max-width:1100px;margin:auto;display:grid;gap:16px;padding-bottom:24px}.sheet{background:#fff;border:1px solid #dce2ea;border-radius:12px;padding:16px;min-width:0}.sheet h2{font-size:17px;margin:0 0 10px}.muted{font-size:13px;color:#5c6878;line-height:1.6}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px;align-items:end}label{display:grid;gap:5px;font-size:13px;min-width:0}input:not([type=checkbox]),select,textarea{min-height:44px;border:1px solid #cbd5e1;border-radius:8px;padding:8px;background:#fff;font:inherit;width:100%;min-width:0}.totals{display:grid;grid-template-columns:1fr auto;gap:8px;padding:12px 0;border-top:1px solid #e4e8ed}.totals h3{grid-column:1/-1;font-size:14px}.totals strong,.row>strong{font-variant-numeric:tabular-nums}.confirm{display:flex;min-height:44px;gap:10px;align-items:center;margin:12px 0}.confirm input{width:20px;height:20px;flex-shrink:0}.row{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #e4e8ed;font-size:14px}.row div{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}.row small{font-size:12px;color:#5c6878}@media(max-width:639px){.sheet{padding:12px}}
 .finance :deep(.packdee-page-header){margin-bottom:0}.period-fields{margin:12px 0;grid-template-columns:repeat(4,minmax(0,1fr))}@media(max-width:640px){.period-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.finance :deep(.workflow-tabs){overflow:hidden}}
 .finance-export{display:flex;justify-content:flex-end}
+.ledger-block{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.close-warning{color:#845a11;font-size:13px;margin:12px 0}.close-complete{display:flex;align-items:center;gap:6px;color:#24633e;font-size:13px;margin:12px 0}
+.close-preview{margin:16px 0;padding:12px 0 4px;border-block:1px solid var(--color-border-subtle)}
+.close-preview>h3,.close-history-title{font-size:15px;font-weight:700;margin:0 0 8px}.close-history-title{margin-top:24px}
+.close-preview .totals{font-size:14px}.closed-day-row{width:100%;align-items:center;text-align:left;min-height:44px;background:transparent}.closed-day-row small{margin-left:auto}
 </style>

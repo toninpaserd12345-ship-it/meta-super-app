@@ -35,3 +35,15 @@ assert.deepEqual(reportDateRange({from:'2026-12-26',through:'2027-01-01'},'2027-
 assert.deepEqual(reportDateRange({from:'2026-02-30',through:'2028-01-01'},'2027-01-01'),{from:'2027-01-01',through:'2027-01-01'})
 assert.deepEqual(reportDateRange({from:'2027-01-01',through:'2026-12-30'},'2027-01-01'),{from:'2026-12-30',through:'2026-12-30'})
 console.log('PASS valid report date URL restoration and invalid date rejection')
+
+const {reportDateParam}=mod.exports
+for(const date of ['',null,'2027-01-02','2026-02-30','not-a-date'])assert.equal(reportDateParam(date,'','2027-01-01'),'')
+assert.equal(reportDateParam('2026-12-31','','2027-01-01'),'2026-12-31')
+const finance=readFileSync(new URL('../pages/orders/finance.vue',import.meta.url),'utf8')
+assert.match(finance,/!priorClose.value&&closePreviewReady.value/)
+assert.match(finance,/!closeConfirm.value\|\|!closeAllowed.value/)
+assert.match(finance,/ledgerReady.value&&!busy.value&&!dateClosed.value&&validDate\(date.value\)/)
+assert.match(finance,/ledgerReady.value=false;overview.value=undefined;orders.value=\[\];closes.value=\[\]/)
+assert.match(finance,/result.from!==day\|\|result.through!==day/)
+assert.match(finance,/data-testid="close-preview"/)
+console.log('PASS cash close requires a valid selected date, fresh exact-day preview and no prior close; records and exports are blocked on failed ledger reads')
