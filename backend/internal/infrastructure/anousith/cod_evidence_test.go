@@ -13,7 +13,7 @@ import (
 
 func TestCODReadOnlyWire(t *testing.T) {
 	day := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-	for _, mode := range []string{"all", "confirmed", "transferred"} {
+	for _, mode := range []string{"all", "unconfirmed", "confirmed", "transferred"} {
 		t.Run(mode, func(t *testing.T) {
 			calls := 0
 			c := Client{Transport: loginTransport(func(r *http.Request) (*http.Response, error) {
@@ -41,7 +41,7 @@ func TestCODReadOnlyWire(t *testing.T) {
 				}
 				confirmed, transferred := 1, 0
 				field := "confirmDate"
-				if mode == "all" {
+				if mode == "all" || mode == "unconfirmed" {
 					field = "consolidatedDate"
 					confirmed = 0
 				}
@@ -51,7 +51,7 @@ func TestCODReadOnlyWire(t *testing.T) {
 				if w[field+"_gte"] != "2027-01-01" || w[field+"_lt"] != "2027-01-02" {
 					t.Fatal("wrong exclusive date")
 				}
-				if mode != "all" && (w["isCustomerConfirmed"] != float64(1) || w["isBalanceTransfer"] != float64(transferred)) {
+				if mode != "all" && (w["isCustomerConfirmed"] != float64(confirmed) || w["isBalanceTransfer"] != float64(transferred)) {
 					t.Fatal("wrong status filter")
 				}
 				body := fmt.Sprintf(`{"data":{"consolidateLists":{"total":101,"data":[{"id_list":"456","ConsolidateNumber":"QA-BATCH","billDate":"2027-01-01","AmountOfItem":1,"IncomingBalanceInKip":"290000","Fee":9000,"BalanceOfFeeFromCOD":null,"isCustomerConfirmed":%d,"isBalanceTransfer":%d}]}}}`, confirmed, transferred)

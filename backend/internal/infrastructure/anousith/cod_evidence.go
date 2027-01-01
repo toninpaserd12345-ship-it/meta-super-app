@@ -148,7 +148,11 @@ func (c Client) CODBundles(ctx context.Context, token, merchant, mode, searchID 
 	where := map[string]any{"Customer_Id": merchant, "isDeleted": 0}
 	dateFrom, dateTo := from.Format(time.DateOnly), through.AddDate(0, 0, 1).Format(time.DateOnly)
 	switch mode {
-	case "all":
+	case "all", "unconfirmed":
+		if mode == "unconfirmed" {
+			where["isCustomerConfirmed"] = 0
+			where["isBalanceTransfer"] = 0
+		}
 		where["consolidatedDate_gte"] = dateFrom
 		where["consolidatedDate_lt"] = dateTo
 	case "confirmed", "transferred":
@@ -203,7 +207,7 @@ func (c Client) CODBundles(ctx context.Context, token, merchant, mode, searchID 
 			return CODBundlePage{}, &InboxFailure{Stage: "cod_list_amount", Cause: QueryDecode}
 		}
 		confirmed, transferred := inboxFlag(r["isCustomerConfirmed"]), inboxFlag(r["isBalanceTransfer"])
-		if transferred != nil && *transferred == 1 && (confirmed == nil || *confirmed != 1) || mode == "confirmed" && (confirmed == nil || transferred == nil || *confirmed != 1 || *transferred != 0) || mode == "transferred" && (confirmed == nil || transferred == nil || *confirmed != 1 || *transferred != 1) {
+		if transferred != nil && *transferred == 1 && (confirmed == nil || *confirmed != 1) || mode == "unconfirmed" && (confirmed == nil || transferred == nil || *confirmed != 0 || *transferred != 0) || mode == "confirmed" && (confirmed == nil || transferred == nil || *confirmed != 1 || *transferred != 0) || mode == "transferred" && (confirmed == nil || transferred == nil || *confirmed != 1 || *transferred != 1) {
 			return CODBundlePage{}, &InboxFailure{Stage: "cod_list_status", Cause: QueryDecode}
 		}
 		out.Rows = append(out.Rows, CODBundle{ID: id, Reference: ref, ItemCount: count, ReportedKIP: kip, ReportedTHB: thb, ReportedUSD: usd, ReportedFee: fee, ReportedCODFee: codfee, Confirmed: confirmed, Transferred: transferred, ConsolidatedDate: codDate(r, "billDate"), ConfirmDate: codDate(r, "conFirmDateNew", "confirmDate"), TransferDate: codDate(r, "transferDateNew", "transferDate")})

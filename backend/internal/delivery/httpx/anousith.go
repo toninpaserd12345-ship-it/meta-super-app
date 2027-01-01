@@ -200,7 +200,7 @@ func (h *Handler) merchantCODEvidence(ctx context.Context, c fiber.Ctx, a string
 		return nil, invalidCarrierRequest
 	}
 	mode := c.Query("mode", "all")
-	if mode != "all" && mode != "confirmed" && mode != "transferred" {
+	if mode != "all" && mode != "unconfirmed" && mode != "confirmed" && mode != "transferred" {
 		return nil, invalidCarrierRequest
 	}
 	return h.anousith.CODEvidence(ctx, a, mode, c.Query("batchId"), from, through, offset)
