@@ -120,6 +120,9 @@ func (u *Orders) ListOrders(ctx context.Context, accountID string, status string
 
 	var list []database.OrderModel
 	err = q.Order("created_at desc").Find(&list).Error
+	if err == nil {
+		err = attachCarrierFollowups(u.db.WithContext(ctx), accountID, list, time.Now())
+	}
 	return list, err
 }
 

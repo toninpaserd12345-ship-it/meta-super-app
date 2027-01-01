@@ -239,8 +239,9 @@ func (c Client) Login(ctx context.Context, user, password string) (string, strin
 }
 
 type TrackingEvidence struct {
-	Status   string
-	Backward bool
+	Status         string
+	Backward       bool
+	OriginReceived string
 }
 
 func (c Client) Track(ctx context.Context, merchant, token, tracking string) (TrackingEvidence, error) {
@@ -286,6 +287,9 @@ func (c Client) TrackMany(ctx context.Context, merchant, token string, requested
 		for _, row := range page.Data {
 			if wanted[row.TrackingID] && row.Customer.ID.String() == merchant && row.ItemStatus != "" {
 				evidence := TrackingEvidence{Status: row.ItemStatus, Backward: row.IsBackward != nil && *row.IsBackward == 1}
+				if row.OriginReceiveDate != nil {
+					evidence.OriginReceived = *row.OriginReceiveDate
+				}
 				if prior, ok := found[row.TrackingID]; ok && prior != evidence {
 					return nil, Unavailable
 				}

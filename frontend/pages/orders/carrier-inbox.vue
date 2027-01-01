@@ -313,9 +313,9 @@ onMounted(()=>{restoreAdoption();void load()})
  <section class="carrier-inbox">
   <div v-if="pendingAdoption||recoveryError" class="sheet" role="status">
    <strong>{{tr('ກວດ Order ຈາກບິນຂົນສົ່ງທີ່ຄ້າງ','ตรวจออเดอร์จากบิลขนส่งที่ค้าง','Recover pending carrier order')}}</strong>
-   <p v-if="pendingAdoption" class="muted">{{pendingAdoption.payload.tracking}} · {{tr('ສົ່ງຄຳຂໍເດີມເທົ່ານັ້ນ ບໍ່ຕັດ Stock ຊ້ຳ.','ใช้คำขอเดิมเท่านั้น ไม่ตัดสต็อกซ้ำ','Retry the original request only; no duplicate stock deduction.')}}</p>
+   <p v-if="pendingAdoption" class="muted">{{pendingAdoption.payload.tracking}} · {{tr('ປະຫວັດນອກ Packdee ເບິ່ງເທົ່ານັ້ນ. ກວດ Order ເດີມຖ້າເຄີຍສ້າງໄວ້.','ประวัติภายนอกดูได้เท่านั้น ตรวจออเดอร์เดิมหากเคยสร้างไว้','External history is read-only. Review any previously created order.')}}</p>
    <p v-if="recoveryError" role="alert">{{recoveryError}}</p>
-   <v-btn v-if="pendingAdoption" color="primary" :disabled="recoveryBusy" :loading="recoveryBusy" @click="retryAdoption">{{tr('ກວດ Order ເດີມ','ตรวจออเดอร์เดิม','Recover original order')}}</v-btn>
+   <NuxtLink v-if="pendingAdoption" to="/orders">{{tr('ເບິ່ງ Order ເດີມ','ดูออเดอร์เดิม','Review existing orders')}}</NuxtLink>
   </div>
   <AppPageHeader :title="l({lo:'ບິນຂົນສົ່ງ',th:'บิลขนส่ง',en:'Carrier bills'})">
    <AppBackButton/>
@@ -344,7 +344,7 @@ onMounted(()=>{restoreAdoption();void load()})
     <div><span>{{l({lo:'ຍັງບໍ່ເຊື່ອມ Order',th:'ยังไม่เชื่อมออเดอร์',en:'Unlinked'})}}</span><strong>{{missing}}</strong></div>
     <div><span>{{l({lo:'ສ້າງຈາກ Packdee',th:'สร้างจาก Packdee',en:'Packdee booked'})}}</span><strong>{{bookedCount}}</strong></div>
    </div>
-   <p class="muted">{{l({lo:'ບິນຂົນສົ່ງບໍ່ແມ່ນລາຍຮັບ. ສະຫຼຸບ COD ບໍ່ແມ່ນການໂອນເງິນ. ບິນນອກລະບົບຍັງບໍ່ຕັດ Stock.',th:'บิลขนส่งไม่ใช่รายได้ สรุป COD ไม่ใช่การโอนเงิน บิลภายนอกยังไม่ตัดสต็อก',en:'A carrier bill is not revenue. COD summary is not a transfer. Unlinked bills do not deduct stock.'})}}</p>
+   <p class="muted">{{l({lo:'ບິນຂົນສົ່ງບໍ່ແມ່ນລາຍຮັບ. ສະຫຼຸບ COD ບໍ່ແມ່ນການໂອນເງິນ. ບິນນອກ Packdee ເບິ່ງປະຫວັດເທົ່ານັ້ນ; ບໍ່ສ້າງ Order, ບໍ່ຕັດ Stock, ບໍ່ນັບລາຍຮັບ.',th:'บิลขนส่งไม่ใช่รายได้ สรุป COD ไม่ใช่การโอนเงิน บิลนอก Packdee ดูประวัติเท่านั้น ไม่สร้างออเดอร์ ไม่ตัดสต็อก และไม่นับรายรับ',en:'A carrier bill is not revenue. COD summary is not a transfer. External bills are view-only: no order, stock, or revenue changes.'})}}</p>
    </details>
   </div>
   <div v-if="problem" class="sheet" role="alert">{{problem}} <NuxtLink to="/settings/shipping">{{l({lo:'ຕັ້ງຄ່າຂົນສົ່ງ',th:'ตั้งค่าขนส่ง',en:'Shipping settings'})}}</NuxtLink></div>
@@ -478,8 +478,6 @@ onMounted(()=>{restoreAdoption();void load()})
       <input v-if="canPrintParcel(parcel)" v-model="labelSelection" type="checkbox" :value="parcel.trackingId" :disabled="labelSelection.length>=100&&!labelSelection.includes(parcel.trackingId)" :aria-label="'Select label '+parcel.trackingId"/>
       <v-btn v-if="carrierBillLink(parcel)" variant="text" size="small" prepend-icon="mdi-file-document-outline" :href="carrierBillLink(parcel)" target="_blank" rel="noopener noreferrer">{{l({lo:'ເບິ່ງບິນ',th:'ดูบิล',en:'View bill'})}}</v-btn>
       <v-btn v-if="parcel.linkedOrderId" variant="tonal" color="primary" size="small" :to="{path:'/orders',query:{order:parcel.linkedOrderId}}">{{l({lo:'ເປີດ Order',th:'เปิดออเดอร์',en:'Open order'})}}</v-btn>
-      <v-btn v-if="!inbox?.partial&&!parcel.requestedOnly&&!parcel.statusOnly&&!parcel.linkedOrderId&&can('orders:update')" variant="text" size="small" @click="openLink(parcel)">{{l({lo:'ເຊື່ອມ Order',th:'เชื่อมออเดอร์',en:'Link order'})}}</v-btn>
-      <v-btn v-if="canAdopt(parcel)" variant="tonal" color="primary" size="small" :disabled="adoptBusy||linkBusy" @click="openAdopt(parcel)">{{tr('ບັນທຶກເປັນອໍເດີ','บันทึกเป็นออเดอร์','Record as order')}}</v-btn>
      </div>
     </footer>
    </article>

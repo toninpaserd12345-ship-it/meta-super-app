@@ -7,7 +7,7 @@ import { validOrderPhone } from "~/utils/order-phone"
 import { compactAddress, addressAfterRoute, openParcelLabels, closeParcelLabels, validCarrierTracking, requiresAnousithTracking, type ParcelLabel } from '~/utils/parcel-label'
 import { customerNotice, officialNoticeBill } from '~/utils/customer-notice'
 import { orderReceiptEvidence } from "~/utils/order-receipt-evidence"
-import { platformLabel } from "~/utils/chat-channel"
+import { conversationKey, platformLabel } from "~/utils/chat-channel"
 import { supportsAutomaticShipping, shippingChoices } from "~/utils/shipping-providers"
 import {carrierStatusKey,carrierStatusLabels} from "~/utils/carrier-status"
 import { describeAnousithError } from "~/utils/anousith-error"
@@ -500,8 +500,36 @@ function cancelPrintMode(){labelSelection.value=[];printSelecting.value=false}
 watch([billView,searchQuery,activeTab,dispatchFilter,selectedWarehouseFilter,orderPaymentFilter,orderChannelFilter,orderPageFilter,orderCarrierFilter,orderOriginFilter],cancelPrintMode)
 function selectPrintOrders(){if(printSelecting.value)labelSelection.value=printEligible.value.slice(0,100).map(o=>o.id)}
 function printSelectedOrders(){if(printSelecting.value&&selectedPrintOrders.value.length&&!pending.value)printLabels(selectedPrintOrders.value.map(o=>orderLabel(o)))}
+const followupCount=computed(()=>orders.value.filter(o=>!!o.carrierFollowup).length)
+const followupFilterLabel=computed(()=>l({lo:'ຕິດຕາມ COD',th:'ติดตาม COD',en:'COD follow-up'}))
+function followupLabel(o:Order){
+ const f=o.carrierFollowup
+ if(!f)return ''
+ if(f.kind==='returning')return l({lo:'ກຳລັງຕີກັບ · ກວດສອບ',th:'กำลังตีกลับ · ตรวจสอบ',en:'Returning · review'})
+ return l({lo:'ຄ້າງ '+f.days+' ມື້',th:'ค้าง '+f.days+' วัน',en:'Pending '+f.days+' days'})
+}
+async function copyFollowup(o:Order){
+ const tracking=verifiedAnousithNumber(o)
+ if(!tracking||!o.carrierFollowup)return
+ const latest=o.carrierTrackingCheckedAt?Date.parse(o.carrierTrackingCheckedAt):NaN
+ const fresh=Number.isFinite(latest)&&Date.now()-latest>=0&&Date.now()-latest<86400000
+ const atDestination=fresh&&carrierStatusKey(o)==='DEST_BRANCH_RECEIVED_FORWARD'
+ const returning=fresh&&o.carrierFollowup.kind==='returning'
+ const message=returning
+  ?l({lo:'ພັດສະດຸເລກ '+tracking+' ກຳລັງຕີກັບ. ກະລຸນາຕິດຕໍ່ຮ້ານເພື່ອກວດສອບ.',th:'พัสดุ '+tracking+' กำลังตีกลับ กรุณาติดต่อร้านเพื่อตรวจสอบ',en:'Parcel '+tracking+' is returning. Please contact the shop to review.'})
+  :atDestination
+  ?l({lo:'ພັດສະດຸເລກ '+tracking+' ຮອດສາຂາປາຍທາງແລ້ວ. ກະລຸນາກວດສອບ ແລະ ຮັບພັດສະດຸ.',th:'พัสดุ '+tracking+' ถึงสาขาปลายทางแล้ว กรุณาตรวจสอบและรับพัสดุ',en:'Parcel '+tracking+' has arrived at the destination branch. Please check and collect it.'})
+  :l({lo:'ພັດສະດຸເລກ '+tracking+' ຍັງຢູ່ໃນການຈັດສົ່ງ. ຮ້ານກຳລັງຕິດຕາມໃຫ້.',th:'พัสดุ '+tracking+' ยังอยู่ระหว่างจัดส่ง ร้านกำลังติดตามให้',en:'Parcel '+tracking+' is still in the delivery process. We are following up.'})
+ try{await navigator.clipboard.writeText(message+' '+(o.carrierBillUrl||''));noticeType.value='success';notice.value=l({lo:'ສຳເນົາແລ້ວ',th:'คัดลอกแล้ว',en:'Copied'})}
+ catch{noticeType.value='error';notice.value=l({lo:'ສຳເນົາບໍ່ສຳເລັດ',th:'คัดลอกไม่สำเร็จ',en:'Unable to copy'})}
+}
+let followupTimer:ReturnType<typeof setInterval>|undefined
+onMounted(()=>{followupTimer=setInterval(()=>{if(activeTab.value==='followup'&&document.visibilityState==='visible'&&!pending.value&&!selectedOrder.value&&!printSelecting.value)void refresh()},60000)})
+onBeforeUnmount(()=>{if(followupTimer)clearInterval(followupTimer)})
+watch(()=>route.query.followup,value=>{if(value==='1'){if(billView.value==='bills')billView.value='orders';activeTab.value='followup';searchQuery.value='';selectedWarehouseFilter.value='all';orderCarrierFilter.value='all';orderOriginFilter.value='all';orderChannelFilter.value='all';orderPageFilter.value='all';orderPaymentFilter.value='all'}},{immediate:true})
 const filteredOrders = computed(() => {
   return orders.value.filter((order) => {
+    if(activeTab.value==='followup'&&!order.carrierFollowup)return false
     if(Object.hasOwn(packingLabels,activeTab.value)&&(packingLane(order)!==activeTab.value||(!searchQuery.value.trim()&&!matchesDispatchDate(order,dispatchFilter.value,businessDateKey()))))return false
     if(orderChannelFilter.value!=='all' && orderChannelKey(order)!==orderChannelFilter.value)return false
     if(!carrierMatches(order)||orderOriginFilter.value!=='all'&&(order.origin||'unknown')!==orderOriginFilter.value)return false
@@ -969,7 +997,9 @@ async function saveStatusUpdate() {
     <nav class="work-lanes" data-testid="order-queue" aria-label="Order queues">
       <button v-for="lane in lanes" :key="lane" type="button" :aria-pressed="activeTab===lane" @click="activeTab=lane">{{statusNames[lane]}} · {{packingCounts[lane]||0}}</button>
     </nav>
-    <div class="dispatch-filter"><label>{{l({lo:'ວັນສົ່ງ',th:'วันส่ง',en:'Dispatch date'})}} <input type="date" v-model="dispatchFilter" :aria-label="l({lo:'ວັນສົ່ງ',th:'วันส่ง',en:'Dispatch date'})"></label><button type="button" @click="dispatchFilter=businessDateKey()">{{l({lo:'ມື້ນີ້',th:'วันนี้',en:'Today'})}}</button><button type="button" @click="dispatchFilter=''">{{l({lo:'ທຸກວັນ',th:'ทุกวัน',en:'All dates'})}}</button></div>
+    <button type="button" data-testid="cod-followup-toggle" class="followup-toggle" :aria-pressed="activeTab==='followup'" @click="activeTab=activeTab==='followup'?'handedOff':'followup'"><v-icon icon="mdi-clock-alert-outline" size="19"/> {{followupFilterLabel}} · {{followupCount}}</button>
+    <p v-if="activeTab==='followup'" class="followup-hint">{{l({lo:'ຄຳນວນຈາກເວລາສົ່ງມອບ ຫຼື ສາຂາຮັບຈິງ. ບໍ່ແມ່ນສະຖານະຕີກັບທີ່ຄາດເດົາ.',th:'นับจากเวลาส่งมอบหรือสาขารับจริง ไม่เดาสถานะตีกลับ',en:'Based on actual shop handoff or origin acceptance; no predicted return status.'})}}</p>
+    <div v-if="activeTab!=='followup'" class="dispatch-filter"><label>{{l({lo:'ວັນສົ່ງ',th:'วันส่ง',en:'Dispatch date'})}} <input type="date" v-model="dispatchFilter" :aria-label="l({lo:'ວັນສົ່ງ',th:'วันส่ง',en:'Dispatch date'})"></label><button type="button" @click="dispatchFilter=businessDateKey()">{{l({lo:'ມື້ນີ້',th:'วันนี้',en:'Today'})}}</button><button type="button" @click="dispatchFilter=''">{{l({lo:'ທຸກວັນ',th:'ทุกวัน',en:'All dates'})}}</button></div>
     <div class="queue-tools compact-order-tools">
       <input type="search" v-model="searchQuery" aria-label="Search orders" :placeholder="l({lo:'ຄົ້ນຫາອໍເດີ ຫຼື ສິນຄ້າ',th:'ค้นหาออเดอร์หรือสินค้า',en:'Search orders or products'})">
 
@@ -1006,7 +1036,7 @@ async function saveStatusUpdate() {
       <header class="queue-column-head"><span>{{l({lo:'ສິນຄ້າ & ຈຳນວນ',th:'สินค้าและจำนวน',en:'Products & quantity'})}}</span><span>{{l({lo:'ຂົນສົ່ງ / ປາຍທາງ',th:'ขนส่ง / ปลายทาง',en:'Carrier / destination'})}}</span><span>{{l({lo:'ລູກຄ້າ',th:'ลูกค้า',en:'Customer'})}}</span><span>{{l({lo:'ຍອດ & ຊຳລະ',th:'ยอดและชำระ',en:'Total & payment'})}}</span><span>{{printSelecting?l({lo:'ເລືອກພິມ',th:'เลือกพิมพ์',en:'Select print'}):l({lo:'ຈັດການ',th:'จัดการ',en:'Actions'})}}</span></header>
       <article v-for="order in (printSelecting?printEligible:filteredOrders)" :key="order.id" class="queue-line packing-card" :class="{'is-label-selected':printSelecting&&labelSelection.includes(order.id)}">
         <div class="queue-items">
-          <div class="queue-items-head"><span class="queue-stage" :data-state="order.fulfillmentStatus">{{packingDisplay(order)}}</span><small>{{(order.items||[]).reduce((n,item)=>n+Number(item.quantity||0),0)}} {{l({lo:'ອັນ',th:'ชิ้น',en:'items'})}}</small></div>
+          <div class="queue-items-head"><span class="queue-stage" :data-state="order.fulfillmentStatus">{{packingDisplay(order)}}</span><span v-if="order.carrierFollowup" class="followup-badge" :data-urgency="order.carrierFollowup.kind">{{followupLabel(order)}}</span><small>{{(order.items||[]).reduce((n,item)=>n+Number(item.quantity||0),0)}} {{l({lo:'ອັນ',th:'ชิ้น',en:'items'})}}</small></div>
           <ul v-if="order.items?.length" class="queue-product-list"><li v-for="(item,i) in order.items" :key="item.id||i"><div class="queue-product-image"><v-img v-if="packingItemImage(item)" :src="packingItemImage(item)" :alt="item.productName" cover width="44" height="44"><template #error><v-icon icon="mdi-package-variant-closed" size="23"/></template></v-img><v-icon v-else icon="mdi-package-variant-closed" size="23" aria-hidden="true"/></div><div class="queue-product-info"><strong>{{item.productName||item.productCode||l({lo:'ສິນຄ້າບໍ່ມີຊື່',th:'สินค้าไม่มีชื่อ',en:'Unnamed product'})}}</strong><div v-if="item.color||item.size||item.productCode" class="queue-variants"><span v-if="item.color">{{item.color}}</span><span v-if="item.size">{{item.size}}</span><small v-if="item.productCode">{{item.productCode}}</small></div></div><b class="queue-product-qty">×{{item.quantity}}</b></li></ul>
           <small v-else>{{l({lo:'ບໍ່ມີລາຍການສິນຄ້າ',th:'ไม่มีรายการสินค้า',en:'No item details'})}}</small>
         </div>
@@ -1030,6 +1060,8 @@ async function saveStatusUpdate() {
           <button v-if="can('pages:connect') && canPrepare(order) && !order.shipmentDraft" type="button" data-testid="prepare-shipment" @click="prepare(order)">{{prepareLabel}}</button>
           <button v-if="can('pages:connect')" type="button" @click="openStatusModal(order)">{{l({lo:'ອັບເດດສະຖານະ',th:'อัปเดตสถานะ',en:'Update status'})}}</button>
           <button type="button" data-testid="edit-shipment-draft" v-if="order.shipmentDraft && canPrepare(order) && can('pages:connect')" @click="prepare(order)">{{l({lo:'ແກ້ຮ່າງ',th:'แก้ไขร่าง',en:'Edit draft'})}}</button>
+          <NuxtLink v-if="order.carrierFollowup&&can('pages:read')&&order.pageId&&order.senderId" class="followup-chat" :to="{path:'/live-chat',query:{c:conversationKey(order.pageId,order.senderId)}}">{{l({lo:'ເປີດແຊັດ',th:'เปิดแชท',en:'Open chat'})}}</NuxtLink>
+          <button v-if="order.carrierFollowup&&can('pages:read')&&verifiedAnousithNumber(order)" type="button" @click="copyFollowup(order)">{{l({lo:'ສຳເນົາຂໍ້ຄວາມ',th:'คัดลอกข้อความ',en:'Copy message'})}}</button>
           <button type="button" aria-label="Order details" @click="openReceipt(order)"><v-icon icon="mdi-chevron-right" size="20"/></button>
         </div>
       </article>
@@ -1709,6 +1741,8 @@ async function saveStatusUpdate() {
 </template>
 
 <style scoped>
+.followup-chat{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:6px 9px;border:1px solid #cfe0f5;border-radius:7px;color:#1858a6;background:#f2f7ff;font-size:12px;font-weight:600;text-decoration:none}.followup-toggle{display:flex;align-items:center;gap:7px;padding:8px 12px;min-height:44px;border:1px solid #e4c58e;border-radius:9px;background:#fff9ef;color:#845a11;font-size:13px;font-weight:600}.followup-toggle[aria-pressed="true"]{background:#ffedd1;border-color:#b77818}.followup-hint{font-size:12px;color:#78551c;line-height:1.5;margin:4px 0}.followup-badge{font-size:12px;font-weight:600;padding:3px 7px;border-radius:5px;color:#845a11;background:#fff1d7}.followup-badge[data-urgency="urgent7"],.followup-badge[data-urgency="returning"]{color:#8d281e;background:#fce5df}
+
 .orders-page {
   padding-bottom: 40px;
   line-height: 1.5;
@@ -2690,7 +2724,7 @@ async function saveStatusUpdate() {
 .orders-page .packing-queue .packing-card{background:var(--color-surface);border:1px solid var(--color-border);border-radius:12px;padding:14px;align-items:start;min-width:0}
 .orders-page .packing-queue .packing-card.is-label-selected{border-color:var(--color-primary);background:var(--color-primary-softer)}
 .queue-items,.queue-shipping,.queue-customer,.queue-total{min-width:0}
-.queue-items-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;min-width:0}
+.queue-items-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;min-width:0}
 .queue-items-head .queue-stage{border-radius:6px;background:var(--color-primary-softer);padding:3px 7px;font-size:12px;line-height:1.5;gap:5px;flex:none}
 .queue-items-head .queue-stage[data-state=delivered]{color:#17663b;background:#e1f5e9}
 .queue-items-head .queue-stage:is([data-state=returned],[data-state=cancelled]){color:var(--color-error);background:var(--color-error-soft)}

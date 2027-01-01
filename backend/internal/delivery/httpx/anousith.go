@@ -32,6 +32,7 @@ func (h *Handler) WithAnousith(service *usecase.Anousith) *Handler {
 type merchantOperation func(context.Context, fiber.Ctx, string) (any, error)
 
 var invalidCarrierRequest = errors.New("invalid shipping request")
+var externalHistoryReadOnly = errors.New("external carrier history is read only")
 
 func (h *Handler) merchantHandler(run merchantOperation) fiber.Handler {
 	return h.carrierHandler(run, func() bool { return h.anousith != nil })
@@ -77,6 +78,8 @@ func (h *Handler) carrierHandler(run merchantOperation, enabled func() bool) fib
 			return fail(c, 400, "shipment_draft", "Check the shipment draft, carrier category, dimensions and COD.")
 		case errors.Is(e, usecase.ErrCarrierCOD):
 			return fail(c, 422, "carrier_cod", "Verify the Anousith COD account.")
+		case errors.Is(e, externalHistoryReadOnly):
+			return fail(c, 409, "external_history_read_only", "External carrier bills are view-only history.")
 		case errors.Is(e, usecase.ErrShipmentConflict):
 			return fail(c, 409, "conflict", "Check the linked merchant, tracking number and order status.")
 		case c.Method() == "POST" && c.Params("id") == "":
@@ -199,27 +202,9 @@ func (h *Handler) merchantHistory(ctx context.Context, c fiber.Ctx, a string) (a
 	return h.anousith.History(ctx, a, c.Query("search"), c.Query("filter", "all"), page)
 }
 
-func (h *Handler) merchantLinkExternal(ctx context.Context, c fiber.Ctx, a string) (any, error) {
-	var input struct {
-		Workspace string
-		Tracking  string
-		Confirm   bool
-	}
-	id := c.Params("id")
-	if _, e := uuid.Parse(id); e != nil || len(c.Body()) > 4096 || c.Bind().JSON(&input) != nil || input.Workspace != a || !input.Confirm {
-		return nil, invalidCarrierRequest
-	}
-	return h.anousith.LinkExternalParcel(ctx, a, id, input.Tracking, input.Confirm)
+func (h *Handler) merchantLinkExternal(_ context.Context, _ fiber.Ctx, _ string) (any, error) {
+	return nil, externalHistoryReadOnly
 }
-
-func (h *Handler) merchantAdoptExternal(ctx context.Context, c fiber.Ctx, a string) (any, error) {
-	var in usecase.ExternalAdoptInput
-	if len(c.Body()) > 32768 || c.Bind().JSON(&in) != nil {
-		return nil, invalidCarrierRequest
-	}
-	o, e := h.anousith.AdoptExternal(ctx, a, userID(c), in)
-	if e != nil {
-		return nil, e
-	}
-	return orderForRole(c, o), nil
+func (h *Handler) merchantAdoptExternal(_ context.Context, _ fiber.Ctx, _ string) (any, error) {
+	return nil, externalHistoryReadOnly
 }

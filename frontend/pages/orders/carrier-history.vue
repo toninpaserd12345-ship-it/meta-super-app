@@ -14,7 +14,7 @@ const query=ref(''),search=ref(''),filter=ref('all'),page=ref(1)
 const labels:Record<Match,string>={
  linked:tr('ເຊື່ອມແລ້ວ','เชื่อมแล้ว','Linked'),
  candidate:tr('ເລກກົງ · ລໍກວດ','เลขตรง · รอตรวจ','Number matches · review'),
- unlinked:tr('ບິນນອກລະບົບ','บิลนอกระบบ','Unlinked carrier bill'),
+ unlinked:tr('ປະຫວັດນອກ Packdee','ประวัตินอก Packdee','External history (view only)'),
  unverified:tr('Tracking ບໍ່ຄົບ','เลขพัสดุไม่ครบ','Unverified tracking')
 }
 const filters=computed(()=>[{value:'all',label:tr('ທຸກບິນ','ทุกบิล','All bills')},...Object.entries(labels).map(([value,label])=>({value,label}))])
@@ -59,11 +59,11 @@ const progress=computed(()=>result.value&&result.value.total>=0?result.value.off
  <main class="carrier-history">
   <header class="history-header"><NuxtLink to="/orders/carrier-inbox" class="back-link"><v-icon icon="mdi-chevron-left" size="22"/> {{tr('ກັບຄືນ','ย้อนกลับ','Back')}}</NuxtLink><h1>{{tr('ປະຫວັດບິນອານຸສິດ','ประวัติบิลอานุสิทธิ์','Anousith bill history')}}</h1></header>
   <section class="scan-panel">
-   <div class="scan-top"><div><h2>{{tr('Sync ທຸກບິນ','ซิงค์ทุกบิล','Sync all bills')}}</h2><p>{{tr('ດຶງບິນເກົ່າຈາກອານຸສິດ ແລະທຽບ Tracking. ບໍ່ສ້າງ Order ຫຼືຕັດ Stock.','ดึงบิลเก่าจากอานุสิทธิ์ เทียบ Tracking ไม่สร้างออเดอร์หรือตัดสต็อก','Fetch merchant bills and compare tracking. No orders or stock changes.')}}</p></div></div>
+   <div class="scan-top"><div><h2>{{tr('ດຶງປະຫວັດບິນ','ดึงประวัติบิล','Fetch bill history')}}</h2><p>{{tr('ດຶງປະຫວັດຈາກອານຸສິດເພື່ອເບິ່ງເທົ່ານັ້ນ. ບໍ່ສ້າງ Order, ບໍ່ຕັດ Stock, ບໍ່ນັບລາຍຮັບ.','ดึงประวัติจากอานุสิทธิ์เพื่อดูเท่านั้น ไม่สร้างออเดอร์ ไม่ตัดสต็อก ไม่นับรายรับ','Fetch carrier history for reference only. No order, stock or revenue changes.')}}</p></div></div>
    <div class="scan-progress" aria-live="polite"><strong>{{progress}}</strong><span>{{result?.state==='complete'?tr('ດຶງຄົບແລ້ວ','ดึงครบแล้ว','Complete'):result?.state==='changed'?tr('ຂໍ້ມູນປ່ຽນ · ດຶງໃໝ່','ข้อมูลเปลี่ยน · ดึงใหม่','Source changed · restart'):tr('ຈຳນວນບິນທີ່ດຶງແລ້ວ','จำนวนบิลที่ดึงแล้ว','Bills retrieved')}}</span></div>
    <v-progress-linear v-if="running" :model-value="result&&result.total>0?100*result.offset/result.total:0" :indeterminate="!result||result.total<0" color="primary"/>
    <v-btn v-if="running" block color="primary" variant="outlined" @click="stop=true" :disabled="stop">{{tr('ຢຸດໄວ້ກ່ອນ','พักไว้ก่อน','Pause')}}</v-btn>
-   <v-btn v-else block color="primary" :disabled="loading" @click="run">{{result?.state==='running'?tr('ສືບຕໍ່ Sync','ซิงค์ต่อ','Resume sync'):tr('Sync ປະຫວັດທັງໝົດ','ซิงค์ประวัติทั้งหมด','Sync entire history')}}</v-btn>
+   <v-btn v-else block color="primary" :disabled="loading" @click="run">{{result?.state==='running'?tr('ດຶງຕໍ່','ดึงต่อ','Resume retrieval'):tr('ດຶງປະຫວັດທັງໝົດ','ดึงประวัติทั้งหมด','Fetch entire history')}}</v-btn>
    <p v-if="problem" role="alert" class="scan-error">{{problem}}</p>
   </section>
   <template v-if="result?.scanId&&!running">

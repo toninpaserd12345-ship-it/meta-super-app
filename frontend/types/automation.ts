@@ -113,6 +113,8 @@ export interface Order {
   dispatchDate?: string
   packedAt?: string
   dispatchHandoffAt?: string
+  carrierOriginReceivedAt?:string
+  carrierFollowup?:{kind:"urgent3"|"urgent5"|"urgent7"|"returning";days:number;since?:string}
   orderNoticeState?:string
   orderNoticeAt?:string
   carrierBillUrl?:string

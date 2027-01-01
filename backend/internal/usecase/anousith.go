@@ -339,6 +339,7 @@ func (u *Anousith) SyncSelection(ctx context.Context, a, id, tracking string, br
 		if len(patch) == 0 && o.DeliveryTracking == tracking && o.FulfillmentStatus == next && o.DeliveryCourier == "Anousith Express" {
 			return nil
 		}
+		setCarrierReceiptDate(patch, o, evidence.OriginReceived, time.Now())
 		patch["carrier_sync_state"] = "synced"
 		patch["delivery_tracking"] = tracking
 		patch["delivery_courier"] = "Anousith Express"

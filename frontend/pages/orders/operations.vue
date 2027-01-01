@@ -25,7 +25,7 @@ const groups=computed<{title:string;links:Link[]}[]>(()=>[
   {path:'/orders/procurement',icon:'mdi-cart-arrow-down',label:t('ຈັດຊື້ / Supplier','จัดซื้อ / Supplier','Purchasing / suppliers'),subtitle:t('ຮັບເຂົ້າ ແລະໜີ້ຄ້າງ','รับเข้าและเจ้าหนี้','Receiving and payables'),allowed:can('settings:update')}
  ]},
  {title:t('ຂົນສົ່ງ & ຮັບຄືນ','ขนส่งและรับคืน','Shipping & returns'),links:[
-  {path:'/orders/carrier-inbox',icon:'mdi-package-variant',label:t('ບິນຂົນສົ່ງ','บิลขนส่ง','Carrier bills'),subtitle:t('Sync ບິນນອກລະບົບ','Sync บิลภายนอก','Sync external bills'),allowed:can('settings:update')},
+  {path:'/orders/carrier-inbox',icon:'mdi-package-variant',label:t('ບິນຂົນສົ່ງ','บิลขนส่ง','Carrier bills'),subtitle:t('ເບິ່ງປະຫວັດບິນນອກ','ดูประวัติบิลภายนอก','View external bill history'),allowed:can('settings:update')},
   {path:'/orders/returns',icon:'mdi-backup-restore',label:t('ກວດຮັບສິນຄ້າຕີກັບ','ตรวจรับสินค้าตีกลับ','Return inspection'),subtitle:t('ຂອງດີ/ເສຍ/ຫາຍ','ดี/เสีย/หาย','Sellable / damaged / lost'),allowed:true},
   {path:'/orders/carrier-performance',icon:'mdi-truck-fast-outline',label:t('ຜົນຂົນສົ່ງ','ผลขนส่ง','Carrier performance'),subtitle:t('ຄ່າສົ່ງ ແລະຕີກັບ','ค่าส่งและตีกลับ','Freight & returns'),allowed:finance()},
   {path:'/settings/shipping',icon:'mdi-cog-outline',label:t('ຕັ້ງຄ່າຂົນສົ່ງ','ตั้งค่าขนส่ง','Shipping settings'),subtitle:t('ເຊື່ອມຂົນສົ່ງ','เชื่อมขนส่ง','Carrier connections'),allowed:can('settings:update')}

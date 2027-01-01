@@ -143,6 +143,9 @@ func (u *Anousith) applyTrackingBatch(ctx context.Context, session db.AnousithCo
 			return e
 		}
 		// Missing from the 30-day carrier listing is not evidence of cancellation.
+		if status == "" {
+			return nil
+		}
 		patch := map[string]any{"carrier_tracking_checked_at": now}
 		next := carrierFulfillmentEvidence(status, evidence.Backward, order.CarrierTrackingStatus)
 		if next != "" && !(order.FulfillmentStatus == "shipping" && next == "confirmed") {
@@ -150,6 +153,7 @@ func (u *Anousith) applyTrackingBatch(ctx context.Context, session db.AnousithCo
 				return e
 			}
 			patch["fulfillment_status"] = next
+			setCarrierReceiptDate(patch, order, evidence.OriginReceived, now)
 			for k, v := range billPatch(order, link.Tracking, status) {
 				patch[k] = v
 			}

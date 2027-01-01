@@ -47,6 +47,7 @@ let requestVersion = 0
 
 type Link = { id: string; number: string }
 type Overview = {
+ carrierFollowups?:{days3:number;days5:number;days7:number;returning:number}
  dailyDispatch?:{date:string;newOrders:number;packedToday:number;sentToday:number;pickupToday:number;awaitPacking:number;packedAwaitingHandoff:number;carrierAwaiting:number;carrierOrigin:number;carrierTransit:number;carrierDestination:number;carrierDelivered:number;carrierReturning:number}
   capital: {stockMinor:number;knownStockUnits:number;unknownStockUnits:number;supplierOutstandingMinor:number;supplierOverdueMinor:number;nextDueDate?:string;codOutstandingLak:number;unreadLeadAlerts:number;openOlderThan3Days:number}
   funnel?: {rows:{channel:string;conversations:number;convertedConversations:number;orders:number;delivered:number;settled:number}[];unanswered30Days?:number}
@@ -151,6 +152,11 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
           <div><strong>{{snapshot.dailyDispatch.carrierReturning}}</strong><span>{{tr('ຕີກັບ','ตีกลับ','Returns')}}</span></div>
         </div>
         <NuxtLink to="/orders/carrier-history">{{tr('ບິນເກົ່າ ແລະ Tracking ທັງໝົດ','บิลเก่าและ Tracking ทั้งหมด','All carrier history')}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
+      </section>
+      <section v-if="snapshot.carrierFollowups" class="owner-panel" data-testid="carrier-followups">
+        <header class="owner-section-head"><h2>{{tr('ຕິດຕາມ COD ຄ້າງສົ່ງ','ติดตาม COD ค้างส่ง','COD follow-up')}}</h2><NuxtLink to="/orders?followup=1">{{tr('ເບິ່ງລາຍການ','ดูรายการ','View queue')}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink></header>
+        <p class="owner-note">{{tr('ນັບຈາກເວລາສົ່ງມອບ ຫຼື ສາຂາຮັບຈິງ; ບິນ Packdee ເທົ່ານັ້ນ','นับจากส่งมอบหรือสาขารับจริง เฉพาะบิล Packdee','From actual handoff or origin acceptance; Packdee bills only')}}</p>
+        <div class="daily-dispatch-metrics"><div><strong>{{snapshot.carrierFollowups.days3}}</strong><span>3–4 {{tr('ມື້','วัน','days')}}</span></div><div><strong>{{snapshot.carrierFollowups.days5}}</strong><span>5–6 {{tr('ມື້','วัน','days')}}</span></div><div><strong>{{snapshot.carrierFollowups.days7}}</strong><span>7+ {{tr('ມື້','วัน','days')}}</span></div><div><strong>{{snapshot.carrierFollowups.returning}}</strong><span>{{tr('ກຳລັງຕີກັບ','กำลังตีกลับ','Returning')}}</span></div></div>
       </section>
       <p class="owner-note owner-period">{{ snapshot.filter.from }} – {{ snapshot.filter.through }} · ICT · {{ snapshot.filter.currency }}
         <template v-if="snapshot.filter.channel"> · {{ channels.find(item => item.value === snapshot?.filter.channel)?.label }}</template>
