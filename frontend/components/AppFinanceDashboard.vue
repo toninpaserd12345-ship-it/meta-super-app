@@ -77,8 +77,8 @@ const actualNetReference=computed(()=>{
  return a.knownOrderContribution-profit.value.cash.overhead-adEstimate.value
 })
 const actualShownProfit=computed(()=>actual.value?.netProfit??actualNetReference.value)
-const profitTone=computed(()=>actualShownProfit.value==null?'unknown':actualShownProfit.value<0?'loss':'gain')
-const profitTitle=computed(()=>actualShownProfit.value==null?tr('ກຳໄລ / ຂາດທຶນ','กำไร / ขาดทุน','Profit / loss'):actualShownProfit.value<0?tr('ຂາດທຶນສຸດທິ','ขาดทุนสุทธิ','Net loss'):tr('ກຳໄລສຸດທິ','กำไรสุทธิ','Net profit'))
+const profitTone=computed(()=>actualShownProfit.value==null?'unknown':actualShownProfit.value<0?'loss':actualShownProfit.value===0?'break-even':'gain')
+const profitTitle=computed(()=>actualShownProfit.value==null?tr('ກຳໄລ / ຂາດທຶນ','กำไร / ขาดทุน','Profit / loss'):actualShownProfit.value<0?tr('ຂາດທຶນສຸດທິ','ขาดทุนสุทธิ','Net loss'):actualShownProfit.value===0?tr('ຄຸ້ມທຶນ','คุ้มทุน','Break-even'):tr('ກຳໄລສຸດທິ','กำไรสุทธิ','Net profit'))
 const actualUsesLiveAds=computed(()=>actual.value?.netProfit==null&&actualNetReference.value!==null)
 const actualCosts=computed(()=>[
  {name:tr('ຕົ້ນທຶນສິນຄ້າ','ต้นทุนสินค้า','Product cost'),value:actual.value?.productCost},

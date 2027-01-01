@@ -106,6 +106,9 @@ func (out *CollectedProfit) add(o db.OrderModel, cash attributionCash, bank stat
 		out.Missing["carrier_collection_unverified"]++
 	}
 	if cash.receipt == 0 && effective.Gross == 0 && cash.refund == 0 {
+		if o.FulfillmentStatus == "delivered" && !o.IsCOD && o.TotalAmount > 0 {
+			out.Missing["delivered_payment_unverified"]++
+		}
 		if o.FulfillmentStatus == "returned" || o.FulfillmentStatus == "cancelled" && o.DeliveryTracking != "" {
 			out.addNonSaleCosts(o, inspected)
 		}

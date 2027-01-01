@@ -63,3 +63,12 @@ func TestNonSaleReturnAndAdvanceCosts(t *testing.T) {
 		t.Fatalf("advance: %+v forecast: %+v", a, f)
 	}
 }
+
+func TestDeliveredUnpaidRequiresReview(t *testing.T) {
+	var actual CollectedProfit
+	order := db.OrderModel{Currency: "LAK", DeliveryCourier: "Store Pickup", FulfillmentStatus: "delivered", TotalAmount: 100, PaymentStatus: "unpaid"}
+	actual.add(order, attributionCash{}, statementCOD{}, carrier.MerchantParcel{}, nil)
+	if actual.Gross != 0 || actual.Missing["delivered_payment_unverified"] != 1 {
+		t.Fatalf("unpaid physical pickup: %+v", actual)
+	}
+}

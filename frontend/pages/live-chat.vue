@@ -2,6 +2,7 @@
 import {isInbound,isOutgoing,normalizeChatTime,mergeChatSeq,unreadCount,latestInboundSeq,type ReadCursor} from '~/utils/chat-unread'
 import {splitChatLinks,singleNativeChatLink} from '~/utils/chat-links'
 import {formatPlainProductPrice} from '~/utils/product-price-text'
+import {displayOrderNotice} from '~/utils/chat-order-notice'
 import {canSubmitComposer,shouldClearComposerDraft} from '~/utils/chat-composer'
 import {businessDateKey,formatBusinessTime} from '~/utils/business-time'
 import {initialCheckoutVariant} from '~/utils/checkout-variant'
@@ -1075,6 +1076,7 @@ const statusCounts = computed(() => {
 function inboxPreview(item:ConversationSummary){
  const m=item.lastMessage
  if(!m)return l({lo:'ຍັງບໍ່ມີຂໍ້ຄວາມ',th:'ยังไม่มีข้อความ',en:'No messages'})
+ if(m.type==='order_created'&&m.platform==='system')return displayOrderNotice(m.message,m.type,m.platform)
  const media:Record<string,string>={image:l({lo:'ຮູບພາບ',th:'รูปภาพ',en:'Photo'}),video:l({lo:'ວິດີໂອ',th:'วิดีโอ',en:'Video'}),audio:l({lo:'ຂໍ້ຄວາມສຽງ',th:'ข้อความเสียง',en:'Voice message'}),file:l({lo:'ໄຟລ໌',th:'ไฟล์',en:'File'})}
  return (isOutgoing(m)?l({lo:'ຮ້ານ: ',th:'ร้าน: ',en:'You: '}):'')+(media[m.type]||m.message||'…')
 }
@@ -1744,7 +1746,7 @@ const formatTime = (ts: string) => {
             :key="msg.id"
             v-memo="[msg,joinsPrevious,joinsNext,activeSenderSummary?.senderPic,locale,isMounted]"
             class="message-bubble"
-            :class="[isOutgoing(msg)?'outgoing':'incoming',{'joins-previous':joinsPrevious,'joins-next':joinsNext}]"
+            :class="[msg.type==='order_created'&&msg.platform==='system'?'system-event':isOutgoing(msg)?'outgoing':'incoming',{'joins-previous':joinsPrevious,'joins-next':joinsNext}]"
           >
             <span v-if="!isOutgoing(msg)&&!joinsNext" class="mobile-message-avatar" aria-hidden="true"><img v-if="activeSenderSummary?.senderPic" :src="activeSenderSummary.senderPic" alt=""/><v-icon v-else icon="mdi-account-circle-outline" size="23"/></span>
             <div class="bubble-content" :class="{'bubble-media':msg.type==='image'||msg.type==='video'}">
@@ -1795,7 +1797,7 @@ const formatTime = (ts: string) => {
               </div>
               <audio v-else-if="msg.type === 'audio' && msg.message" :src="msg.message" controls class="message-audio"/>
               <span v-else-if="msg.type === 'image'" class="media-placeholder">{{locale==='lo'?'ຮູບພາບ':'Image'}}</span>
-              <span v-else class="chat-text-parts"><template v-for="(part,i) in splitChatLinks(msg.message)" :key="i"><a v-if="part.url" class="chat-link-button" :href="part.url" target="_blank" rel="noopener noreferrer" :title="part.text"><v-icon icon="mdi-link" size="16"/><span>{{l({lo:'ເປີດ Link',th:'เปิดลิงก์',en:'Open link'})}}<small>{{part.host}}</small></span><v-icon icon="mdi-open-in-new" size="16"/></a><span v-else>{{part.text}}</span></template></span>
+              <span v-else class="chat-text-parts"><template v-for="(part,i) in splitChatLinks(displayOrderNotice(msg.message,msg.type,msg.platform))" :key="i"><a v-if="part.url" class="chat-link-button" :href="part.url" target="_blank" rel="noopener noreferrer" :title="part.text"><v-icon icon="mdi-link" size="16"/><span>{{l({lo:'ເປີດ Link',th:'เปิดลิงก์',en:'Open link'})}}<small>{{part.host}}</small></span><v-icon icon="mdi-open-in-new" size="16"/></a><span v-else>{{part.text}}</span></template></span>
             </div>
             <div class="bubble-time">{{ formatTime(msg.timestamp) }}</div>
             <div v-if="msg.localState" class="outbox-state" :class="msg.localState" role="status">
@@ -4225,6 +4227,7 @@ const formatTime = (ts: string) => {
   .chat-main .message-bubble.joins-previous{margin-top:-3px}
 }
 .chat-main .message-bubble .bubble-content.bubble-media{padding:0;background:transparent;border:0}.chat-media-wrapper .message-image{max-width:min(280px,65vw);max-height:260px;width:auto;height:auto;object-fit:contain}.chat-media-wrapper .media-view-btn{width:44px;height:44px;display:grid;place-items:center}.quick-tap-chip{min-height:44px}.quick-tap-chip .chip-text{max-width:180px;overflow:hidden;text-overflow:ellipsis}
+.chat-main .message-bubble.system-event{align-self:center;align-items:center;max-width:94%;margin:8px 0;padding:0}.chat-main .message-bubble.system-event .bubble-content{color:var(--color-text-secondary);background:var(--color-surface-soft,#f2f4f7);border:1px solid var(--color-border-subtle,#dce2ea);font-size:12px;line-height:1.5;text-align:center;padding:5px 10px;border-radius:10px}.chat-main .message-bubble.system-event .bubble-time{display:none}
 </style>
 
 <style scoped>.quick-fields{border:0;padding:0;margin:0;min-width:0;display:contents}.inbox-filter-toggle {display:inline-flex;align-items:center;gap:5px;min-height:44px;min-width:44px;border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-text-secondary);border-radius:8px;padding:0 9px;cursor:pointer;font-size:13px}

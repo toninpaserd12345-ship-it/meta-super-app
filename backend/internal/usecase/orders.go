@@ -806,7 +806,7 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			senderOrPhone = in.CustomerPhone
 		}
 		if senderOrPhone != "" {
-			memo := fmt.Sprintf("[Order %s] ຍອດລວມ: %.2f %s · ສະຖານະ: %s", orderNumber, order.TotalAmount, order.Currency, order.FulfillmentStatus)
+			memo := fmt.Sprintf("[Order %s] ຍອດລວມ: %s · ສະຖານະ: %s", orderNumber, formatOrderDisplayAmount(order.TotalAmount, order.Currency), order.FulfillmentStatus)
 			statusVal := "purchased"
 			_, _ = u.leads.UpdateLeadDetails(ctx, accountID, senderOrPhone, LeadDetailsInput{
 				Name:    &in.CustomerName,
@@ -860,7 +860,7 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			PageID:     order.PageID,
 			SenderID:   order.SenderID,
 			SenderName: order.CustomerName,
-			Message:    fmt.Sprintf("⚡ ອໍເດີໃໝ່ %s: %.2f %s", order.OrderNumber, order.TotalAmount, order.Currency),
+			Message:    fmt.Sprintf("ອໍເດີໃໝ່ %s: %s", order.OrderNumber, formatOrderDisplayAmount(order.TotalAmount, order.Currency)),
 			Type:       "order_created",
 			Timestamp:  fmt.Sprintf("%d", time.Now().UnixMilli()),
 			Platform:   "system",

@@ -24,3 +24,9 @@ assert.match(source,/document.visibilityState!=='visible'\|\|!document.hasFocus\
 assert.match(source,/actor!==user.value\?\.id/)
 assert.match(source,/readFilter.value==='unread'/)
 console.log('PASS unread counts use actual inbound messages, dedup, persistent sequence and visible read guard')
+
+// Internal order notifications are formatted independently of customer text.
+const noticeSrc=readFileSync(new URL('../utils/chat-order-notice.ts',import.meta.url),'utf8')
+const {displayOrderNotice}=Function(ts.transpile(noticeSrc.replace('export function','function'),{target:ts.ScriptTarget.ES2022})+';return {displayOrderNotice}')()
+assert.equal(displayOrderNotice('⚡ ອໍເດີໃໝ່ ORD-20270102-TEST: 100000.00 LAK','order_created','system'),'ອໍເດີໃໝ່ ORD-20270102-TEST: 100,000 LAK')
+assert.equal(displayOrderNotice('100000.00 LAK','text','whatsapp'),'100000.00 LAK')
