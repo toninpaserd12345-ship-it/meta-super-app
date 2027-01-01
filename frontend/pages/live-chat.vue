@@ -449,12 +449,16 @@ const selectConversation = (senderId: string) => {
   activeSender.value = senderId
   readTarget.value=senderId;scrollToBottom();scheduleRead()
   if (typeof window !== 'undefined' && window.innerWidth <= 640) {
+    // Only a user-initiated conversation selection requests the OS keyboard.
+    // Focus during the Vue DOM flush, before async navigation or network work.
+    nextTick(()=>{if(activeSender.value===senderId)focusComposer()})
     const target={query:{...route.query,c:senderId}}
     if(route.query.c)void router.replace(target);else void router.push(target)
   }
 }
 
 const goBackToList = () => {
+  composerInput.value?.blur()
   activeSender.value = null
   if (route.query.c) {
     const q = { ...route.query }
