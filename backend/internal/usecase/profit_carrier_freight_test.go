@@ -79,10 +79,31 @@ func TestRedispatchFreightIsSeparateEvidence(t *testing.T) {
 	row := carrier.MerchantParcel{ID: "9", TrackingID: "child", OriginReceiveDate: &origin, ChargeOnShop: &one, PackagePrice: &price, ItemStatus: "ORIGIN_BRANCH_RECEIVED_FORWARD"}
 	row.Customer.ID = "4"
 	var f ProfitCarrierFreight
-	f.observeRedispatch(o, c, row)
+	f.observeRedispatch(o, c, row, true)
 	c.AssociationKind = "carrier_rekey"
-	f.observeRedispatch(o, c, row)
+	f.observeRedispatch(o, c, row, true)
 	if f.RedispatchKIP != 12 || f.RedispatchShopKIP != 12 || f.RedispatchPending != 1 || f.MerchantKIP != 0 {
 		t.Fatalf("child evidence: %+v", f)
+	}
+}
+
+func TestRedispatchShopCostAllocatedOnlyWithNoOverlap(t *testing.T) {
+	origin := "2027-01-01"
+	one, zero := 1, 0
+	price := 12000.0
+	o := db.OrderModel{Currency: "LAK", DeliveryCourier: "Anousith Express"}
+	child := db.CarrierRedispatch{AssociationKind: "redispatch", Merchant: "4", Tracking: "child", ParcelID: "9"}
+	row := carrier.MerchantParcel{ID: "9", TrackingID: "child", OriginReceiveDate: &origin, ChargeOnShop: &one, IsBackward: &zero, PackagePrice: &price, ItemStatus: "ORIGIN_BRANCH_RECEIVED_FORWARD"}
+	row.Customer.ID = "4"
+	var f ProfitCarrierFreight
+	if n := f.observeRedispatch(o, child, row, false); n != 12000 || f.RedispatchAllocatedKIP != 12000 || f.RedispatchPending != 0 {
+		t.Fatalf("safe distinct forward cost: %+v", f)
+	}
+	if n := f.observeRedispatch(o, child, row, true); n != 0 || f.RedispatchPending != 1 || f.RedispatchAllocatedKIP != 12000 {
+		t.Fatalf("overlap: %+v", f)
+	}
+	row.ChargeOnShop = &zero
+	if n := f.observeRedispatch(o, child, row, false); n != 0 || f.RedispatchPending != 2 {
+		t.Fatalf("unknown payer: %+v", f)
 	}
 }

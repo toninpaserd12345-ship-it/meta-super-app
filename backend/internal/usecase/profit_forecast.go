@@ -3,14 +3,15 @@ package usecase
 import db "github.com/meta-super-app/backend/internal/infrastructure/database"
 
 type ProfitForecast struct {
-	Orders        int            `json:"orders"`
-	Gross         int64          `json:"gross"`
-	ProductCost   int64          `json:"productCost"`
-	Shipping      int64          `json:"shipping"`
-	Fees          int64          `json:"fees"`
-	ReturnFreight int64          `json:"returnFreight"`
-	Packaging     int64          `json:"packaging"`
-	Missing       map[string]int `json:"missing"`
+	Orders            int            `json:"orders"`
+	Gross             int64          `json:"gross"`
+	ProductCost       int64          `json:"productCost"`
+	Shipping          int64          `json:"shipping"`
+	Fees              int64          `json:"fees"`
+	ReturnFreight     int64          `json:"returnFreight"`
+	RedispatchFreight int64          `json:"redispatchFreight"`
+	Packaging         int64          `json:"packaging"`
+	Missing           map[string]int `json:"missing"`
 }
 
 // Forecast is based on order-date snapshots; use actual freight when recorded,

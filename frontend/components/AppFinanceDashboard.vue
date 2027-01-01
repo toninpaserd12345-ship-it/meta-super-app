@@ -3,9 +3,9 @@ const props=defineProps<{overview?:{from:string;through:string;totals:{currency:
 const {activeAccount,can}=useAuth(),{l}=useLocale(),route=useRoute()
 const tr=(lo:string,th:string,en:string)=>l({lo,th,en})
 const currency=ref(['LAK','THB','USD'].includes(String(route.query.currency))?String(route.query.currency):'LAK')
-type ActualProfit={gross:number;refunds:number;directReceipts:number;bankCodGross:number;carrierCollectedAwaitingBank:number;productCost:number;shipping:number;fees:number;returnFreight:number;packaging:number;knownOrderContribution:number;completedOrders:number;collectedOrders:number;missing:Record<string,number>;sources?:Record<string,number>;netProfit:number|null}
-type Forecast={orders:number;gross:number;productCost:number;shipping:number;fees:number;returnFreight:number;packaging:number;missing:Record<string,number>}
-type CarrierFreight={knownParcels:number;originKip:number;destinationKip:number;merchantKip:number;originShopKip?:number;codDeductedKip?:number;receiverSeparateKip:number;pendingAllocationKip:number;unknownOrders:number;redispatchKip?:number;redispatchShopKip?:number;redispatchPending?:number;redispatchKnown?:number}
+type ActualProfit={gross:number;refunds:number;directReceipts:number;bankCodGross:number;carrierCollectedAwaitingBank:number;productCost:number;shipping:number;fees:number;returnFreight:number;redispatchFreight?:number;packaging:number;knownOrderContribution:number;completedOrders:number;collectedOrders:number;missing:Record<string,number>;sources?:Record<string,number>;netProfit:number|null}
+type Forecast={orders:number;gross:number;productCost:number;shipping:number;fees:number;returnFreight:number;redispatchFreight?:number;packaging:number;missing:Record<string,number>}
+type CarrierFreight={knownParcels:number;originKip:number;destinationKip:number;merchantKip:number;originShopKip?:number;codDeductedKip?:number;receiverSeparateKip:number;pendingAllocationKip:number;unknownOrders:number;redispatchKip?:number;redispatchShopKip?:number;redispatchPending?:number;redispatchKnown?:number;redispatchAllocatedKip?:number}
 type Profit={carrierFreight?:CarrierFreight;collected?:ActualProfit;forecast?:Forecast;filter:{from:string;through:string;currency:string};operatingContribution:number|null;savedSpend:number|null;cohort:Record<string,number>;cash:Record<string,number>;missing:Record<string,number>}
 type Source={source:string;deliveredGrossMinor:number;shippedEstimateMinor:number;returnedGrossMinor:number;receiptMinor:number;codNetLak:number;refundMinor:number}
 type Revenue={sources:Source[];deliveredGrossMinor:number;shippedEstimateMinor:number;returnedGrossMinor:number;deliveredOrders:number;shippedOrders:number;returnedOrders:number}
@@ -67,7 +67,7 @@ const forecast=computed(()=>profit.value?.forecast)
 const actualTotal=computed(()=>actual.value?actual.value.gross-actual.value.refunds:null)
 const actualMissing=computed(()=>Object.values(actual.value?.missing||{}).reduce((sum,n)=>sum+n,0))
 const forecastMissing=computed(()=>Object.values(forecast.value?.missing||{}).reduce((sum,n)=>sum+n,0))
-const forecastBeforeAds=computed(()=>forecast.value&&profit.value&&valid(profit.value.cash.overhead)?forecast.value.gross-forecast.value.productCost-forecast.value.shipping-forecast.value.fees-forecast.value.returnFreight-forecast.value.packaging-profit.value.cash.overhead-(profit.value.cash.advanceCostAllocated||0):null)
+const forecastBeforeAds=computed(()=>forecast.value&&profit.value&&valid(profit.value.cash.overhead)?forecast.value.gross-forecast.value.productCost-forecast.value.shipping-forecast.value.fees-forecast.value.returnFreight-(forecast.value.redispatchFreight||0)-forecast.value.packaging-profit.value.cash.overhead-(profit.value.cash.advanceCostAllocated||0):null)
 const forecastNet=computed(()=>forecastBeforeAds.value!==null&&currency.value==='LAK'&&adEstimate.value!==null?forecastBeforeAds.value-adEstimate.value:null)
 const actualNetReference=computed(()=>{
  const a=actual.value
@@ -85,6 +85,7 @@ const actualCosts=computed(()=>[
  {name:tr('ຄ່າສົ່ງ','ค่าขนส่ง','Shipping'),value:actual.value?.shipping},
  {name:tr('ຄ່າທຳນຽມ','ค่าธรรมเนียม','Fees'),value:actual.value?.fees},
  {name:tr('ຄ່າຕີກັບ','ค่าตีกลับ','Return freight'),value:actual.value?.returnFreight},
+ ...(actual.value?.redispatchFreight?[{name:tr('ຄ່າຝາກຕໍ່','ค่าฝากส่งต่อ','Redispatch freight'),value:actual.value.redispatchFreight}]:[]),
  ...(profit.value?.cash?.advanceCostAllocated?[{name:tr('ຄ່າຫັກ COD ເງິນຮ້ານ','ค่าหัก COD เงินร้าน','Merchant advance deductions'),value:profit.value.cash.advanceCostAllocated}]:[]),
  {name:tr('ຄ່າຫຸ້ມຫໍ່','ค่าบรรจุภัณฑ์','Packaging'),value:actual.value?.packaging},
  {name:tr('ຄ່າ Ads + VAT','ค่า Ads + VAT','Ads + VAT'),value:adEstimate.value},
@@ -95,6 +96,7 @@ const forecastCosts=computed(()=>[
  {name:tr('ຄ່າສົ່ງ','ค่าขนส่ง','Shipping'),value:forecast.value?.shipping},
  {name:tr('ຄ່າທຳນຽມ','ค่าธรรมเนียม','Fees'),value:forecast.value?.fees},
  {name:tr('ຄ່າຕີກັບ','ค่าตีกลับ','Return freight'),value:forecast.value?.returnFreight},
+ ...(forecast.value?.redispatchFreight?[{name:tr('ຄ່າຝາກຕໍ່','ค่าฝากส่งต่อ','Redispatch freight'),value:forecast.value.redispatchFreight}]:[]),
  ...(profit.value?.cash?.advanceCostAllocated?[{name:tr('ຄ່າຫັກ COD ເງິນຮ້ານ','ค่าหัก COD เงินร้าน','Merchant advance deductions'),value:profit.value.cash.advanceCostAllocated}]:[]),
  {name:tr('ຄ່າຫຸ້ມຫໍ່','ค่าบรรจุภัณฑ์','Packaging'),value:forecast.value?.packaging},
  {name:tr('ຄ່າ Ads + VAT','ค่า Ads + VAT','Ads + VAT'),value:adEstimate.value},
@@ -124,13 +126,13 @@ const link=(path:string)=>({path,query:period.value||{}})
     </dl>
     <h4>{{tr('ຫັກຕົ້ນທຶນແລະຄ່າໃຊ້ຈ່າຍ','หักต้นทุนและค่าใช้จ่าย','Less costs and expenses')}}</h4>
     <dl class="statement-lines"><template v-for="row in actualCosts" :key="row.name"><dt>{{row.name}}</dt><dd>− {{money(row.value)}}</dd></template></dl>
-    <div v-if="currency==='LAK'&&profit?.carrierFreight&&(profit.carrierFreight.knownParcels||profit.carrierFreight.unknownOrders||profit.carrierFreight.redispatchPending)" class="statement-mini freight-evidence">
+    <div v-if="currency==='LAK'&&profit?.carrierFreight&&(profit.carrierFreight.knownParcels||profit.carrierFreight.unknownOrders||profit.carrierFreight.redispatchPending||profit.carrierFreight.redispatchKnown)" class="statement-mini freight-evidence">
       <span>{{tr('ຄ່າຮ້ານຈ່າຍຈາກ Anousith','ค่าส่งร้านจ่ายจาก Anousith','Verified Anousith shop freight')}}</span><b>{{profit.carrierFreight.knownParcels?money(profit.carrierFreight.merchantKip,'LAK'):'—'}}</b>
       <span>{{tr('ຄ່າຕົ້ນທາງຮ້ານຈ່າຍ','ร้านจ่ายต้นทาง','Origin shop-paid')}}</span><b>{{profit.carrierFreight.knownParcels?money(profit.carrierFreight.originShopKip,'LAK'):'—'}}</b>
       <span>{{tr('ຄ່າສົ່ງຫັກໃນ COD','ค่าส่งหัก COD','COD-deducted freight')}}</span><b>{{profit.carrierFreight.knownParcels?money(profit.carrierFreight.codDeductedKip,'LAK'):'—'}}</b>
       <span>{{tr('ຄ່າລູກຄ້າຈ່າຍປາຍທາງ','ค่าส่งลูกค้าจ่ายปลายทาง','Receiver-paid freight')}}</span><b>{{profit.carrierFreight.knownParcels?money(profit.carrierFreight.receiverSeparateKip,'LAK'):'—'}}</b>
       <template v-if="profit.carrierFreight.unknownOrders"><span>{{tr('ຄ່າຝາກລໍກວດຜູ້ຈ່າຍ','ค่าส่งรอตรวจผู้จ่าย','Freight awaiting payer evidence')}}</span><b>{{profit.carrierFreight.pendingAllocationKip>0?money(profit.carrierFreight.pendingAllocationKip,'LAK'):tr('ລໍກວດ','รอตรวจ','Unverified')}} · {{profit.carrierFreight.unknownOrders}}</b></template>
-      <template v-if="profit.carrierFreight.redispatchPending"><span>{{tr('ຄ່າຝາກຕໍ່ຈາກບິນໃໝ່','ค่าส่งต่อจากบิลใหม่','Redispatch actual fees')}}</span><b>{{money(profit.carrierFreight.redispatchKnown?profit.carrierFreight.redispatchKip:null)}}</b><span>{{tr('ຮ້ານຈ່າຍ · ລໍກວດຄ່າຊ້ຳ','ร้านจ่าย · รอตรวจต้นทุนซ้ำ','Shop-paid · check cost overlap')}}</span><b>{{money(profit.carrierFreight.redispatchKnown?profit.carrierFreight.redispatchShopKip:null)}} · {{profit.carrierFreight.redispatchPending}}</b></template>
+      <template v-if="profit.carrierFreight.redispatchPending||profit.carrierFreight.redispatchKnown"><span>{{tr('ຄ່າຝາກຕໍ່ຈາກບິນໃໝ່','ค่าส่งต่อจากบิลใหม่','Redispatch actual fees')}}</span><b>{{money(profit.carrierFreight.redispatchKnown?profit.carrierFreight.redispatchKip:null)}}</b><span>{{tr('ຮ້ານຈ່າຍຄ່າຝາກຕໍ່','ร้านจ่ายค่าส่งต่อ','Shop-paid redispatch')}}</span><b>{{money(profit.carrierFreight.redispatchKnown?profit.carrierFreight.redispatchShopKip:null)}}</b><span>{{tr('ຫັກເປັນຕົ້ນທຶນແລ້ວ','หักเป็นต้นทุนแล้ว','Allocated to cost')}}</span><b>{{money(profit.carrierFreight.redispatchAllocatedKip)}}</b><template v-if="profit.carrierFreight.redispatchPending"><span>{{tr('ລໍກວດການຫັກຊ້ຳ','รอตรวจหักซ้ำ','Awaiting allocation')}}</span><b>{{profit.carrierFreight.redispatchPending}}</b></template></template>
       <small class="freight-note">{{tr('ຍອດອ້າງອີງຕາມບິນ · ບໍ່ຫັກຊ້ຳ','อ้างอิงจากบิล · ไม่หักซ้ำ','Parcel evidence · not deducted again')}}</small>
     </div>
     <div class="statement-net"><small>{{actualUsesLiveAds&&adEstimate!==0?tr('ກຳໄລຈາກຍອດຮັບ (ຄາດ Ads)','กำไรจากยอดรับ (ประมาณ Ads)','Collected profit (estimated Ads)'):tr('ກຳໄລສຸດທິຈິງ','กำไรสุทธิจริง','Actual net profit')}}</small><strong>{{busyProfit?'…':actualShownProfit==null?tr('ລໍກວດ','รอตรวจ','Unverified'):money(actualShownProfit)}}</strong><small v-if="actualUsesLiveAds">{{adEstimate===0?tr('Ads ດຶງສົດ: 0','Ads สด: 0','Live Ads: 0'):tr('Ads + VAT ຕາມເລດທີ່ກຳນົດ (ຄາດ)','Ads + VAT ตามเรตที่ตั้ง (ประมาณ)','Ads + VAT at configured reference rates')}}</small><small v-else-if="actual?.netProfit==null&&(actual?.completedOrders||actual?.knownOrderContribution)">{{tr('ກຳໄລບິນກວດແລ້ວ ກ່ອນຄ່າຮ່ວມ','กำไรบิลที่ตรวจแล้ว ก่อนค่าใช้จ่ายร่วม','Verified order profit before shared costs')}}: {{money(actual.knownOrderContribution)}}</small><small v-if="actualMissing&&!actualUsesLiveAds">{{actualMissing}} {{tr('ຈຸດລໍກວດ','จุดรอตรวจ','checks pending')}}</small></div>

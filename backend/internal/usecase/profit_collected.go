@@ -14,6 +14,7 @@ type CollectedProfit struct {
 	Shipping                     int64            `json:"shipping"`
 	Fees                         int64            `json:"fees"`
 	ReturnFreight                int64            `json:"returnFreight"`
+	RedispatchFreight            int64            `json:"redispatchFreight"`
 	Packaging                    int64            `json:"packaging"`
 	Gross                        int64            `json:"gross"`
 	Refunds                      int64            `json:"refunds"`

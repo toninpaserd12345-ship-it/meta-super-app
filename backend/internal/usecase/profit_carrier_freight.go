@@ -9,19 +9,20 @@ import (
 )
 
 type ProfitCarrierFreight struct {
-	KnownParcels         int   `json:"knownParcels"`
-	OriginKIP            int64 `json:"originKip"`
-	DestinationKIP       int64 `json:"destinationKip"`
-	MerchantKIP          int64 `json:"merchantKip"`
-	OriginShopKIP        int64 `json:"originShopKip"`
-	CODDeductedKIP       int64 `json:"codDeductedKip"`
-	ReceiverSeparateKIP  int64 `json:"receiverSeparateKip"`
-	PendingAllocationKIP int64 `json:"pendingAllocationKip"`
-	UnknownOrders        int   `json:"unknownOrders"`
-	RedispatchKIP        int64 `json:"redispatchKip"`
-	RedispatchShopKIP    int64 `json:"redispatchShopKip"`
-	RedispatchPending    int   `json:"redispatchPending"`
-	RedispatchKnown      int   `json:"redispatchKnown"`
+	KnownParcels           int   `json:"knownParcels"`
+	OriginKIP              int64 `json:"originKip"`
+	DestinationKIP         int64 `json:"destinationKip"`
+	MerchantKIP            int64 `json:"merchantKip"`
+	OriginShopKIP          int64 `json:"originShopKip"`
+	CODDeductedKIP         int64 `json:"codDeductedKip"`
+	ReceiverSeparateKIP    int64 `json:"receiverSeparateKip"`
+	PendingAllocationKIP   int64 `json:"pendingAllocationKip"`
+	UnknownOrders          int   `json:"unknownOrders"`
+	RedispatchKIP          int64 `json:"redispatchKip"`
+	RedispatchShopKIP      int64 `json:"redispatchShopKip"`
+	RedispatchPending      int   `json:"redispatchPending"`
+	RedispatchKnown        int   `json:"redispatchKnown"`
+	RedispatchAllocatedKIP int64 `json:"redispatchAllocatedKip"`
 }
 
 func acceptedCarrierFee(o db.OrderModel, p carrier.MerchantParcel) (int64, bool) {
@@ -155,26 +156,52 @@ func carrierProfitChildren(tx *gorm.DB, account string, orders []db.OrderModel) 
 	return out, nil
 }
 
-// A replacement/rekey is not a fresh fee. For genuinely forwarded parcels,
-// display the distinct accepted charge. Do not allocate it twice against an
-// original order whose return or shipping expense may already include it.
-func (f *ProfitCarrierFreight) observeRedispatch(o db.OrderModel, child db.CarrierRedispatch, p carrier.MerchantParcel) {
+// A replacement/rekey is not a fresh fee. A distinct forward child parcel
+// accepted by the carrier with explicit charge-on-shop evidence may be
+// allocated only if no prior expense/settlement can overlap its charge.
+func (f *ProfitCarrierFreight) observeRedispatch(o db.OrderModel, child db.CarrierRedispatch, p carrier.MerchantParcel, overlap bool) int64 {
 	if child.AssociationKind != "redispatch" {
-		return
+		return 0
 	}
 	f.RedispatchPending++
 	if child.Merchant == "" || child.Merchant != p.Customer.ID.String() {
-		return
+		return 0
 	}
 	o.DeliveryTracking = child.Tracking
 	o.CarrierParcelID = child.ParcelID
 	fee, ok := acceptedCarrierFee(o, p)
 	if !ok {
-		return
+		return 0
 	}
 	f.RedispatchKnown++
 	f.RedispatchKIP += fee
-	if *p.ChargeOnShop == 1 {
-		f.RedispatchShopKIP += fee
+	if *p.ChargeOnShop != 1 {
+		return 0
 	}
+	f.RedispatchShopKIP += fee
+	if overlap || p.IsBackward == nil || *p.IsBackward != 0 {
+		return 0
+	}
+	f.RedispatchPending--
+	f.RedispatchAllocatedKIP += fee
+	return fee
+}
+func redispatchCostConflicts(tx *gorm.DB, account string, children map[string][]db.CarrierRedispatch) (map[string]bool, error) {
+	out := map[string]bool{}
+	ids := []string{}
+	for id := range children {
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []struct{ OrderID string }
+	err := tx.Table("cod_supplement_lines s").Select("DISTINCT a.order_id").Joins("JOIN cod_advances a ON a.id=s.advance_id AND a.account_id=s.account_id").Where("s.account_id=? AND a.order_id IN ? AND s.source=? AND (s.freight_lak>0 OR s.fee_lak>0)", account, ids, CODAdvanceRecovery).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		out[r.OrderID] = true
+	}
+	return out, nil
 }

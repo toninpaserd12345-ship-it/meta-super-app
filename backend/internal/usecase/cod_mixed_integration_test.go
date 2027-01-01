@@ -101,6 +101,10 @@ func TestMixedCODLedgerDB(t *testing.T) {
 	if err = allocateAdvanceCosts(g, a, start, end, &profit); err != nil || profit.Cash.AdvanceCostAllocated != 0 || profit.Missing["advance_deduction_review"] != 1 {
 		t.Fatalf("possible double deduction: %+v %v", profit, err)
 	}
+	conflicts, err := redispatchCostConflicts(g, a, map[string][]db.CarrierRedispatch{returned.ID: nil, delivered.ID: nil})
+	if err != nil || !conflicts[returned.ID] || conflicts[delivered.ID] {
+		t.Fatalf("redispatch overlap by merchant advance: %+v %v", conflicts, err)
+	}
 	in.Reference = "statement-2"
 	in.BankReference = "deposit-2"
 	if _, e = u.RecordCODRemittance(ctx, a, "owner", in); e == nil {

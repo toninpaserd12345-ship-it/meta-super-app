@@ -52,10 +52,11 @@ type ProfitStatementCohort struct {
 	OtherProductCost       int64 `json:"otherProductCost"`
 	KnownProductCostOrders int   `json:"knownProductCostOrders"`
 
-	Shipping      int64 `json:"shipping"`
-	Fees          int64 `json:"fees"`
-	ReturnFreight int64 `json:"returnFreight"`
-	Packaging     int64 `json:"packaging"`
+	Shipping          int64 `json:"shipping"`
+	Fees              int64 `json:"fees"`
+	ReturnFreight     int64 `json:"returnFreight"`
+	RedispatchFreight int64 `json:"redispatchFreight"`
+	Packaging         int64 `json:"packaging"`
 }
 
 type ProfitStatement struct {
@@ -154,7 +155,7 @@ func (u *Orders) ProfitStatement(ctx context.Context, account string, f ProfitSt
 		out.finalizeCollectedProfit()
 		if len(out.Missing) == 0 && out.SavedSpend != nil {
 			c := out.Cohort
-			contribution := c.Sales - c.Refunds - c.COGS + c.RecoveredCOGS - c.Shipping - c.Fees - c.ReturnFreight - c.Packaging - out.Cash.AdvanceCostAllocated - *out.SavedSpend - out.Cash.Overhead
+			contribution := c.Sales - c.Refunds - c.COGS + c.RecoveredCOGS - c.Shipping - c.Fees - c.ReturnFreight - c.RedispatchFreight - c.Packaging - out.Cash.AdvanceCostAllocated - *out.SavedSpend - out.Cash.Overhead
 			out.OperatingContribution = &contribution
 		}
 		return nil
@@ -248,9 +249,21 @@ func loadStatementCohort(tx *gorm.DB, account string, orders []db.OrderModel, ou
 	if err != nil {
 		return err
 	}
+	conflicts, err := redispatchCostConflicts(tx, account, children)
+	if err != nil {
+		return err
+	}
 	for _, o := range orders {
+		// Parent-level fees can include redispatch costs. Do not assume they
+		// are distinct from the child fee. No actual cost is persisted here.
+		bank := cod[o.ID]
+		overlap := conflicts[o.ID] || out.Cash.ShippingPayments > 0 || o.ReturnFee > 0 || (o.ActualShipping != nil && *o.ActualShipping > 0) || (o.Fees != nil && *o.Fees > 0) || bank.Freight > 0 || bank.Fee > 0
 		for _, child := range children[o.ID] {
-			out.CarrierFreight.observeRedispatch(o, child, carrierEvidence[child.Tracking])
+			cost := out.CarrierFreight.observeRedispatch(o, child, carrierEvidence[child.Tracking], overlap)
+			out.Cohort.RedispatchFreight += cost
+			out.Collected.RedispatchFreight += cost
+			out.Collected.KnownOrderContribution -= cost
+			out.Forecast.RedispatchFreight += cost
 		}
 		o = out.CarrierFreight.apply(o, carrierEvidence[o.DeliveryTracking], cod[o.ID], len(children[o.ID]) > 0)
 		out.addCohortOrder(o, cash[o.ID], cod[o.ID], recovered)
@@ -258,6 +271,7 @@ func loadStatementCohort(tx *gorm.DB, account string, orders []db.OrderModel, ou
 		out.Forecast.add(o, recovered)
 	}
 	if out.CarrierFreight.RedispatchPending > 0 {
+		out.Missing["redispatch_fee_allocation"] += out.CarrierFreight.RedispatchPending
 		out.Collected.Missing["redispatch_fee_allocation"] += out.CarrierFreight.RedispatchPending
 		out.Forecast.Missing["redispatch_fee_allocation"] += out.CarrierFreight.RedispatchPending
 	}
