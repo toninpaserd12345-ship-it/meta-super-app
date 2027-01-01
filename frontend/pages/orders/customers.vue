@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { businessDateKey, formatBusinessDate } from "~/utils/business-time"
+import { reportDateRange, businessDateKey, formatBusinessDate } from "~/utils/business-time"
 definePageMeta({middleware:'auth'})
 const {can,activeAccount}=useAuth(),{l}=useLocale()
 if(!can('customers:read')||!can('orders:read'))throw createError({statusCode:403})
 type Contact={phone:string;latestName:string;currency:string;orders:number;delivered:number;returned:number;pending:number;orderedTotal:number;recordedReceiptsMinor:number;recordedCodNetLak:number;lastOrderAt:string;channels:string[]}
-const today=businessDateKey(),from=ref(today.slice(0,8)+'01'),through=ref(today),data=shallowRef<{rows:Contact[];complete:boolean}>(),search=ref(''),filter=ref('all'),page=ref(1),busy=ref(false),error=ref('')
+const today=businessDateKey(),initialPeriod=reportDateRange(useRoute().query,today),from=ref(initialPeriod.from),through=ref(initialPeriod.through),data=shallowRef<{rows:Contact[];complete:boolean}>(),search=ref(''),filter=ref('all'),page=ref(1),busy=ref(false),error=ref('')
 let seq=0
 const rows=computed(()=>data.value?.rows||[])
 const filtered=computed(()=>rows.value.filter(r=>(filter.value==='all'||filter.value==='repeat'&&r.orders>1||filter.value==='returns'&&r.returned>0||filter.value==='pending'&&r.pending>0)&&(!search.value||[r.phone,r.latestName].some(x=>String(x||'').toLowerCase().includes(search.value.toLowerCase())))))

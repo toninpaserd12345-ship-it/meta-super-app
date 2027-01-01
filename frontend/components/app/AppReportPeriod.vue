@@ -5,6 +5,12 @@ const through=defineModel<string>('through',{required:true})
 const currency=defineModel<string>('currency')
 const emit=defineEmits<{apply:[]}>()
 const {l}=useLocale()
+const route=useRoute(),router=useRouter()
+function commitPeriod(){
+  const query={...route.query,from:from.value,through:through.value,...(currency.value?{currency:currency.value}:{})}
+  void router.replace({path:route.path,query,hash:route.hash})
+  emit('apply')
+}
 const customOpen=ref(false)
 const draftFrom=ref(from.value),draftThrough=ref(through.value),draftCurrency=ref(currency.value)
 function startOfSevenDays(){const date=new Date(props.today+'T00:00:00Z');date.setUTCDate(date.getUTCDate()-6);return date.toISOString().slice(0,10)}
@@ -14,9 +20,9 @@ const presets=computed(()=>[
  {label:l({lo:'ເດືອນນີ້',th:'เดือนนี้',en:'This month'}),start:props.today.slice(0,8)+'01'},
 ])
 const activePreset=computed(()=>through.value===props.today?presets.value.find(p=>p.start===from.value)?.label:undefined)
-function pick(start:string){if(props.busy)return;from.value=start;through.value=props.today;customOpen.value=false;emit('apply')}
+function pick(start:string){if(props.busy)return;from.value=start;through.value=props.today;customOpen.value=false;commitPeriod()}
 function toggle(){if(!customOpen.value){draftFrom.value=from.value;draftThrough.value=through.value;draftCurrency.value=currency.value}customOpen.value=!customOpen.value}
-function apply(){if(props.busy||!draftFrom.value||!draftThrough.value||draftFrom.value>draftThrough.value||draftThrough.value>props.today)return;from.value=draftFrom.value;through.value=draftThrough.value;if(currency.value!==undefined&&draftCurrency.value)currency.value=draftCurrency.value;customOpen.value=false;emit('apply')}
+function apply(){if(props.busy||!draftFrom.value||!draftThrough.value||draftFrom.value>draftThrough.value||draftThrough.value>props.today)return;from.value=draftFrom.value;through.value=draftThrough.value;if(currency.value!==undefined&&draftCurrency.value)currency.value=draftCurrency.value;customOpen.value=false;commitPeriod()}
 </script>
 <template>
   <div class="report-period">

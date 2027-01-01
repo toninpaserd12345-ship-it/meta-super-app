@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { businessDateKey, formatBusinessDateTime } from "~/utils/business-time"
+import { reportDateRange, businessDateKey, formatBusinessDateTime } from "~/utils/business-time"
 definePageMeta({middleware:'auth'})
 const {can,activeAccount}=useAuth(),{l}=useLocale()
 if(!can('analytics:read')||!can('settings:update'))throw createError({statusCode:403})
 type Row={provider:string;currency:string;orders:number;delivered:number;returned:number;open:number;actualFreight:number;actualFreightKnown:number;estimatedFreight:number;codOutstanding:number;codRecordedNetLak:number;returnRate?:number}
 type Observation={provider:string;observations:number;delivered:number;returned:number;unlinked:number;averageDeliveryDays?:number;deliveryTimesKnown:number;lastSync?:string}
-const today=businessDateKey(),from=ref(today.slice(0,8)+'01'),through=ref(today),data=shallowRef<{rows:Row[];observations:Observation[]}>(),busy=ref(false),error=ref('')
+const today=businessDateKey(),initialPeriod=reportDateRange(useRoute().query,today),from=ref(initialPeriod.from),through=ref(initialPeriod.through),data=shallowRef<{rows:Row[];observations:Observation[]}>(),busy=ref(false),error=ref('')
 let key=0
 const money=(n:number,c:string)=>n.toLocaleString('en-US',{maximumFractionDigits:2})+' '+c
 async function load(){

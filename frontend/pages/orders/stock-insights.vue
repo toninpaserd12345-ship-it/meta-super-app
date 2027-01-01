@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { businessDateKey } from "~/utils/business-time"
+import { reportDateRange, businessDateKey } from "~/utils/business-time"
 definePageMeta({middleware:'auth'})
 const {can,activeAccount}=useAuth(),{l}=useLocale()
 if(!can('analytics:read')||!can('settings:update'))throw createError({statusCode:403})
 type Stock={productId:string;product:string;warehouseId:string;warehouse:string;sku:string;available:number;allocated:number;deliveredUnits:number;currency:string;verifiedCostMinor?:number;catalogCostEstimate?:number;stockDays?:number;suggestedReorder?:number;baseBreakEven?:number;stockComplete:boolean;reorderCashMinor?:number;noRecordedDemand?:boolean}
-const today=businessDateKey(),from=ref(businessDateKey(Date.now()-29*86400000)),through=ref(today),leadDays=ref(7),safetyDays=ref(7),target=computed(()=>leadDays.value+safetyDays.value),overhead=ref<number|null>(null),overheadCurrency=ref("LAK"),data=shallowRef<{rows:Stock[]}>(),busy=ref(false),error=ref(''),search=ref(''),lowOnly=ref(false)
+const today=businessDateKey(),initialPeriod=reportDateRange(useRoute().query,today,businessDateKey(Date.now()-29*86400000)),from=ref(initialPeriod.from),through=ref(initialPeriod.through),leadDays=ref(7),safetyDays=ref(7),target=computed(()=>leadDays.value+safetyDays.value),overhead=ref<number|null>(null),overheadCurrency=ref("LAK"),data=shallowRef<{rows:Stock[]}>(),busy=ref(false),error=ref(''),search=ref(''),lowOnly=ref(false)
 let seq=0
 const filtered=computed(()=>(data.value?.rows||[]).filter(r=>(!lowOnly.value||r.available===0||r.suggestedReorder!=null&&r.suggestedReorder>0)&&(!search.value||[r.product,r.warehouse,r.sku].some(x=>x.toLowerCase().includes(search.value.toLowerCase())))))
 const fmt=(n:number|undefined,c:string,minor=false)=>n==null?'—':(n/(minor&&c!=='LAK'?100:1)).toLocaleString('en-US',{maximumFractionDigits:2})+' '+c

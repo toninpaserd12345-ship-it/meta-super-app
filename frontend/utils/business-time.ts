@@ -32,3 +32,13 @@ export function businessDateKey(value:DateInput=Date.now()):string {
   const p=dateParts(value)
   return p ? `${p.year}-${p.month}-${p.day}` : ''
 }
+
+// Report filter URLs contain only validated ICT calendar dates, never records.
+export function reportDateParam(value:unknown,fallback:string,today:string):string {
+  return typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&value<=today&&businessDateKey(value)===value?value:fallback
+}
+export function reportDateRange(query:{from?:unknown;through?:unknown},today:string,defaultFrom=today.slice(0,8)+'01'){
+  const through=reportDateParam(query.through,today,today)
+  const from=reportDateParam(query.from,defaultFrom,today)
+  return {from:from>through?through:from,through}
+}

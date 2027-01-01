@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { businessDateKey, formatBusinessDateTime } from "~/utils/business-time"
+import { reportDateRange, businessDateKey, formatBusinessDateTime } from "~/utils/business-time"
 definePageMeta({ middleware: 'auth' })
 const { can, activeAccount } = useAuth()
 const { l, t } = useLocale()
@@ -7,8 +7,8 @@ if (!can('orders:read') || !can('analytics:read') || !can('settings:update')) th
 
 const tr = (lo: string, th: string, en: string) => l({ lo, th, en })
 const today = businessDateKey()
-const from = ref(today.slice(0, 8) + '01')
-const through = ref(today)
+const initialPeriod=reportDateRange(useRoute().query,today)
+const from=ref(initialPeriod.from),through=ref(initialPeriod.through)
 const pending = ref(false)
 const problem = ref('')
 const report = shallowRef<Insight>()

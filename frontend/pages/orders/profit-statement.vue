@@ -16,7 +16,7 @@ interface Statement {
 }
 const today = businessDateKey()
 const route=useRoute()
-const dateParam=(value:unknown,fallback:string)=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&value<=today?value:fallback
+const dateParam=(value:unknown,fallback:string)=>reportDateParam(value,fallback,today)
 const from = ref(dateParam(route.query.from,today.slice(0,8)+'01')), through = ref(dateParam(route.query.through,today)), currency = ref(typeof route.query.currency==='string'&&['LAK','THB','USD'].includes(route.query.currency)?route.query.currency:'LAK')
 if(from.value>through.value)from.value=through.value
 const statement = shallowRef<Statement>()

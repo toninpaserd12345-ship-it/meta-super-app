@@ -27,3 +27,11 @@ for(const TZ of ['UTC','Asia/Vientiane','America/Los_Angeles','Asia/Tokyo']){
 const orderSource=readFileSync(new URL('../pages/orders/index.vue',import.meta.url),'utf8')
 assert.match(orderSource,/formatBusinessDateTime\(iso\)/)
 console.log('PASS commerce dates are consistent in SSR/device timezones and ICT year boundary')
+
+const mod={exports:{}};
+new Function('exports',source)(mod.exports);
+const {reportDateRange}=mod.exports
+assert.deepEqual(reportDateRange({from:'2026-12-26',through:'2027-01-01'},'2027-01-01'),{from:'2026-12-26',through:'2027-01-01'})
+assert.deepEqual(reportDateRange({from:'2026-02-30',through:'2028-01-01'},'2027-01-01'),{from:'2027-01-01',through:'2027-01-01'})
+assert.deepEqual(reportDateRange({from:'2027-01-01',through:'2026-12-30'},'2027-01-01'),{from:'2026-12-30',through:'2026-12-30'})
+console.log('PASS valid report date URL restoration and invalid date rejection')

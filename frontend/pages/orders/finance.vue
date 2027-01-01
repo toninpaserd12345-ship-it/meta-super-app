@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { businessDateKey, formatBusinessDate } from "~/utils/business-time"
+import { reportDateParam, businessDateKey, formatBusinessDate } from "~/utils/business-time"
 import type {ItemsResponse,Order} from '~/types/automation'
 definePageMeta({middleware:'auth'})
 const {can,activeAccount}=useAuth(),{l}=useLocale()
@@ -9,7 +9,7 @@ type Event={id:string;kind:string;reference:string;category:string;method:string
 type Overview={totals:Total[];events:Event[];from:string;through:string}
 const today=businessDateKey()
 const route=useRoute()
-const dateParam=(value:unknown,fallback:string)=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&value<=today?value:fallback
+const dateParam=(value:unknown,fallback:string)=>reportDateParam(value,fallback,today)
 const from=ref(dateParam(route.query.from,today.slice(0,8)+'01')),through=ref(dateParam(route.query.through,today)),overview=shallowRef<Overview>(),orders=shallowRef<Order[]>([])
 if(from.value>through.value)from.value=through.value
 const view=ref<'overview'|'record'|'close'>('overview')

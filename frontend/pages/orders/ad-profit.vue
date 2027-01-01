@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { businessDateKey, formatBusinessDate, formatBusinessDateTime } from "~/utils/business-time"
+import { reportDateParam, businessDateKey, formatBusinessDate, formatBusinessDateTime } from "~/utils/business-time"
 definePageMeta({ middleware: 'auth' })
 const { can, activeAccount } = useAuth()
 if (!can('analytics:read') || !can('settings:update')) throw createError({ statusCode: 403 })
@@ -20,7 +20,7 @@ interface Report {
 }
 const today = businessDateKey()
 const route=useRoute()
-const dateParam=(value:unknown,fallback:string)=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&value<=today?value:fallback
+const dateParam=(value:unknown,fallback:string)=>reportDateParam(value,fallback,today)
 const through=ref(dateParam(route.query.through,today)),from=ref(dateParam(route.query.from,today.slice(0,8)+'01')),currency=ref(typeof route.query.currency==='string'&&['LAK','THB','USD'].includes(route.query.currency)?route.query.currency:'LAK')
 if(from.value>through.value)from.value=through.value
 const report = shallowRef<Report>()

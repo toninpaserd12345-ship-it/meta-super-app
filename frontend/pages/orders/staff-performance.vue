@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { businessDateKey, formatBusinessDateTime } from "~/utils/business-time"
+import { reportDateRange, businessDateKey, formatBusinessDateTime } from "~/utils/business-time"
 definePageMeta({middleware:'auth'})
 const {can,activeAccount}=useAuth(),{l}=useLocale()
 if(!can('analytics:read')||!can('users:read'))throw createError({statusCode:403})
@@ -9,7 +9,8 @@ type Audit={id:string;actorId:string;action:string;targetId:string;detail:string
 type Result={rows:StaffRow[];rates:Rate[];audit:Audit[]}
 type Member={user:{id:string;name:string};role:string}
 const today=businessDateKey()
-const from=ref(today.slice(0,8)+'01'),through=ref(today),data=shallowRef<Result>(),members=shallowRef<Member[]>([]),staff=ref(''),percent=ref<number|string>(''),confirm=ref(false),busy=ref(false),saving=ref(false),error=ref('')
+const initialPeriod=reportDateRange(useRoute().query,today)
+const from=ref(initialPeriod.from),through=ref(initialPeriod.through),data=shallowRef<Result>(),members=shallowRef<Member[]>([]),staff=ref(''),percent=ref<number|string>(''),confirm=ref(false),busy=ref(false),saving=ref(false),error=ref('')
 let request=0
 const base='/api/proxy/api/v1/orders'
 const editable=computed(()=>can('settings:update')&&can('users:update'))
