@@ -57,9 +57,11 @@ async function updatePacking(o:Order,action:'pack'|'unpack'|'handoff'|'schedule'
 }
 const orderPaymentFilter = ref('all')
 const searchQuery = ref('')
-const billView=ref<'orders'|'bills'>('orders')
-const billRoute=useRoute()
-watch(()=>billRoute.query.view,v=>{billView.value=v==='bills'?'bills':'orders'},{immediate:true})
+const billRoute=useRoute(),billRouter=useRouter()
+const billView=computed<'orders'|'bills'>({
+ get:()=>billRoute.query.view==='bills'?'bills':'orders',
+ set:(value)=>{const query={...billRoute.query};if(value==='bills')query.view='bills';else delete query.view;void billRouter.replace({path:billRoute.path,query})}
+})
 const billViews=computed(()=>[{value:'orders' as const,label:l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})},{value:'bills' as const,label:l({lo:'ບິນທັງໝົດ',th:'บิลทั้งหมด',en:'All bills'})}])
 const selectedWarehouseFilter = ref<string>('all')
 const orderChannelFilter=ref('all')

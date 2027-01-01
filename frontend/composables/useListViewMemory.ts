@@ -1,6 +1,6 @@
 // Browser-session list state, scoped to an exact actor and workspace. Never
 // cache transactional forms, pending checkout payloads, or private records.
-export function useListViewMemory<T>(page:string,read:()=>T,apply:(value:T)=>void){
+export function useListViewMemory<T>(page:string,read:()=>T,apply:(value:T)=>void,neutralQueries:readonly string[]=[]){
  const {activeAccount,user}=useAuth()
  const route=useRoute()
  const memory=useState<Record<string,{value:unknown;scroll:number}>>('packdee:list-view-memory',()=>({}))
@@ -9,7 +9,7 @@ export function useListViewMemory<T>(page:string,read:()=>T,apply:(value:T)=>voi
  onMounted(async()=>{
   mountedKey=key()
   // Links with an explicit drill-down take precedence over remembered filters.
-  if(!mountedKey||Object.keys(route.query).length)return
+  if(!mountedKey||Object.keys(route.query).some(k=>!neutralQueries.includes(k)))return
   const saved=memory.value[mountedKey]
   if(!saved)return
   const path=route.path

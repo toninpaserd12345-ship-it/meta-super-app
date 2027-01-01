@@ -15,6 +15,12 @@ const today=businessDateKey(),from=ref(today.slice(0,8)+'01'),through=ref(today)
 const appliedFrom=ref(from.value),appliedThrough=ref(through.value)
 const parcels=shallowRef<CarrierBill[]>([]),batches=shallowRef<CODBill[]>([]),carrierIssue=ref(false),codIssue=ref(false),partial=ref(false),busy=ref(false),loaded=ref(false),fetchedAt=ref('')
 const search=ref(''),kind=ref('all'),carrier=ref('all'),stage=ref<BillStage>('all'),limit=ref(50),detail=ref<CarrierBill|null>(null)
+// Preserve the user's list context, not selected parcels or payment actions.
+useListViewMemory('unified-bills',()=>({search:search.value,kind:kind.value,carrier:carrier.value,stage:stage.value,from:appliedFrom.value,through:appliedThrough.value,today}),state=>{
+ search.value=state.search;kind.value=state.kind;carrier.value=state.carrier;stage.value=state.stage
+ from.value=state.from;through.value=state.through===state.today?today:state.through
+ if(!dateValid.value){from.value=today.slice(0,8)+'01';through.value=today}
+},['view'])
 const stageOptions=computed(()=>[{value:'all',label:t('ທັງໝົດ','ทั้งหมด','All')},{value:'waiting',label:t('ລໍສາຂາຮັບ','รอสาขารับ','Awaiting branch')},{value:'accepted',label:t('ສາຂາຮັບແລ້ວ','สาขารับแล้ว','Accepted')},{value:'completed',label:t('ສົ່ງສຳເລັດ','ส่งสำเร็จ','Delivered')},{value:'returned',label:t('ຕີກັບ','ตีกลับ','Returns')} ] as {value:BillStage;label:string}[])
 let revision=0
 const dateValid=computed(()=>!!from.value&&!!through.value&&through.value<=today&&Date.parse(through.value)>=Date.parse(from.value)&&(Date.parse(through.value)-Date.parse(from.value))/86400000<=30)
