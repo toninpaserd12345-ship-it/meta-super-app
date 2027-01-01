@@ -7,7 +7,8 @@ type NotificationPreference = { type: NotificationType; frequency: NotificationF
 type NotificationResponse = { items: NotificationPreference[] }
 
 const { l } = useLocale()
-const { can } = useAuth()
+const { can,activeAccount,user } = useAuth()
+if(!can("dashboard:read"))throw createError({statusCode:403})
 const { data, pending, error, refresh } = useApi<NotificationResponse>('/proxy/api/v1/settings/notifications')
 
 const preferences = ref<NotificationPreference[]>([])
@@ -58,7 +59,7 @@ const notificationDefinitions = computed(() => [
  description: l({ lo: 'ສະຫຼຸບ Lead, ອໍເດີ, ຍອດຂາຍ ແລະຜົນງານໂຄສະນາ.', th: 'สรุปลีด ออเดอร์ ยอดขาย และประสิทธิภาพโฆษณา', en: 'A weekly roll-up of leads, orders, sales, and ad performance.' }),
  options: ['weekly'] as NotificationFrequency[],
  },
-])
+].filter(definition=>can(definition.type==='new_lead'?'customers:read':definition.type==='order_updates'?'orders:read':definition.type==='connection_health'?'pages:connect':'analytics:read')))
 
 function preferenceFor(type: NotificationType) {
  return preferences.value.find(item => item.type === type)
@@ -75,7 +76,8 @@ function frequencyLabel(value: NotificationFrequency) {
 }
 
 async function updatePreference(type: NotificationType, patch: Partial<NotificationPreference>) {
- if (!can('settings:update') || savingType.value) return
+ if (!can('dashboard:read') || savingType.value) return
+ const workspace=activeAccount.value?.id,actor=user.value?.id;if(!workspace||!actor)return
  const target = preferenceFor(type)
  if (!target) return
  Object.assign(target, patch)
@@ -85,13 +87,15 @@ async function updatePreference(type: NotificationType, patch: Partial<Notificat
  try {
  const result = await $fetch<NotificationResponse>('/api/proxy/api/v1/settings/notifications', {
  method: 'PUT',
- body: { items: preferences.value },
+ body: { items: [target] },headers:{'X-Packdee-Workspace':workspace},retry:0,
  })
+ if(workspace!==activeAccount.value?.id||actor!==user.value?.id)return
  preferences.value = result.items.map(item => ({ ...item }))
  savedPreferences.value = result.items.map(item => ({ ...item }))
  savedType.value = type
  window.setTimeout(() => { if (savedType.value === type) savedType.value = null }, 1800)
  } catch {
+ if(workspace!==activeAccount.value?.id||actor!==user.value?.id)return
  preferences.value = savedPreferences.value.map(item => ({ ...item }))
  saveError.value = l({ lo: 'ບັນທຶກບໍ່ສຳເລັດ. ກະລຸນາລອງໃໝ່.', th: 'บันทึกไม่สำเร็จ โปรดลองอีกครั้ง', en: 'Changes could not be saved. Please try again.' })
  } finally {
@@ -135,7 +139,7 @@ async function updatePreference(type: NotificationType, patch: Partial<Notificat
  color="primary"
  hide-details
  density="compact"
- :disabled="!can('settings:update') || savingType !== null"
+ :disabled="!can('dashboard:read') || savingType !== null"
  :aria-label="`${definition.title}: ${l({ lo: 'ສະຖານະ', th: 'สถานะ', en: 'status' })}`"
  @update:model-value="updatePreference(definition.type, { enabled: Boolean($event) })"
  />
@@ -147,7 +151,7 @@ async function updatePreference(type: NotificationType, patch: Partial<Notificat
  <span class="select-wrap">
  <select
  :value="preferenceFor(definition.type)?.frequency"
- :disabled="!preferenceFor(definition.type)?.enabled || !can('settings:update') || savingType !== null"
+ :disabled="!preferenceFor(definition.type)?.enabled || !can('dashboard:read') || savingType !== null"
  @change="updatePreference(definition.type, { frequency: ($event.target as HTMLSelectElement).value as NotificationFrequency })"
  >
  <option v-for="option in definition.options" :key="option" :value="option">{{ frequencyLabel(option) }}</option>
@@ -163,7 +167,7 @@ async function updatePreference(type: NotificationType, patch: Partial<Notificat
  </article>
  </div>
 
- <p v-if="!can('settings:update')" class="permission-note"><v-icon icon="mdi-lock-outline" size="18" />{{ l({ lo: 'ບົດບາດຂອງທ່ານເບິ່ງໄດ້ ແຕ່ປ່ຽນການຕັ້ງຄ່າບໍ່ໄດ້.', th: 'บทบาทของคุณดูได้ แต่ไม่สามารถเปลี่ยนการตั้งค่าได้', en: 'Your role can view these preferences but cannot change them.' }) }}</p>
+ <p v-if="!can('dashboard:read')" class="permission-note"><v-icon icon="mdi-lock-outline" size="18" />{{ l({ lo: 'ບົດບາດຂອງທ່ານເບິ່ງໄດ້ ແຕ່ປ່ຽນການຕັ້ງຄ່າບໍ່ໄດ້.', th: 'บทบาทของคุณดูได้ แต่ไม่สามารถเปลี่ยนการตั้งค่าได้', en: 'Your role can view these preferences but cannot change them.' }) }}</p>
  </section>
 </template>
 

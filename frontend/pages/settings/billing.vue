@@ -7,6 +7,8 @@ type Subscription = { planId: string; status: string; lockedPrice?: number; sele
 type MetaPage = { id: string; name: string; category?: string; pictureUrl?: string; connected: boolean }
 
 const { locale, l } = useLocale()
+const {can}=useAuth()
+if(!can('billing:read'))throw createError({statusCode:403})
 const plans = ref<Plan[]>([])
 const subscription = ref<Subscription | null>(null)
 const loading = ref(true)

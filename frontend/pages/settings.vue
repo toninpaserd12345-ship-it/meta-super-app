@@ -7,11 +7,11 @@ const isIndex = computed(() => route.path.replace(/\/$/, '') === '/settings')
 
 const links = computed(() => [
   { to: '/settings', icon: 'mdi-account-outline', label: l({lo:'ໂປຣໄຟລ໌',th:'โปรไฟล์',en:'Profile'}) },
-  { to: '/settings/team', icon: 'mdi-account-multiple-outline', label: l({lo:'ສະມາຊິກທີມ',th:'สมาชิกทีม',en:'Team members'}) },
+  ...(can('users:read')?[{to:'/settings/team',icon:'mdi-account-multiple-outline',label:l({lo:'ສະມາຊິກທີມ',th:'สมาชิกทีม',en:'Team members'})}]:[]),
   ...(can('users:read')&&can('users:update')?[{to:'/settings/warehouse-access',icon:'mdi-shield-account-outline',label:l({lo:'ສິດເຂົ້າເຖິງສາງ',th:'สิทธิ์เข้าถึงคลัง',en:'Warehouse access'})}]:[]),
-  { to: '/settings/notifications', icon: 'mdi-bell-outline', label: l({lo:'ການແຈ້ງເຕືອນ',th:'การแจ้งเตือน',en:'Notifications'}) },
-  { to: '/settings/shipping', icon: 'mdi-truck-outline', label: l({lo:'ຂົນສົ່ງ',th:'ขนส่ง',en:'Shipping'}) },
-  { to: '/settings/billing', icon: 'mdi-credit-card-outline', label: l({lo:'ການຊຳລະ ແລະແພັກເກດ',th:'การเรียกเก็บเงินและแพ็กเกจ',en:'Billing & plans'}) },
+  ...(can('dashboard:read')?[{to:'/settings/notifications',icon:'mdi-bell-outline',label:l({lo:'ການແຈ້ງເຕືອນ',th:'การแจ้งเตือน',en:'Notifications'})}]:[]),
+  ...(can('settings:read')||can('settings:update')?[{to:'/settings/shipping',icon:'mdi-truck-outline',label:l({lo:'ຂົນສົ່ງ',th:'ขนส่ง',en:'Shipping'})}]:[]),
+  ...(can('billing:read')?[{to:'/settings/billing',icon:'mdi-credit-card-outline',label:l({lo:'ການຊຳລະ ແລະແພັກເກດ',th:'การเรียกเก็บเงินและแพ็กเกจ',en:'Billing & plans'})}]:[]),
 ])
 definePageMeta({ middleware: 'auth' })
 </script>

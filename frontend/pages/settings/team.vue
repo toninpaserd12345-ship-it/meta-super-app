@@ -5,6 +5,7 @@ definePageMeta({ middleware: 'auth' })
 type TeamMember = { role: AccountRole; claims: Permission[]; user: { id: string; name: string; email: string } }
 const fetchApi = (url: string, options?: any) => $fetch(url, { ...options, headers: { 'X-Packdee-Workspace': activeAccount.value?.id || '' }, retry: 0 })
 const { user, can, activeAccount } = useAuth()
+if(!can('users:read'))throw createError({statusCode:403})
 const mayManageWarehouse = computed(() => ['owner', 'admin'].some(role => role === user.value?.accounts?.find(member => member.account.id === activeAccount.value?.id)?.role) && can('users:update'))
 const { l } = useLocale()
 const actorRole = computed(() => user.value?.accounts?.find(m => m.account.id === activeAccount.value?.id)?.role)
