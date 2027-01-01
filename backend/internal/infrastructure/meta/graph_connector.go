@@ -1824,7 +1824,7 @@ func (g *GraphConnector) findPage(pageID string) (string, graphPage, bool) {
 				PhoneNumber:   whatsApp[0].DisplayPhoneNumber,
 				Connected:     whatsApp[0].IsConnected,
 				TokenReady:    decrypted != "",
-				WebhookStatus: map[bool]string{true: "subscribed", false: "disconnected"}[whatsApp[0].IsConnected],
+				WebhookStatus: whatsappWebhookStatus(whatsApp[0]), LastInboundAt: whatsappLastInbound(whatsApp[0]),
 			}, AccessToken: decrypted}
 			g.cachePage(whatsApp[0].AccountID, page)
 			return whatsApp[0].AccountID, page, true
@@ -2253,17 +2253,13 @@ func (g *GraphConnector) ListPages(ctx context.Context, _ string, accountID stri
 
 	for id, page := range pages {
 		if page.Category == "WhatsApp" {
-			dbConnected := page.Connected
-			if g.db != nil {
-				var waModel database.MetaWhatsAppConnectionModel
-				if err := g.db.Where("phone_number_id = ? AND account_id = ?", id, accountID).First(&waModel).Error; err == nil {
-					dbConnected = waModel.IsConnected
-				}
-			}
-			page.Connected = dbConnected
-			if dbConnected {
-				page.WebhookStatus = "subscribed"
+			// Only the saved tenant-scoped phone connection can assert receipt readiness.
+			if saved, ok := persistedWhatsApp[id]; ok {
+				page.Connected = saved.Connected
+				page.WebhookStatus = saved.WebhookStatus
+				page.LastInboundAt = saved.LastInboundAt
 			} else {
+				page.Connected = false
 				page.WebhookStatus = "disconnected"
 			}
 			pages[id] = page
@@ -2352,8 +2348,18 @@ func (g *GraphConnector) ListPages(ctx context.Context, _ string, accountID stri
 
 func (g *GraphConnector) WhatsAppDiagnostics(ctx context.Context, accountID string) (*domain.MetaWhatsAppDiagnostics, error) {
 	if pages, err := g.persistedWhatsAppPages(accountID); err == nil && len(pages) > 0 {
+		state, message := "paused", "WhatsApp is saved but paused. Enable the phone to receive messages."
+		for _, page := range pages {
+			if page.Connected && page.WebhookStatus == "received" {
+				state, message = "ready", "A WhatsApp message has been received and stored."
+				break
+			}
+			if page.Connected {
+				state, message = "awaiting_inbound", "WhatsApp is enabled; receiving a real message is not verified yet."
+			}
+		}
 		return &domain.MetaWhatsAppDiagnostics{
-			State: "ready", Message: "WhatsApp is connected through Embedded Signup.",
+			State: state, Message: message,
 			RequiredPermissions:          []string{"whatsapp_business_management", "whatsapp_business_messaging"},
 			WhatsAppBusinessAccountCount: 1, PhoneNumberCount: len(pages),
 		}, nil
@@ -2477,9 +2483,8 @@ func (g *GraphConnector) debugToken(ctx context.Context, token string) (*debugTo
 
 func (g *GraphConnector) isPageSubscribed(ctx context.Context, page graphPage) (bool, error) {
 	if page.Category == "WhatsApp" {
-		// WhatsApp webhooks are configured at the App level, not per phone number.
-		// If it's in the list, it's virtually connected or we can just say true if we have the token.
-		return page.Connected, nil
+		// Do not equate a local enable flag with provider confirmation.
+		return page.Connected && (page.WebhookStatus == "awaiting_inbound" || page.WebhookStatus == "received"), nil
 	}
 	query := url.Values{"access_token": {page.AccessToken}, "fields": {"id,subscribed_fields"}}
 	var response struct {
@@ -2588,6 +2593,28 @@ func (g *GraphConnector) ConnectPage(ctx context.Context, _ string, accountID, p
 		if err := g.SubscribePageOnMeta(ctx, pageID, page.AccessToken); err != nil {
 			return nil, err
 		}
+	} else if g.db != nil {
+		// This runs only when a user explicitly enables a saved phone.
+		var connection database.MetaWhatsAppConnectionModel
+		if err := g.db.WithContext(ctx).Where("phone_number_id=? AND account_id=?", pageID, accountID).Take(&connection).Error; err != nil {
+			return nil, errors.New("saved WhatsApp phone not found in this workspace")
+		}
+		token := g.decryptToken(connection.AccessToken)
+		if connection.WABAID == "" || token == "" {
+			return nil, errors.New("Reconnect WhatsApp: missing business account or token")
+		}
+		if err := g.subscribeWhatsAppBusinessAccount(ctx, connection.WABAID, token); err != nil {
+			return nil, errors.New("WhatsApp webhook subscription not confirmed; check business account permissions and reconnect")
+		}
+		now := time.Now()
+		result := g.db.WithContext(ctx).Model(&database.MetaWhatsAppConnectionModel{}).Where("phone_number_id=? AND account_id=? AND waba_id=?", pageID, accountID, connection.WABAID).Updates(map[string]any{"is_connected": true, "webhook_subscribed_at": now, "last_inbound_at": nil})
+		if result.Error != nil || result.RowsAffected != 1 {
+			return nil, errors.New("WhatsApp connection could not be saved")
+		}
+		page.AccessToken = token
+		page.WebhookStatus = "awaiting_inbound"
+		page.LastInboundAt = 0
+		page.TokenReady = true
 	}
 	encryptedPageToken := g.encryptToken(page.AccessToken)
 	if page.AccessToken != "" && encryptedPageToken == "" {
@@ -2606,13 +2633,11 @@ func (g *GraphConnector) ConnectPage(ctx context.Context, _ string, accountID, p
 	page.Connected = true
 	if page.Category != "WhatsApp" {
 		page.WebhookStatus = "subscribed"
-	} else {
-		page.WebhookStatus = "app_level"
+	} else if page.WebhookStatus == "" || page.WebhookStatus == "disconnected" {
+		page.WebhookStatus = "unverified"
 	}
 	session.Pages[pageID] = page
-	if g.db != nil && page.Category == "WhatsApp" {
-		g.db.Model(&database.MetaWhatsAppConnectionModel{}).Where("phone_number_id = ? AND account_id = ?", pageID, accountID).Update("is_connected", true)
-	} else if g.db != nil {
+	if g.db != nil && page.Category != "WhatsApp" {
 		g.db.Save(&database.MetaPageTokenModel{
 			PageID:      pageID,
 			AccountID:   accountID,

@@ -59,6 +59,14 @@ interface ChatMessage {
   localState?:'pending'|'unknown'|'failed'
 }
 
+function waAttachment(message:string):{kind:string;caption?:string;filename?:string}{
+  try { const data=JSON.parse(message);return {kind:String(data.kind||''),caption:typeof data.caption==='string'?data.caption:undefined,filename:typeof data.filename==='string'?data.filename:undefined} }
+  catch {return {kind:''}}
+}
+function waAttachmentLabel(message:string){
+ const types:Record<string,string>={image:l({lo:'ຮູບພາບ',th:'รูปภาพ',en:'Photo'}),video:l({lo:'ວິດີໂອ',th:'วิดีโอ',en:'Video'}),audio:l({lo:'ຂໍ້ຄວາມສຽງ',th:'ข้อความเสียง',en:'Voice message'}),document:l({lo:'ໄຟລ໌',th:'ไฟล์',en:'File'}),sticker:l({lo:'ສະຕິກເກີ',th:'สติกเกอร์',en:'Sticker'})}
+ return types[waAttachment(message).kind]||l({lo:'ໄຟລ໌ແນບ',th:'ไฟล์แนบ',en:'Attachment'})
+}
 const leads = ref<Record<string, Lead>>({})
 const conversations = ref<Record<string, ChatMessage[]>>({})
 const activeSender = ref<string | null>(null)
@@ -1078,7 +1086,7 @@ function inboxPreview(item:ConversationSummary){
  if(!m)return l({lo:'ຍັງບໍ່ມີຂໍ້ຄວາມ',th:'ยังไม่มีข้อความ',en:'No messages'})
  if(m.type==='order_created'&&m.platform==='system')return displayOrderNotice(m.message,m.type,m.platform)
  const media:Record<string,string>={image:l({lo:'ຮູບພາບ',th:'รูปภาพ',en:'Photo'}),video:l({lo:'ວິດີໂອ',th:'วิดีโอ',en:'Video'}),audio:l({lo:'ຂໍ້ຄວາມສຽງ',th:'ข้อความเสียง',en:'Voice message'}),file:l({lo:'ໄຟລ໌',th:'ไฟล์',en:'File'})}
- return (isOutgoing(m)?l({lo:'ຮ້ານ: ',th:'ร้าน: ',en:'You: '}):'')+(media[m.type]||m.message||'…')
+ return (isOutgoing(m)?l({lo:'ຮ້ານ: ',th:'ร้าน: ',en:'You: '}):'')+(m.type==='wa_attachment'?waAttachmentLabel(m.message):media[m.type]||m.message||'…')
 }
 const activeSenderSummary = computed(() => {
   if (!activeSender.value) return null
@@ -1797,6 +1805,7 @@ const formatTime = (ts: string) => {
               </div>
               <audio v-else-if="msg.type === 'audio' && msg.message" :src="msg.message" controls class="message-audio"/>
               <span v-else-if="msg.type === 'image'" class="media-placeholder">{{locale==='lo'?'ຮູບພາບ':'Image'}}</span>
+              <div v-else-if="msg.type==='wa_attachment'" class="wa-attachment-reference"><v-icon icon="mdi-paperclip" size="20"/><div><strong>{{waAttachmentLabel(msg.message)}}</strong><small>{{waAttachment(msg.message).filename||l({lo:'ຮັບແລ້ວ · ຍັງເບິ່ງໄຟລ໌ບໍ່ໄດ້',th:'ได้รับแล้ว · ยังเปิดไฟล์ไม่ได้',en:'Received · preview unavailable'})}}</small><span v-if="waAttachment(msg.message).caption">{{waAttachment(msg.message).caption}}</span></div></div>
               <span v-else class="chat-text-parts"><template v-for="(part,i) in splitChatLinks(displayOrderNotice(msg.message,msg.type,msg.platform))" :key="i"><a v-if="part.url" class="chat-link-button" :href="part.url" target="_blank" rel="noopener noreferrer" :title="part.text"><v-icon icon="mdi-link" size="16"/><span>{{l({lo:'ເປີດ Link',th:'เปิดลิงก์',en:'Open link'})}}<small>{{part.host}}</small></span><v-icon icon="mdi-open-in-new" size="16"/></a><span v-else>{{part.text}}</span></template></span>
             </div>
             <div class="bubble-time">{{ formatTime(msg.timestamp) }}</div>
@@ -2834,7 +2843,7 @@ const formatTime = (ts: string) => {
   font-size: 14px;
   line-height: 1.4;
 }
-.message-image,.message-video{display:block;max-width:min(280px,65vw);max-height:260px;width:auto;height:auto;border-radius:10px;object-fit:contain}.message-audio{display:block;width:min(360px,60vw);max-width:100%}.media-placeholder{font-weight:600}
+.wa-attachment-reference{display:flex;gap:8px;align-items:flex-start}.wa-attachment-reference>div{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}.wa-attachment-reference small{opacity:.75}.message-image,.message-video{display:block;max-width:min(280px,65vw);max-height:260px;width:auto;height:auto;border-radius:10px;object-fit:contain}.message-audio{display:block;width:min(360px,60vw);max-width:100%}.media-placeholder{font-weight:600}
 
 .incoming .bubble-content {
   background: var(--color-surface);

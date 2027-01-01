@@ -1,0 +1,116 @@
+package meta
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/meta-super-app/backend/internal/domain"
+	"github.com/meta-super-app/backend/internal/infrastructure/database"
+	"github.com/meta-super-app/backend/internal/infrastructure/repository"
+	"github.com/meta-super-app/backend/internal/usecase"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+)
+
+func TestWhatsAppConnectionEvidenceAndInboundDB(t *testing.T) {
+	socket := os.Getenv("PACKDEE_TEST_SOCKET")
+	if socket == "" {
+		t.Skip("disposable PostgreSQL required")
+	}
+	if !strings.HasPrefix(socket, "/") {
+		t.Fatal("local socket required")
+	}
+	db, err := gorm.Open(postgres.Open("host="+socket+" dbname=postgres sslmode=disable"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.AutoMigrate(&database.MetaWhatsAppConnectionModel{}, &database.ChatMessageModel{}, &database.ChatReadCursor{}); err != nil {
+		t.Fatal(err)
+	}
+	g := NewGraphConnector(GraphConfig{Version: "v24.0", AppSecret: "qa-secret", EncryptionKey: "qa-key"}, nil)
+	g.db = db
+	ctx := context.Background()
+	a, b, phone := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	connection := database.MetaWhatsAppConnectionModel{AccountID: a, PhoneNumberID: phone, WABAID: "fixture-waba", AccessToken: g.encryptToken("fixture-token"), IsConnected: true}
+	if err = g.saveWhatsAppConnection(ctx, connection); err != nil {
+		t.Fatal(err)
+	}
+	foreign := connection
+	foreign.AccountID = b
+	foreign.AccessToken = g.encryptToken("foreign-token")
+	if err = g.saveWhatsAppConnection(ctx, foreign); err == nil {
+		t.Fatal("foreign workspace unexpectedly hijacked phone")
+	}
+	var actual database.MetaWhatsAppConnectionModel
+	if err = db.Where("phone_number_id=?", phone).Take(&actual).Error; err != nil || actual.AccountID != a || actual.AccessToken != connection.AccessToken || whatsappWebhookStatus(actual) != "unverified" {
+		t.Fatalf("unexpected saved scope/status: %v", err)
+	}
+	stream := usecase.NewChatStream(repository.NewGormChat(db))
+	g.SetChatStream(stream)
+	ch := stream.Subscribe(a)
+	defer stream.Unsubscribe(a, ch)
+	g.cachePage(a, graphPage{MetaPage: domain.MetaPage{ID: phone, Category: "WhatsApp", Connected: true}, AccessToken: "fixture-token"})
+	if err = db.Model(&actual).Update("is_connected", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	payload := func(waba, id, kind, body string) []byte {
+		return []byte(`{"object":"whatsapp_business_account","entry":[{"id":"` + waba + `","changes":[{"field":"messages","value":{"messaging_product":"whatsapp","metadata":{"phone_number_id":"` + phone + `"},"contacts":[{"profile":{"name":"QA Sender"},"wa_id":"qa-sender"}],"messages":[{"from":"qa-sender","id":"` + id + `","type":"` + kind + `","timestamp":"1700000000",` + body + `}]}}]}]}`)
+	}
+	deliver := func(p []byte) {
+		t.Helper()
+		if err := g.ReceiveWebhook(ctx, p, signPayload("qa-secret", p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deliver(payload("fixture-waba", "paused", "text", `"text":{"body":"ignored"}`))
+	select {
+	case <-ch:
+		t.Fatal("paused phone routed via stale cache")
+	default:
+	}
+	fail := true
+	calls := 0
+	g.client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if req.Method != "POST" || !strings.HasSuffix(req.URL.Path, "/fixture-waba/subscribed_apps") {
+			t.Fatalf("unexpected outbound request %s", req.URL.Path)
+		}
+		status, body := 200, `{"success":true}`
+		if fail {
+			status, body = 403, `{"error":{"code":10,"message":"fixture permission denied"}}`
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+	})}
+	if _, err = g.ConnectPage(ctx, "", a, phone); err == nil {
+		t.Fatal("subscription failure reported enabled")
+	}
+	fail = false
+	page, err := g.ConnectPage(ctx, "", a, phone)
+	if err != nil || page.WebhookStatus != "awaiting_inbound" || !page.Connected || calls != 2 {
+		t.Fatalf("enable evidence mismatch: %v %+v", err, page)
+	}
+	deliver(payload("wrong-waba", "wrong", "text", `"text":{"body":"wrong account"}`))
+	deliver(payload("fixture-waba", "hello", "text", `"text":{"body":"hello"}`))
+	deliver(payload("fixture-waba", "attachment", "image", `"image":{"id":"media-fixture","caption":"QA caption","mime_type":"image/jpeg"}`))
+	deliver(payload("fixture-waba", "attachment", "image", `"image":{"id":"media-fixture","caption":"QA caption"}`))
+	events, err := stream.GetHistory(ctx, a)
+	if err != nil || len(events) != 2 || events[0].Message != "hello" || events[1].Type != "wa_attachment" {
+		t.Fatalf("chat evidence mismatch: %+v %v", events, err)
+	}
+	var attachment WhatsAppAttachment
+	if err = json.Unmarshal([]byte(events[1].Message), &attachment); err != nil || attachment.ID != "media-fixture" || attachment.Caption != "QA caption" {
+		t.Fatalf("attachment reference unavailable: %v", err)
+	}
+	if err = db.Where("phone_number_id=?", phone).Take(&actual).Error; err != nil || whatsappWebhookStatus(actual) != "received" || actual.LastInboundAt == nil {
+		t.Fatalf("missing inbound proof %v", err)
+	}
+	if calls != 2 {
+		t.Fatal("receipt triggered a real provider operation")
+	}
+}

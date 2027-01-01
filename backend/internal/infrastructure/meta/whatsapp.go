@@ -100,6 +100,12 @@ func (g *GraphConnector) executeWhatsAppRequestReceipt(ctx context.Context, phon
 }
 
 // WhatsApp Webhook Payload Structures
+type WhatsAppAttachment struct {
+	ID       string `json:"id"`
+	Caption  string `json:"caption,omitempty"`
+	Filename string `json:"filename,omitempty"`
+	MIMEType string `json:"mime_type,omitempty"`
+}
 type WhatsAppWebhookEvent struct {
 	Object string `json:"object"`
 	Entry  []struct {
@@ -125,7 +131,23 @@ type WhatsAppWebhookEvent struct {
 					Text      struct {
 						Body string `json:"body"`
 					} `json:"text"`
-					Type string `json:"type"`
+					Type     string             `json:"type"`
+					Image    WhatsAppAttachment `json:"image"`
+					Video    WhatsAppAttachment `json:"video"`
+					Audio    WhatsAppAttachment `json:"audio"`
+					Document WhatsAppAttachment `json:"document"`
+					Sticker  WhatsAppAttachment `json:"sticker"`
+					Button   struct {
+						Text string `json:"text"`
+					} `json:"button"`
+					Interactive struct {
+						ButtonReply struct {
+							Title string `json:"title"`
+						} `json:"button_reply"`
+						ListReply struct {
+							Title string `json:"title"`
+						} `json:"list_reply"`
+					} `json:"interactive"`
 				} `json:"messages"`
 			} `json:"value"`
 		} `json:"changes"`
@@ -183,8 +205,34 @@ func (g *GraphConnector) processWhatsAppWebhook(ctx context.Context, body []byte
 				senderPhone := message.From
 				textBody := strings.TrimSpace(message.Text.Body)
 
-				if senderPhone == "" || textBody == "" || message.ID == "" {
+				if senderPhone == "" || message.ID == "" {
 					continue
+				}
+				eventType := "text"
+				allowAutoReply := message.Type == "text" && textBody != ""
+				if !allowAutoReply {
+					eventType = "wa_event"
+					switch message.Type {
+					case "button":
+						textBody = strings.TrimSpace(message.Button.Text)
+					case "interactive":
+						textBody = firstNonEmpty(message.Interactive.ButtonReply.Title, message.Interactive.ListReply.Title)
+					case "image", "video", "audio", "document", "sticker":
+						eventType = "wa_attachment"
+						items := map[string]WhatsAppAttachment{"image": message.Image, "video": message.Video, "audio": message.Audio, "document": message.Document, "sticker": message.Sticker}
+						ref := items[message.Type]
+						raw, _ := json.Marshal(struct {
+							Kind string `json:"kind"`
+							WhatsAppAttachment
+						}{message.Type, ref})
+						textBody = string(raw)
+					default:
+						textBody = ""
+					}
+					if eventType == "wa_event" && strings.TrimSpace(textBody) == "" {
+						// Persist a useful reference for non-text provider events rather than losing the conversation.
+						textBody = "[WhatsApp " + message.Type + "]"
+					}
 				}
 				senderName := ""
 				for _, contact := range change.Value.Contacts {
@@ -193,7 +241,7 @@ func (g *GraphConnector) processWhatsAppWebhook(ctx context.Context, body []byte
 						break
 					}
 				}
-				event := usecase.ChatEvent{AccountID: accountID, PageID: phoneNumberID, SenderID: senderPhone, SenderName: senderName, Message: textBody, Type: "text", Inbound: true, MID: message.ID, Timestamp: message.Timestamp, Platform: "whatsapp"}
+				event := usecase.ChatEvent{AccountID: accountID, PageID: phoneNumberID, SenderID: senderPhone, SenderName: senderName, Message: textBody, Type: eventType, Inbound: true, MID: message.ID, Timestamp: message.Timestamp, Platform: "whatsapp"}
 				durable, accepted, persistErr := g.chatStream.PersistInboundOnce(ctx, event)
 				if persistErr != nil {
 					return fmt.Errorf("%w: %v", domain.ErrMetaWebhookRetry, persistErr)
@@ -222,6 +270,18 @@ func (g *GraphConnector) processWhatsAppWebhook(ctx context.Context, body []byte
 						continue
 					}
 				}
+				if durable && accepted && g.db != nil {
+					// Update only current active phone, and only after durable chat persistence.
+					if e := g.db.WithContext(ctx).Model(&database.MetaWhatsAppConnectionModel{}).Where("phone_number_id=? AND account_id=? AND is_connected=true", phoneNumberID, accountID).Update("last_inbound_at", time.Now()).Error; e != nil {
+						slog.Warn("WhatsApp inbound diagnostic update unavailable")
+					}
+				}
+				if !durable && g.chatStream != nil {
+					g.chatStream.Broadcast(accountID, event)
+				}
+				if !allowAutoReply {
+					continue
+				}
 				var directSet *domain.ReplySet
 				if g.automation != nil {
 					directSet, _ = g.automation.FindReplySetByTrigger(ctx, accountID, textBody)
@@ -245,10 +305,6 @@ func (g *GraphConnector) processWhatsAppWebhook(ctx context.Context, body []byte
 				g.mu.Unlock()
 
 				slog.Info("WhatsApp message received", "phone_number_id", phoneNumberID)
-
-				if !durable && g.chatStream != nil {
-					g.chatStream.Broadcast(accountID, event)
-				}
 
 				if g.automation != nil && !busy && directSet != nil && page.AccessToken != "" {
 					sent, sendErr := g.sendWhatsAppReplySet(ctx, accountID, phoneNumberID, page.AccessToken, senderPhone, directSet.ID, nil)

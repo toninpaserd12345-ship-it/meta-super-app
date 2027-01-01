@@ -18,6 +18,7 @@ type MetaPage struct {
 	TokenReady          bool     `json:"tokenReady"`
 	Connected           bool     `json:"connected"`
 	WebhookStatus       string   `json:"webhookStatus"`
+	LastInboundAt       int64    `json:"lastInboundAt,omitempty"`
 	TokenExpiresAt      int64    `json:"tokenExpiresAt,omitempty"`
 	DataAccessExpiresAt int64    `json:"dataAccessExpiresAt,omitempty"`
 	GrantedPermissions  []string `json:"grantedPermissions,omitempty"`

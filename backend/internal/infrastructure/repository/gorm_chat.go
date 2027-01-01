@@ -129,7 +129,7 @@ func (r *GormChat) UnansweredCount(ctx context.Context, a string, start time.Tim
 	var n int64
 	e := r.db.WithContext(ctx).Raw(`SELECT COUNT(*) FROM (
  SELECT DISTINCT ON(page_id,sender_id) inbound FROM chat_message_models
- WHERE account_id=? AND created_at>=? AND page_id<>'' AND sender_id<>'' AND type IN ('text','image','video','audio','file') AND platform IN ('facebook','instagram','whatsapp','system')
+ WHERE account_id=? AND created_at>=? AND page_id<>'' AND sender_id<>'' AND type IN ('text','image','video','audio','file','wa_attachment','wa_event') AND platform IN ('facebook','instagram','whatsapp','system')
  ORDER BY page_id,sender_id,created_at DESC,seq_id DESC
  ) recent WHERE inbound=true`, a, start).Scan(&n).Error
 	return n, e

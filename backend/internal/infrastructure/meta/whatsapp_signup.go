@@ -10,9 +10,11 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/meta-super-app/backend/internal/domain"
 	"github.com/meta-super-app/backend/internal/infrastructure/database"
+	"gorm.io/gorm/clause"
 )
 
 func (g *GraphConnector) WhatsAppSignupConfig(_ context.Context) domain.MetaWhatsAppSignupConfig {
@@ -86,8 +88,12 @@ func (g *GraphConnector) CompleteWhatsAppSignup(ctx context.Context, accountID s
 		return nil, errors.New("unable to encrypt WhatsApp access token")
 	}
 
+	var subscribedAt *time.Time
 	if err := g.subscribeWhatsAppBusinessAccount(ctx, input.WABAID, tokenResponse.AccessToken); err != nil {
-		slog.Warn("subscribe WhatsApp webhook error (continuing)", "waba_id", input.WABAID, "error", err)
+		slog.Warn("WhatsApp webhook subscription not confirmed", "waba_id", input.WABAID)
+	} else {
+		now := time.Now()
+		subscribedAt = &now
 	}
 
 	phones, err := g.whatsAppPhoneNumbers(ctx, input.WABAID, tokenResponse.AccessToken)
@@ -120,9 +126,9 @@ func (g *GraphConnector) CompleteWhatsAppSignup(ctx context.Context, accountID s
 			VerifiedName:       phone.VerifiedName,
 			PictureURL:         pictureURL,
 			AccessToken:        encryptedToken,
-			IsConnected:        true,
+			IsConnected:        true, WebhookSubscribedAt: subscribedAt,
 		}
-		if err := g.db.Save(&model).Error; err != nil {
+		if err := g.saveWhatsAppConnection(ctx, model); err != nil {
 			return nil, fmt.Errorf("save WhatsApp connection: %w", err)
 		}
 		page := graphPage{MetaPage: domain.MetaPage{
@@ -133,7 +139,7 @@ func (g *GraphConnector) CompleteWhatsAppSignup(ctx context.Context, accountID s
 			PhoneNumber:   phone.DisplayPhoneNumber,
 			TokenReady:    true,
 			Connected:     true,
-			WebhookStatus: "subscribed",
+			WebhookStatus: whatsappWebhookStatus(model),
 		}, AccessToken: tokenResponse.AccessToken}
 		g.cachePage(accountID, page)
 		pages = append(pages, page.MetaPage)
@@ -183,10 +189,14 @@ func (g *GraphConnector) ConnectWhatsAppDirect(ctx context.Context, accountID st
 		return nil, errors.New("unable to encrypt WhatsApp access token")
 	}
 
-	// Subscribe webhook if WABA ID is present
+	// Subscribe webhook if WABA ID is present; lack of confirmation is visible.
+	var subscribedAt *time.Time
 	if wabaID != "" {
 		if err := g.subscribeWhatsAppBusinessAccount(ctx, wabaID, token); err != nil {
-			slog.Warn("subscribe WhatsApp webhook error (continuing)", "waba_id", wabaID, "error", err)
+			slog.Warn("WhatsApp webhook subscription not confirmed", "waba_id", wabaID)
+		} else {
+			now := time.Now()
+			subscribedAt = &now
 		}
 	}
 
@@ -228,9 +238,9 @@ func (g *GraphConnector) ConnectWhatsAppDirect(ctx context.Context, accountID st
 			VerifiedName:       phone.VerifiedName,
 			PictureURL:         pictureURL,
 			AccessToken:        encryptedToken,
-			IsConnected:        true,
+			IsConnected:        true, WebhookSubscribedAt: subscribedAt,
 		}
-		if err := g.db.Save(&model).Error; err != nil {
+		if err := g.saveWhatsAppConnection(ctx, model); err != nil {
 			return nil, fmt.Errorf("save WhatsApp connection: %w", err)
 		}
 		page := graphPage{MetaPage: domain.MetaPage{
@@ -241,7 +251,7 @@ func (g *GraphConnector) ConnectWhatsAppDirect(ctx context.Context, accountID st
 			PhoneNumber:   phone.DisplayPhoneNumber,
 			TokenReady:    true,
 			Connected:     true,
-			WebhookStatus: "subscribed",
+			WebhookStatus: whatsappWebhookStatus(model),
 		}, AccessToken: token}
 		g.cachePage(accountID, page)
 		pages = append(pages, page.MetaPage)
@@ -351,8 +361,45 @@ func (g *GraphConnector) persistedWhatsAppPages(accountID string) (map[string]gr
 			PhoneNumber:   model.DisplayPhoneNumber,
 			TokenReady:    token != "",
 			Connected:     model.IsConnected,
-			WebhookStatus: map[bool]string{true: "subscribed", false: "disconnected"}[model.IsConnected],
+			WebhookStatus: whatsappWebhookStatus(model), LastInboundAt: whatsappLastInbound(model),
 		}, AccessToken: token}
 	}
 	return result, nil
+}
+
+// Local subscription success is not a verified message delivery.
+func whatsappWebhookStatus(model database.MetaWhatsAppConnectionModel) string {
+	if !model.IsConnected {
+		return "disconnected"
+	}
+	if model.LastInboundAt != nil {
+		return "received"
+	}
+	if model.WebhookSubscribedAt != nil {
+		return "awaiting_inbound"
+	}
+	return "unverified"
+}
+func whatsappLastInbound(model database.MetaWhatsAppConnectionModel) int64 {
+	if model.LastInboundAt == nil {
+		return 0
+	}
+	return model.LastInboundAt.Unix()
+}
+
+// A phone is globally unique. A second workspace must never overwrite the
+// first workspace's credential or silently redirect its inbound messages.
+func (g *GraphConnector) saveWhatsAppConnection(ctx context.Context, model database.MetaWhatsAppConnectionModel) error {
+	result := g.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "phone_number_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"business_id", "waba_id", "display_phone_number", "verified_name", "picture_url", "access_token", "is_connected", "webhook_subscribed_at", "last_inbound_at", "updated_at"}),
+		Where:     clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "meta_whats_app_connection_models.account_id = EXCLUDED.account_id"}}},
+	}).Create(&model)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return errors.New("WhatsApp phone belongs to another workspace")
+	}
+	return nil
 }

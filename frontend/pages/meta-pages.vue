@@ -2,7 +2,7 @@
 import type { AutomationFlow, ItemsResponse, Product, ReplySet } from '~/types/automation'
 import { useWorkspacePlan } from '~/composables/useWorkspacePlan'
 definePageMeta({ middleware: 'auth' })
-interface MetaPage { id:string;name:string;category:string;pictureUrl?:string;phoneNumber?:string;tokenReady:boolean;connected:boolean;webhookStatus:string;tokenExpiresAt?:number;dataAccessExpiresAt?:number;grantedPermissions?:string[] }
+interface MetaPage { id:string;name:string;category:string;pictureUrl?:string;phoneNumber?:string;tokenReady:boolean;connected:boolean;webhookStatus:string;lastInboundAt?:number;tokenExpiresAt?:number;dataAccessExpiresAt?:number;grantedPermissions?:string[] }
 interface WhatsAppDiagnostics { state:string;message:string;requiredPermissions:string[];grantedPermissions?:string[];missingPermissions?:string[];issues?:string[];businessCount:number;whatsAppBusinessAccountCount:number;phoneNumberCount:number }
 interface PageList { items:MetaPage[];mode:string;whatsappDiagnostics?:WhatsAppDiagnostics }
 interface OAuthStart { authorizationUrl:string }
@@ -131,7 +131,7 @@ function apiMessage(error:any,fallback:string){
 async function setPageEnabled(page:MetaPage,enabled:boolean){
   clearApiCache('/proxy/api/v1/meta/pages?source=saved')
   if (!can('pages:connect') || toggling.value !== null) return
-  if(enabled && activePages.value.length >= planMaxPages.value) {
+  if(enabled && !page.connected && activePages.value.length >= planMaxPages.value) {
     messageType.value='error'
     message.value=`ແພັກເກດປັດຈຸບັນຂອງທ່ານເຊື່ອມຕໍ່ໄດ້ສູງສຸດ ${planMaxPages.value} ເພຈເທົ່ານັ້ນ (ກະລຸນາປິດເພຈເກົ່າກ່ອນ ຫຼື ອັບເກຣດແພັກເກດເພື່ອເຊື່ອມຕໍ່ເພີ່ມ)`
     return
@@ -480,11 +480,11 @@ onBeforeUnmount(()=>{clearWhatsAppTimers();if(whatsAppMessageHandler)window.remo
       <div class="page-action">
         <div v-if="page.connected" class="d-flex flex-column align-end gap-1">
           <div class="page-toggle">
-            <span><strong>ເປີດນຳໃຊ້ແລ້ວ</strong><small>ກຳລັງຮັບຂໍ້ຄວາມ</small></span>
+            <span><strong>ເປີດນຳໃຊ້ແລ້ວ</strong><small v-if="!page.category.toLowerCase().includes('whatsapp')">ກຳລັງຮັບຂໍ້ຄວາມ</small><small v-else>{{page.webhookStatus==='received'?l({lo:'ຮັບຂໍ້ຄວາມໄດ້ແລ້ວ',th:'เคยรับข้อความแล้ว',en:'Inbound verified'}):page.webhookStatus==='awaiting_inbound'?l({lo:'ລໍຂໍ້ຄວາມທົດສອບ',th:'รอข้อความทดสอบ',en:'Awaiting test message'}):l({lo:'ຍັງບໍ່ຢືນຢັນ Webhook',th:'ยังไม่ยืนยัน Webhook',en:'Webhook unverified'})}}</small><small v-if="page.lastInboundAt">{{new Intl.DateTimeFormat(undefined,{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Vientiane'}).format(new Date(page.lastInboundAt*1000))}}</small></span>
             <v-switch :model-value="true" color="success" hide-details density="compact" :loading="toggling===page.id" :disabled="toggling!==null||!can('pages:connect')" :aria-label="`ປິດການໃຊ້ງານສຳລັບ ${page.name}`" @update:model-value="value=>setPageEnabled(page,Boolean(value))"/>
           </div>
           <div class="d-flex align-center gap-1 mt-1">
-            <v-btn size="x-small" variant="tonal" color="primary" prepend-icon="mdi-robot-happy-outline" to="/auto-replies">Auto Reply</v-btn>
+            <v-btn v-if="page.category.toLowerCase().includes('whatsapp')&&page.webhookStatus==='unverified'" variant="tonal" color="primary" prepend-icon="mdi-sync" :loading="toggling===page.id" :disabled="toggling!==null||!can('pages:connect')||!page.tokenReady" @click="setPageEnabled(page,true)">{{l({lo:'ກວດເຊື່ອມຕໍ່',th:'เชื่อมต่ออีกครั้ง',en:'Reconnect'})}}</v-btn><v-btn v-else size="x-small" variant="tonal" color="primary" prepend-icon="mdi-robot-happy-outline" to="/auto-replies">Auto Reply</v-btn>
           </div>
         </div>
         <v-btn v-else color="primary" variant="flat" prepend-icon="mdi-play-circle-outline" :loading="toggling===page.id" :disabled="toggling!==null||!can('pages:connect')||!page.tokenReady" @click="setPageEnabled(page,true)">ເປີດການໃຊ້ງານ</v-btn>
