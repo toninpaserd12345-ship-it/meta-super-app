@@ -99,6 +99,7 @@ onMounted(()=>void load())
  <section class="ledger">
   <AppPageHeader :title="l({lo:'ກວດຮັບເງິນ COD',th:'กระทบยอด COD',en:'COD remittances'})"><AppBackButton/></AppPageHeader>
   <AppFinanceNav/>
+  <v-btn to="/orders/cod-provider" variant="tonal" color="primary" prepend-icon="mdi-sync">{{l({lo:"ເບິ່ງບິນ COD Anousith",th:"ดูบิล COD Anousith",en:"Anousith COD statements"})}}</v-btn>
   <AppWorkflowTabs v-model="view" :items="views" :label="l({lo:'COD',th:'COD',en:'COD'})" :disabled="saving"/>
   <div v-if="loaded" class="cod-summary"><div><small>{{l({lo:'ສົ່ງສຳເລັດ · ລໍຮັບເງິນ',th:'ส่งสำเร็จ · รอรับเงิน',en:'Delivered · outstanding'})}}</small><strong>{{money(grossOutstanding)}}</strong><small>{{eligible.length}} {{l({lo:'ອໍເດີ',th:'ออเดอร์',en:'orders'})}}</small></div><div><small>{{l({lo:'ບັນທຶກຮັບເງິນແລ້ວ',th:'บันทึกรับเงินแล้ว',en:'Recorded receipts'})}}</small><strong>{{money(batches.reduce((sum,b)=>sum+b.netLak,0))}}</strong><small>{{batches.length}} {{l({lo:'ບິນສະຫຼຸບ',th:'บิลสรุป',en:'batches'})}}</small></div></div>
   <v-skeleton-loader v-if="busy&&!loaded" type="article" aria-busy="true"/>

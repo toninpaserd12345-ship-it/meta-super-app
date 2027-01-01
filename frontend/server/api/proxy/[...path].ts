@@ -15,10 +15,11 @@ export default defineEventHandler(async (event) => {
     if(requestedWorkspace && requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403,statusMessage:'Workspace changed; reopen this screen.'})
     if(/^api\/v1\/products\/[^/]+\/share(?:\/revoke)?$/.test(path)){requireClaim(context,'pages:connect');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
     if(path==='api/v1/anousith/history'){requireClaim(context,'settings:update');requireClaim(context,'orders:read');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
-    const carrier = ['api/v1/anousith/history','api/v1/anousith','api/v1/anousith/branches','api/v1/anousith/verification','api/v1/anousith/requested','api/v1/anousith/inbox'].includes(path) || /^api\/v1\/orders\/[^/]+\/anousith$/.test(path)
+    if(path==='api/v1/anousith/cod-evidence'){requireClaim(context,'analytics:read');requireClaim(context,'settings:update');if(event.method!=='GET'||requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
+    const carrier = ['api/v1/anousith/cod-evidence','api/v1/anousith/history','api/v1/anousith','api/v1/anousith/branches','api/v1/anousith/verification','api/v1/anousith/requested','api/v1/anousith/inbox'].includes(path) || /^api\/v1\/orders\/[^/]+\/anousith$/.test(path)
     if (carrier) {
       if (getHeader(event,'x-packdee-workspace') !== context.activeAccount.id) throw createError({statusCode:403})
-      requireClaim(context, ['api/v1/anousith/verification','api/v1/anousith/inbox'].includes(path) ? 'settings:update' : path.startsWith('api/v1/orders/') ? 'orders:update' : event.method === 'GET' ? 'orders:read' : 'settings:update')
+      requireClaim(context, ['api/v1/anousith/verification','api/v1/anousith/inbox','api/v1/anousith/cod-evidence'].includes(path) ? 'settings:update' : path.startsWith('api/v1/orders/') ? 'orders:update' : event.method === 'GET' ? 'orders:read' : 'settings:update')
     }
     if(/^api\/v1\/warehouses\/[^/]+\/anousith-origin$/.test(path)){requireClaim(context,'settings:update');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
     if(/^api\/v1\/orders\/[^/]+\/(packing|recipient|items)$/.test(path)){requireClaim(context,'orders:update');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
@@ -47,7 +48,7 @@ export default defineEventHandler(async (event) => {
     if (requiredClaim) requireClaim(context, requiredClaim)
 
     const query=getQuery(event)
-    const carrierQuery=path==='api/v1/anousith/history'?{page:query.page,search:query.search,filter:query.filter}:path==='api/v1/anousith/requested' ? {date:query.date} :
+    const carrierQuery=path==='api/v1/anousith/cod-evidence'?{from:query.from,through:query.through,mode:query.mode,batchId:query.batchId,offset:query.offset}:path==='api/v1/anousith/history'?{page:query.page,search:query.search,filter:query.filter}:path==='api/v1/anousith/requested' ? {date:query.date} :
       path==='api/v1/anousith/branches' ? {refresh:query.refresh} : undefined
     // Disable caching for proxy requests
     setHeader(event, 'Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')

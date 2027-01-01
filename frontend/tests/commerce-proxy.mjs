@@ -15,6 +15,7 @@ const mock=createServer(async(req,res)=>{
   if(req.url==='/status/'+token && !req.headers.authorization){res.setHeader('Content-Type','text/plain');return res.end('shipping')}
   if(req.headers['x-account-id']==='local'){
     if(req.url==='/api/v1/anousith/requested?date=2030-12-31')return send([])
+    if(req.url==='/api/v1/anousith/cod-evidence?from=2027-01-01&through=2027-01-01&mode=all&offset=0' && req.method==='GET')return send({batches:{total:1,rows:[]}})
     if(req.url==='/api/v1/anousith/verification')return send({verified:true})
     if(req.url==='/api/v1/anousith/branches?refresh=1')return send({branches:[]})
     if(req.url==='/api/v1/orders/'+token+'/items'&&req.method==='PUT')return send({id:token,totalAmount:200000})
@@ -73,6 +74,13 @@ try{
     assert.equal((await call(path,undefined,'foreign')).status,403)
     assert.equal((await call(path)).status,200)
   }
+  const codPath='/api/proxy/api/v1/anousith/cod-evidence?from=2027-01-01&through=2027-01-01&mode=all&offset=0&merchant=foreign'
+  const codCall=(session,workspace,method='GET')=>fetch(origin+codPath,{method,headers:{cookie:'app_session='+session+'; active_account=local',...(workspace?{'x-packdee-workspace':workspace}:{})}})
+  assert.equal((await codCall('staff-session','local')).status,403)
+  assert.equal((await codCall('test-session','foreign')).status,403)
+  assert.equal((await codCall('test-session','')).status,403)
+  assert.equal((await codCall('test-session','local','POST')).status,403)
+  assert.equal((await codCall('test-session','local')).status,200)
   assert.equal((await (await call('/api/anousith/session')).json()).state,'connected')
   const draft=await fetch(origin+'/api/proxy/api/v1/orders/'+token+'/status',{method:'PUT',headers:{cookie:'app_session=test-session; active_account=local','content-type':'application/json','x-packdee-workspace':'local'},body:JSON.stringify({branchId:'2',shipmentDraft:{originBranchId:'1'}})})
   assert.deepEqual(await draft.json(),{origin:'1',destination:'2'})

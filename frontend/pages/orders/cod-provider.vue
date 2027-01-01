@@ -1,0 +1,80 @@
+<script setup lang="ts">
+import { businessDateKey, formatBusinessDateTime } from '~/utils/business-time'
+definePageMeta({middleware:'auth'})
+const {can,activeAccount}=useAuth(),{l}=useLocale()
+if(!can('analytics:read')||!can('settings:update'))throw createError({statusCode:403})
+type Bundle={id:string;reference:string;itemCount:number|null;reportedKip:number|null;reportedThb:number|null;reportedUsd:number|null;reportedFee:number|null;reportedCodFee:number|null;confirmed:number|null;transferred:number|null;consolidatedDate:string;confirmDate:string;transferDate:string}
+type Item={id:string;tracking:string;itemName:string;valueKip:number|null;realKip:number|null;valueThb:number|null;realThb:number|null;valueUsd:number|null;realUsd:number|null;packagePrice:number|null;originReceiveDate:string;sendCompleteDate:string}
+type Evidence={batches:{total:number;rows:Bundle[]};batch?:Bundle;items?:{total:number;rows:Item[]};references?:Record<string,{orderId?:string;orderNumber?:string;kind:string}>;checkedAt:string}
+const today=businessDateKey()
+const from=ref(businessDateKey(new Date(today+'T00:00:00+07:00').getTime()-30*86400000)),through=ref(today),mode=ref<'all'|'confirmed'|'transferred'>('all')
+const offset=ref(0),detailOffset=ref(0)
+const list=shallowRef<Evidence>(),detail=shallowRef<Evidence>(),selected=ref<Bundle>(),busy=ref(false),problem=ref('')
+let revision=0
+const rangeValid=computed(()=>!!from.value&&!!through.value&&from.value<=through.value&&through.value<=today&&(Date.parse(through.value)-Date.parse(from.value))<=30*86400000)
+const label=l
+const tr=(lo:string,th:string,en:string)=>label({lo,th,en})
+const modes=computed(()=>[{value:'all',text:tr('ທັງໝົດ','ทั้งหมด','All')},{value:'confirmed',text:tr('ລໍໂອນ','รอโอน','Awaiting transfer')},{value:'transferred',text:tr('ໂອນແລ້ວ','โอนแล้ว','Transferred')}])
+const money=(n:number|null|undefined,c='LAK')=>n==null?'—':n.toLocaleString('en-US',{maximumFractionDigits:c==='LAK'?0:2})+' '+c
+const status=(b:Bundle)=>b.transferred===1?tr('ໂອນແລ້ວ','โอนแล้ว','Transferred'):b.confirmed===1?tr('ລໍໂອນ','รอโอน','Awaiting transfer'):tr('ລໍຢືນຢັນ','รอยืนยัน','Awaiting confirmation')
+const tone=(b:Bundle)=>b.transferred===1?'success':b.confirmed===1?'warning':'neutral'
+function reset(){revision++;list.value=undefined;detail.value=undefined;selected.value=undefined;offset.value=0;detailOffset.value=0;busy.value=false;problem.value=''}
+watch([from,through,mode,()=>activeAccount.value?.id],reset)
+function backToList(){detail.value=undefined;selected.value=undefined;detailOffset.value=0;problem.value=''}
+async function fetchEvidence(batch?:Bundle,next=0){
+ const workspace=activeAccount.value?.id;if(!workspace||busy.value||!rangeValid.value)return
+ const key=++revision;busy.value=true;problem.value=''
+ if(batch){selected.value=batch;detail.value=undefined}else{selected.value=undefined;detail.value=undefined;list.value=undefined}
+ try{
+  const response=await $fetch<Evidence>('/api/proxy/api/v1/anousith/cod-evidence',{headers:{'X-Packdee-Workspace':workspace},query:{from:from.value,through:through.value,mode:mode.value,offset:next,...(batch?{batchId:batch.id}:{})},retry:0})
+  if(key!==revision||activeAccount.value?.id!==workspace)return
+  if(batch){if(!response.batch||response.batch.id!==batch.id)throw new Error("Unverified statement");selected.value=response.batch;detail.value=response;detailOffset.value=next}else{list.value=response;offset.value=next}
+ }catch{if(key===revision)problem.value=tr('ດຶງບິນ COD ບໍ່ສຳເລັດ. ກວດການເຊື່ອມ Anousith ແລ້ວລອງໃໝ່.','ดึงบิล COD ไม่สำเร็จ ตรวจการเชื่อม Anousith แล้วลองใหม่','Could not load carrier statements. Check the Anousith connection and retry.')}
+ finally{if(key===revision)busy.value=false}
+}
+function referenceLabel(kind?:string){
+ return kind==='linked'?tr('ບິນ Packdee','บิล Packdee','Packdee order'):kind==='redispatch'?tr('ພັດສະດຸສົ່ງຕໍ່','พัสดุส่งต่อ','Redispatch reference'):kind==='unresolved'?tr('ກວດສອບ','ตรวจสอบ','Unresolved'):tr('ບິນນອກລະບົບ','บิลนอกระบบ','Carrier history only')
+}
+</script>
+<template>
+ <section class="provider-cod">
+  <AppPageHeader :title="tr('ບິນ COD ຈາກ Anousith','บิล COD จาก Anousith','Anousith COD statements')"><AppBackButton/></AppPageHeader>
+  <AppFinanceNav/>
+  <div class="provider-note"><v-icon icon="mdi-information-outline" size="20"/><span>{{tr('ຂໍ້ມູນຈາກຂົນສົ່ງແທ້. ຍອດໂອນທີ່ລາຍງານຍັງບໍ່ແມ່ນເງິນເຂົ້າທະນາຄານທີ່ກວດແລ້ວ.','ข้อมูลจากขนส่งจริง ยอดโอนที่รายงานไม่ใช่ยอดธนาคารที่ตรวจแล้ว','Carrier-reported evidence only. Transferred status is not a verified bank receipt.')}}</span></div>
+  <div v-if="!selected" class="provider-controls">
+   <div class="provider-segment" role="group" :aria-label="tr('ສະຖານະ','สถานะ','Status')"><button v-for="m in modes" :key="m.value" type="button" :aria-pressed="mode===m.value" :class="{active:mode===m.value}" :disabled="busy" @click="mode=m.value as typeof mode">{{m.text}}</button></div>
+   <div class="provider-dates"><label>{{tr('ຈາກ','จาก','From')}}<input v-model="from" type="date" :max="through" :disabled="busy"/></label><label>{{tr('ເຖິງ','ถึง','Through')}}<input v-model="through" type="date" :max="today" :disabled="busy"/></label></div>
+   <small>{{mode==='all'?tr('ວັນສ້າງບິນ','วันที่สร้างบิล','Statement creation date'):tr('ວັນຢືນຢັນບິນ (ຕາມ Anousith)','วันที่ยืนยันบิล (ตาม Anousith)','Confirmation date (Anousith filter)')}} · {{tr('ສູງສຸດ 31 ມື້','สูงสุด 31 วัน','Up to 31 days')}}</small>
+   <v-btn color="primary" prepend-icon="mdi-sync" :loading="busy" :disabled="!rangeValid" @click="fetchEvidence()">{{tr('ດຶງບິນ COD','ดึงบิล COD','Load COD statements')}}</v-btn>
+  </div>
+  <v-alert v-if="problem" type="warning" density="compact">{{problem}}</v-alert>
+  <v-skeleton-loader v-if="busy" type="article" aria-busy="true"/>
+  <template v-if="!selected&&list&&!busy">
+   <div class="provider-meta"><strong>{{list.batches.total.toLocaleString('en-US')}} {{tr('ບິນ','บิล','statements')}}</strong><small>{{formatBusinessDateTime(list.checkedAt)}}</small></div>
+   <p v-if="!list.batches.rows.length" class="provider-empty">{{tr('ບໍ່ມີບິນໃນຊ່ວງນີ້','ไม่มีบิลในช่วงนี้','No statements in this period.')}}</p>
+   <button v-for="b in list.batches.rows" :key="b.id" class="provider-row" type="button" @click="fetchEvidence(b)">
+    <div><strong>{{b.reference}}</strong><small>{{b.itemCount??'—'}} {{tr('ພັດສະດຸ','พัสดุ','parcels')}} · {{b.transferDate?formatBusinessDateTime(b.transferDate):formatBusinessDateTime(b.consolidatedDate)}}</small><span class="provider-badge" :data-tone="tone(b)">{{status(b)}}</span></div>
+    <div class="provider-amount"><strong>{{money(b.reportedKip)}}</strong><small v-if="b.reportedThb">{{money(b.reportedThb,'THB')}}</small><small v-if="b.reportedUsd">{{money(b.reportedUsd,'USD')}}</small></div><v-icon icon="mdi-chevron-right" size="19"/>
+   </button>
+   <div class="provider-pagination" v-if="list.batches.total>100"><v-btn variant="text" :disabled="offset===0" @click="fetchEvidence(undefined,offset-100)">{{tr('ກ່ອນໜ້າ','ก่อนหน้า','Previous')}}</v-btn><span>{{offset+1}}–{{Math.min(offset+100,list.batches.total)}}</span><v-btn variant="text" :disabled="offset+100>=list.batches.total" @click="fetchEvidence(undefined,offset+100)">{{tr('ຖັດໄປ','ถัดไป','Next')}}</v-btn></div>
+  </template>
+  <template v-if="selected">
+   <v-btn variant="text" prepend-icon="mdi-arrow-left" :disabled="busy" @click="backToList">{{tr('ກັບບິນທັງໝົດ','กลับบิลทั้งหมด','Back to statements')}}</v-btn>
+   <div class="provider-detail"><span class="provider-badge" :data-tone="tone(selected)">{{status(selected)}}</span><strong>{{selected.reference}}</strong><h2>{{money(selected.reportedKip)}}</h2><small v-if="selected.reportedThb">{{money(selected.reportedThb,'THB')}}</small><small v-if="selected.reportedUsd">{{money(selected.reportedUsd,'USD')}}</small><small>{{tr('ວັນໂອນ','วันที่โอน','Transfer date')}}: {{formatBusinessDateTime(selected.transferDate)}}</small><div class="provider-fees"><span>{{tr('Fee ລາຍງານ','Fee ที่รายงาน','Reported fee')}}: {{selected.reportedFee?.toLocaleString('en-US',{maximumFractionDigits:2})??'—'}}</span><span>{{tr('ຄ່າ COD ລາຍງານ','ค่า COD ที่รายงาน','Reported COD fee')}}: {{selected.reportedCodFee?.toLocaleString('en-US',{maximumFractionDigits:2})??'—'}}</span></div><small>{{tr('ບໍ່ຫັກຄ່າໃດໆຊ້ຳຈົນກວ່າກວດຍອດທະນາຄານ','ไม่หักค่าธรรมเนียมซ้ำจนกว่าจะตรวจยอดธนาคาร','Do not deduct fees again until the bank evidence is reconciled.')}}</small></div>
+   <v-btn v-if="problem&&!busy" color="primary" variant="outlined" @click="fetchEvidence(selected,detailOffset)">{{tr('ລອງໃໝ່','ลองใหม่','Retry')}}</v-btn>
+   <template v-if="detail?.items&&!busy"><div class="provider-meta"><strong>{{detail.items.total}} {{tr('ພັດສະດຸ','พัสดุ','parcels')}}</strong><small>{{formatBusinessDateTime(detail.checkedAt)}}</small></div>
+    <div v-for="item in detail.items.rows" :key="item.id" class="provider-item">
+     <div><strong>{{item.tracking}}</strong><small>{{item.itemName||'—'}}</small><span class="provider-badge" data-tone="neutral">{{referenceLabel(detail.references?.[item.tracking]?.kind)}}</span></div>
+     <div class="provider-amount"><small>{{tr('COD ລາຍງານ','COD ที่รายงาน','Reported COD')}}</small><strong>{{money(item.valueKip)}}</strong><small v-if="item.valueThb!==null&&item.valueThb!==0">{{money(item.valueThb,'THB')}}</small><small v-if="item.valueUsd!==null&&item.valueUsd!==0">{{money(item.valueUsd,'USD')}}</small><small>{{tr('ຍອດຈິງທີ່ຂົນສົ່ງລາຍງານ','ยอดจริงที่ขนส่งรายงาน','Carrier real value')}}: {{money(item.realKip)}}</small><small v-if="item.realThb!==null&&item.realThb!==0">{{money(item.realThb,'THB')}}</small><small v-if="item.realUsd!==null&&item.realUsd!==0">{{money(item.realUsd,'USD')}}</small><small>{{tr('ຄ່າຝາກ','ค่าฝาก','Parcel fee')}}: {{money(item.packagePrice)}}</small></div>
+     <NuxtLink v-if="detail.references?.[item.tracking]?.orderId" :to="{path:'/orders',query:{order:detail.references[item.tracking]?.orderId}}">{{detail.references[item.tracking]?.orderNumber}}</NuxtLink>
+     <NuxtLink v-else :to="{path:'/orders/carrier-inbox',query:{tracking:item.tracking}}">{{tr('ເບິ່ງບິນ','ดูบิล','View parcel')}}</NuxtLink>
+    </div>
+    <div class="provider-pagination" v-if="detail.items.total>100"><v-btn variant="text" :disabled="detailOffset===0" @click="fetchEvidence(selected,detailOffset-100)">{{tr('ກ່ອນໜ້າ','ก่อนหน้า','Previous')}}</v-btn><span>{{detailOffset+1}}–{{Math.min(detailOffset+100,detail.items.total)}}</span><v-btn variant="text" :disabled="detailOffset+100>=detail.items.total" @click="fetchEvidence(selected,detailOffset+100)">{{tr('ຖັດໄປ','ถัดไป','Next')}}</v-btn></div>
+   </template>
+  </template>
+  <NuxtLink class="provider-return" to="/orders/cod-remittances">{{tr('ໄປກວດຍອດໂອນທະນາຄານ','ไปกระทบยอดธนาคาร','Open bank reconciliation')}} →</NuxtLink>
+ </section>
+</template>
+<style scoped>
+.provider-cod{max-width:900px;margin:0 auto;display:grid;gap:12px}.provider-note,.provider-controls,.provider-detail,.provider-row,.provider-item{background:rgb(var(--v-theme-surface));border:1px solid rgba(var(--v-border-color),.16);border-radius:12px;padding:14px}.provider-note{display:flex;gap:10px;align-items:flex-start;color:inherit;font-size:13px}.provider-controls,.provider-detail{display:grid;gap:10px}.provider-segment{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;background:rgba(var(--v-theme-primary),.05);padding:4px;border-radius:10px}.provider-segment button{min-height:44px;border-radius:8px;font-size:14px;padding:4px 6px}.provider-segment button.active{background:rgb(var(--v-theme-surface));color:rgb(var(--v-theme-primary));font-weight:700}.provider-dates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.provider-dates label{display:grid;gap:4px;font-size:13px;min-width:0}.provider-dates input{border:1px solid rgba(var(--v-border-color),.24);border-radius:8px;padding:10px;width:100%;min-height:44px;min-width:0}.provider-row,.provider-item{display:grid;grid-template-columns:minmax(0,1fr) auto 20px;gap:10px;text-align:left;align-items:center;width:100%}.provider-row strong,.provider-item strong{overflow-wrap:anywhere}.provider-row small,.provider-item small,.provider-detail small{display:block;line-height:1.5}.provider-amount{text-align:right;min-width:0}.provider-badge{display:inline-block;font-size:12px;border-radius:6px;padding:4px 7px;margin-top:5px;background:rgba(var(--v-theme-on-surface),.07)}.provider-badge[data-tone="success"]{background:rgba(28,126,63,.12);color:#197a3b}.provider-badge[data-tone="warning"]{background:#fff0d5;color:#986009}.provider-meta,.provider-pagination{display:flex;justify-content:space-between;align-items:center;gap:8px}.provider-detail h2{margin:0;font-size:24px}.provider-detail .provider-badge{justify-self:start}.provider-fees{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:13px}.provider-item{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.provider-item a{grid-column:1/-1;justify-self:end;color:rgb(var(--v-theme-primary));font-size:13px}.provider-return{color:rgb(var(--v-theme-primary));min-height:44px;display:flex;align-items:center;justify-content:flex-end}.provider-empty{padding:20px;text-align:center;color:inherit}@media(max-width:380px){.provider-row{grid-template-columns:minmax(0,1fr) minmax(0,0.7fr) 16px}.provider-row,.provider-item{padding:10px}}
+</style>
