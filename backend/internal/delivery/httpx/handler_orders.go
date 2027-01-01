@@ -66,6 +66,26 @@ func (h *Handler) createOrder(c fiber.Ctx) error {
 	return c.Status(fiber.StatusCreated).JSON(orderForRole(c, order))
 }
 
+// Packing is a narrow operation; it cannot update payment, stock or carrier-owned status.
+func (h *Handler) updateOrderPacking(c fiber.Ctx) error {
+	var in usecase.OrderPackingInput
+	if c.Bind().JSON(&in) != nil {
+		return c.SendStatus(400)
+	}
+	in.ActorID = userID(c)
+	if in.ActorID == "" {
+		return c.SendStatus(401)
+	}
+	order, err := h.Orders.UpdateOrderPacking(c.Context(), c.Locals("accountID").(string), c.Params("id"), in)
+	if errors.Is(err, usecase.ErrWarehouseScopeDenied) {
+		return warehouseScopeError(c, err)
+	}
+	if err != nil {
+		return fail(c, 400, "packing_rejected", "Packing action unavailable or invalid.")
+	}
+	return c.JSON(orderForRole(c, order))
+}
+
 func (h *Handler) updateOrderStatus(c fiber.Ctx) error {
 	accountID := c.Locals("accountID").(string)
 	id := c.Params("id")

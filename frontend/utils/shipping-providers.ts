@@ -20,6 +20,7 @@ export const shippingChoices = [
   { value: 'Kerry Express', label: 'Kerry Express' },
   { value: 'J&T Express', label: 'J&T Express' },
   { value: 'Lao Post', label: 'ໄປສະນີລາວ (Lao Post)' },
+  { value: 'Own Delivery', label: 'ຮ້ານສົ່ງເອງ / Own delivery' },
   { value: 'Store Pickup', label: 'ຮັບເອງທີ່ຮ້ານ (Store Pickup)' },
   { value: 'Other', label: 'ອື່ນໆ (Other)' },
 ]

@@ -359,6 +359,9 @@ type ShipmentDraft struct {
 }
 
 type OrderModel struct {
+	DispatchDate             string     `gorm:"size:10;index" json:"dispatchDate,omitempty"`
+	PackedAt                 *time.Time `json:"packedAt,omitempty"`
+	DispatchHandoffAt        *time.Time `json:"dispatchHandoffAt,omitempty"`
 	CarrierBillURL           string     `json:"carrierBillUrl,omitempty"`
 	CarrierTrackingStatus    string     `json:"carrierTrackingStatus,omitempty"`
 	CarrierTrackingCheckedAt *time.Time `json:"carrierTrackingCheckedAt,omitempty"`

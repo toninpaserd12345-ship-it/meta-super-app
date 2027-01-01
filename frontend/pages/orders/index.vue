@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { formatBusinessDateTime, formatBusinessTime } from "~/utils/business-time"
+import { businessDateKey, formatBusinessDateTime, formatBusinessTime } from "~/utils/business-time"
+import {packingLane,packingLabels,scheduledDispatchDate,matchesDispatchDate} from '~/utils/order-packing'
 import {checkoutErrorCode} from "~/utils/pos-recovery"
 import {manualRecoveryKey,restoreManualOrder,clearRejectedManual,type PendingManualOrder} from "~/utils/manual-order-recovery"
 import { validOrderPhone } from "~/utils/order-phone"
@@ -43,7 +44,17 @@ function getPageName(pageId?: string) {
   return pages.value.find((p) => p.id === pageId)?.name || pageId
 }
 
-const activeTab = ref<string>('all')
+const activeTab = ref<string>('packing')
+const dispatchFilter=ref(businessDateKey())
+const packingBusy=ref<string>()
+async function updatePacking(o:Order,action:'pack'|'unpack'|'handoff'|'schedule',dispatchDate?:string){
+ const workspace=activeAccount.value?.id
+ if(!workspace||packingBusy.value||!can('orders:update'))return
+ packingBusy.value=o.id
+ try{await $fetch('/api/proxy/api/v1/orders/'+encodeURIComponent(o.id)+'/packing',{method:'PUT',retry:0,headers:{'X-Packdee-Workspace':workspace},body:{action,...(dispatchDate?{dispatchDate}:{})}});if(activeAccount.value?.id===workspace){await refresh();if(selectedOrder.value?.id===o.id)selectedOrder.value=orders.value.find(row=>row.id===o.id)||selectedOrder.value}}
+ catch{if(activeAccount.value?.id===workspace){noticeType.value='error';notice.value=l({lo:'ອັບເດດການແພັກບໍ່ສຳເລັດ. ກວດຄືນໃໝ່.',th:'อัปเดตการแพ็กไม่สำเร็จ ตรวจสอบอีกครั้ง',en:'Packing update failed. Refresh to check.'})}}
+ finally{packingBusy.value=undefined}
+}
 const orderPaymentFilter = ref('all')
 const searchQuery = ref('')
 const billView=ref<'orders'|'bills'>('orders')
@@ -221,6 +232,11 @@ const selectedOrder = ref<Order | null>(null)
 const receiptEvidence = computed(()=> selectedOrder.value ? orderReceiptEvidence(selectedOrder.value,supportsAutomaticShipping(selectedOrder.value.deliveryCourier)) : null)
 const copiedReceipt = ref(false)
 const printingReceipt=ref(false)
+const receiptPDFUrl=ref('')
+const receiptPDFFilename=ref('')
+function clearReceiptPDF(){if(receiptPDFUrl.value)URL.revokeObjectURL(receiptPDFUrl.value);receiptPDFUrl.value=''}
+watch(()=>[selectedOrder.value?.id,activeAccount.value?.id,receiptDialog.value],clearReceiptPDF)
+onBeforeUnmount(clearReceiptPDF)
 
 // Shop / Sender Information for Waybill & Receipt Printing
 const senderShopName = ref('')
@@ -379,7 +395,7 @@ const statusNames=computed<Record<string,string>>(()=>{
     ? ['ทุกออเดอร์','ยืนยันแล้ว','รอดำเนินการ','อยู่กับขนส่ง','ส่งแล้ว','ตีกลับ','ยกเลิก','COD','รอเงิน COD','จ่ายล่วงหน้า','จ่ายแล้ว','ยังไม่จ่าย','คืนเงิน']
     : ['All orders','Confirmed','Pending','With carrier','Delivered','Returned','Cancelled','COD','COD to settle','Prepaid','Paid','Unpaid','Refunded']
   labels.push(l({lo:'ລໍຖ້າຝາກ',th:'รอเตรียมส่ง',en:'To prepare'}),l({lo:'ຮ່າງໃບຝາກ',th:'ร่างใบส่ง',en:'Drafts'}),l({lo:'ລໍກວດການສ້າງບິນ',th:'รอตรวจการสร้างบิล',en:'Bill needs verification'}),l({lo:'ສ້າງບິນແລ້ວ · ລໍ Tracking',th:'สร้างบิลแล้ว · รอ Tracking',en:'Bill created · awaiting tracking'}))
-  return {...Object.fromEntries(Object.entries(workflowLabels).map(([key,value])=>[key,l(value)])),...Object.fromEntries(statuses.map((key,i)=>[key,labels[i] || key])),...Object.fromEntries(Object.entries(carrierStatusLabels).map(([key,value])=>['carrier:'+key,l(value)]))}
+  return {...Object.fromEntries(Object.entries(packingLabels).map(([key,value])=>[key,l(value)])),...Object.fromEntries(Object.entries(workflowLabels).map(([key,value])=>[key,l(value)])),...Object.fromEntries(statuses.map((key,i)=>[key,labels[i] || key])),...Object.fromEntries(Object.entries(carrierStatusLabels).map(([key,value])=>['carrier:'+key,l(value)]))}
 })
 const paymentKeys=['all','cod','awaitingCOD','prepaid','paid','unpaid','refunded']
 const paymentOptions=computed(()=>paymentKeys.map(value=>({value,title:value==='all'?l({lo:'ທຸກການຊຳລະ',th:'การชำระทั้งหมด',en:'All payments'}):statusNames.value[value]||value})))
@@ -396,10 +412,11 @@ let openedReceiptId=''
 watch([()=>route.query.order,orders],([id,list])=>{
   if(typeof id!=='string'){openedReceiptId='';return}
   const row=list.find(o=>o.id===id)
-  if(row&&openedReceiptId!==id){openedReceiptId=id;searchQuery.value=row.orderNumber;openReceipt(row)}
+  if(row&&openedReceiptId!==id){openedReceiptId=id;searchQuery.value=row.orderNumber;activeTab.value='all';openReceipt(row)}
 },{immediate:true})
 
-const lanes=['all','toProcess','awaitCarrier','carrierActive','delivered','exceptions','awaitingCOD'] as const
+const lanes=['packing','packed','handedOff'] as const
+const packingCounts=computed(()=>Object.fromEntries(lanes.map(lane=>[lane,orders.value.filter(o=>packingLane(o)===lane&&matchesDispatchDate(o,dispatchFilter.value,businessDateKey())).length])))
 function orderWorkflow(o:Order){
  const raw=carrierStatusKey(o)
  if(['returned','cancelled'].includes(o.fulfillmentStatus)||raw.includes('BACKWARD')||raw==='TRANSIT_TO_ORIGIN_BRANCH'||raw==='RETURN_COMPLETED')return 'exceptions'
@@ -447,18 +464,20 @@ async function savedDraft(result?:{state:string;parcelId?:string;trackingId?:str
  preparing.value=undefined
  noticeType.value='success'
  notice.value=result?carrierStateLabel({carrierSyncState:result.state} as Order):l({lo:'ບັນທຶກຮ່າງແລ້ວ · ຍັງບໍ່ໄດ້ Sync',th:'บันทึกร่างแล้ว · ยังไม่ได้ Sync',en:'Draft saved. Not synced yet.'})
- if(result){activeTab.value='all';if(['ambiguous','submitting'].includes(result.state))noticeType.value='error'}
+ if(result){activeTab.value='packing';if(['ambiguous','submitting'].includes(result.state))noticeType.value='error'}
  await refresh()
 }
 watch(()=>activeAccount.value?.id,()=>{preparing.value=undefined;statusDialog.value=false;receiptDialog.value=false;createDialog.value=false})
 // Filtered Orders
-const printEligible=computed(()=>filteredOrders.value.filter(printableOrder))
+const packingPrintableOrder=(o:Order)=>!!o.orderNumber&&packingLane(o)!==null&&o.origin!=='pos'
+const printEligible=computed(()=>filteredOrders.value.filter(packingPrintableOrder))
 const selectedPrintOrders=computed(()=>printEligible.value.filter(o=>labelSelection.value.includes(o.id)))
-watch([searchQuery,activeTab,selectedWarehouseFilter,orderPaymentFilter,orderChannelFilter,orderPageFilter,orderCarrierFilter,orderOriginFilter],()=>{labelSelection.value=[]})
+watch([searchQuery,activeTab,dispatchFilter,selectedWarehouseFilter,orderPaymentFilter,orderChannelFilter,orderPageFilter,orderCarrierFilter,orderOriginFilter],()=>{labelSelection.value=[]})
 function selectPrintOrders(){labelSelection.value=printEligible.value.slice(0,100).map(o=>o.id)}
 function printSelectedOrders(){printLabels(selectedPrintOrders.value.map(o=>orderLabel(o)))}
 const filteredOrders = computed(() => {
   return orders.value.filter((order) => {
+    if(Object.hasOwn(packingLabels,activeTab.value)&&(packingLane(order)!==activeTab.value||(!searchQuery.value.trim()&&!matchesDispatchDate(order,dispatchFilter.value,businessDateKey()))))return false
     if(orderChannelFilter.value!=='all' && orderChannelKey(order)!==orderChannelFilter.value)return false
     if(!carrierMatches(order)||orderOriginFilter.value!=='all'&&(order.origin||'unknown')!==orderOriginFilter.value)return false
     if(Object.hasOwn(workflowLabels,activeTab.value)&&orderWorkflow(order)!==activeTab.value)return false
@@ -713,10 +732,21 @@ function openReceipt(order: Order) {
 }
 
 async function printSalesReceipt(){
-  if(!selectedOrder.value||!import.meta.client)return
+  if(!selectedOrder.value||!import.meta.client||printingReceipt.value)return
+  const order=selectedOrder.value,workspace=activeAccount.value?.id
+  clearReceiptPDF()
   printingReceipt.value=true
   await nextTick()
-  try{window.print()}finally{printingReceipt.value=false}
+  try{
+    const article=document.getElementById('pos-receipt-print')
+    if(!article)throw new Error('Receipt unavailable')
+    const {makeSalesReceiptPDF}=await import('~/utils/sales-receipt-pdf')
+    const bytes=await makeSalesReceiptPDF(article)
+    if(selectedOrder.value?.id!==order.id||activeAccount.value?.id!==workspace||!receiptDialog.value)return
+    receiptPDFUrl.value=URL.createObjectURL(new Blob([new Uint8Array(bytes)],{type:'application/pdf'}))
+    receiptPDFFilename.value=order.orderNumber+'.pdf'
+  }catch{noticeType.value='error';notice.value=l({lo:'ສ້າງ PDF ບິນບໍ່ສຳເລັດ',th:'สร้าง PDF บิลไม่สำเร็จ',en:'Could not create sales bill PDF'})}
+  finally{printingReceipt.value=false}
 }
 
 async function copyReceiptText() {
@@ -906,8 +936,9 @@ async function saveStatusUpdate() {
     <UnifiedBillRegister v-if="billView==='bills'" :orders="orders" :order-pending="pending" :order-error="!!error" :order-status="visibleFulfillment" :payment-status="payment" :can-print-order="printableOrder" :order-label="orderLabel" @open-order="openReceipt" @refresh-orders="refresh"/>
     <div v-else>
     <nav class="work-lanes" data-testid="order-queue" aria-label="Order queues">
-      <button v-for="lane in lanes" :key="lane" type="button" :aria-pressed="activeTab===lane" @click="activeTab=lane">{{statusNames[lane]}}</button>
+      <button v-for="lane in lanes" :key="lane" type="button" :aria-pressed="activeTab===lane" @click="activeTab=lane">{{statusNames[lane]}} · {{packingCounts[lane]||0}}</button>
     </nav>
+    <div class="dispatch-filter"><label>{{l({lo:'ວັນສົ່ງ',th:'วันส่ง',en:'Dispatch date'})}} <input type="date" v-model="dispatchFilter" :aria-label="l({lo:'ວັນສົ່ງ',th:'วันส่ง',en:'Dispatch date'})"></label><button type="button" @click="dispatchFilter=businessDateKey()">{{l({lo:'ມື້ນີ້',th:'วันนี้',en:'Today'})}}</button><button type="button" @click="dispatchFilter=''">{{l({lo:'ທຸກວັນ',th:'ทุกวัน',en:'All dates'})}}</button></div>
     <div class="queue-tools compact-order-tools">
       <input type="search" v-model="searchQuery" aria-label="Search orders" :placeholder="l({lo:'ຄົ້ນຫາ ອໍເດີ, ຊື່, ເບີໂທ, ພັດສະດຸ',th:'ค้นหาออเดอร์ ชื่อ โทรศัพท์ พัสดุ',en:'Order, name, phone, item or tracking'})">
       <select v-model="orderCarrierFilter" :aria-label="l({lo:'ຂົນສົ່ງ',th:'ขนส่ง',en:'Carrier'})"><option v-for="option in carrierOptions" :key="option.value" :value="option.value">{{option.title}}</option></select>
@@ -928,7 +959,7 @@ async function saveStatusUpdate() {
       </div>
     </div>
     <div class="queue-count"><span aria-live="polite">{{ filteredOrders.length }} / {{ orders.length }}</span>
-      <button v-if="filtered" type="button" @click="searchQuery='';activeTab='all';selectedWarehouseFilter='all';orderPaymentFilter='all';orderChannelFilter='all';orderPageFilter='all';orderCarrierFilter='all';orderOriginFilter='all'">{{ l({lo:'ລ້າງຕົວກອງ',th:'ล้างตัวกรอง',en:'Clear filters'}) }}</button>
+      <button v-if="filtered" type="button" @click="searchQuery='';activeTab='packing';dispatchFilter=businessDateKey();selectedWarehouseFilter='all';orderPaymentFilter='all';orderChannelFilter='all';orderPageFilter='all';orderCarrierFilter='all';orderOriginFilter='all'">{{ l({lo:'ລ້າງຕົວກອງ',th:'ล้างตัวกรอง',en:'Clear filters'}) }}</button>
       <button v-if="printEligible.length&&!printSelecting" type="button" @click="printSelecting=true" :aria-label="l({lo:'ພິມສະຕິກເກີ',th:'พิมพ์สติกเกอร์',en:'Print labels'})"><v-icon icon="mdi-printer-outline" size="18"/></button><button type="button" @click="refresh();checkCarrier()"><v-icon icon="mdi-refresh" :class="{'mdi-spin':pending}" size="18"/> {{ l({lo:'ໂຫຼດໃໝ່',th:'รีเฟรช',en:'Refresh'}) }}</button>
     </div>
     <p v-if="pending" role="status" class="queue-empty">{{l({lo:'ກຳລັງໂຫຼດ…',th:'กำลังโหลด…',en:'Loading orders…'})}}</p>
@@ -939,7 +970,7 @@ async function saveStatusUpdate() {
       <article v-for="order in filteredOrders" :key="order.id" class="queue-line">
         <button type="button" class="queue-customer" @click="openReceipt(order)">
           <strong>{{order.customerName || order.orderNumber}}</strong>
-          <span class="queue-mobile-stage queue-stage" :data-state="order.fulfillmentStatus">{{visibleFulfillment(order)}}</span>
+          <span class="queue-mobile-stage queue-stage" :data-state="order.fulfillmentStatus">{{packingLane(order)?l(packingLabels[packingLane(order)!]):visibleFulfillment(order)}}</span>
           <small>{{order.customerPhone}}</small>
           <small class="queue-order-id" :title="order.orderNumber">{{order.orderNumber}}</small>
           <small v-if="order.pageId" class="source-line" :title="order.pageId">{{platformLabel(order.customerPlatform)}} · {{getPageName(order.pageId)}}</small>
@@ -950,13 +981,16 @@ async function saveStatusUpdate() {
           <small>{{payment(order)}}</small>
         </div>
         <div>
-          <span class="queue-desktop-stage queue-stage" :data-state="order.fulfillmentStatus">{{visibleFulfillment(order)}}</span>
-          <small v-if="supportsAutomaticShipping(order.deliveryCourier)&&order.deliveryTracking&&order.carrierSyncState!=='synced'">{{l({lo:'Tracking ຍັງບໍ່ໄດ້ກວດ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'})}}</small><small class="source-line">{{orderBillDescription(order)}}</small><small v-if="order.deliveryTracking">Tracking: {{order.deliveryTracking}}</small>
+          <span class="queue-desktop-stage queue-stage" :data-state="order.fulfillmentStatus">{{packingLane(order)?l(packingLabels[packingLane(order)!]):visibleFulfillment(order)}}</span>
+          <small v-if="!Object.hasOwn(packingLabels,activeTab)&&supportsAutomaticShipping(order.deliveryCourier)&&order.deliveryTracking&&order.carrierSyncState!=='synced'">{{l({lo:'Tracking ຍັງບໍ່ໄດ້ກວດ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'})}}</small><small class="source-line">{{orderBillDescription(order)}}</small><small v-if="!Object.hasOwn(packingLabels,activeTab)&&order.deliveryTracking">Tracking: {{order.deliveryTracking}}</small>
           <small v-if="order.branchName">{{order.branchName}}</small>
-          <span v-if="order.carrierBillNoticeState" class="bill-notice-status" :data-tone="customerNotice(order.carrierBillNoticeState).tone" data-testid="bill-notice-status">{{l({lo:'ໃບຝາກ',th:'ใบฝาก',en:'Bill'})}}: {{l(customerNotice(order.carrierBillNoticeState).label)}}</span>
+          <span v-if="!Object.hasOwn(packingLabels,activeTab)&&order.carrierBillNoticeState" class="bill-notice-status" :data-tone="customerNotice(order.carrierBillNoticeState).tone" data-testid="bill-notice-status">{{l({lo:'ໃບຝາກ',th:'ใบฝาก',en:'Bill'})}}: {{l(customerNotice(order.carrierBillNoticeState).label)}}</span>
         </div>
         <div class="queue-actions">
-          <input v-if="printSelecting&&printableOrder(order)" v-model="labelSelection" type="checkbox" :value="order.id" :disabled="labelSelection.length>=100&&!labelSelection.includes(order.id)" :aria-label="'Select label '+order.orderNumber" />
+          <input v-if="printSelecting&&packingPrintableOrder(order)" v-model="labelSelection" type="checkbox" :value="order.id" :disabled="labelSelection.length>=100&&!labelSelection.includes(order.id)" :aria-label="'Select label '+order.orderNumber" />
+          <button v-if="can('orders:update')&&packingLane(order)==='packing'" type="button" :disabled="!!packingBusy" @click="updatePacking(order,'pack')">{{l({lo:'ແພັກແລ້ວ',th:'แพ็กแล้ว',en:'Mark packed'})}}</button>
+          <button v-if="can('orders:update')&&packingLane(order)==='packed'&&order.deliveryCourier&&!supportsAutomaticShipping(order.deliveryCourier)&&!order.carrierSyncState" type="button" :disabled="!!packingBusy" @click="updatePacking(order,'handoff')">{{l({lo:'ຢືນຢັນສົ່ງມອບ',th:'ยืนยันส่งมอบ',en:'Confirm handover'})}}</button>
+          <button v-if="can('orders:update')&&packingLane(order)==='packed'" type="button" :disabled="!!packingBusy" @click="updatePacking(order,'unpack')">{{l({lo:'ກັບໄປແພັກ',th:'กลับไปรอแพ็ก',en:'Undo packed'})}}</button>
           <button v-if="order.carrierSyncState==='accepted' && can('pages:connect')" type="button" :disabled="carrierChecking===order.id" @click="reconcileCarrier(order)">{{l({lo:'ກວດ Tracking',th:'ตรวจเลขพัสดุ',en:'Check tracking'})}}</button>
           <button v-if="can('pages:connect') && canPrepare(order) && !order.shipmentDraft" type="button" data-testid="prepare-shipment" @click="prepare(order)">{{prepareLabel}}</button>
           <button v-if="can('pages:connect')" type="button" @click="openStatusModal(order)">{{l({lo:'ອັບເດດ',th:'อัปเดต',en:'Update'})}}</button>
@@ -1337,6 +1371,7 @@ async function saveStatusUpdate() {
               </dl>
             </details>
           </section>
+          <label v-if="can('orders:update')&&packingLane(selectedOrder)&&packingLane(selectedOrder)!=='handedOff'" class="dispatch-filter">{{l({lo:'ວັນສົ່ງ',th:'วันส่ง',en:'Dispatch date'})}}<input type="date" :value="scheduledDispatchDate(selectedOrder)" :disabled="!!packingBusy" @change="updatePacking(selectedOrder,'schedule',($event.target as HTMLInputElement).value)"></label>
           <div class="receipt-paper-status"><strong>{{visibleFulfillment(selectedOrder)}} · {{payment(selectedOrder)}}</strong><span>{{orderBillDescription(selectedOrder)}}<template v-if="receiptEvidence?.trackingVerified"> · {{selectedOrder.deliveryTracking}}</template></span><small v-if="selectedOrder.deliveryTracking&&!receiptEvidence?.trackingVerified&&supportsAutomaticShipping(selectedOrder.deliveryCourier)">{{l({lo:'Tracking ຍັງບໍ່ຢືນຢັນ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'})}}</small></div>
           <details class="order-source"><summary>{{l({lo:'ການຂົນສົ່ງແລະແຈ້ງບິນ',th:'การขนส่งและแจ้งบิล',en:'Shipping and bill notice'})}}</summary><div class="detail-route">
             <small v-if="selectedOrder.carrierTrackingCheckedAt">{{l({lo:'Sync ຫຼ້າສຸດ',th:'ซิงค์ล่าสุด',en:'Last sync'})}}: {{formatDate(selectedOrder.carrierTrackingCheckedAt)}}</small>
@@ -1378,8 +1413,9 @@ async function saveStatusUpdate() {
           <v-btn variant="outlined" prepend-icon="mdi-content-copy" @click="copyReceiptText">
             {{ copiedReceipt ? l({ lo: 'ຄັດລອກແລ້ວ! ✓', th: 'คัดลอกแล้ว! ✓', en: 'Copied! ✓' }) : l({ lo: 'ຄັດລອກບິນ', th: 'คัดลอกข้อความใบเสร็จ', en: 'Copy Receipt Text' }) }}
           </v-btn>
-          <v-btn v-if="selectedOrder.origin==='pos'" color="primary" variant="flat" prepend-icon="mdi-printer" @click="printSalesReceipt">{{l({lo:'ພິມບິນ',th:'พิมพ์ใบเสร็จ',en:'Print receipt'})}}</v-btn>
-          <v-btn v-else-if="printableOrder(selectedOrder)" color="primary" variant="text" prepend-icon="mdi-printer" @click="openWaybill(selectedOrder)">
+          <v-btn color="primary" variant="flat" prepend-icon="mdi-file-pdf-box" :loading="printingReceipt" @click="printSalesReceipt">{{l({lo:'PDF ບິນຂາຍ',th:'PDF บิลขาย',en:'Sales bill PDF'})}}</v-btn>
+          <v-btn v-if="receiptPDFUrl" :href="receiptPDFUrl" :download="receiptPDFFilename" prepend-icon="mdi-download" color="primary" variant="outlined">{{l({lo:'ດາວໂຫຼດ PDF',th:'ดาวน์โหลด PDF',en:'Download PDF'})}}</v-btn>
+          <v-btn v-if="printableOrder(selectedOrder)" color="primary" variant="text" prepend-icon="mdi-printer" @click="openWaybill(selectedOrder)">
             {{ l({ lo: 'ພິມສະຕິກເກີ', th: 'พิมพ์สติกเกอร์', en: 'Print label' }) }}
           </v-btn>
           <v-spacer/>
@@ -1395,12 +1431,13 @@ async function saveStatusUpdate() {
       <section v-if="printingReceipt&&selectedOrder" id="pos-receipt-print">
         <h2>{{senderShopName}}</h2>
         <p v-if="senderShopPhone">{{senderShopPhone}}</p><p v-if="senderShopAddress">{{senderShopAddress}}</p>
-        <h3>{{l({lo:'ໃບບິນຂາຍ',th:'ใบเสร็จรับเงิน',en:'Sales receipt'})}}</h3><p>{{selectedOrder.orderNumber}} · {{formatDate(selectedOrder.createdAt)}}</p>
+        <h3>{{l({lo:'ໃບບິນຂາຍ',th:'บิลขาย',en:'Sales bill'})}}</h3><p>{{selectedOrder.orderNumber}} · {{formatDate(selectedOrder.createdAt)}}</p>
         <p>{{selectedOrder.customerName}}</p>
         <div v-for="line in selectedOrder.items" :key="line.id" class="pos-print-line"><div>{{line.productName}} <span>{{[line.color,line.size].filter(Boolean).join(' · ')}}</span><small>{{line.quantity}} × {{formatMoney(line.unitPrice,selectedOrder.currency)}}</small></div><strong>{{formatMoney(line.totalPrice,selectedOrder.currency)}}</strong></div>
         <div class="pos-print-total"><span>{{l({lo:'ລວມ',th:'รวม',en:'Subtotal'})}}</span><strong>{{formatMoney(selectedOrder.subtotal,selectedOrder.currency)}}</strong></div>
         <div v-if="selectedOrder.discount" class="pos-print-total"><span>{{l({lo:'ສ່ວນຫຼຸດ',th:'ส่วนลด',en:'Discount'})}}</span><strong>-{{formatMoney(selectedOrder.discount,selectedOrder.currency)}}</strong></div>
-        <div class="pos-print-total"><b>{{l({lo:'ຍອດຊຳລະ',th:'ยอดชำระ',en:'Total'})}}</b><b>{{formatMoney(selectedOrder.totalAmount,selectedOrder.currency)}}</b></div>
+        <div v-if="selectedOrder.shippingFee" class="pos-print-total"><span>{{l({lo:'ຄ່າສົ່ງ',th:'ค่าจัดส่ง',en:'Shipping'})}}</span><strong>{{formatMoney(selectedOrder.shippingFee,selectedOrder.currency)}}</strong></div>
+        <div class="pos-print-total"><b>{{l({lo:'ຍອດລວມ',th:'ยอดรวม',en:'Total'})}}</b><b>{{formatMoney(selectedOrder.totalAmount,selectedOrder.currency)}}</b></div>
         <template v-if="selectedOrder.cashReceived!=null"><div class="pos-print-total"><span>{{l({lo:'ຮັບເງິນສົດ',th:'รับเงินสด',en:'Cash received'})}}</span><span>{{formatMoney(selectedOrder.cashReceived,selectedOrder.currency)}}</span></div><div class="pos-print-total"><span>{{l({lo:'ເງິນທອນ',th:'เงินทอน',en:'Change'})}}</span><span>{{formatMoney(selectedOrder.changeAmount,selectedOrder.currency)}}</span></div></template>
         <p>{{payment(selectedOrder)}} · {{selectedOrder.paymentMethod}}</p>
       </section>
@@ -2584,7 +2621,11 @@ async function saveStatusUpdate() {
 </style>
 
 <style>
-#pos-receipt-print{display:none}
+#pos-receipt-print{position:fixed;top:0;left:0;z-index:100000;pointer-events:none;width:80mm;color:#000;background:#fff;padding:3mm;font:12px/1.5 var(--font-family,'Noto Sans Lao','Noto Sans Thai',system-ui,sans-serif);box-sizing:border-box;overflow-wrap:anywhere}
+#pos-receipt-print h2,#pos-receipt-print h3,#pos-receipt-print p{margin:3px 0}
+#pos-receipt-print h2,#pos-receipt-print h3{text-align:center}
+#pos-receipt-print .pos-print-line,#pos-receipt-print .pos-print-total{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px dashed #999}
+#pos-receipt-print .pos-print-line small{display:block}
 @media print{
  @page sales-receipt{size:auto;margin:3mm}
  body:has(#pos-receipt-print)>*:not(#pos-receipt-print){display:none!important}
@@ -2599,4 +2640,8 @@ async function saveStatusUpdate() {
 .bills-view .order-links{margin-block:4px 8px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}.bills-view .order-links>a{flex:0 0 auto;min-height:44px;padding-block:4px}
 .orders-page .queue .print-mode{padding:6px 12px;border-bottom:1px solid var(--color-border-subtle)}.orders-page .print-mode button:last-child{background:var(--color-primary);color:white;margin-left:auto}.orders-page .print-mode button:disabled{opacity:.4}.orders-page .queue-customer{color:var(--color-text)}.orders-page .queue-line .source-line{font-size:12px}.orders-page .queue-line .queue-actions button:last-of-type{min-width:44px}
 @media(max-width:650px){.orders-page .queue-line{padding:12px;gap:6px}.orders-page .queue-line>div:nth-child(3){display:flex;gap:5px 8px;border-top:0;padding-top:0;align-items:baseline}.orders-page .queue-line small{margin-top:2px}.orders-page .queue-line>div:nth-child(3) small{font-size:12px}.orders-page .queue-actions{padding:0;min-height:44px}.orders-page .queue-mobile-stage{padding:2px 5px;margin-top:3px}}
+</style>
+
+<style scoped>
+.dispatch-filter{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}.dispatch-filter label{display:flex;align-items:center;gap:8px;font-size:13px}.dispatch-filter input,.dispatch-filter button{min-height:44px;border:1px solid var(--color-border);border-radius:8px;padding:6px 9px;background:white;color:var(--color-text)}
 </style>

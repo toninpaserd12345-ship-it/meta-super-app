@@ -110,6 +110,9 @@ export interface ShipmentDraft {
 }
 
 export interface Order {
+  dispatchDate?: string
+  packedAt?: string
+  dispatchHandoffAt?: string
   orderNoticeState?:string
   orderNoticeAt?:string
   carrierBillUrl?:string
