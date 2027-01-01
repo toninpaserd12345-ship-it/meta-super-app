@@ -10,21 +10,22 @@ export default defineEventHandler(async event => {
   const session=action==='session'
   const tracking=/^tracking\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(action)
   const history=action==='history'
-  const report=['cod-evidence','finance-report'].includes(action)
+  const codConfirm=/^cod-confirm\/[1-9][0-9]{0,15}$/.test(action)
+  const report=codConfirm||['cod-evidence','finance-report'].includes(action)
   const lookup=report||['branches','requested','verification','inbox','history'].includes(action)
   if(!session && !tracking && !lookup) throw createError({statusCode:404})
-  if(!(session?['GET','POST','DELETE'].includes(method):tracking?method==='POST':history?['GET','POST'].includes(method):method==='GET'))
+  if(!(session?['GET','POST','DELETE'].includes(method):tracking||codConfirm?method==='POST':history?['GET','POST'].includes(method):method==='GET'))
     throw createError({statusCode:405})
   const auth=await getAuthContext(event)
   const workspace=auth.activeAccount.id
   if(getHeader(event,'x-packdee-workspace')!==workspace) throw createError({statusCode:403})
-  if(report){requireClaim(auth,'analytics:read');requireClaim(auth,'settings:update')}
+  if(report){requireClaim(auth,'analytics:read');requireClaim(auth,'settings:update');if(codConfirm)requireClaim(auth,'orders:update')}
   else requireClaim(auth,tracking?'orders:update':method!=='GET'||['verification','inbox','history'].includes(action)?'settings:update':'orders:read')
   if(action==='inbox'||history)requireClaim(auth,'orders:read')
   const path=tracking?'api/v1/orders/'+action.slice(9)+'/anousith':'api/v1/anousith'+(session?'':'/'+action)
   const url=new URL(getUpstreamUrl(event,path))
   const query=getQuery(event)
-  if(report)for(const k of (action==='cod-evidence'?['from','through','mode','batchId','offset']:['from','through']))if(query[k]!==undefined)url.searchParams.set(k,String(query[k]))
+  if(report&&!codConfirm)for(const k of (action==='cod-evidence'?['from','through','mode','batchId','offset']:['from','through']))if(query[k]!==undefined)url.searchParams.set(k,String(query[k]))
   if(action==='inbox')for(const k of ['from','through','refresh'])url.searchParams.set(k,String(query[k]??''))
   if(history&&method==='GET')for(const k of ['page','search','filter','register'])if(query[k]!==undefined)url.searchParams.set(k,String(query[k]))
   if(action==='requested')url.searchParams.set('date',String(query.date??''))
@@ -35,8 +36,9 @@ export default defineEventHandler(async event => {
     const input=await readBody(event)
     if(!input || input.workspace!==workspace)throw createError({statusCode:403})
     if(session && (typeof input.username!=='string'||typeof input.password!=='string')) throw createError({statusCode:400})
+    if(codConfirm&&(!input.confirm||typeof input.from!=='string'||typeof input.through!=='string'||!input.statement||typeof input.statement.reference!=='string'))throw createError({statusCode:400})
     if(history&&(typeof input.scanId!=='string'||input.scanId.length>64||!Number.isInteger(input.offset)||input.offset<0||input.offset>20000||typeof input.restart!=='boolean'))throw createError({statusCode:400})
-    body=JSON.stringify(session?{workspace,username:input.username,password:input.password}:history?{workspace,scanId:input.scanId,offset:input.offset,restart:input.restart}:
+    body=JSON.stringify(codConfirm?{workspace,from:input.from,through:input.through,confirm:input.confirm===true,statement:input.statement}:session?{workspace,username:input.username,password:input.password}:history?{workspace,scanId:input.scanId,offset:input.offset,restart:input.restart}:
       {workspace,tracking:input.tracking,branchId:input.branchId,carrierCategoryId:input.carrierCategoryId})
     if(new TextEncoder().encode(body).length>4096)throw createError({statusCode:400})
   }
@@ -66,6 +68,7 @@ export default defineEventHandler(async event => {
       const safe=['login_session','login_transport','login_http','login_graphql','login_response','login_unavailable']
       const code=data?.error?.code
       if(report){
+        if(codConfirm&&['cod_confirmation_conflict','carrier_cod'].includes(code))return fail(status,code)
         if(typeof code==='string'&&/^(?:inbox_(?:cod_list|cod_items|finance_report)(?:_[a-z]+)?_(?:validation|timeout|transport|http|graphql|decode)|carrier_limit|reconnect|unverified)$/.test(code))return fail(status,code)
         return fail([400,401,403,409,422,424,429,502,503,504].includes(status)?status:503,'packdee_report_http_'+status)
       }

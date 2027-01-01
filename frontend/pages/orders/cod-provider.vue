@@ -12,6 +12,7 @@ const from=ref(typeof route.query.from==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(ro
 const offset=ref(0),detailOffset=ref(0)
 const list=shallowRef<Evidence>(),detail=shallowRef<Evidence>(),selected=ref<Bundle>(),busy=ref(false),problem=ref('')
 const mounted=ref(false)
+const confirmOpen=ref(false),confirming=ref(false),confirmationNotice=ref(""),confirmationAttempted=ref(false)
 onMounted(()=>{mounted.value=true})
 let revision=0
 const rangeValid=computed(()=>!!from.value&&!!through.value&&from.value<=through.value&&through.value<=today&&(Date.parse(through.value)-Date.parse(from.value))<=30*86400000)
@@ -34,7 +35,7 @@ const groups=computed(()=>{
 const unknownCount=computed(()=>Math.max(0,(list.value?.batches.rows.length||0)-groups.value.reduce((sum,g)=>sum+g.count,0)))
 const groupName=(kind:string)=>kind==='unconfirmed'?tr('ລໍຢືນຢັນ','รอยืนยัน','Awaiting confirmation'):kind==='confirmed'?tr('ລໍໂອນ','รอโอน','Awaiting transfer'):tr('ໂອນແລ້ວ','โอนแล้ว','Transferred')
 const tone=(b:Bundle)=>b.transferred===1?'success':b.confirmed===1?'warning':'neutral'
-function reset(){revision++;list.value=undefined;detail.value=undefined;selected.value=undefined;offset.value=0;detailOffset.value=0;busy.value=false;problem.value=''}
+function reset(){revision++;confirmOpen.value=false;confirmationNotice.value="";confirmationAttempted.value=false;list.value=undefined;detail.value=undefined;selected.value=undefined;offset.value=0;detailOffset.value=0;busy.value=false;problem.value=''}
 watch([from,through,mode,()=>activeAccount.value?.id],reset)
 async function selectMode(value:typeof mode.value){
  if(mode.value===value)return
@@ -43,17 +44,33 @@ async function selectMode(value:typeof mode.value){
  await nextTick()
  if(loaded)await fetchEvidence()
 }
-function backToList(){detail.value=undefined;selected.value=undefined;detailOffset.value=0;problem.value=''}
+function backToList(){detail.value=undefined;selected.value=undefined;detailOffset.value=0;problem.value='';confirmationNotice.value="";confirmationAttempted.value=false;if(!list.value)void fetchEvidence()}
 async function fetchEvidence(batch?:Bundle,next=0){
  const workspace=activeAccount.value?.id;if(!mounted.value||!workspace||busy.value||!rangeValid.value)return
  const key=++revision;busy.value=true;problem.value=''
- if(batch){selected.value=batch;detail.value=undefined}else{selected.value=undefined;detail.value=undefined;list.value=undefined}
+ if(batch){selected.value=batch;detail.value=undefined;confirmationNotice.value="";confirmationAttempted.value=false}else{selected.value=undefined;detail.value=undefined;list.value=undefined}
  try{
   const response=await $fetch<Evidence>('/api/anousith/cod-evidence',{headers:{'X-Packdee-Workspace':workspace},query:{from:from.value,through:through.value,mode:mode.value,offset:next,...(batch?{batchId:batch.id}:{})},retry:0})
   if(key!==revision||activeAccount.value?.id!==workspace)return
   if(batch){if(!response.batch||response.batch.id!==batch.id)throw new Error("Unverified statement");selected.value=response.batch;detail.value=response;detailOffset.value=next}else{list.value=response;offset.value=next}
  }catch(e){if(key===revision){const err=e as {data?:{data?:{code?:string};code?:string};statusCode?:number};const code=err.data?.data?.code||err.data?.code||err.statusCode;problem.value=tr('ດຶງບິນ COD ບໍ່ສຳເລັດ. ກວດການເຊື່ອມ Anousith ແລ້ວລອງໃໝ່.','ดึงบิล COD ไม่สำเร็จ ตรวจการเชื่อม Anousith แล้วลองใหม่','Could not load carrier statements. Check the Anousith connection and retry.')+(code?' ('+code+')':'')}}
  finally{if(key===revision)busy.value=false}
+}
+
+const canConfirm=computed(()=>can('orders:update')&&selected.value?.confirmed===0&&selected.value?.transferred===0&&detail.value?.detailSource==='live'&&detail.value?.items?.total===selected.value?.itemCount&&!busy.value&&!confirming.value&&!confirmationAttempted.value)
+async function confirmStatement(){
+ const b=selected.value,workspace=activeAccount.value?.id
+ if(!b||!workspace||!canConfirm.value||!confirmOpen.value)return
+ confirmOpen.value=false;confirming.value=true;confirmationAttempted.value=true;confirmationNotice.value=""
+ const key=revision
+ try{
+  const response=await $fetch<{state:'confirmed'|'unverified';batch?:Bundle}>('/api/anousith/cod-confirm/'+encodeURIComponent(b.id),{method:'POST',headers:{'X-Packdee-Workspace':workspace},body:{workspace,from:from.value,through:through.value,confirm:true,statement:{reference:b.reference,itemCount:b.itemCount,reportedKip:b.reportedKip,reportedThb:b.reportedThb,reportedUsd:b.reportedUsd,reportedFee:b.reportedFee,reportedCodFee:b.reportedCodFee}},retry:0})
+  if(key!==revision||workspace!==activeAccount.value?.id)return
+  if(response.state==='confirmed'&&response.batch?.id===b.id&&response.batch.confirmed===1){selected.value=response.batch;list.value=undefined;confirmationNotice.value=tr('Anousith ຢືນຢັນແລ້ວ. ຍອດນີ້ຍັງລໍກວດທະນາຄານ.','Anousith ยืนยันแล้ว ยอดนี้ยังรอตรวจธนาคาร','Confirmed by Anousith. Bank settlement remains separate.')}
+  else confirmationNotice.value=tr('ຍັງກວດຜົນບໍ່ໄດ້. ກວດໃນ Anousith, ຫ້າມກົດຊ້ຳ.','ยังตรวจผลไม่ได้ ตรวจใน Anousith ห้ามกดซ้ำ','Confirmation not verified. Check Anousith; do not repeat.')
+ }catch(e){if(key===revision){const err=e as {data?:{code?:string}}
+  confirmationNotice.value=err.data?.code==='carrier_cod'?tr('ກວດບັນຊີຮັບເງິນ COD ໃນ Anousith ກ່ອນ.','ตรวจบัญชีรับ COD ใน Anousith ก่อน','Verify the COD payout account in Anousith first.'):tr('ຢືນຢັນບໍ່ສຳເລັດ ຫຼືຜົນຍັງບໍ່ຊັດ. ກວດ Web Anousith ກ່ອນ.','ยืนยันไม่สำเร็จหรือยังไม่ทราบผล ตรวจ Web Anousith ก่อน','Confirmation failed or is uncertain. Check Anousith first.')
+ }}finally{confirming.value=false}
 }
 function referenceLabel(kind?:string){
  return kind==='linked'?tr('ບິນ Packdee','บิล Packdee','Packdee order'):kind==='redispatch'?tr('ພັດສະດຸສົ່ງຕໍ່','พัสดุส่งต่อ','Redispatch reference'):kind==='unresolved'?tr('ກວດສອບ','ตรวจสอบ','Unresolved'):tr('ບິນນອກລະບົບ','บิลนอกระบบ','Carrier history only')
@@ -87,8 +104,19 @@ function referenceLabel(kind?:string){
    <div class="provider-pagination" v-if="list.batches.total>100"><v-btn variant="text" :disabled="offset===0" @click="fetchEvidence(undefined,offset-100)">{{tr('ກ່ອນໜ້າ','ก่อนหน้า','Previous')}}</v-btn><span>{{offset+1}}–{{Math.min(offset+100,list.batches.total)}}</span><v-btn variant="text" :disabled="offset+100>=list.batches.total" @click="fetchEvidence(undefined,offset+100)">{{tr('ຖັດໄປ','ถัดไป','Next')}}</v-btn></div>
   </template>
   <template v-if="selected">
-   <v-btn variant="text" prepend-icon="mdi-arrow-left" :disabled="busy" @click="backToList">{{tr('ກັບບິນທັງໝົດ','กลับบิลทั้งหมด','Back to statements')}}</v-btn>
+   <v-btn variant="text" prepend-icon="mdi-arrow-left" :disabled="busy||confirming" @click="backToList">{{tr('ກັບບິນທັງໝົດ','กลับบิลทั้งหมด','Back to statements')}}</v-btn>
    <div class="provider-detail"><span class="provider-badge" :data-tone="tone(selected)">{{status(selected)}}</span><strong>{{selected.reference}}</strong><h2>{{money(selected.reportedKip)}}</h2><small v-if="selected.reportedThb">{{money(selected.reportedThb,'THB')}}</small><small v-if="selected.reportedUsd">{{money(selected.reportedUsd,'USD')}}</small><small>{{tr('ວັນໂອນ','วันที่โอน','Transfer date')}}: {{displayDate(selected.transferDate)}}</small><div class="provider-fees"><span>{{tr('Fee ລາຍງານ','Fee ที่รายงาน','Reported fee')}}: {{selected.reportedFee?.toLocaleString('en-US',{maximumFractionDigits:2})??'—'}}</span><span>{{tr('ຄ່າ COD ລາຍງານ','ค่า COD ที่รายงาน','Reported COD fee')}}: {{selected.reportedCodFee?.toLocaleString('en-US',{maximumFractionDigits:2})??'—'}}</span></div><small>{{tr('ບໍ່ຫັກຄ່າໃດໆຊ້ຳຈົນກວ່າກວດຍອດທະນາຄານ','ไม่หักค่าธรรมเนียมซ้ำจนกว่าจะตรวจยอดธนาคาร','Do not deduct fees again until the bank evidence is reconciled.')}}</small></div>
+   <div v-if="selected.confirmed===0&&selected.transferred===0" class="provider-detail">
+     <v-btn v-if="can('orders:update')" color="primary" :loading="confirming" :disabled="!canConfirm" @click="confirmOpen=true">{{tr('ຢືນຢັນບິນ COD','ยืนยันบิล COD','Confirm COD statement')}}</v-btn>
+     <small v-if="!canConfirm&&!confirming&&!confirmationAttempted">{{tr('ຕ້ອງກວດພັດສະດຸສົດຄົບກ່ອນຢືນຢັນ','ต้องตรวจพัสดุสดครบก่อนยืนยัน','Live parcel evidence required before confirmation.')}}</small>
+     <a :href="'https://app.anousith.express/nextday/cod?tab=all_cod&get_page=1&BillId='+encodeURIComponent(selected.id)" target="_blank" rel="noopener noreferrer">{{tr('ກວດໃນ Anousith','ตรวจใน Anousith','Check in Anousith')}} ↗</a>
+   </div>
+   <v-alert v-if="confirmationNotice" :type="selected.confirmed===1?'success':'warning'" density="compact">{{confirmationNotice}}</v-alert>
+   <v-dialog v-model="confirmOpen" max-width="440"><v-card>
+    <v-card-title>{{tr('ຢືນຢັນບິນ COD','ยืนยันบิล COD','Confirm COD statement')}}</v-card-title>
+    <v-card-text><strong>{{selected.reference}}</strong><p>{{selected.itemCount}} {{tr('ພັດສະດຸ','พัสดุ','parcels')}}</p><p>{{money(selected.reportedKip)}}<span v-if="selected.reportedThb"> · {{money(selected.reportedThb,'THB')}}</span><span v-if="selected.reportedUsd"> · {{money(selected.reportedUsd,'USD')}}</span></p><p>{{tr('ການຢືນຢັນຈະສົ່ງໄປ Anousith ເພື່ອລໍໂອນ. ບໍ່ແມ່ນຢືນຢັນເງິນເຂົ້າທະນາຄານ.','ยืนยันกับ Anousith เพื่อรอโอน ไม่ใช่ยืนยันเงินเข้าธนาคาร','Confirms the carrier statement for settlement, not a bank receipt.')}}</p></v-card-text>
+    <v-card-actions><v-btn variant="text" @click="confirmOpen=false">{{tr('ຍົກເລີກ','ยกเลิก','Cancel')}}</v-btn><v-spacer/><v-btn color="primary" :disabled="!canConfirm" @click="confirmStatement">{{tr('ຢືນຢັນແທ້','ยืนยันจริง','Confirm with Anousith')}}</v-btn></v-card-actions>
+   </v-card></v-dialog>
    <v-btn v-if="problem&&!busy" color="primary" variant="outlined" @click="fetchEvidence(selected,detailOffset)">{{tr('ລອງໃໝ່','ลองใหม่','Retry')}}</v-btn>
    <template v-if="detail?.items&&!busy"><small v-if="detail.detailSource==='carrier_snapshot'" class="provider-note">{{tr('ຂໍ້ມູນພັດສະດຸຈາກປະຫວັດ Anousith ທີ່ Sync ໄວ້ (API ລາຍລະອຽດຂັດຂ້ອງ)','ข้อมูลพัสดุจากประวัติ Anousith ที่ซิงค์ไว้ (API รายละเอียดขัดข้อง)','Previously synced Anousith parcel evidence (live detail unavailable)')}} · {{formatBusinessDateTime(detail.detailObservedAt)}}</small><div class="provider-meta"><strong>{{detail.items.total}} {{tr('ພັດສະດຸ','พัสดุ','parcels')}}</strong><small v-if="detail.detailSource==='live'">{{tr('ດຶງສົດຈາກ Anousith','ข้อมูลสดจาก Anousith','Live from Anousith')}} · {{formatBusinessDateTime(detail.checkedAt)}}</small><small v-else>{{formatBusinessDateTime(detail.checkedAt)}}</small></div>
     <div v-for="item in detail.items.rows" :key="item.id" class="provider-item">

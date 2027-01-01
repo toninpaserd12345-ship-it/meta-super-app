@@ -82,6 +82,8 @@ func (h *Handler) carrierHandler(run merchantOperation, enabled func() bool) fib
 			return fail(c, 409, "redispatch_evidence", "Check the original carrier bill, refresh carrier history and verify the selected tracking and quantities.")
 		case errors.Is(e, externalHistoryReadOnly):
 			return fail(c, 409, "external_history_read_only", "External carrier bills are view-only history.")
+		case errors.Is(e, usecase.ErrCODConfirmationConflict):
+			return fail(c, 409, "cod_confirmation_conflict", "The carrier statement changed or is already being confirmed. Reload it before acting.")
 		case errors.Is(e, usecase.ErrShipmentConflict):
 			return fail(c, 409, "conflict", "Check the linked merchant, tracking number and order status.")
 		case c.Method() == "POST" && c.Params("id") == "":
@@ -183,6 +185,28 @@ func (h *Handler) merchantFinanceReport(ctx context.Context, c fiber.Ctx, a stri
 		return nil, invalidCarrierRequest
 	}
 	return h.anousith.FinanceReport(ctx, a, from, through)
+}
+
+func (h *Handler) merchantCODConfirm(ctx context.Context, c fiber.Ctx, a string) (any, error) {
+	var input struct {
+		Workspace string                  `json:"workspace"`
+		From      string                  `json:"from"`
+		Through   string                  `json:"through"`
+		Confirm   bool                    `json:"confirm"`
+		Statement usecase.CODConfirmInput `json:"statement"`
+	}
+	id := c.Params("id")
+	n, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || n <= 0 || n > 9007199254740991 || strconv.FormatInt(n, 10) != id || len(c.Body()) > 4096 || c.Bind().JSON(&input) != nil || input.Workspace != a || !input.Confirm || userID(c) == "" {
+		return nil, invalidCarrierRequest
+	}
+	zone := time.FixedZone("ICT", 7*3600)
+	from, e := time.ParseInLocation(time.DateOnly, input.From, zone)
+	through, e2 := time.ParseInLocation(time.DateOnly, input.Through, zone)
+	if e != nil || e2 != nil || through.Before(from) || through.After(from.AddDate(0, 0, 30)) || through.Format(time.DateOnly) > time.Now().In(zone).Format(time.DateOnly) {
+		return nil, invalidCarrierRequest
+	}
+	return h.anousith.ConfirmCarrierCOD(ctx, a, userID(c), id, from, through, input.Statement)
 }
 
 func (h *Handler) merchantCODEvidence(ctx context.Context, c fiber.Ctx, a string) (any, error) {
