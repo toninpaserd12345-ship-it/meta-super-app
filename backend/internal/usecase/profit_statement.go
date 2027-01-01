@@ -60,6 +60,8 @@ type ProfitStatement struct {
 	Zone                  string                `json:"zone"`
 	Cash                  ProfitStatementCash   `json:"cash"`
 	Cohort                ProfitStatementCohort `json:"cohort"`
+	Collected             CollectedProfit       `json:"collected"`
+	Forecast              ProfitForecast        `json:"forecast"`
 	OverheadByCategory    map[string]int64      `json:"overheadByCategory"`
 	SavedSpend            *int64                `json:"savedSpend"`
 	OperatingContribution *int64                `json:"operatingContribution"`
@@ -141,6 +143,7 @@ func (u *Orders) ProfitStatement(ctx context.Context, account string, f ProfitSt
 		if end.After(time.Now()) {
 			out.Missing["open_period"]++
 		}
+		out.finalizeCollectedProfit()
 		if len(out.Missing) == 0 && out.SavedSpend != nil {
 			c := out.Cohort
 			contribution := c.Sales - c.Refunds - c.COGS + c.RecoveredCOGS - c.Shipping - c.Fees - c.ReturnFreight - c.Packaging - *out.SavedSpend - out.Cash.Overhead
@@ -223,8 +226,14 @@ func loadStatementCohort(tx *gorm.DB, account string, orders []db.OrderModel, ou
 	for _, item := range inspections {
 		recovered[item.OrderItemID] = item
 	}
+	carrierEvidence, err := loadCollectedCarrierEvidence(tx, account, orders)
+	if err != nil {
+		return err
+	}
 	for _, o := range orders {
 		out.addCohortOrder(o, cash[o.ID], cod[o.ID], recovered)
+		out.Collected.add(o, cash[o.ID], cod[o.ID], carrierEvidence[o.DeliveryTracking], recovered)
+		out.Forecast.add(o, recovered)
 	}
 	return nil
 }
@@ -291,7 +300,7 @@ func (out *ProfitStatement) addCohortOrder(o db.OrderModel, cash attributionCash
 			c.DeliveredProductCost += netCost
 		case "returned":
 			c.ReturnedProductCost += netCost
-		case "pending", "confirmed", "packing", "packed", "shipped", "in_transit", "arrived":
+		case "pending", "confirmed", "packing", "packed", "shipping", "shipped", "in_transit", "arrived":
 			c.OpenProductCost += netCost
 		default:
 			c.OtherProductCost += netCost

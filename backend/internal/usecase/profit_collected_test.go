@@ -1,0 +1,47 @@
+package usecase
+
+import (
+	"testing"
+
+	carrier "github.com/meta-super-app/backend/internal/infrastructure/anousith"
+	db "github.com/meta-super-app/backend/internal/infrastructure/database"
+)
+
+func TestCollectedProfitAllChannelsAndAwaitingBank(t *testing.T) {
+	zero := 0
+	freight, fee := 8.0, 2.0
+	gross, net := int64(100), int64(90)
+	out := ProfitStatement{Missing: map[string]int{}}
+	pos := db.OrderModel{Currency: "LAK", TotalAmount: 120, ProductCost: 40, CostKnown: true, FulfillmentStatus: "delivered", DeliveryCourier: "Store Pickup", PaymentMethod: "cash"}
+	out.Collected.add(pos, attributionCash{receipt: 120}, statementCOD{}, carrier.MerchantParcel{}, nil)
+	other := db.OrderModel{Currency: "LAK", TotalAmount: 100, CODAmount: 100, IsCOD: true, ProductCost: 40, CostKnown: true, FulfillmentStatus: "delivered", DeliveryCourier: "Other carrier", ActualShipping: &freight, Fees: &fee}
+	out.Collected.add(other, attributionCash{}, statementCOD{Gross: 100, Net: 90, Freight: 8, Fee: 2}, carrier.MerchantParcel{}, nil)
+	an := other
+	an.DeliveryCourier = "Anousith Express"
+	an.DeliveryTracking = "ABC"
+	an.CarrierParcelID = "1"
+	parcel := carrier.MerchantParcel{ID: "1", TrackingID: "ABC", ItemStatus: "COMPLETED", IsCOD: "1", IsBackward: &zero, ItemValueKIP: &gross, RealItemValueKIP: &net, BillNumber: "456"}
+	out.Collected.add(an, attributionCash{}, statementCOD{}, parcel, nil)
+	open := an
+	open.FulfillmentStatus = "shipping"
+	out.Collected.add(open, attributionCash{}, statementCOD{}, parcel, nil)
+	if out.Collected.Gross != 320 || out.Collected.DirectReceipts != 120 || out.Collected.BankCODGross != 100 || out.Collected.CarrierCollectedAwaitingBank != 100 || out.Collected.KnownOrderContribution != 180 || out.Collected.ProductCost != 120 || out.Collected.CompletedOrders != 3 || len(out.Collected.Missing) != 0 {
+		t.Fatalf("actual collected: %+v", out.Collected)
+	}
+	spend := int64(0)
+	out.SavedSpend = &spend
+	out.Cash.Overhead = 5
+	out.finalizeCollectedProfit()
+	if out.Collected.NetProfit == nil || *out.Collected.NetProfit != 175 {
+		t.Fatalf("net profit: %+v", out.Collected)
+	}
+	duplicate := CollectedProfit{}
+	duplicate.add(an, attributionCash{}, statementCOD{Gross: 100, Net: 90, Freight: 8, Fee: 2}, parcel, nil)
+	if duplicate.Gross != 100 || duplicate.CarrierCollectedAwaitingBank != 0 {
+		t.Fatalf("duplicate COD: %+v", duplicate)
+	}
+	duplicate.add(an, attributionCash{receipt: 100}, statementCOD{Gross: 100, Net: 90, Freight: 8, Fee: 2}, parcel, nil)
+	if duplicate.Gross != 100 || duplicate.Missing["receipt_overlap"] != 1 {
+		t.Fatalf("overlap: %+v", duplicate)
+	}
+}
