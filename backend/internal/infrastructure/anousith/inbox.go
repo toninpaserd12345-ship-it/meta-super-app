@@ -474,3 +474,25 @@ func (c Client) MerchantParcels(ctx context.Context, merchant, token string, fro
 	}
 	return fail(Unavailable)
 }
+
+// MerchantHistoryPage uses the exact unfiltered merchant activity contract.
+// It never books a parcel or guesses a date/status filter.
+func (c Client) MerchantHistoryPage(ctx context.Context, merchant, token string, skip int) ([]MerchantParcel, int, error) {
+	id, e := strconv.ParseInt(merchant, 10, 64)
+	if e != nil || id <= 0 || token == "" || skip < 0 {
+		return nil, 0, Unauthorized
+	}
+	p, e := c.merchantActivityPage(ctx, token, id, skip)
+	if e != nil {
+		return nil, 0, e
+	}
+	for _, r := range p.Data {
+		if r.Customer.ID.String() != merchant {
+			return nil, 0, Unauthorized
+		}
+		if n, e := strconv.ParseInt(r.ID.String(), 10, 64); e != nil || n <= 0 || r.ItemStatus == "" || r.RequestedOnly || r.StatusOnly {
+			return nil, 0, Unavailable
+		}
+	}
+	return p.Data, *p.Total, nil
+}

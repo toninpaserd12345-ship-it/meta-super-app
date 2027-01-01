@@ -181,6 +181,24 @@ func (h *Handler) merchantInbox(ctx context.Context, c fiber.Ctx, a string) (any
 	return h.anousith.Inbox(ctx, a, from, through, refresh == "1")
 }
 
+func (h *Handler) merchantHistory(ctx context.Context, c fiber.Ctx, a string) (any, error) {
+	if c.Method() == "POST" {
+		var in struct {
+			Workspace string `json:"workspace"`
+			usecase.HistoryStep
+		}
+		if len(c.Body()) > 1024 || c.Bind().JSON(&in) != nil || in.Workspace != a || in.Offset < 0 {
+			return nil, invalidCarrierRequest
+		}
+		return h.anousith.HistoryStep(ctx, a, in.HistoryStep)
+	}
+	page, e := strconv.Atoi(c.Query("page", "1"))
+	if e != nil || page < 1 || page > 201 || len(c.Query("search")) > 128 {
+		return nil, invalidCarrierRequest
+	}
+	return h.anousith.History(ctx, a, c.Query("search"), c.Query("filter", "all"), page)
+}
+
 func (h *Handler) merchantLinkExternal(ctx context.Context, c fiber.Ctx, a string) (any, error) {
 	var input struct {
 		Workspace string

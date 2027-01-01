@@ -46,3 +46,16 @@ type AnousithInbox struct {
 	Data      []byte
 	FetchedAt time.Time
 }
+
+// History scan checkpoints are distinct from sales and rolling date windows.
+type AnousithHistory struct {
+	AccountID string `gorm:"type:uuid;primaryKey"`
+	Revision  string
+	ScanID    string
+	State     string
+	Total     int
+	Offset    int `gorm:"column:scan_offset"`
+	Manifest  []byte
+	StartedAt time.Time
+	UpdatedAt time.Time
+}

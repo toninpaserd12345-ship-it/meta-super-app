@@ -328,6 +328,7 @@ onMounted(()=>{restoreAdoption();void load()})
    </nav>
    <header class="intro">
     <h2>Anousith Express</h2>
+    <NuxtLink class="history-link" to="/orders/carrier-history">{{l({lo:'ປະຫວັດບິນທັງໝົດ',th:'ประวัติบิลทั้งหมด',en:'All bill history'})}}</NuxtLink>
     <v-btn color="primary" prepend-icon="mdi-sync" :loading="busy" :disabled="!valid||busy" @click="load(true)">Sync</v-btn>
    </header>
    <details class="carrier-period"><summary><v-icon icon="mdi-calendar-range" size="18"/> {{from}} – {{through}} <v-icon icon="mdi-chevron-down" size="18"/></summary><div class="range">

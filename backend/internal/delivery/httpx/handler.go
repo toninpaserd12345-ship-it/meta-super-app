@@ -200,6 +200,8 @@ func (h *Handler) App() *fiber.App {
 	auth.Put("/api/v1/warehouses/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, h.updateWarehouse)
 	auth.Delete("/api/v1/warehouses/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, h.deleteWarehouse)
 
+	auth.Get("/api/v1/anousith/history", requireAccount(h.auth, "orders:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantHistory))
+	auth.Post("/api/v1/anousith/history", requireAccount(h.auth, "orders:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantHistory))
 	auth.Get("/api/v1/anousith/inbox", requireAccount(h.auth, "orders:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantInbox))
 	auth.Get("/api/v1/anousith/requested", requireAccount(h.auth, "orders:read"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantParcels))
 	auth.Get("/api/v1/anousith/verification", requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantVerification))
