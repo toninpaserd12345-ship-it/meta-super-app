@@ -37,9 +37,23 @@ func TestManualCarrierRouteSyncDB(t *testing.T) {
 		data, _ := json.Marshal(map[string]any{"_id": id, "trackingId": tracking, "customerId": map[string]any{"id_list": "123"}, "itemStatus": "TRANSIT_TO_DEST_BRANCH", "receiverName": "Fixture", "receiverPhone": "02000000000", "destBranchId": map[string]any{"branch_name": branch, "branch_address": branch + " address"}})
 		insertOwnerFixtures(t, g, &db.CarrierParcelSnapshot{AccountID: a, Provider: "Anousith Express", Merchant: "123", ParcelID: id, Tracking: tracking, Data: data, Revision: session.Revision, LastSeenAt: now})
 	}
+	// The real provider can report the same branch and omit its address.
+	// That must not overwrite the known destination or create a route revision.
+	raw, _ := json.Marshal(map[string]any{"_id": "101", "trackingId": o.DeliveryTracking, "customerId": map[string]any{"id_list": "123"}, "itemStatus": "REQUESTED", "destBranchId": map[string]any{"branch_name": "Original"}})
+	insertOwnerFixtures(t, g, &db.CarrierParcelSnapshot{AccountID: a, Provider: "Anousith Express", Merchant: "123", ParcelID: "101", Tracking: o.DeliveryTracking, Data: raw, Revision: session.Revision, LastSeenAt: now})
+	u := &Anousith{db: g}
+	unchanged, e := u.PreviewRouteSync(ctx, a, o.ID, o.DeliveryTracking)
+	if e != nil || unchanged.Changed || unchanged.AddressReported || unchanged.DestinationAddress != o.BranchAddress {
+		t.Fatalf("missing address is not a change: %+v %v", unchanged, e)
+	}
+	if _, e = u.ConfirmRouteSync(ctx, a, "owner", o.ID, CarrierRouteInput{Tracking: o.DeliveryTracking, Confirmed: true, ObservedAt: now}); e != nil {
+		t.Fatal(e)
+	}
+	if e = g.Where("account_id=? AND parcel_id=?", a, "101").Delete(&db.CarrierParcelSnapshot{}).Error; e != nil {
+		t.Fatal(e)
+	}
 	snap("101", o.DeliveryTracking, "New branch")
 	snap("102", child.Tracking, "New child branch")
-	u := &Anousith{db: g}
 	p, e := u.PreviewRouteSync(ctx, a, o.ID, o.DeliveryTracking)
 	if e != nil || !p.Changed || p.PreviousBranch != "Original" || p.DestinationBranch != "New branch" {
 		t.Fatalf("preview %+v %v", p, e)

@@ -21,10 +21,11 @@ type CarrierRouteInput struct {
 }
 type RoutePreview struct {
 	db.CarrierRouteSync
-	Changed       bool   `json:"changed"`
-	ReceiverName  string `json:"receiverName"`
-	ReceiverPhone string `json:"receiverPhone"`
-	Status        string `json:"status"`
+	Changed         bool   `json:"changed"`
+	AddressReported bool   `json:"addressReported"`
+	ReceiverName    string `json:"receiverName"`
+	ReceiverPhone   string `json:"receiverPhone"`
+	Status          string `json:"status"`
 }
 
 // Target identity is derived from the order or a previously verified child,
@@ -89,7 +90,17 @@ func routeEvidence(tx *gorm.DB, o db.OrderModel, tracking string, lock bool) (Ro
 	if e := json.Unmarshal(snap.Data, &row); e != nil || row.ID.String() != parcelID || row.TrackingID != tracking || row.Customer.ID.String() != o.CarrierMerchant || row.RequestedOnly || row.StatusOnly || strings.TrimSpace(row.DestinationBranch.Name) == "" {
 		return out, nil, ErrRedispatch
 	}
-	out = RoutePreview{CarrierRouteSync: db.CarrierRouteSync{AccountID: o.AccountID, OrderID: o.ID, Merchant: o.CarrierMerchant, Tracking: tracking, ParcelID: parcelID, PreviousBranch: oldBranch, PreviousAddress: oldAddress, DestinationBranch: row.DestinationBranch.Name, DestinationAddress: row.DestinationBranch.Address, ObservedAt: snap.LastSeenAt}, Changed: oldBranch != row.DestinationBranch.Name || oldAddress != row.DestinationBranch.Address, ReceiverName: row.ReceiverName, ReceiverPhone: row.ReceiverPhone, Status: row.ItemStatus}
+	branch := strings.TrimSpace(row.DestinationBranch.Name)
+	address := strings.TrimSpace(row.DestinationBranch.Address)
+	addressReported := address != ""
+	// Omitted carrier addresses are not evidence of an address change. Preserve
+	// the known address only on the same branch; never copy it to a new branch.
+	branchChanged := strings.TrimSpace(oldBranch) != branch
+	if !addressReported && !branchChanged {
+		address = oldAddress
+	}
+	changed := branchChanged || (addressReported && strings.TrimSpace(oldAddress) != address)
+	out = RoutePreview{CarrierRouteSync: db.CarrierRouteSync{AccountID: o.AccountID, OrderID: o.ID, Merchant: o.CarrierMerchant, Tracking: tracking, ParcelID: parcelID, PreviousBranch: oldBranch, PreviousAddress: oldAddress, DestinationBranch: branch, DestinationAddress: address, ObservedAt: snap.LastSeenAt}, Changed: changed, AddressReported: addressReported, ReceiverName: row.ReceiverName, ReceiverPhone: row.ReceiverPhone, Status: row.ItemStatus}
 	return out, child, nil
 }
 func (u *Anousith) PreviewRouteSync(ctx context.Context, a, id, tracking string) (RoutePreview, error) {
