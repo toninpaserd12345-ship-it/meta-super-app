@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { businessDateKey, formatBusinessDateTime, formatBusinessTime } from "~/utils/business-time"
-import {parseOwnerOrderScope,matchesOwnerOrderScope} from "~/utils/owner-order-scope"
+import {parseOwnerOrderScope,matchesOwnerOrderScope,parseOpenOrderScope,matchesOpenOrderScope} from "~/utils/owner-order-scope"
 import {packingLane,packingLabels,scheduledDispatchDate,matchesDispatchDate} from '~/utils/order-packing'
 import {checkoutErrorCode} from "~/utils/pos-recovery"
 import {manualRecoveryKey,restoreManualOrder,clearRejectedManual,type PendingManualOrder} from "~/utils/manual-order-recovery"
@@ -62,9 +62,10 @@ const searchQuery = ref('')
 const billRoute=useRoute(),billRouter=useRouter()
 const reportMode=computed(()=>billRoute.query.report==='1')
 const reportScope=computed(()=>reportMode.value?parseOwnerOrderScope(billRoute.query,businessDateKey()):null)
+const overdueScope=computed(()=>billRoute.query.work==='overdue'?parseOpenOrderScope(billRoute.query):{before:Date.now()-3*86400000,warehouse:''})
 function clearReportScope(){
  const query={...billRoute.query}
- for(const key of ['report','from','through','currency','channel','warehouse','work'])delete query[key]
+ for(const key of ['report','from','through','currency','channel','warehouse','work','before'])delete query[key]
  void billRouter.replace({path:billRoute.path,query})
 }
 const billView=computed<'orders'|'bills'>({
@@ -472,8 +473,8 @@ watch(() => orderForm.paymentMethod, (method) => {
 
 // Metrics
 const route=useRoute()
-watch(()=>[route.query.report,route.query.from,route.query.through,route.query.currency,route.query.channel,route.query.warehouse,route.query.work],()=>{
- if(!reportMode.value&&!['packing','packed','handedOff'].includes(String(route.query.work||'')))return
+watch(()=>[route.query.report,route.query.from,route.query.through,route.query.currency,route.query.channel,route.query.warehouse,route.query.work,route.query.before],()=>{
+ if(!reportMode.value&&!['packing','packed','handedOff','overdue'].includes(String(route.query.work||'')))return
  activeTab.value=reportMode.value?'all':String(route.query.work)
  dispatchFilter.value='';searchQuery.value='';selectedWarehouseFilter.value='all';orderPaymentFilter.value='all';orderChannelFilter.value='all';orderPageFilter.value='all';orderCarrierFilter.value='all';orderOriginFilter.value='all';advancedFilters.value=false
 },{immediate:true})
@@ -519,7 +520,7 @@ const statusNames=computed<Record<string,string>>(()=>{
 })
 const paymentKeys=['all','cod','awaitingCOD','prepaid','paid','unpaid','refunded']
 const paymentOptions=computed(()=>paymentKeys.map(value=>({value,title:value==='all'?l({lo:'ທຸກການຊຳລະ',th:'การชำระทั้งหมด',en:'All payments'}):statusNames.value[value]||value})))
-const statusOptions=computed(()=>[...statuses.filter(value=>value==='all'||!paymentKeys.includes(value)),...Object.keys(workflowLabels),...Object.keys(carrierStatusLabels).filter(key=>key!=='LOCKED').map(key=>'carrier:'+key)].map(value=>({value,title:statusNames.value[value] || value})))
+const statusOptions=computed(()=>['overdue',...statuses.filter(value=>value==='all'||!paymentKeys.includes(value)),...Object.keys(workflowLabels),...Object.keys(carrierStatusLabels).filter(key=>key!=='LOCKED').map(key=>'carrier:'+key)].map(value=>({value,title:value==='overdue'?l({lo:'ເປີດເກີນ 3 ມື້',th:'เปิดเกิน 3 วัน',en:'Open over 3 days'}):statusNames.value[value] || value})))
 const locations=computed(()=>[{value:'all',title:l({lo:'ທຸກສາງ',th:'ทุกคลัง',en:'All locations'})},...warehouses.value.map(w=>({value:w.id,title:w.name}))])
 const filtered=computed(()=>reportMode.value||!!searchQuery.value || (!lanes.includes(activeTab.value as typeof lanes[number])&&activeTab.value!=='all') || selectedWarehouseFilter.value!=='all'||orderPaymentFilter.value!=='all' || orderChannelFilter.value!=='all'||orderPageFilter.value!=='all'||orderCarrierFilter.value!=='all'||orderOriginFilter.value!=='all')
 function settled(o:Order){return o.codTransferStatus==='settled'||o.codTransferStatus==='transferred'}
@@ -637,6 +638,7 @@ watch(()=>route.query.followup,value=>{if(value==='1'){if(billView.value==='bill
 function matchesOrderView(order:Order,tab:string):boolean {
     if(reportMode.value&&(!reportScope.value||!matchesOwnerOrderScope(order,reportScope.value)))return false
     if(tab==='followup'&&!order.carrierFollowup)return false
+    if(tab==='overdue'&&(!overdueScope.value||!matchesOpenOrderScope(order,overdueScope.value)))return false
     if(Object.hasOwn(packingLabels,tab)&&(packingLane(order)!==tab||(!searchQuery.value.trim()&&!matchesDispatchDate(order,dispatchFilter.value,businessDateKey()))))return false
     if(orderChannelFilter.value!=='all' && orderChannelKey(order)!==orderChannelFilter.value)return false
     if(!carrierMatches(order)||orderOriginFilter.value!=='all'&&(order.origin||'unknown')!==orderOriginFilter.value)return false
@@ -1141,6 +1143,7 @@ async function saveStatusUpdate() {
     </nav>
     <button type="button" data-testid="cod-followup-toggle" class="followup-toggle" :aria-pressed="activeTab==='followup'" @click="activeTab=activeTab==='followup'?'handedOff':'followup'"><v-icon icon="mdi-clock-alert-outline" size="19"/> {{followupFilterLabel}} · {{followupCount}}</button>
     <p v-if="activeTab==='followup'" class="followup-hint">{{l({lo:'ຄຳນວນຈາກເວລາສົ່ງມອບ ຫຼື ສາຂາຮັບຈິງ. ບໍ່ແມ່ນສະຖານະຕີກັບທີ່ຄາດເດົາ.',th:'นับจากเวลาส่งมอบหรือสาขารับจริง ไม่เดาสถานะตีกลับ',en:'Based on actual shop handoff or origin acceptance; no predicted return status.'})}}</p>
+    <div v-if="activeTab==='overdue'" class="report-scope" data-testid="owner-overdue-scope"><div><strong>{{l({lo:'ອໍເດີເປີດເກີນ 3 ມື້',th:'ออเดอร์เปิดเกิน 3 วัน',en:'Open orders over 3 days'})}}</strong><small v-if="overdueScope">{{formatBusinessDateTime(new Date(overdueScope.before))}}<template v-if="overdueScope.warehouse"> · {{warehouses.find(w=>w.id===overdueScope?.warehouse)?.name||l({lo:'ສາງທີ່ເລືອກ',th:'คลังที่เลือก',en:'Selected warehouse'})}}</template></small><small v-else role="alert">{{l({lo:'ຊ່ວງລາຍງານບໍ່ຖືກຕ້ອງ',th:'ช่วงรายงานไม่ถูกต้อง',en:'Invalid cutoff'})}}</small></div><button type="button" @click="clearReportScope();activeTab='all'">{{l({lo:'ທຸກອໍເດີ',th:'ทุกออเดอร์',en:'All orders'})}}</button></div>
     <div v-if="reportMode" class="report-scope" data-testid="owner-report-scope">
       <div v-if="reportScope"><strong>{{l({lo:'ອໍເດີຕາມລາຍງານ',th:'ออเดอร์ตามรายงาน',en:'Report orders'})}}</strong><small>{{reportScope.from}} – {{reportScope.through}} · {{reportScope.currency}}<template v-if="reportScope.channel"> · {{reportScope.channel==='unknown'?l({lo:'ອື່ນໆ',th:'อื่นๆ',en:'Other'}):reportScope.channel}}</template><template v-if="reportScope.warehouse"> · {{warehouses.find(w=>w.id===reportScope?.warehouse)?.name||l({lo:'ສາງທີ່ເລືອກ',th:'คลังที่เลือก',en:'Selected warehouse'})}}</template></small></div>
       <strong v-else role="alert">{{l({lo:'ຊ່ວງລາຍງານບໍ່ຖືກຕ້ອງ',th:'ช่วงรายงานไม่ถูกต้อง',en:'Invalid report period'})}}</strong>

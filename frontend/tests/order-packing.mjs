@@ -61,7 +61,7 @@ assert.match(ordersPage,/orders.value.filter\(o=>matchesOrderView\(o,lane\)\)/)
 assert.match(ordersPage,/orders.value.filter\(order=>matchesOrderView\(order,activeTab.value\)\)/)
 console.log('PASS shared list/count filter and POS exclusion')
 
-const {parseOwnerOrderScope,matchesOwnerOrderScope}=load('owner-order-scope',path=>{assert.equal(path,'./business-time');return time})
+const {parseOwnerOrderScope,matchesOwnerOrderScope,parseOpenOrderScope,matchesOpenOrderScope}=load('owner-order-scope',path=>{assert.equal(path,'./business-time');return time})
 const report=parseOwnerOrderScope({from:'2026-12-26',through:'2027-01-01',currency:'LAK',channel:'unknown'},'2027-01-01')
 assert.ok(report)
 const reportOrder={createdAt:'2026-12-31T17:00:00Z',currency:'LAK',customerPlatform:'pos'}
@@ -72,3 +72,15 @@ assert.equal(matchesOwnerOrderScope({...reportOrder,currency:'USD'},report),fals
 assert.equal(parseOwnerOrderScope({from:'2026-02-31',through:'2027-01-01',currency:'LAK'},'2027-01-01'),null)
 assert.match(ordersPage,/data-testid="owner-report-scope"/)
 console.log('PASS dashboard drill-down matches ICT creation date, currency and exact backend channel')
+
+const warehouse='12345678-1234-1234-1234-123456789abc'
+const openScope=parseOpenOrderScope({before:'2026-12-29T16:00:00.000Z',warehouse})
+assert.ok(openScope)
+const overdue={createdAt:'2026-12-29T15:59:59.999Z',fulfillmentStatus:'shipping',warehouseId:warehouse}
+assert.equal(matchesOpenOrderScope(overdue,openScope),true)
+assert.equal(matchesOpenOrderScope({...overdue,createdAt:'2026-12-29T16:00:00.000Z'},openScope),false)
+for(const status of ['delivered','returned','cancelled'])assert.equal(matchesOpenOrderScope({...overdue,fulfillmentStatus:status},openScope),false)
+assert.equal(matchesOpenOrderScope({...overdue,warehouseId:'other'},openScope),false)
+assert.equal(parseOpenOrderScope({before:'2026-12-29'}),null)
+assert.match(ordersPage,/data-testid="owner-overdue-scope"/)
+console.log('PASS overdue dashboard exact cutoff, open status and warehouse')

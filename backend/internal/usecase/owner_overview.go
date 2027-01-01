@@ -80,16 +80,17 @@ type OwnerWarehouse struct {
 }
 
 type OwnerCapital struct {
-	StockMinor               int64   `json:"stockMinor"`
-	KnownStockUnits          int64   `json:"knownStockUnits"`
-	UnknownStockUnits        int64   `json:"unknownStockUnits"`
-	SupplierOutstandingMinor int64   `json:"supplierOutstandingMinor"`
-	SupplierOverdueMinor     int64   `json:"supplierOverdueMinor"`
-	NextDueDate              *string `json:"nextDueDate,omitempty"`
-	AdvanceOutstandingLAK    int64   `json:"advanceOutstandingLak"`
-	CODOutstandingLAK        int64   `json:"codOutstandingLak"`
-	UnreadLeadAlerts         int64   `json:"unreadLeadAlerts"`
-	OpenOlderThan3Days       int64   `json:"openOlderThan3Days"`
+	StockMinor               int64     `json:"stockMinor"`
+	KnownStockUnits          int64     `json:"knownStockUnits"`
+	UnknownStockUnits        int64     `json:"unknownStockUnits"`
+	SupplierOutstandingMinor int64     `json:"supplierOutstandingMinor"`
+	SupplierOverdueMinor     int64     `json:"supplierOverdueMinor"`
+	NextDueDate              *string   `json:"nextDueDate,omitempty"`
+	AdvanceOutstandingLAK    int64     `json:"advanceOutstandingLak"`
+	CODOutstandingLAK        int64     `json:"codOutstandingLak"`
+	UnreadLeadAlerts         int64     `json:"unreadLeadAlerts"`
+	OpenOlderThan3Days       int64     `json:"openOlderThan3Days"`
+	OpenOlderCutoff          time.Time `json:"openOlderCutoff"`
 }
 type OwnerOverview struct {
 	DailyDispatch    OwnerDailyDispatch    `json:"dailyDispatch"`
@@ -495,7 +496,8 @@ func loadOwnerCapital(ctx context.Context, worker *Orders, tx *gorm.DB, account 
 	if err = tx.Model(&db.LeadModel{}).Where("account_id=? AND alert_read=false", account).Count(&out.UnreadLeadAlerts).Error; err != nil {
 		return err
 	}
-	open := tx.Model(&db.OrderModel{}).Where("account_id=? AND fulfillment_status NOT IN ('delivered','returned','cancelled') AND created_at<?", account, now.AddDate(0, 0, -3))
+	out.OpenOlderCutoff = now.AddDate(0, 0, -3).Truncate(time.Millisecond)
+	open := tx.Model(&db.OrderModel{}).Where("account_id=? AND fulfillment_status NOT IN ('delivered','returned','cancelled') AND created_at<?", account, out.OpenOlderCutoff)
 	if f.Warehouse != "" {
 		open = open.Where("warehouse_id=?", f.Warehouse)
 	}

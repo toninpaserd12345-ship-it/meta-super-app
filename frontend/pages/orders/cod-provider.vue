@@ -65,7 +65,7 @@ function referenceLabel(kind?:string){
    <div class="provider-segment" role="group" :aria-label="tr('ສະຖານະ','สถานะ','Status')"><button v-for="m in modes" :key="m.value" type="button" :aria-pressed="mode===m.value" :class="{active:mode===m.value}" :disabled="busy" @click="selectMode(m.value as typeof mode)">{{m.text}}</button></div>
    <div class="provider-dates"><label>{{tr('ຈາກ','จาก','From')}}<input v-model="from" type="date" :max="through" :disabled="busy"/></label><label>{{tr('ເຖິງ','ถึง','Through')}}<input v-model="through" type="date" :max="today" :disabled="busy"/></label></div>
    <small>{{mode==='all'?tr('ວັນສ້າງບິນ','วันที่สร้างบิล','Statement creation date'):tr('ວັນຢືນຢັນບິນ (ຕາມ Anousith)','วันที่ยืนยันบิล (ตาม Anousith)','Confirmation date (Anousith filter)')}} · {{tr('ສູງສຸດ 31 ມື້','สูงสุด 31 วัน','Up to 31 days')}}</small>
-   <v-btn color="primary" prepend-icon="mdi-sync" :loading="busy" :disabled="!rangeValid" @click="fetchEvidence()">{{tr('ດຶງບິນ COD','ดึงบิล COD','Load COD statements')}}</v-btn>
+   <v-btn color="primary" prepend-icon="mdi-sync" :loading="busy" :disabled="!rangeValid||!activeAccount?.id||busy" @click="fetchEvidence()">{{tr('ດຶງບິນ COD','ดึงบิล COD','Load COD statements')}}</v-btn>
   </div>
   <v-alert v-if="problem" type="warning" density="compact">{{problem}}</v-alert>
   <v-skeleton-loader v-if="busy" type="article" aria-busy="true"/>

@@ -15,3 +15,17 @@ export function matchesOwnerOrderScope(o:Pick<Order,'createdAt'|'currency'|'cust
  const platform=o.customerPlatform||''
  return !s.channel||(s.channel==='unknown'?!['facebook','whatsapp','instagram'].includes(platform):platform===s.channel)
 }
+
+// Match the dashboard's exact timestamp and open fulfillment predicate.
+// The optional warehouse is validated; no currency, channel or reporting date is applied.
+export type OpenOrderScope={before:number;warehouse:string}
+export function parseOpenOrderScope(query:Record<string,unknown>):OpenOrderScope|null {
+ const {before,warehouse=''}=query
+ if(typeof before!=='string'||!/^\d{4}-\d{2}-\d{2}T.+(?:Z|[+-]\d{2}:\d{2})$/.test(before)||typeof warehouse!=='string'||warehouse&&!/^[0-9a-f-]{36}$/i.test(warehouse))return null
+ const ts=Date.parse(before)
+ return Number.isFinite(ts)?{before:ts,warehouse}:null
+}
+export function matchesOpenOrderScope(o:Pick<Order,'createdAt'|'fulfillmentStatus'|'warehouseId'>,s:OpenOrderScope):boolean {
+ const created=Date.parse(o.createdAt||'')
+ return Number.isFinite(created)&&created<s.before&&!!o.fulfillmentStatus&&!['delivered','returned','cancelled'].includes(o.fulfillmentStatus)&&(!s.warehouse||o.warehouseId===s.warehouse)
+}
