@@ -367,7 +367,7 @@ function catalogPrice(p:Product){
  const prices=parseProductVariants(p.variants).map(v=>v.price??p.salePrice).filter((v):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>=0)
  if(!prices.length)return p.salePrice!=null?formatAmount(p.salePrice,p.currency):p.price
  const min=Math.min(...prices),max=Math.max(...prices)
- return min===max?formatAmount(min,p.currency):formatAmount(min,p.currency)+' – '+formatAmount(max,p.currency)
+ return min===max?formatAmount(min,p.currency):`${min.toLocaleString('en-US')}–${max.toLocaleString('en-US')} ${p.currency||'LAK'}`
 }
 
 const productAutomations = (productId: string) => automations.value.filter((item) => item.productId === productId)
@@ -736,7 +736,7 @@ function goToProductAds(productId: string) {
         :image="product.imageUrl" icon="mdi-package-variant-closed"
         :subtitle="product.category || product.code"
         @open="openProductDetail(product)">
-        <v-btn v-if="can('pages:connect')" variant="text" size="small" prepend-icon="mdi-package-variant-closed" @click.stop="openWarehouseStock(product)">{{setupRequested?l({lo:'ນັບ Stock',th:'นับสต็อก',en:'Count stock'}):l({lo:'Stock',th:'สต็อก',en:'Stock'})}}</v-btn>
+        <v-btn v-if="can('pages:connect')" class="catalog-stock-action" variant="text" size="small" prepend-icon="mdi-package-variant-closed" :aria-label="l({lo:'ຈັດການ Stock',th:'จัดการสต็อก',en:'Manage stock'})" @click.stop="openWarehouseStock(product)"><span class="catalog-stock-label">{{setupRequested?l({lo:'ນັບ Stock',th:'นับสต็อก',en:'Count stock'}):l({lo:'Stock',th:'สต็อก',en:'Stock'})}}</span></v-btn>
         <v-menu>
           <template #activator="{ props }"><v-btn v-bind="props" variant="text" icon="mdi-dots-vertical" aria-label="More"/></template>
           <v-list>
@@ -2425,4 +2425,5 @@ function goToProductAds(productId: string) {
 .variant-actions-bar{flex-wrap:wrap}
 .variant-actions-bar :deep(.v-btn){min-height:44px}
 @media(max-width:640px){.editor-section .fields-3col{grid-template-columns:1fr}.variant-actions-bar :deep(.v-btn){width:100%}}
+.packdee-record-list :deep(.packdee-record-card){align-content:start}@media(max-width:400px){.catalog-stock-action{min-width:44px;padding-inline:8px}.catalog-stock-label{display:none}.catalog-stock-action :deep(.v-btn__prepend){margin-inline:0}}
 </style>

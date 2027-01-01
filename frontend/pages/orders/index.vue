@@ -1517,7 +1517,7 @@ async function saveStatusUpdate() {
           <div class="receipt-title-box">
             <v-icon icon="mdi-receipt" color="primary" class="mr-2"/>
             <div>
-              <h3 class="mb-0">{{ l({ lo: 'ໃບບິນຄຳສັ່ງຊື້', th: 'ใบเสร็จรับเงิน', en: 'Order Receipt' }) }}</h3>
+              <h3 class="mb-0">{{ selectedOrder.origin==='pos'?l({lo:'ໃບບິນຂາຍ',th:'ใบเสร็จขายหน้าร้าน',en:'Sales receipt'}):l({ lo: 'ໃບບິນຄຳສັ່ງຊື້', th: 'ใบเสร็จรับเงิน', en: 'Order Receipt' }) }}</h3>
 
             </div>
           </div>
@@ -1531,7 +1531,7 @@ async function saveStatusUpdate() {
 
         <v-card-text class="receipt-body">
           <div class="receipt-paper-head"><small>{{l({lo:'ວັນທີ',th:'วันที่',en:'Date'})}}</small><span>{{formatDate(selectedOrder.createdAt)}}</span></div>
-          <section class="receipt-items-list receipt-packing-items"><h4><v-icon icon="mdi-package-variant-closed" size="19"/> {{l({lo:'ສິນຄ້າທີ່ຕ້ອງແພັກ',th:'สินค้าที่ต้องแพ็ก',en:'Items to pack'})}} <small>{{(selectedOrder.items||[]).reduce((n,item)=>n+Number(item.quantity||0),0)}} {{l({lo:'ອັນ',th:'ชิ้น',en:'items'})}}</small></h4>
+          <section class="receipt-items-list receipt-packing-items"><h4><v-icon icon="mdi-package-variant-closed" size="19"/> {{selectedOrder.origin==='pos'||selectedOrder.fulfillmentStatus==='delivered'?l({lo:'ລາຍການສິນຄ້າ',th:'รายการสินค้า',en:'Items'}):l({lo:'ສິນຄ້າທີ່ຕ້ອງແພັກ',th:'สินค้าที่ต้องแพ็ก',en:'Items to pack'})}} <small>{{(selectedOrder.items||[]).reduce((n,item)=>n+Number(item.quantity||0),0)}} {{l({lo:'ອັນ',th:'ชิ้น',en:'items'})}}</small></h4>
             <ul class="queue-product-list"><li v-for="item in selectedOrder.items" :key="item.id"><div class="queue-product-image"><v-img v-if="packingItemImage(item)" :src="packingItemImage(item)" :alt="item.productName" cover width="44" height="44"><template #error><v-icon icon="mdi-package-variant-closed" size="23"/></template></v-img><v-icon v-else icon="mdi-package-variant-closed" size="23"/></div><div class="queue-product-info"><strong>{{item.productName}}</strong><div class="queue-variants"><span v-if="item.color">{{item.color}}</span><span v-if="item.size">{{item.size}}</span><small v-if="item.productCode">{{item.productCode}}</small></div><small>{{formatMoney(item.totalPrice,selectedOrder.currency)}}</small></div><b class="queue-product-qty">×{{item.quantity}}</b></li></ul>
           </section>
           <div v-if="canEditItems" class="recipient-edit">
@@ -1552,13 +1552,13 @@ async function saveStatusUpdate() {
               <div class="d-flex justify-end ga-2"><v-btn variant="text" :disabled="itemBusy" @click="itemEditing=false">{{l({lo:'ຍົກເລີກ',th:'ยกเลิก',en:'Cancel'})}}</v-btn><v-btn type="submit" color="primary" :loading="itemBusy" :disabled="!amendStockOK||amendTotal<0">{{l({lo:'ບັນທຶກ',th:'บันทึก',en:'Save'})}}</v-btn></div>
             </form>
           </div>
-          <div class="receipt-carrier-heading"><v-icon icon="mdi-truck-outline" size="22"/><div><strong>{{selectedOrder.deliveryCourier==='Store Pickup'?l({lo:'ຮັບເອງທີ່ຮ້ານ',th:'รับเองที่ร้าน',en:'Store pickup'}):selectedOrder.deliveryCourier||l({lo:'ຍັງບໍ່ເລືອກຂົນສົ່ງ',th:'ยังไม่เลือกขนส่ง',en:'No carrier selected'})}}</strong><small>{{visibleFulfillment(selectedOrder)}}</small></div></div>
+          <div v-if="selectedOrder.origin!=='pos'" class="receipt-carrier-heading"><v-icon icon="mdi-truck-outline" size="22"/><div><strong>{{selectedOrder.deliveryCourier==='Store Pickup'?l({lo:'ຮັບເອງທີ່ຮ້ານ',th:'รับเองที่ร้าน',en:'Store pickup'}):selectedOrder.deliveryCourier||l({lo:'ຍັງບໍ່ເລືອກຂົນສົ່ງ',th:'ยังไม่เลือกขนส่ง',en:'No carrier selected'})}}</strong><small>{{visibleFulfillment(selectedOrder)}}</small></div></div>
           <div class="receipt-paper-route" v-if="selectedOrder.deliveryCourier&&selectedOrder.deliveryCourier!=='Store Pickup'">
            <div><small>{{l({lo:'ຕົ້ນທາງ',th:'ต้นทาง',en:'Origin'})}}</small><strong>{{selectedOrder.shipmentDraft?.originBranchName||selectedOrder.shippingOriginBranchName||senderShopAddress||'—'}}</strong></div>
            <v-icon icon="mdi-arrow-right" size="20"/>
            <div><small>{{l({lo:'ປາຍທາງ',th:'ปลายทาง',en:'Destination'})}}</small><strong>{{selectedOrder.carrierCurrentBranch||selectedOrder.branchName||'—'}}</strong></div>
           </div>
-          <section class="receipt-payment-summary"><h4>{{l({lo:'ການຊຳລະ ແລະຄ່າຝາກ',th:'การชำระและค่าฝาก',en:'Payment and freight'})}}</h4><OrderPackingPayment :order="selectedOrder"/></section>
+          <section class="receipt-payment-summary"><h4>{{selectedOrder.origin==='pos'?l({lo:'ການຊຳລະ',th:'การชำระเงิน',en:'Payment'}):l({lo:'ການຊຳລະ ແລະຄ່າຝາກ',th:'การชำระและค่าฝาก',en:'Payment and freight'})}}</h4><OrderPackingPayment :order="selectedOrder"/></section>
           <div class="receipt-paper-people">
            <div><small>{{l({lo:'ຈາກ',th:'จาก',en:'From'})}}</small><strong>{{senderShopName||'—'}}</strong><span>{{senderShopPhone}}</span></div>
            <div><small>{{l({lo:'ເຖິງ',th:'ถึง',en:'To'})}}</small><strong>{{selectedOrder.customerName||'—'}}</strong><span>{{selectedOrder.customerPhone}}</span></div>
@@ -1580,7 +1580,7 @@ async function saveStatusUpdate() {
               <span>{{ l({ lo: 'ລວມສິນຄ້າ:', th: 'รวมสินค้า:', en: 'Subtotal:' }) }}</span>
               <span>{{ formatMoney(selectedOrder.subtotal, selectedOrder.currency) }}</span>
             </div>
-            <div class="rc-line">
+            <div v-if="selectedOrder.origin!=='pos'||selectedOrder.shippingFee>0" class="rc-line">
               <span>{{ l({ lo: 'ຄ່າສົ່ງໃນອໍເດີ:', th: 'ค่าส่งในออเดอร์:', en: 'Order shipping charge:' }) }}</span>
               <span>{{ formatMoney(selectedOrder.shippingFee, selectedOrder.currency) }}</span>
             </div>
@@ -1607,7 +1607,7 @@ async function saveStatusUpdate() {
           </section>
           <label v-if="can('orders:update')&&packingLane(selectedOrder)&&packingLane(selectedOrder)!=='handedOff'" class="dispatch-filter">{{l({lo:'ວັນສົ່ງ',th:'วันส่ง',en:'Dispatch date'})}}<input type="date" :value="scheduledDispatchDate(selectedOrder)" :disabled="!!packingBusy" @change="updatePacking(selectedOrder,'schedule',($event.target as HTMLInputElement).value)"></label>
           <div class="receipt-paper-status"><strong>{{visibleFulfillment(selectedOrder)}} · {{payment(selectedOrder)}}</strong><span>{{orderBillDescription(selectedOrder)}}<template v-if="receiptEvidence?.trackingVerified"> · {{selectedOrder.deliveryTracking}}</template></span><small v-if="selectedOrder.deliveryTracking&&!receiptEvidence?.trackingVerified&&supportsAutomaticShipping(selectedOrder.deliveryCourier)">{{l({lo:'Tracking ຍັງບໍ່ຢືນຢັນ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'})}}</small></div>
-          <details class="order-source"><summary>{{l({lo:'ການຂົນສົ່ງແລະແຈ້ງບິນ',th:'การขนส่งและแจ้งบิล',en:'Shipping and bill notice'})}}</summary><div class="detail-route">
+          <details v-if="selectedOrder.origin!=='pos'" class="order-source"><summary>{{l({lo:'ການຂົນສົ່ງແລະແຈ້ງບິນ',th:'การขนส่งและแจ้งบิล',en:'Shipping and bill notice'})}}</summary><div class="detail-route">
             <small v-if="selectedOrder.carrierTrackingCheckedAt">{{l({lo:'Sync ຫຼ້າສຸດ',th:'ซิงค์ล่าสุด',en:'Last sync'})}}: {{formatDate(selectedOrder.carrierTrackingCheckedAt)}}</small>
             <small v-if="selectedOrder.orderNoticeState">{{l({lo:'ຢືນຢັນ Order',th:'ยืนยันออเดอร์',en:'Order confirmation'})}}: {{l(customerNotice(selectedOrder.orderNoticeState).label)}}</small>
             <small v-if="selectedOrder.carrierBillNoticeAt">{{formatDate(selectedOrder.carrierBillNoticeAt)}}</small>
@@ -1653,7 +1653,7 @@ async function saveStatusUpdate() {
             {{ l({ lo: 'ພິມສະຕິກເກີ', th: 'พิมพ์สติกเกอร์', en: 'Print label' }) }}
           </v-btn>
           <v-spacer/>
-          <v-btn v-if="can('pages:connect')" color="primary" variant="flat" @click="receiptDialog=false;openStatusModal(selectedOrder)">{{l({lo:'ອັບເດດ',th:'อัปเดต',en:'Update'})}}</v-btn>
+          <v-btn v-if="can('pages:connect')&&!(selectedOrder.origin==='pos'&&selectedOrder.fulfillmentStatus==='delivered')" color="primary" variant="flat" @click="receiptDialog=false;openStatusModal(selectedOrder)">{{l({lo:'ອັບເດດ',th:'อัปเดต',en:'Update'})}}</v-btn>
           <v-btn v-else color="primary" @click="receiptDialog = false">
             {{ l({ lo: 'ປິດ', th: 'ปิด', en: 'Close' }) }}
           </v-btn>

@@ -255,7 +255,7 @@ async function checkout(){
     <label v-if="lines.length && payment==='transfer'" class="transfer-reference">{{l({lo:'ເລກອ້າງອີງເງິນໂອນທີ່ຮັບແລ້ວ',th:'เลขอ้างอิงเงินโอนที่ได้รับแล้ว',en:'Received bank transfer reference'})}}<input v-model="transferReference" type="text" maxlength="120" :disabled="locked" required></label><button v-if="lines.length&&!pendingRequest" class="checkout" :disabled="locked||!valid" @click="checkout"><v-icon icon="mdi-check-circle-outline" size="20"/>{{busy?l({lo:'ກຳລັງອອກບິນ...',th:'กำลังออกบิล...',en:'Issuing receipt…'}):pendingRequest?l({lo:'ກວດບິນເດີມອີກຄັ້ງ',th:'ลองบิลเดิมอีกครั้ง',en:'Retry same receipt'}):l({lo:'ຢືນຢັນຮັບເງິນ ແລະ ອອກບິນ',th:'ยืนยันรับเงินและออกบิล',en:'Confirm payment & issue receipt'})}}</button>
    </section>
   </div>
-  <div v-if="screen==='catalog'" class="mobile-cartbar"><div><small>{{count}} {{l({lo:'ອັນ',th:'ชิ้น',en:'items'})}}</small><strong>{{money(total)}}</strong></div><button :disabled="!count" @click="screen='cart'"><v-icon icon="mdi-cart-outline" size="20"/>{{l({lo:'ເບິ່ງບິນ',th:'ดูตะกร้า',en:'View cart'})}} <v-icon icon="mdi-chevron-right" size="20"/></button></div>
+  <div v-if="screen==='catalog'&&count>0" class="mobile-cartbar"><div><small>{{count}} {{l({lo:'ອັນ',th:'ชิ้น',en:'items'})}}</small><strong>{{money(total)}}</strong></div><button :disabled="!count" @click="screen='cart'"><v-icon icon="mdi-cart-outline" size="20"/>{{l({lo:'ເບິ່ງບິນ',th:'ดูตะกร้า',en:'View cart'})}} <v-icon icon="mdi-chevron-right" size="20"/></button></div>
  </div>
 </template>
 <style scoped>

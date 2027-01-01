@@ -30,7 +30,7 @@ watch(snapshot, async (data)=>{
   finally{if(version===profitVersion)profitPending.value=false}
 })
 const orderScopeLink=computed(()=>({path:'/orders',query:snapshot.value?{report:'1',from:snapshot.value.filter.from,through:snapshot.value.filter.through,currency:snapshot.value.filter.currency,channel:snapshot.value.filter.channel||undefined,warehouse:snapshot.value.filter.warehouse||undefined}:{}}))
-const cashLink=computed(()=>({path:'/orders/finance',query:snapshot.value?{from:snapshot.value.filter.from,through:snapshot.value.filter.through}:{}}))
+const cashLink=computed(()=>({path:'/orders/finance',query:snapshot.value?{from:snapshot.value.filter.from,through:snapshot.value.filter.through,currency:snapshot.value.filter.currency}:{}}))
 const profitLink=computed(()=>({path:'/orders/profit-statement',query:snapshot.value?{from:snapshot.value.filter.from,through:snapshot.value.filter.through,currency:snapshot.value.filter.currency}:{}}))
 
 const loading = ref(false)

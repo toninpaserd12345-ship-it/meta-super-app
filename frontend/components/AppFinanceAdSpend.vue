@@ -8,6 +8,7 @@ type Preferences={selected:string[];primary:string;vat:Record<string,number>;fx:
 type Report={from:string;through:string;rows:Row[];totals:Record<string,number>;generatedAt:string;complete:boolean;costComplete:boolean;preferences:Preferences;fxDate?:string;grandLak:number|null;vatLak:number|null}
 const data=shallowRef<Report>(),loading=ref(false),error=ref(false),saving=ref(false),saveError=ref(false)
 const selected=ref<string[]>([]),primary=ref(''),vat=ref<Record<string,string>>({}),fx=ref<Record<string,string>>({})
+const errorStatus=ref<number>()
 let revision=0
 function resetDraft(r:Report){
  selected.value=r.rows.filter(x=>x.included).map(x=>x.adAccount)
@@ -17,7 +18,7 @@ function resetDraft(r:Report){
 }
 async function load(){
  const workspace=activeAccount.value?.id,from=props.from,through=props.through,key=++revision
- data.value=undefined;loading.value=false;error.value=false;emit('estimate',null)
+ data.value=undefined;loading.value=false;error.value=false;errorStatus.value=undefined;emit('estimate',null)
  if(!workspace||!from||!through||from>through)return
  loading.value=true
  try{
@@ -25,7 +26,7 @@ async function load(){
   if(key!==revision||workspace!==activeAccount.value?.id)return
   if(r.from!==from||r.through!==through||!Array.isArray(r.rows)||!r.preferences||!r.totals)throw Error('Invalid report')
   data.value=r;resetDraft(r);emit('estimate',r.preferences.configured&&r.costComplete&&r.complete&&typeof r.grandLak==='number'?r.grandLak:null)
- }catch{if(key===revision)error.value=true}
+ }catch(e){if(key===revision){error.value=true;const x=e as {statusCode?:number;response?:{status?:number};data?:{statusCode?:number}};errorStatus.value=x.statusCode??x.response?.status??x.data?.statusCode}}
  finally{if(key===revision)loading.value=false}
 }
 async function save(){
@@ -55,7 +56,7 @@ const primaryName=computed(()=>data.value?.rows.find(r=>r.primary)?.name||'')
 <template>
  <div class="ads-evidence" aria-label="Meta Ads spend" :aria-busy="loading">
   <span v-if="loading">{{tr('ກຳລັງດຶງ Meta…','กำลังดึง Meta…','Loading Meta…')}}</span>
-  <div v-else-if="error" role="status">{{tr('ດຶງ Meta ບໍ່ໄດ້','ดึง Meta ไม่ได้','Meta unavailable')}} <button class="ads-refresh" type="button" @click="load">{{tr('ລອງໃໝ່','ลองใหม่','Retry')}}</button></div>
+  <div v-else-if="error" role="status">{{errorStatus===428||errorStatus===401?tr('ເຊື່ອມ Meta ໃໝ່ເພື່ອດຶງຄ່າ Ads','เชื่อม Meta ใหม่เพื่อดึงค่า Ads','Reconnect Meta to load ad spend'):errorStatus===429?tr('Meta ຈຳກັດການດຶງຂໍ້ມູນ','Meta จำกัดการดึงข้อมูล','Meta rate limit'):tr('ດຶງ Meta ບໍ່ໄດ້','ดึง Meta ไม่ได้','Meta unavailable')}} <NuxtLink v-if="errorStatus===428||errorStatus===401" to="/meta-pages" class="ads-refresh">{{tr('ກວດຊ່ອງທາງ','ตรวจช่องทาง','Check connection')}}</NuxtLink> <button class="ads-refresh" type="button" @click="load">{{tr('ລອງໃໝ່','ลองใหม่','Retry')}}</button></div>
   <template v-else-if="data">
    <div v-if="data.grandLak!==null" class="ads-total ads-gross">{{native(data.grandLak,'LAK')}}</div>
    <small v-if="data.grandLak!==null">{{tr('ລວມ VAT ຄາດຄະເນ','รวม VAT ประมาณการ','Including estimated VAT')}} {{data.vatLak!==null?native(data.vatLak,'LAK'):''}}</small>

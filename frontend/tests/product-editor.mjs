@@ -27,6 +27,6 @@ console.log('PASS product price, unique SKU generation, preserved stock/price an
 const overviewSource=piece('function parseProductVariants','const productAutomations')
 const overview=Function('setupRequested','formatAmount',ts.transpile(overviewSource,{target:ts.ScriptTarget.ES2022})+';return {catalogVariantOverview,catalogPrice}')({value:false},(v,c)=>`${v} ${c}`)
 const item={quantity:4,currency:'LAK',salePrice:100,variants:JSON.stringify([{color:'black',size:'M',quantity:0,price:100},{color:'white',size:'L',quantity:4,price:110}])}
-assert.deepEqual(overview.catalogVariantOverview(item).map(x=>x.quantity),[0,4]);assert.equal(overview.catalogPrice(item),'100 LAK – 110 LAK')
+assert.deepEqual(overview.catalogVariantOverview(item).map(x=>x.quantity),[0,4]);assert.equal(overview.catalogPrice(item),'100–110 LAK')
 assert.deepEqual(overview.catalogVariantOverview({...item,quantity:null}).map(x=>x.quantity),[null,null]);assert.deepEqual(overview.catalogVariantOverview({...item,quantity:3}).map(x=>x.quantity),[null,null]);assert.deepEqual(overview.catalogVariantOverview({...item,variants:'[null]'}),[])
 console.log('PASS variant quantity preview, ranges, unknown and malformed stock evidence')
