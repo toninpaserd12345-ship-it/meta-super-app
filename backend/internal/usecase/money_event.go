@@ -111,6 +111,12 @@ func (u *Orders) RecordMoney(ctx context.Context, a, actor string, in MoneyInput
 		if advanceCount > 0 {
 			return ErrMoneyConflict
 		}
+		if e := tx.Model(&db.CODRemittanceBatch{}).Where("account_id=? AND bank_reference=?", a, in.Reference).Count(&advanceCount).Error; e != nil {
+			return e
+		}
+		if advanceCount > 0 {
+			return ErrMoneyConflict
+		}
 		out = db.MoneyEvent{ID: uuid.NewString(), AccountID: a, CreatorID: actor, Kind: in.Kind, Reference: in.Reference, Category: in.Category, Method: in.Method, Currency: in.Currency, AmountMinor: in.AmountMinor, OccurredAt: at, Note: in.Note, Fingerprint: fingerprint}
 		if in.Kind != "expense" {
 			var order db.OrderModel

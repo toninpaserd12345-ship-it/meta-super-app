@@ -12,10 +12,10 @@ const advances=shallowRef<Advance[]>([]),supplemental=ref<Supplement[]>([])
 let supplementKey=0
 const orders=shallowRef<Order[]>([]),batches=shallowRef<Batch[]>([])
 const advanceOrder=ref(''),advanceRef=ref(''),advanceDate=ref(businessDateKey()),advanceGross=ref<number|string>(''),advanceNote=ref(''),advanceConfirm=ref(false)
-const returnOrders=computed(()=>orders.value.filter(o=>o.deliveryCourier==='Anousith Express'&&o.isCod&&o.currency==='LAK'&&o.carrierSubmittedAt&&o.carrierSyncState==='synced'&&o.origin!=='carrier_import'&&(['DEST_BRANCH_RECEIVED_BACKWARD','TRANSIT_TO_ORIGIN_BRANCH','ORIGIN_BRANCH_RECEIVED_BACKWARD'].includes(o.carrierTrackingStatus||'')||(o.carrierTrackingStatus==='COMPLETED'&&o.fulfillmentStatus==='returned'))))
+const returnOrders=computed(()=>orders.value.filter(o=>o.deliveryCourier==='Anousith Express'&&o.isCod&&o.currency==='LAK'&&o.carrierSubmittedAt&&o.carrierSyncState==='synced'&&o.origin!=='carrier_import'&&!o.codRecordedGrossLak&&['ORIGIN_BRANCH_RECEIVED_FORWARD','TRANSIT_TO_DEST_BRANCH','DEST_BRANCH_RECEIVED_FORWARD','DEST_BRANCH_RECEIVED_BACKWARD','TRANSIT_TO_ORIGIN_BRANCH','ORIGIN_BRANCH_RECEIVED_BACKWARD','COMPLETED'].includes(o.carrierTrackingStatus||'')))
 const openAdvances=computed(()=>advances.value.filter(x=>x.grossLak>x.recoveredLak))
 const advanceSelected=computed(()=>returnOrders.value.find(o=>o.id===advanceOrder.value))
-const validAdvance=computed(()=>!!advanceSelected.value&&!!advanceRef.value.trim()&&!!advanceNote.value.trim()&&!!advanceDate.value&&advanceConfirm.value&&int(advanceGross.value)&&Number(advanceGross.value)>0&&Number(advanceGross.value)<=Number(advanceSelected.value?.codAmount||0))
+const validAdvance=computed(()=>!!advanceSelected.value&&!!advanceRef.value.trim()&&!!advanceNote.value.trim()&&!!advanceDate.value&&advanceConfirm.value&&int(advanceGross.value)&&Number(advanceGross.value)>0&&Number(advanceGross.value)<=Math.max(0,Number(advanceSelected.value?.codAmount||0)-Number(advanceSelected.value?.codMerchantAdvanceLak||0)))
 watch([advanceOrder,advanceRef,advanceDate,advanceGross,advanceNote],()=>advanceConfirm.value=false)
 function addSupplement(){if(supplemental.value.length+selected.value.length>=100)return;supplemental.value.push({key:++supplementKey,source:'merchant_advance',advanceId:'',tracking:'',reference:'',evidenceNote:'',grossLak:'',freightLak:0,feeLak:0})}
 function chooseAdvance(x:Supplement){const a=openAdvances.value.find(a=>a.id===x.advanceId);x.tracking=a?.tracking||'';x.grossLak=a?a.grossLak-a.recoveredLak:''}
@@ -26,7 +26,7 @@ const supplementsValid=computed(()=>supplemental.value.every(x=>!!x.reference.tr
 const provider=ref(''),search=ref(''),reference=ref(''),bankReference=ref(''),transferDate=ref(businessDateKey()),net=ref<number|string>(''),confirm=ref(false)
 const billRoute=useRoute()
 const selectedBatch=computed(()=>typeof billRoute.query.batch==='string'?billRoute.query.batch:'')
-const view=ref<'pending'|'recorded'|'advance'>(billRoute.query.view==='recorded'?'recorded':'pending')
+const view=ref<'pending'|'recorded'|'advance'>(billRoute.query.view==='recorded'?'recorded':billRoute.query.view==='advance'?'advance':'pending')
 const visibleBatches=computed(()=>selectedBatch.value?batches.value.filter(b=>b.id===selectedBatch.value):batches.value)
 const views=computed(()=>[{value:'pending' as const,label:l({lo:'ລໍຮັບເງິນ',th:'รอรับเงิน',en:'Outstanding'})},{value:'recorded' as const,label:l({lo:'ປະຫວັດຮັບເງິນ',th:'ประวัติรับเงิน',en:'Recorded'})},{value:'advance' as const,label:l({lo:'ເງິນສຳຮອງ',th:'เงินสำรอง',en:'Advances'})}])
 const loaded=ref(false),limit=ref(50)
@@ -34,7 +34,7 @@ const selected=ref<Line[]>([]),busy=ref(false),saving=ref(false),error=ref(''),s
 const base='/api/proxy/api/v1/orders'
 let revision=0
 const outstanding=(o:Order)=>Math.max(0,Number(o.codAmount||0)-Number(o.codRecordedGrossLak||0))
-const eligible=computed(()=>orders.value.filter(o=>o.isCod&&o.currency==='LAK'&&o.fulfillmentStatus==='delivered'&&o.paymentStatus!=='refunded'&&outstanding(o)>0&&!!o.deliveryCourier))
+const eligible=computed(()=>orders.value.filter(o=>o.isCod&&o.currency==='LAK'&&o.fulfillmentStatus==='delivered'&&o.paymentStatus!=='refunded'&&!o.codMerchantAdvanceLak&&outstanding(o)>0&&!!o.deliveryCourier))
 const providers=computed(()=>[...new Set(['Anousith Express',...eligible.value.map(o=>o.deliveryCourier)])])
 const matching=computed(()=>eligible.value.filter(o=>o.deliveryCourier===provider.value&&(!search.value||[o.orderNumber,o.deliveryTracking,o.customerPhone].some(x=>String(x||'').toLowerCase().includes(search.value.toLowerCase())))))
 const candidates=computed(()=>matching.value.slice(0,limit.value))
@@ -62,6 +62,7 @@ async function load(){
    const [o,b,a]=await Promise.all([$fetch<ItemsResponse<Order>>(base,{headers,retry:0}),$fetch<{items:Batch[]}>(base+'/cod-remittances',{headers,retry:0}),$fetch<{items:Advance[]}>(base+'/cod-advances',{headers,retry:0})])
    if(key!==revision||workspace!==activeAccount.value?.id)return
    orders.value=o.items||[];batches.value=b.items||[];advances.value=a.items||[];loaded.value=true
+   if(view.value==='advance'&&typeof billRoute.query.order==='string'&&returnOrders.value.some(o=>o.id===billRoute.query.order)&&!advanceOrder.value)advanceOrder.value=billRoute.query.order
    if(!provider.value&&providers.value.length===1)provider.value=providers.value[0]||''
  }catch{if(key===revision)error.value=l({lo:'ໂຫຼດບິນ COD ບໍ່ສຳເລັດ.',th:'โหลดบิล COD ไม่สำเร็จ',en:'Unable to load COD records.'})}
  finally{if(key===revision)busy.value=false}
@@ -130,9 +131,9 @@ onMounted(()=>void load())
   </section>
   <section v-if="view==='advance'" class="sheet">
    <h2>{{l({lo:'ບັນທຶກເງິນຮ້ານສຳຮອງ',th:'บันทึกเงินที่ร้านสำรองจ่าย',en:'Record merchant advance'})}}</h2>
-   <p class="muted">{{l({lo:'ບັນທຶກສະເພາະເງິນຈ່າຍຈິງສຳລັບບິນຕີກັບ. ບໍ່ແມ່ນຄຳສັ່ງໂອນ.',th:'บันทึกเฉพาะเงินจ่ายจริงของบิลตีกลับ ไม่ใช่คำสั่งโอนเงิน',en:'Record actual paid advances for returned parcels only. This does not transfer funds.'})}}</p>
+   <p class="muted">{{l({lo:'ບັນທຶກສະເພາະເງິນ COD ທີ່ຮ້ານຈ່າຍເອງ ບໍ່ແມ່ນລູກຄ້າຈ່າຍ. ບໍ່ແມ່ນຄຳສັ່ງໂອນ.',th:'บันทึกเฉพาะ COD ที่ร้านจ่ายเอง ไม่ใช่ลูกค้าจ่าย ไม่ใช่คำสั่งโอนเงิน',en:'Record only COD actually paid by the merchant, not the customer. This does not transfer funds.'})}}</p>
    <form @submit.prevent="saveAdvance"><div class="fields">
-    <label>{{l({lo:'ບິນຕີກັບ',th:'บิลตีกลับ',en:'Returned parcel'})}}<select v-model="advanceOrder" required><option value="">—</option><option v-for="o in returnOrders" :key="o.id" :value="o.id">{{o.deliveryTracking}} · {{o.orderNumber}}</option></select></label>
+    <label>{{l({lo:'ບິນເດີມ',th:'บิลเดิม',en:'Original parcel'})}}<select v-model="advanceOrder" required><option value="">—</option><option v-for="o in returnOrders" :key="o.id" :value="o.id">{{o.deliveryTracking}} · {{o.orderNumber}}</option></select></label>
     <label>{{l({lo:'ເລກອ້າງອີງຈ່າຍ',th:'เลขอ้างอิงจ่ายเงิน',en:'Payment reference'})}}<input v-model.trim="advanceRef" maxlength="120" required></label>
     <label>{{l({lo:'ວັນຈ່າຍ',th:'วันที่จ่าย',en:'Payment date'})}}<input v-model="advanceDate" type="date" required></label>
     <label>{{l({lo:'ຈຳນວນ LAK',th:'ยอดเงิน LAK',en:'Amount LAK'})}}<input v-model="advanceGross" type="number" min="1" step="1" required></label>

@@ -46,7 +46,7 @@ func (f *historyFixture) RoundTrip(r *http.Request) (*http.Response, error) {
 			if f.duplicate && i == 100 {
 				n = 0
 			}
-			rows = append(rows, map[string]any{"_id": fmt.Sprint(n + 1), "trackingId": fmt.Sprintf("826%010d", n), "itemStatus": "REQUESTED", "isCod": "0", "customerId": map[string]any{"id_list": "123"}})
+			rows = append(rows, map[string]any{"_id": fmt.Sprint(n + 1), "trackingId": fmt.Sprintf("826%010d", n), "itemStatus": "REQUESTED", "isCod": "1", "itemName": fmt.Sprintf("Fixture item %d", n), "receiverName": fmt.Sprintf("Receiver %d", n), "receiverPhone": "02012345678", "itemValueKIP": 290000, "packagePrice": 9000, "destBranchId": map[string]any{"branch_name": "Destination"}, "customerId": map[string]any{"id_list": "123"}})
 		}
 		b, _ := json.Marshal(map[string]any{"data": map[string]any{"itemsFinalCustomers": map[string]any{"total": f.total, "data": rows}}})
 		body = string(b)
@@ -70,7 +70,7 @@ func TestCarrierHistoryDB(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	check(g.AutoMigrate(&db.AnousithHistory{}, &db.AnousithConnection{}, &db.AnousithCooldown{}, &db.CarrierParcelSnapshot{}, &db.AnousithShipment{}, &db.OrderModel{}))
+	check(g.AutoMigrate(&db.AnousithHistory{}, &db.AnousithConnection{}, &db.AnousithCooldown{}, &db.CarrierParcelSnapshot{}, &db.AnousithShipment{}, &db.CarrierRedispatch{}, &db.OrderModel{}))
 	ctx := context.Background()
 	a, b := uuid.NewString(), uuid.NewString()
 	f := &historyFixture{total: 203}
@@ -115,6 +115,20 @@ func TestCarrierHistoryDB(t *testing.T) {
 	check(e)
 	if all.Linked != 1 || all.Candidate != 1 || all.Unlinked != 201 || len(all.Rows) != 100 {
 		t.Fatal(all.Linked, all.Candidate, all.Unlinked, len(all.Rows))
+	}
+	if all.Rows[0].Details == nil || all.Rows[0].Details.ItemName != "Fixture item 0" || all.Rows[0].Details.PackagePrice == nil || *all.Rows[0].Details.PackagePrice != 9000 || all.Rows[0].BillURL == "" {
+		t.Fatal("missing verified bill detail")
+	}
+	named, e := u.History(ctx, a, "Fixture item 202", "all", 1)
+	check(e)
+	if len(named.Rows) != 1 || named.Rows[0].Tracking != "8260000000202" {
+		t.Fatal("detail search", named)
+	}
+	check(g.Create(&db.CarrierRedispatch{ID: uuid.NewString(), AccountID: a, Merchant: "123", Tracking: "8260000000002", ParcelID: "3", OrderID: o.ID, ParentTracking: o.DeliveryTracking}).Error)
+	replacement, e := u.History(ctx, a, "", "replacement", 1)
+	check(e)
+	if replacement.Replacement != 1 || replacement.Unlinked != 200 || len(replacement.Rows) != 1 || replacement.Rows[0].OrderID != o.ID || replacement.Rows[0].ParentTracking != o.DeliveryTracking {
+		t.Fatal("replacement source", replacement)
 	}
 	last, e := u.History(ctx, a, "", "all", 3)
 	check(e)

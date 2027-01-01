@@ -252,7 +252,11 @@ func (out *ProfitStatement) addCohortOrder(o db.OrderModel, cash attributionCash
 	if o.FulfillmentStatus != "delivered" && o.FulfillmentStatus != "returned" {
 		flag("fulfillment_open")
 	}
-	c.Sales += sales
+	if o.CODMerchantAdvanceLAK > 0 {
+		flag("merchant_advance_pending_sale")
+	} else {
+		c.Sales += sales
+	}
 	if !o.CostKnown {
 		flag("cogs_missing")
 	} else {

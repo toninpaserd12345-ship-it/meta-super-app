@@ -8,3 +8,16 @@ export function nextHistoryStep(previous:HistoryCursor,current:HistoryProgress):
  if(!previous.restart&&current.offset<=previous.offset)throw Error('No scan progress')
  return {scanId:current.scanId,offset:current.offset,restart:false}
 }
+
+// Accept the actual observed official bill-share URL or an exact tracking
+// number. Never visit or resolve arbitrary links entered in the picker.
+export function selectedCarrierTracking(input:string):string {
+ const value=input.trim()
+ if (/^\d{8,30}$/.test(value)) return value
+ try {
+  const u=new URL(value)
+  if(u.origin!=='https://app.anousith.express'||u.pathname!=='/landing/search_tracking/bill_share'||u.username||u.password||u.searchParams.getAll('tacking_number').length!==1)return ''
+  const tracking=u.searchParams.get('tacking_number')||''
+  return /^\d{8,30}$/.test(tracking)?tracking:''
+ }catch{return ''}
+}

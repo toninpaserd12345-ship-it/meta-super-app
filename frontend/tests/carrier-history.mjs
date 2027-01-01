@@ -20,3 +20,8 @@ assert.match(page,/retry:0/)
 assert.match(page,/while\(!stop.value&&seq===generation&&w===activeAccount.value\?\.id\)/)
 assert.match(page,/catch\(e\)\{if\(seq===generation\)problem.value=describe\(e\)\}/)
 console.log('PASS carrier history cursor, duplicate/stalled/rotated scan detection, tenant scope, explicit pause and no blind retries')
+
+const parse=exports.selectedCarrierTracking
+assert.equal(parse('8263654208485'),'8263654208485')
+assert.equal(parse('https://app.anousith.express/landing/search_tracking/bill_share?tacking_number=8263654208485'),'8263654208485')
+for(const bad of ['https://evil.example/landing/search_tracking/bill_share?tacking_number=8263654208485','https://app.anousith.express/landing/search_tracking/bill_share?tacking_number=8263654208485&tacking_number=8263654208486','bad','http://app.anousith.express/landing/search_tracking/bill_share?tacking_number=8263654208485'])assert.equal(parse(bad),'')

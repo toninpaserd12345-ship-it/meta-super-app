@@ -106,6 +106,12 @@ func (u *Orders) RecordCODRemittance(ctx context.Context, a, user string, in COD
 		if count != 0 {
 			return ErrRemittanceConflict
 		}
+		if e := tx.Model(&db.MoneyEvent{}).Where("account_id=? AND reference=?", a, in.BankReference).Count(&count).Error; e != nil {
+			return e
+		}
+		if count != 0 {
+			return ErrRemittanceConflict
+		}
 		out = db.CODRemittanceBatch{ID: uuid.NewString(), AccountID: a, Provider: in.Provider, Reference: in.Reference, BankReference: in.BankReference, TransferredAt: at, GrossLAK: gross, FreightLAK: freight, FeeLAK: fees, NetLAK: gross - freight - fees, BankNetLAK: in.NetLAK, Fingerprint: fingerprint, CreatorID: user, Lines: []db.CODRemittanceLine{}}
 		if len(in.Supplemental) > 0 {
 			if e := applyCODSupplements(tx, a, in, &out); e != nil {

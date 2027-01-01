@@ -40,7 +40,7 @@ func TestMixedCODLedgerDB(t *testing.T) {
 		insertOwnerFixtures(t, g, &o, &db.AnousithShipment{AccountID: a, OrderID: o.ID, Tracking: tracking, Merchant: "123", CarrierStatus: status})
 		return o
 	}
-	returned := makeOrder("8260000000101", "ORIGIN_BRANCH_RECEIVED_BACKWARD", "returned", 210000)
+	returned := makeOrder("8260000000101", "COMPLETED", "delivered", 210000)
 	delivered := makeOrder("8260000000102", "COMPLETED", "delivered", 310000)
 	raw, _ := json.Marshal(map[string]any{"_id": "105", "trackingId": "8260000000103", "customerId": map[string]any{"id_list": "123"}, "itemStatus": "COMPLETED", "isCod": "1", "itemValueKIP": 50000})
 	insertOwnerFixtures(t, g, &db.CarrierParcelSnapshot{AccountID: a, Provider: "Anousith Express", Merchant: "123", ParcelID: "105", Tracking: "8260000000103", Revision: session.Revision, Data: raw, LastSeenAt: now})
@@ -76,7 +76,7 @@ func TestMixedCODLedgerDB(t *testing.T) {
 		t.Fatalf("recovery %+v %v", persisted, e)
 	}
 	var original db.OrderModel
-	if e = g.Where("id=?", returned.ID).Take(&original).Error; e != nil || original.CODRecordedGrossLAK != 0 {
+	if e = g.Where("id=?", returned.ID).Take(&original).Error; e != nil || original.CODRecordedGrossLAK != 0 || original.CODMerchantAdvanceLAK != 210000 {
 		t.Fatalf("advance became revenue %+v %v", original, e)
 	}
 	view, e := u.CashOverview(ctx, a, day, day)
@@ -87,6 +87,9 @@ func TestMixedCODLedgerDB(t *testing.T) {
 	in.BankReference = "deposit-2"
 	if _, e = u.RecordCODRemittance(ctx, a, "owner", in); e == nil {
 		t.Fatal("duplicate source posted")
+	}
+	if _, e = u.RecordMoney(ctx, a, "owner", MoneyInput{Kind: "expense", Category: "other", Note: "duplicate bank reference", Reference: "deposit-1", Currency: "LAK", Method: "transfer", AmountMinor: 550000, Date: day, Confirmed: true}); !errors.Is(e, ErrMoneyConflict) {
+		t.Fatal("deposit double entered as cash movement", e)
 	}
 	foreign, e := u.CashOverview(ctx, b, day, day)
 	if e != nil || len(foreign.Totals) != 0 {

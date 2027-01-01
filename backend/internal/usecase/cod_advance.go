@@ -24,6 +24,12 @@ type CODAdvanceInput struct {
 	Confirmed    bool   `json:"confirmed"`
 }
 
+func merchantAdvanceEvidence(o db.OrderModel, link db.AnousithShipment) bool {
+	if carrierRedispatchEvidence(o, link) {
+		return true
+	}
+	return o.CarrierSubmittedAt != nil && o.Origin != "carrier_import" && o.ExternalImportedAt == nil && o.DeliveryCourier == "Anousith Express" && o.CarrierSyncState == "synced" && o.CarrierParcelID != "" && numericHistoryTracking.MatchString(o.DeliveryTracking) && link.AccountID == o.AccountID && link.OrderID == o.ID && link.Tracking == o.DeliveryTracking && link.Merchant == o.CarrierMerchant && link.CarrierStatus == "COMPLETED" && o.CarrierTrackingStatus == "COMPLETED"
+}
 func (u *Orders) RecordCODAdvance(ctx context.Context, a, actor string, in CODAdvanceInput) (db.CODAdvance, error) {
 	var out db.CODAdvance
 	in.Reference = strings.TrimSpace(in.Reference)
@@ -78,7 +84,7 @@ func (u *Orders) RecordCODAdvance(ctx context.Context, a, actor string, in CODAd
 			return ErrRemittanceConflict
 		}
 		var link db.AnousithShipment
-		if e = tx.Where("account_id=? AND order_id=?", a, o.ID).Take(&link).Error; e != nil || !carrierReturnEvidence(o, link) || !o.IsCOD || o.Currency != "LAK" || o.PaymentStatus == "refunded" || o.CODRecordedGrossLAK > 0 || float64(in.GrossLAK) > o.CODAmount {
+		if e = tx.Where("account_id=? AND order_id=?", a, o.ID).Take(&link).Error; e != nil || !merchantAdvanceEvidence(o, link) || !o.IsCOD || o.Currency != "LAK" || o.PaymentStatus == "refunded" || o.CODRecordedGrossLAK > 0 || float64(in.GrossLAK) > o.CODAmount {
 			return ErrRemittanceConflict
 		}
 		var previous int64
@@ -89,7 +95,11 @@ func (u *Orders) RecordCODAdvance(ctx context.Context, a, actor string, in CODAd
 			return ErrRemittanceConflict
 		}
 		out = db.CODAdvance{ID: uuid.NewString(), AccountID: a, Reference: in.Reference, OrderID: o.ID, Provider: o.DeliveryCourier, Merchant: link.Merchant, Tracking: link.Tracking, GrossLAK: in.GrossLAK, OccurredAt: at, EvidenceNote: in.EvidenceNote, CreatorID: actor, Fingerprint: fp}
-		return tx.Create(&out).Error
+		if e = tx.Create(&out).Error; e != nil {
+			return e
+		}
+		// Separate funding evidence; never convert carrier completion into a customer receipt.
+		return tx.Model(&o).Update("cod_merchant_advance_lak", previous+in.GrossLAK).Error
 	})
 	return out, err
 }

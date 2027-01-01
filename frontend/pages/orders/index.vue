@@ -296,7 +296,7 @@ function orderLabel(order: Order, useCurrentSender=false): ParcelLabel {
   const cod=order.isCod===true&&order.paymentStatus==='unpaid'&&!evidence.settled
     ? evidence.cod===null?'ກວດຍອດ COD / Verify COD':formatMoney(evidence.cod,order.currency)
     : order.paymentStatus==='paid'||evidence.settled||order.isCod===false?'0 / Non-COD':'—'
-  return {code:verified?order.deliveryTracking!:order.orderNumber,codeKind:verified?'carrier':'order',carrier:order.deliveryCourier||'—',recipient:order.customerName||'',phone:order.customerPhone||'',destination:compactAddress(order.branchName,order.customerAddress),sender:senderShopName.value,senderPhone:senderShopPhone.value,origin:compactAddress(order.shippingOriginBranchName,senderShopAddress.value),contents:order.shipmentDraft?.parcelName||order.items?.map(i=>i.productName+' × '+i.quantity).join(', ')||'',cod,serviceFee:evidence.carrierQuote==null?undefined:formatMoney(evidence.carrierQuote,'LAK'),feeNote:evidence.carrierQuote==null?undefined:l({lo:'ອ້າງອີງ',th:'ประมาณการ',en:'Estimate'}),estimatedTotal:evidence.amountAtDestinationEstimate==null?undefined:formatMoney(evidence.amountAtDestinationEstimate,'LAK'),reference:verified?undefined:order.orderNumber}
+  return {code:verified?order.deliveryTracking!:order.orderNumber,codeKind:verified?'carrier':'order',carrier:order.deliveryCourier||'—',recipient:order.customerName||'',phone:order.customerPhone||'',destination:order.carrierCurrentBranch?compactAddress(order.carrierCurrentBranch,order.carrierCurrentBranchAddress):compactAddress(order.branchName,order.customerAddress),sender:senderShopName.value,senderPhone:senderShopPhone.value,origin:compactAddress(order.shippingOriginBranchName,senderShopAddress.value),contents:order.shipmentDraft?.parcelName||order.items?.map(i=>i.productName+' × '+i.quantity).join(', ')||'',cod,serviceFee:evidence.carrierQuote==null?undefined:formatMoney(evidence.carrierQuote,'LAK'),feeNote:evidence.carrierQuote==null?undefined:l({lo:'ອ້າງອີງ',th:'ประมาณการ',en:'Estimate'}),estimatedTotal:evidence.amountAtDestinationEstimate==null?undefined:formatMoney(evidence.amountAtDestinationEstimate,'LAK'),reference:verified?undefined:order.orderNumber}
 }
 function printLabels(labels: ParcelLabel[], paper:'thermal'|'a4'='thermal') {
   try { if(openParcelLabels(labels,paper))return } catch {}
@@ -1042,7 +1042,7 @@ async function saveStatusUpdate() {
         </div>
         <div class="queue-shipping">
           <v-icon icon="mdi-truck-outline" size="20" aria-hidden="true"/>
-          <div><strong>{{order.deliveryCourier==='Store Pickup'?l({lo:'ຮັບເອງທີ່ຮ້ານ',th:'รับเองที่ร้าน',en:'Store pickup'}):order.deliveryCourier||l({lo:'ຍັງບໍ່ເລືອກຂົນສົ່ງ',th:'ยังไม่เลือกขนส่ง',en:'No carrier selected'})}}</strong><small v-if="order.branchName">{{order.branchName}}</small><small v-else-if="order.customerAddress">{{order.customerAddress}}</small>
+          <div><strong>{{order.deliveryCourier==='Store Pickup'?l({lo:'ຮັບເອງທີ່ຮ້ານ',th:'รับเองที่ร้าน',en:'Store pickup'}):order.deliveryCourier||l({lo:'ຍັງບໍ່ເລືອກຂົນສົ່ງ',th:'ยังไม่เลือกขนส่ง',en:'No carrier selected'})}}</strong><small v-if="order.carrierCurrentBranch||order.branchName">{{order.carrierCurrentBranch||order.branchName}}</small><small v-else-if="order.customerAddress">{{order.customerAddress}}</small>
           <small v-if="!Object.hasOwn(packingLabels,activeTab)" class="source-line">{{orderBillDescription(order)}}</small>
           <div v-if="verifiedAnousithNumber(order)" class="queue-carrier-number" data-testid="primary-carrier-number"><v-icon icon="mdi-barcode" size="18"/><span>{{verifiedAnousithNumber(order)}}</span></div>
           <small v-if="verifiedAnousithNumber(order)" data-testid="actual-carrier-status">Anousith · {{visibleFulfillment(order)}}</small>
@@ -1050,7 +1050,7 @@ async function saveStatusUpdate() {
           <span v-if="!Object.hasOwn(packingLabels,activeTab)&&order.carrierBillNoticeState" class="bill-notice-status" :data-tone="customerNotice(order.carrierBillNoticeState).tone" data-testid="bill-notice-status">{{l({lo:'ໃບຝາກ',th:'ใบฝาก',en:'Bill'})}}: {{l(customerNotice(order.carrierBillNoticeState).label)}}</span></div>
         </div>
         <div class="queue-customer"><strong>{{order.customerName || order.orderNumber}}</strong><small>{{order.customerPhone}}</small><small class="queue-order-id" :class="{'primary-order-ref':!verifiedAnousithNumber(order)}" :title="order.orderNumber">Packdee · {{order.orderNumber}}</small><small v-if="order.pageId" class="source-line" :title="order.pageId">{{platformLabel(order.customerPlatform)}} · {{getPageName(order.pageId)}}</small><small v-else class="source-line">{{orderOriginLabel(order)}}</small></div>
-        <div class="queue-total packing-payment-slot"><OrderPackingPayment :order="order"/></div>
+        <div class="queue-total packing-payment-slot"><span v-if="order.codMerchantAdvanceLak" class="source-line">{{l({lo:"COD ຮ້ານຈ່າຍເອງ",th:"COD ร้านจ่ายเอง",en:"Merchant-funded COD"})}}</span><OrderPackingPayment :order="order"/></div>
         <label v-if="printSelecting" class="queue-print-choice"><input v-model="labelSelection" type="checkbox" :value="order.id" :disabled="labelSelection.length>=100&&!labelSelection.includes(order.id)" :aria-label="'Select label '+order.orderNumber"/><span>{{l({lo:'ເລືອກພິມບິນ',th:'เลือกพิมพ์บิล',en:'Select label'})}}</span></label>
         <div v-else class="queue-actions" data-testid="packing-status-actions">
           <button v-if="can('orders:update')&&packingLane(order)==='packing'" type="button" :disabled="!!packingBusy" @click="updatePacking(order,'pack')">{{l({lo:'ແພັກແລ້ວ',th:'แพ็กแล้ว',en:'Mark packed'})}}</button>
@@ -1062,7 +1062,7 @@ async function saveStatusUpdate() {
           <button type="button" data-testid="edit-shipment-draft" v-if="order.shipmentDraft && canPrepare(order) && can('pages:connect')" @click="prepare(order)">{{l({lo:'ແກ້ຮ່າງ',th:'แก้ไขร่าง',en:'Edit draft'})}}</button>
           <NuxtLink v-if="order.carrierFollowup&&can('pages:read')&&order.pageId&&order.senderId" class="followup-chat" :to="{path:'/live-chat',query:{c:conversationKey(order.pageId,order.senderId)}}">{{l({lo:'ເປີດແຊັດ',th:'เปิดแชท',en:'Open chat'})}}</NuxtLink>
           <button v-if="order.carrierFollowup&&can('pages:read')&&verifiedAnousithNumber(order)" type="button" @click="copyFollowup(order)">{{l({lo:'ສຳເນົາຂໍ້ຄວາມ',th:'คัดลอกข้อความ',en:'Copy message'})}}</button>
-          <NuxtLink v-if="order.carrierSubmittedAt&&verifiedAnousithNumber(order)&&(order.fulfillmentStatus==='returned'||['DEST_BRANCH_RECEIVED_BACKWARD','TRANSIT_TO_ORIGIN_BRANCH','ORIGIN_BRANCH_RECEIVED_BACKWARD'].includes(carrierStatusKey(order)))" class="followup-chat" :to="{path:'/orders/redispatch',query:{order:order.id}}">{{l({lo:'Tracking ສົ່ງໃໝ່',th:'Tracking ส่งใหม่',en:'Replacement tracking'})}}</NuxtLink>
+          <NuxtLink v-if="order.carrierSubmittedAt&&verifiedAnousithNumber(order)&&can('orders:update')&&can('settings:update')" class="followup-chat" :to="{path:'/orders/redispatch',query:{order:order.id}}">{{l({lo:'Sync ບິນຂົນສົ່ງ',th:'Sync บิลขนส่ง',en:'Sync carrier bill'})}}</NuxtLink>
           <button type="button" aria-label="Order details" @click="openReceipt(order)"><v-icon icon="mdi-chevron-right" size="20"/></button>
         </div>
       </article>
@@ -1390,14 +1390,14 @@ async function saveStatusUpdate() {
           <div class="receipt-paper-route" v-if="selectedOrder.deliveryCourier&&selectedOrder.deliveryCourier!=='Store Pickup'">
            <div><small>{{l({lo:'ຕົ້ນທາງ',th:'ต้นทาง',en:'Origin'})}}</small><strong>{{selectedOrder.shipmentDraft?.originBranchName||selectedOrder.shippingOriginBranchName||senderShopAddress||'—'}}</strong></div>
            <v-icon icon="mdi-arrow-right" size="20"/>
-           <div><small>{{l({lo:'ປາຍທາງ',th:'ปลายทาง',en:'Destination'})}}</small><strong>{{selectedOrder.branchName||'—'}}</strong></div>
+           <div><small>{{l({lo:'ປາຍທາງ',th:'ปลายทาง',en:'Destination'})}}</small><strong>{{selectedOrder.carrierCurrentBranch||selectedOrder.branchName||'—'}}</strong></div>
           </div>
           <section class="receipt-payment-summary"><h4>{{l({lo:'ການຊຳລະ ແລະຄ່າຝາກ',th:'การชำระและค่าฝาก',en:'Payment and freight'})}}</h4><OrderPackingPayment :order="selectedOrder"/></section>
           <div class="receipt-paper-people">
            <div><small>{{l({lo:'ຈາກ',th:'จาก',en:'From'})}}</small><strong>{{senderShopName||'—'}}</strong><span>{{senderShopPhone}}</span></div>
            <div><small>{{l({lo:'ເຖິງ',th:'ถึง',en:'To'})}}</small><strong>{{selectedOrder.customerName||'—'}}</strong><span>{{selectedOrder.customerPhone}}</span></div>
           </div>
-          <p v-if="addressAfterRoute(selectedOrder.branchName,selectedOrder.customerAddress)" class="receipt-paper-address">{{addressAfterRoute(selectedOrder.branchName,selectedOrder.customerAddress)}}</p>
+          <p v-if="selectedOrder.carrierCurrentBranchAddress||addressAfterRoute(selectedOrder.branchName,selectedOrder.customerAddress)" class="receipt-paper-address">{{selectedOrder.carrierCurrentBranch?selectedOrder.carrierCurrentBranchAddress:addressAfterRoute(selectedOrder.branchName,selectedOrder.customerAddress)}}</p>
           <div class="receipt-calculations">
             <div class="rc-line">
               <span>{{ l({ lo: 'ລວມສິນຄ້າ:', th: 'รวมสินค้า:', en: 'Subtotal:' }) }}</span>

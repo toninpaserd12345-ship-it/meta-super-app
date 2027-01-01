@@ -272,7 +272,9 @@ func summarizeOwnerCohort(out *OwnerOverview, orders []db.OrderModel, cod map[st
 			out.Cohort.Cancelled++
 			continue
 		case "delivered":
-			out.Cohort.Delivered++
+			if o.CODMerchantAdvanceLAK == 0 {
+				out.Cohort.Delivered++
+			}
 		case "returned":
 			out.Cohort.Returned++
 			if !returned[o.ID] {
@@ -288,7 +290,7 @@ func summarizeOwnerCohort(out *OwnerOverview, orders []db.OrderModel, cod map[st
 				addOwnerQueue(out, "carrier", o)
 			}
 		}
-		reversed := o.FulfillmentStatus == "returned" || o.PaymentStatus == "refunded"
+		reversed := o.FulfillmentStatus == "returned" || o.PaymentStatus == "refunded" || o.CODMerchantAdvanceLAK > 0
 		if !reversed {
 			out.Cohort.NetSalesMinor += int64(math.Round(o.TotalAmount * scale))
 		}
@@ -452,7 +454,7 @@ func loadOwnerCapital(ctx context.Context, worker *Orders, tx *gorm.DB, account 
 	out.SupplierOutstandingMinor = payable.SupplierOutstandingMinor
 	out.SupplierOverdueMinor = payable.SupplierOverdueMinor
 	out.NextDueDate = payable.NextDueDate
-	cod := tx.Model(&db.OrderModel{}).Where("account_id=? AND is_cod AND currency='LAK' AND fulfillment_status='delivered' AND payment_status<>'refunded'", account)
+	cod := tx.Model(&db.OrderModel{}).Where("account_id=? AND is_cod AND currency='LAK' AND fulfillment_status='delivered' AND payment_status<>'refunded' AND COALESCE(cod_merchant_advance_lak,0)=0", account)
 	if f.Warehouse != "" {
 		cod = cod.Where("warehouse_id=?", f.Warehouse)
 	}

@@ -47,6 +47,33 @@ func carrierReturnEvidence(o db.OrderModel, link db.AnousithShipment) bool {
 	}
 	return false
 }
+
+// An actual carrier-held forward parcel may also be split by the carrier.
+// Explicit staff attestation associates evidence only; no original order,
+// stock or finance mutation happens here. Completed forward delivery is excluded.
+func carrierRedispatchEvidence(o db.OrderModel, link db.AnousithShipment) bool {
+	if carrierReturnEvidence(o, link) {
+		return true
+	}
+	if o.CarrierSubmittedAt == nil || o.Origin == "carrier_import" || o.ExternalImportedAt != nil || o.DeliveryCourier != "Anousith Express" || o.CarrierSyncState != "synced" || o.CarrierParcelID == "" || !numericHistoryTracking.MatchString(o.DeliveryTracking) || link.AccountID != o.AccountID || link.OrderID != o.ID || link.Tracking != o.DeliveryTracking || link.Merchant != o.CarrierMerchant || link.CarrierStatus != o.CarrierTrackingStatus || o.FulfillmentStatus != "shipping" {
+		return false
+	}
+	switch link.CarrierStatus {
+	case "ORIGIN_BRANCH_RECEIVED_FORWARD", "TRANSIT_TO_DEST_BRANCH", "DEST_BRANCH_RECEIVED_FORWARD":
+		return true
+	}
+	return false
+}
+func redispatchEligible(tx *gorm.DB, o db.OrderModel, link db.AnousithShipment) bool {
+	if carrierRedispatchEvidence(o, link) {
+		return true
+	}
+	if o.CarrierSubmittedAt == nil || o.Origin == "carrier_import" || o.ExternalImportedAt != nil || o.DeliveryCourier != "Anousith Express" || o.CarrierSyncState != "synced" || o.CarrierParcelID == "" || !numericHistoryTracking.MatchString(o.DeliveryTracking) || link.AccountID != o.AccountID || link.OrderID != o.ID || link.Tracking != o.DeliveryTracking || link.Merchant != o.CarrierMerchant || link.CarrierStatus != "COMPLETED" || o.CarrierTrackingStatus != "COMPLETED" || o.CODRecordedGrossLAK != 0 {
+		return false
+	}
+	var advances int64
+	return tx.Model(&db.CODAdvance{}).Where("account_id=? AND order_id=? AND merchant=? AND tracking=? AND gross_lak>0", o.AccountID, o.ID, o.CarrierMerchant, o.DeliveryTracking).Count(&advances).Error == nil && advances > 0
+}
 func (u *Anousith) AssociateRedispatch(ctx context.Context, account, actor, orderID string, in RedispatchInput) (db.CarrierRedispatch, error) {
 	var out db.CarrierRedispatch
 	in.Tracking = strings.TrimSpace(in.Tracking)
@@ -104,7 +131,7 @@ func (u *Anousith) AssociateRedispatch(ctx context.Context, account, actor, orde
 			return ErrRedispatch
 		}
 		var parent db.AnousithShipment
-		if e = tx.Where("account_id=? AND order_id=?", account, orderID).Take(&parent).Error; e != nil || !carrierReturnEvidence(order, parent) {
+		if e = tx.Where("account_id=? AND order_id=?", account, orderID).Take(&parent).Error; e != nil || !redispatchEligible(tx, order, parent) {
 			return ErrRedispatch
 		}
 		// A child already used as a Packdee shipment cannot be allocated again.
@@ -167,8 +194,14 @@ func (u *Anousith) Redispatches(ctx context.Context, account, orderID string) ([
 
 // Preview resolves the exact fresh snapshot only. No carrier mutation and no
 // phone/name guessing. The write path independently revalidates all evidence.
-func (u *Anousith) PreviewRedispatch(ctx context.Context, account, orderID, tracking string) (db.CarrierRedispatch, error) {
-	var out db.CarrierRedispatch
+type RedispatchPreview struct {
+	db.CarrierRedispatch
+	Details     carrier.MerchantParcel `json:"details"`
+	Allocatable map[string]int64       `json:"allocatable"`
+}
+
+func (u *Anousith) PreviewRedispatch(ctx context.Context, account, orderID, tracking string) (RedispatchPreview, error) {
+	var out RedispatchPreview
 	if !numericHistoryTracking.MatchString(tracking) {
 		return out, ErrRedispatch
 	}
@@ -185,7 +218,7 @@ func (u *Anousith) PreviewRedispatch(ctx context.Context, account, orderID, trac
 		return out, ErrRedispatch
 	}
 	var link db.AnousithShipment
-	if e = g.Where("account_id=? AND order_id=?", account, orderID).Take(&link).Error; e != nil || !carrierReturnEvidence(order, link) {
+	if e = g.Where("account_id=? AND order_id=?", account, orderID).Take(&link).Error; e != nil || !redispatchEligible(g, order, link) {
 		return out, ErrRedispatch
 	}
 	var session db.AnousithConnection
@@ -213,5 +246,21 @@ func (u *Anousith) PreviewRedispatch(ctx context.Context, account, orderID, trac
 	if count != 0 {
 		return out, ErrRedispatch
 	}
-	return db.CarrierRedispatch{OrderID: orderID, Tracking: tracking, ParentTracking: order.DeliveryTracking, ParcelID: parcel.ParcelID, ReceiverName: row.ReceiverName, ReceiverPhone: row.ReceiverPhone, DestinationBranch: row.DestinationBranch.Name, DestinationAddress: row.DestinationBranch.Address, Status: row.ItemStatus, ObservedAt: parcel.LastSeenAt}, nil
+	out = RedispatchPreview{CarrierRedispatch: db.CarrierRedispatch{OrderID: orderID, Tracking: tracking, ParentTracking: order.DeliveryTracking, ParcelID: parcel.ParcelID, ReceiverName: row.ReceiverName, ReceiverPhone: row.ReceiverPhone, DestinationBranch: row.DestinationBranch.Name, DestinationAddress: row.DestinationBranch.Address, Status: row.ItemStatus, ObservedAt: parcel.LastSeenAt}, Details: row, Allocatable: map[string]int64{}}
+	var items []db.OrderItemModel
+	if e = g.Where("order_id=?", orderID).Find(&items).Error; e != nil {
+		return RedispatchPreview{}, e
+	}
+	for _, item := range items {
+		used, e := redispatchAllocated(g, account, item.ID)
+		if e != nil {
+			return RedispatchPreview{}, e
+		}
+		var inspected int64
+		if e = g.Model(&db.ReturnInspectionItem{}).Where("account_id=? AND order_item_id=?", account, item.ID).Select("COALESCE(SUM(sellable+damaged+lost),0)").Scan(&inspected).Error; e != nil {
+			return RedispatchPreview{}, e
+		}
+		out.Allocatable[item.ID] = max(0, int64(item.Quantity)-used-inspected)
+	}
+	return out, nil
 }

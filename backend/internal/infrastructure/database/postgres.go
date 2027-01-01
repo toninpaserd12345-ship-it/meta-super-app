@@ -28,7 +28,10 @@ func Open(dsn string) (*gorm.DB, error) {
 }
 
 func Migrate(db *gorm.DB) error {
-	if err := db.AutoMigrate(&UserModel{}, &AccountModel{}, &MembershipModel{}, &MembershipClaimModel{}, &WarehouseScopePolicy{}, &PlanModel{}, &SubscriptionModel{}, &TransactionModel{}, &ReplySetModel{}, &ReplyItemModel{}, &AutomationRuleModel{}, &MetaWebhookEventModel{}, &MetaCommentModel{}, &MetaAdPostBinding{}, &ProductModel{}, &ProductShare{}, &ChatMessageModel{}, &ChatReadCursor{}, &MetaConnectionModel{}, &MetaPageTokenModel{}, &MetaWhatsAppConnectionModel{}, &LeadModel{}, &LeadSettingsModel{}, &NotificationPreferenceModel{}, &OrderPushSubscription{}, &OrderPushJob{}, &ChatMediaAsset{}, &LeadFollowUpStepModel{}, &CAPIEventModel{}, &WarehouseModel{}, &WarehouseStockModel{}, &StockMovement{}, &StockReservation{}, &StockReservationLine{}, &Supplier{}, &Purchase{}, &PurchaseDocument{}, &PurchaseDocumentBlob{}, &PurchaseItem{}, &PurchaseEvent{}, &PurchaseSKUCost{}, &StockTransfer{}, &StaffCommissionRate{}, &WorkspaceAuditEvent{}, &CarrierParcelSnapshot{}, &CarrierRedispatch{}, &CarrierRedispatchItem{}, &CashDayClose{}, &MoneyEvent{}, &ReturnInspection{}, &ReturnInspectionItem{}, &CODRemittanceBatch{}, &CODRemittanceLine{}, &CODAdvance{}, &CODSupplementLine{}, &AnousithInbox{}, &AnousithHistory{}, &AnousithDirectory{}, &AnousithCooldown{}, &AnousithConnection{}, &AnousithShipment{}, &CheckoutInvite{}, &InsightSnapshot{}, &AdAccountObservation{}, &AdEvidence{}, &SpendSnapshot{}, &OrderModel{}, &OrderItemModel{}, &AdStrategySettingsModel{}); err != nil {
+	if err := db.AutoMigrate(&UserModel{}, &AccountModel{}, &MembershipModel{}, &MembershipClaimModel{}, &WarehouseScopePolicy{}, &PlanModel{}, &SubscriptionModel{}, &TransactionModel{}, &ReplySetModel{}, &ReplyItemModel{}, &AutomationRuleModel{}, &MetaWebhookEventModel{}, &MetaCommentModel{}, &MetaAdPostBinding{}, &ProductModel{}, &ProductShare{}, &ChatMessageModel{}, &ChatReadCursor{}, &MetaConnectionModel{}, &MetaPageTokenModel{}, &MetaWhatsAppConnectionModel{}, &LeadModel{}, &LeadSettingsModel{}, &NotificationPreferenceModel{}, &OrderPushSubscription{}, &OrderPushJob{}, &ChatMediaAsset{}, &LeadFollowUpStepModel{}, &CAPIEventModel{}, &WarehouseModel{}, &WarehouseStockModel{}, &StockMovement{}, &StockReservation{}, &StockReservationLine{}, &Supplier{}, &Purchase{}, &PurchaseDocument{}, &PurchaseDocumentBlob{}, &PurchaseItem{}, &PurchaseEvent{}, &PurchaseSKUCost{}, &StockTransfer{}, &StaffCommissionRate{}, &WorkspaceAuditEvent{}, &CarrierParcelSnapshot{}, &CarrierRedispatch{}, &CarrierRedispatchItem{}, &CarrierRouteSync{}, &CashDayClose{}, &MoneyEvent{}, &ReturnInspection{}, &ReturnInspectionItem{}, &CODRemittanceBatch{}, &CODRemittanceLine{}, &CODAdvance{}, &CODSupplementLine{}, &AnousithInbox{}, &AnousithHistory{}, &AnousithDirectory{}, &AnousithCooldown{}, &AnousithConnection{}, &AnousithShipment{}, &CheckoutInvite{}, &InsightSnapshot{}, &AdAccountObservation{}, &AdEvidence{}, &SpendSnapshot{}, &OrderModel{}, &OrderItemModel{}, &AdStrategySettingsModel{}); err != nil {
+		return err
+	}
+	if err := backfillMerchantAdvanceMarker(db); err != nil {
 		return err
 	}
 	return migrateReplySetCodes(db)
@@ -46,7 +49,10 @@ func MigrateMetaCredentials(db *gorm.DB) error {
 // used on every deployment. Production may disable full seed migrations, but
 // it must never start with a schema older than the running automation API.
 func MigrateRuntimeSchema(db *gorm.DB) error {
-	if err := db.AutoMigrate(&UserModel{}, &AccountModel{}, &WarehouseScopePolicy{}, &PlanModel{}, &SubscriptionModel{}, &TransactionModel{}, &AutomationRuleModel{}, &MetaWebhookEventModel{}, &MetaCommentModel{}, &MetaAdPostBinding{}, &ChatMessageModel{}, &ChatReadCursor{}, &ProductModel{}, &ProductShare{}, &ReplySetModel{}, &LeadModel{}, &LeadSettingsModel{}, &NotificationPreferenceModel{}, &LeadFollowUpStepModel{}, &CAPIEventModel{}, &WarehouseModel{}, &WarehouseStockModel{}, &StockMovement{}, &StockReservation{}, &StockReservationLine{}, &Supplier{}, &Purchase{}, &PurchaseDocument{}, &PurchaseDocumentBlob{}, &PurchaseItem{}, &PurchaseEvent{}, &PurchaseSKUCost{}, &StockTransfer{}, &StaffCommissionRate{}, &WorkspaceAuditEvent{}, &CarrierParcelSnapshot{}, &CarrierRedispatch{}, &CarrierRedispatchItem{}, &CashDayClose{}, &MoneyEvent{}, &ReturnInspection{}, &ReturnInspectionItem{}, &CODRemittanceBatch{}, &CODRemittanceLine{}, &CODAdvance{}, &CODSupplementLine{}, &AnousithInbox{}, &AnousithHistory{}, &AnousithDirectory{}, &AnousithCooldown{}, &AnousithConnection{}, &AnousithShipment{}, &CheckoutInvite{}, &InsightSnapshot{}, &AdAccountObservation{}, &AdEvidence{}, &SpendSnapshot{}, &OrderModel{}, &OrderItemModel{}, &AdStrategySettingsModel{}); err != nil {
+	if err := db.AutoMigrate(&UserModel{}, &AccountModel{}, &WarehouseScopePolicy{}, &PlanModel{}, &SubscriptionModel{}, &TransactionModel{}, &AutomationRuleModel{}, &MetaWebhookEventModel{}, &MetaCommentModel{}, &MetaAdPostBinding{}, &ChatMessageModel{}, &ChatReadCursor{}, &ProductModel{}, &ProductShare{}, &ReplySetModel{}, &LeadModel{}, &LeadSettingsModel{}, &NotificationPreferenceModel{}, &LeadFollowUpStepModel{}, &CAPIEventModel{}, &WarehouseModel{}, &WarehouseStockModel{}, &StockMovement{}, &StockReservation{}, &StockReservationLine{}, &Supplier{}, &Purchase{}, &PurchaseDocument{}, &PurchaseDocumentBlob{}, &PurchaseItem{}, &PurchaseEvent{}, &PurchaseSKUCost{}, &StockTransfer{}, &StaffCommissionRate{}, &WorkspaceAuditEvent{}, &CarrierParcelSnapshot{}, &CarrierRedispatch{}, &CarrierRedispatchItem{}, &CarrierRouteSync{}, &CashDayClose{}, &MoneyEvent{}, &ReturnInspection{}, &ReturnInspectionItem{}, &CODRemittanceBatch{}, &CODRemittanceLine{}, &CODAdvance{}, &CODSupplementLine{}, &AnousithInbox{}, &AnousithHistory{}, &AnousithDirectory{}, &AnousithCooldown{}, &AnousithConnection{}, &AnousithShipment{}, &CheckoutInvite{}, &InsightSnapshot{}, &AdAccountObservation{}, &AdEvidence{}, &SpendSnapshot{}, &OrderModel{}, &OrderItemModel{}, &AdStrategySettingsModel{}); err != nil {
+		return err
+	}
+	if err := backfillMerchantAdvanceMarker(db); err != nil {
 		return err
 	}
 	if err := migrateReplySetCodes(db); err != nil {
@@ -117,4 +123,11 @@ func migrateReplySetCodes(db *gorm.DB) error {
 		ON reply_set_models (account_id, lower(code))
 		WHERE code IS NOT NULL AND trim(code) <> ''
 	`).Error
+}
+
+// Existing advances are already owner-attested. Derive only the order funding marker.
+func backfillMerchantAdvanceMarker(db *gorm.DB) error {
+	return db.Exec(`UPDATE order_models o SET cod_merchant_advance_lak=s.amount FROM
+ (SELECT account_id,order_id,SUM(gross_lak) AS amount FROM cod_advances GROUP BY account_id,order_id) s
+ WHERE s.account_id=o.account_id AND s.order_id=o.id AND COALESCE(o.cod_merchant_advance_lak,0)<>s.amount`).Error
 }

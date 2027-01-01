@@ -79,7 +79,7 @@ func (h *Handler) carrierHandler(run merchantOperation, enabled func() bool) fib
 		case errors.Is(e, usecase.ErrCarrierCOD):
 			return fail(c, 422, "carrier_cod", "Verify the Anousith COD account.")
 		case errors.Is(e, usecase.ErrRedispatch):
-			return fail(c, 409, "redispatch_evidence", "Check the original return, refresh carrier history and verify quantities.")
+			return fail(c, 409, "redispatch_evidence", "Check the original carrier bill, refresh carrier history and verify the selected tracking and quantities.")
 		case errors.Is(e, externalHistoryReadOnly):
 			return fail(c, 409, "external_history_read_only", "External carrier bills are view-only history.")
 		case errors.Is(e, usecase.ErrShipmentConflict):
@@ -231,4 +231,35 @@ func (h *Handler) merchantRedispatchPreview(ctx context.Context, c fiber.Ctx, ac
 		return nil, invalidCarrierRequest
 	}
 	return h.anousith.PreviewRedispatch(ctx, account, id, c.Query("tracking"))
+}
+
+func (h *Handler) merchantRefreshSelection(ctx context.Context, c fiber.Ctx, a string) (any, error) {
+	id := c.Params("id")
+	if _, e := uuid.Parse(id); e != nil {
+		return nil, invalidCarrierRequest
+	}
+	var in struct {
+		Tracking string `json:"tracking"`
+	}
+	if len(c.Body()) > 2048 || c.Bind().JSON(&in) != nil {
+		return nil, invalidCarrierRequest
+	}
+	if e := h.anousith.RefreshSelectedTracking(ctx, a, id, in.Tracking); e != nil {
+		return nil, e
+	}
+	return fiber.Map{"refreshed": true}, nil
+}
+func (h *Handler) merchantRouteSync(ctx context.Context, c fiber.Ctx, a string) (any, error) {
+	id := c.Params("id")
+	if _, e := uuid.Parse(id); e != nil {
+		return nil, invalidCarrierRequest
+	}
+	if c.Method() == "GET" {
+		return h.anousith.PreviewRouteSync(ctx, a, id, c.Query("tracking"))
+	}
+	var in usecase.CarrierRouteInput
+	if len(c.Body()) > 2048 || c.Bind().JSON(&in) != nil {
+		return nil, invalidCarrierRequest
+	}
+	return h.anousith.ConfirmRouteSync(ctx, a, userID(c), id, in)
 }

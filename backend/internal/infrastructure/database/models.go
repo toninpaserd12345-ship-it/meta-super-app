@@ -366,26 +366,29 @@ type CarrierFollowup struct {
 }
 
 type OrderModel struct {
-	DispatchDate             string           `gorm:"size:10;index" json:"dispatchDate,omitempty"`
-	PackedAt                 *time.Time       `json:"packedAt,omitempty"`
-	DispatchHandoffAt        *time.Time       `json:"dispatchHandoffAt,omitempty"`
-	CarrierOriginReceivedAt  *time.Time       `json:"carrierOriginReceivedAt,omitempty"`
-	CarrierFollowup          *CarrierFollowup `gorm:"-" json:"carrierFollowup,omitempty"`
-	CarrierBillURL           string           `json:"carrierBillUrl,omitempty"`
-	CarrierTrackingStatus    string           `json:"carrierTrackingStatus,omitempty"`
-	CarrierTrackingCheckedAt *time.Time       `json:"carrierTrackingCheckedAt,omitempty"`
-	CarrierNextCheckAt       *time.Time       `gorm:"index" json:"-"`
-	CarrierBillNoticeState   string           `gorm:"size:24;index" json:"carrierBillNoticeState,omitempty"`
-	OrderNoticeState         string           `gorm:"size:24;index" json:"orderNoticeState,omitempty"`
-	OrderNoticeAt            *time.Time       `json:"orderNoticeAt,omitempty"`
-	OrderNoticeText          string           `gorm:"type:text" json:"-"`
-	CarrierBillNoticeAt      *time.Time       `json:"carrierBillNoticeAt,omitempty"`
-	CarrierSyncState         string           `gorm:"size:24;default:''" json:"carrierSyncState,omitempty"`
-	CarrierParcelID          string           `gorm:"size:120" json:"carrierParcelId,omitempty"`
-	ExternalStockMode        string           `json:"externalStockMode,omitempty"`
-	ExternalImportedAt       *time.Time       `json:"externalImportedAt,omitempty"`
-	CarrierMerchant          string           `gorm:"size:120" json:"-"`
-	CarrierSubmittedAt       *time.Time       `json:"carrierSubmittedAt,omitempty"`
+	DispatchDate                string           `gorm:"size:10;index" json:"dispatchDate,omitempty"`
+	PackedAt                    *time.Time       `json:"packedAt,omitempty"`
+	DispatchHandoffAt           *time.Time       `json:"dispatchHandoffAt,omitempty"`
+	CarrierOriginReceivedAt     *time.Time       `json:"carrierOriginReceivedAt,omitempty"`
+	CarrierFollowup             *CarrierFollowup `gorm:"-" json:"carrierFollowup,omitempty"`
+	CarrierBillURL              string           `json:"carrierBillUrl,omitempty"`
+	CarrierTrackingStatus       string           `json:"carrierTrackingStatus,omitempty"`
+	CarrierTrackingCheckedAt    *time.Time       `json:"carrierTrackingCheckedAt,omitempty"`
+	CarrierNextCheckAt          *time.Time       `gorm:"index" json:"-"`
+	CarrierBillNoticeState      string           `gorm:"size:24;index" json:"carrierBillNoticeState,omitempty"`
+	OrderNoticeState            string           `gorm:"size:24;index" json:"orderNoticeState,omitempty"`
+	OrderNoticeAt               *time.Time       `json:"orderNoticeAt,omitempty"`
+	OrderNoticeText             string           `gorm:"type:text" json:"-"`
+	CarrierBillNoticeAt         *time.Time       `json:"carrierBillNoticeAt,omitempty"`
+	CarrierSyncState            string           `gorm:"size:24;default:''" json:"carrierSyncState,omitempty"`
+	CarrierParcelID             string           `gorm:"size:120" json:"carrierParcelId,omitempty"`
+	ExternalStockMode           string           `json:"externalStockMode,omitempty"`
+	ExternalImportedAt          *time.Time       `json:"externalImportedAt,omitempty"`
+	CarrierMerchant             string           `gorm:"size:120" json:"-"`
+	CarrierCurrentBranch        string           `json:"carrierCurrentBranch,omitempty"`
+	CarrierCurrentBranchAddress string           `json:"carrierCurrentBranchAddress,omitempty"`
+	CarrierRouteObservedAt      *time.Time       `json:"carrierRouteObservedAt,omitempty"`
+	CarrierSubmittedAt          *time.Time       `json:"carrierSubmittedAt,omitempty"`
 
 	ShipmentDraft         *ShipmentDraft `gorm:"serializer:json;type:text" json:"shipmentDraft,omitempty"`
 	CarrierCategoryID     string         `json:"carrierCategoryId,omitempty"`
@@ -415,49 +418,50 @@ type OrderModel struct {
 	Fees           *float64 `json:"fees"`
 	LabelURL       string   `json:"labelUrl"`
 
-	ID                  string           `gorm:"type:uuid;primaryKey" json:"id"`
-	AccountID           string           `gorm:"type:uuid;index;not null" json:"accountId"`
-	Account             AccountModel     `gorm:"foreignKey:AccountID;constraint:OnDelete:CASCADE" json:"-"`
-	OrderNumber         string           `gorm:"size:60;uniqueIndex;not null" json:"orderNumber"`
-	LeadID              *string          `gorm:"type:uuid;index" json:"leadId,omitempty"`
-	AdID                string           `gorm:"size:100;index" json:"adId,omitempty"`
-	CampaignID          string           `gorm:"size:100;index" json:"campaignId,omitempty"`
-	SenderID            string           `gorm:"size:60;index" json:"senderId"`
-	PageID              string           `gorm:"size:60;index" json:"pageId"`
-	WarehouseID         string           `gorm:"type:uuid;index" json:"warehouseId"`
-	Warehouse           *WarehouseModel  `gorm:"foreignKey:WarehouseID;constraint:OnDelete:SET NULL" json:"warehouse,omitempty"`
-	CustomerName        string           `gorm:"size:255" json:"customerName"`
-	CustomerPhone       string           `gorm:"size:50" json:"customerPhone"`
-	CustomerAddress     string           `gorm:"type:text" json:"customerAddress"`
-	Subtotal            float64          `gorm:"type:decimal(18,2);default:0" json:"subtotal"`
-	Discount            float64          `gorm:"type:decimal(18,2);default:0" json:"discount"`
-	ShippingFee         float64          `gorm:"type:decimal(18,2);default:0" json:"shippingFee"`
-	TotalAmount         float64          `gorm:"type:decimal(18,2);default:0" json:"totalAmount"`
-	CashReceived        *float64         `gorm:"type:decimal(18,2)" json:"cashReceived,omitempty"`
-	ChangeAmount        *float64         `gorm:"type:decimal(18,2)" json:"changeAmount,omitempty"`
-	ProductCost         float64          `gorm:"type:decimal(18,2);default:0" json:"productCost"`
-	PackagingCost       float64          `gorm:"type:decimal(18,2);default:0" json:"packagingCost"`
-	StoreShippingCost   float64          `gorm:"type:decimal(18,2);default:0" json:"storeShippingCost"`
-	ReturnFee           float64          `gorm:"type:decimal(18,2);default:0" json:"returnFee"`
-	TotalVariableCost   float64          `gorm:"type:decimal(18,2);default:0" json:"totalVariableCost"`
-	NetProfitBeforeAds  float64          `gorm:"type:decimal(18,2);default:0" json:"netProfitBeforeAds"`
-	IsCOD               bool             `gorm:"default:false;index" json:"isCod"`
-	PrepaidAmount       float64          `gorm:"type:decimal(18,2);default:0" json:"prepaidAmount"`
-	CODAmount           float64          `gorm:"type:decimal(18,2);default:0" json:"codAmount"`
-	CODRecordedGrossLAK int64            `json:"codRecordedGrossLak"`
-	CODRecordedNetLAK   int64            `json:"codRecordedNetLak"`
-	CODTransferStatus   string           `gorm:"size:30;default:'pending'" json:"codTransferStatus"` // pending, transferred
-	Currency            string           `gorm:"size:10;default:'LAK'" json:"currency"`
-	PaymentStatus       string           `gorm:"size:30;default:'unpaid'" json:"paymentStatus"`      // unpaid, paid, refunded
-	PaymentMethod       string           `gorm:"size:50" json:"paymentMethod"`                       // transfer, cod, cash
-	FulfillmentStatus   string           `gorm:"size:30;default:'pending'" json:"fulfillmentStatus"` // pending, confirmed, shipping, delivered, cancelled
-	DeliveryCourier     string           `gorm:"size:100" json:"deliveryCourier"`                    // Anousith, HAL, Houngaloun, Flash, Kerry, etc.
-	DeliveryTracking    string           `gorm:"size:255" json:"deliveryTracking"`
-	Notes               string           `gorm:"type:text" json:"notes"`
-	FacebookLeadSent    bool             `gorm:"default:false" json:"facebookLeadSent"`
-	Items               []OrderItemModel `gorm:"foreignKey:OrderID;constraint:OnDelete:CASCADE" json:"items"`
-	CreatedAt           time.Time        `gorm:"index" json:"createdAt"`
-	UpdatedAt           time.Time        `json:"updatedAt"`
+	ID                    string           `gorm:"type:uuid;primaryKey" json:"id"`
+	AccountID             string           `gorm:"type:uuid;index;not null" json:"accountId"`
+	Account               AccountModel     `gorm:"foreignKey:AccountID;constraint:OnDelete:CASCADE" json:"-"`
+	OrderNumber           string           `gorm:"size:60;uniqueIndex;not null" json:"orderNumber"`
+	LeadID                *string          `gorm:"type:uuid;index" json:"leadId,omitempty"`
+	AdID                  string           `gorm:"size:100;index" json:"adId,omitempty"`
+	CampaignID            string           `gorm:"size:100;index" json:"campaignId,omitempty"`
+	SenderID              string           `gorm:"size:60;index" json:"senderId"`
+	PageID                string           `gorm:"size:60;index" json:"pageId"`
+	WarehouseID           string           `gorm:"type:uuid;index" json:"warehouseId"`
+	Warehouse             *WarehouseModel  `gorm:"foreignKey:WarehouseID;constraint:OnDelete:SET NULL" json:"warehouse,omitempty"`
+	CustomerName          string           `gorm:"size:255" json:"customerName"`
+	CustomerPhone         string           `gorm:"size:50" json:"customerPhone"`
+	CustomerAddress       string           `gorm:"type:text" json:"customerAddress"`
+	Subtotal              float64          `gorm:"type:decimal(18,2);default:0" json:"subtotal"`
+	Discount              float64          `gorm:"type:decimal(18,2);default:0" json:"discount"`
+	ShippingFee           float64          `gorm:"type:decimal(18,2);default:0" json:"shippingFee"`
+	TotalAmount           float64          `gorm:"type:decimal(18,2);default:0" json:"totalAmount"`
+	CashReceived          *float64         `gorm:"type:decimal(18,2)" json:"cashReceived,omitempty"`
+	ChangeAmount          *float64         `gorm:"type:decimal(18,2)" json:"changeAmount,omitempty"`
+	ProductCost           float64          `gorm:"type:decimal(18,2);default:0" json:"productCost"`
+	PackagingCost         float64          `gorm:"type:decimal(18,2);default:0" json:"packagingCost"`
+	StoreShippingCost     float64          `gorm:"type:decimal(18,2);default:0" json:"storeShippingCost"`
+	ReturnFee             float64          `gorm:"type:decimal(18,2);default:0" json:"returnFee"`
+	TotalVariableCost     float64          `gorm:"type:decimal(18,2);default:0" json:"totalVariableCost"`
+	NetProfitBeforeAds    float64          `gorm:"type:decimal(18,2);default:0" json:"netProfitBeforeAds"`
+	IsCOD                 bool             `gorm:"default:false;index" json:"isCod"`
+	PrepaidAmount         float64          `gorm:"type:decimal(18,2);default:0" json:"prepaidAmount"`
+	CODAmount             float64          `gorm:"type:decimal(18,2);default:0" json:"codAmount"`
+	CODMerchantAdvanceLAK int64            `json:"codMerchantAdvanceLak,omitempty"`
+	CODRecordedGrossLAK   int64            `json:"codRecordedGrossLak"`
+	CODRecordedNetLAK     int64            `json:"codRecordedNetLak"`
+	CODTransferStatus     string           `gorm:"size:30;default:'pending'" json:"codTransferStatus"` // pending, transferred
+	Currency              string           `gorm:"size:10;default:'LAK'" json:"currency"`
+	PaymentStatus         string           `gorm:"size:30;default:'unpaid'" json:"paymentStatus"`      // unpaid, paid, refunded
+	PaymentMethod         string           `gorm:"size:50" json:"paymentMethod"`                       // transfer, cod, cash
+	FulfillmentStatus     string           `gorm:"size:30;default:'pending'" json:"fulfillmentStatus"` // pending, confirmed, shipping, delivered, cancelled
+	DeliveryCourier       string           `gorm:"size:100" json:"deliveryCourier"`                    // Anousith, HAL, Houngaloun, Flash, Kerry, etc.
+	DeliveryTracking      string           `gorm:"size:255" json:"deliveryTracking"`
+	Notes                 string           `gorm:"type:text" json:"notes"`
+	FacebookLeadSent      bool             `gorm:"default:false" json:"facebookLeadSent"`
+	Items                 []OrderItemModel `gorm:"foreignKey:OrderID;constraint:OnDelete:CASCADE" json:"items"`
+	CreatedAt             time.Time        `gorm:"index" json:"createdAt"`
+	UpdatedAt             time.Time        `json:"updatedAt"`
 }
 
 type OrderItemModel struct {

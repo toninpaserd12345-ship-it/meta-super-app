@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,8 +25,13 @@ type historyRef struct {
 }
 type HistoryMatch struct {
 	historyRef
-	Match       string `json:"match"`
-	OrderNumber string `json:"orderNumber,omitempty"`
+	Match          string                  `json:"match"`
+	OrderNumber    string                  `json:"orderNumber,omitempty"`
+	OrderID        string                  `json:"orderId,omitempty"`
+	ParentTracking string                  `json:"parentTracking,omitempty"`
+	Details        *carrier.MerchantParcel `json:"details,omitempty"`
+	ObservedAt     *time.Time              `json:"observedAt,omitempty"`
+	BillURL        string                  `json:"billUrl,omitempty"`
 }
 type HistoryResult struct {
 	ScanID        string         `json:"scanId"`
@@ -33,6 +39,7 @@ type HistoryResult struct {
 	Offset        int            `json:"offset"`
 	Total         int            `json:"total"`
 	Linked        int            `json:"linked"`
+	Replacement   int            `json:"replacement"`
 	Candidate     int            `json:"candidate"`
 	Unlinked      int            `json:"unlinked"`
 	Unverified    int            `json:"unverified"`
@@ -90,9 +97,19 @@ func (u *Anousith) History(ctx context.Context, a, search, filter string, page i
 	for _, r := range links {
 		linked[r.Tracking] = r.OrderID
 	}
+	var children []db.CarrierRedispatch
+	if e = g.Where("account_id=? AND merchant=?", a, c.Merchant).Find(&children).Error; e != nil {
+		return out, e
+	}
+	byChild := map[string]db.CarrierRedispatch{}
+	for _, r := range children {
+		byChild[r.Tracking] = r
+	}
+	orderNumbers := map[string]string{}
 	byTracking := map[string][]inboxOrderRef{}
 	for _, r := range orders {
 		byTracking[r.DeliveryTracking] = append(byTracking[r.DeliveryTracking], r)
+		orderNumbers[r.ID] = r.OrderNumber
 	}
 	if h.State == "complete" {
 		present := map[string]bool{}
@@ -109,6 +126,18 @@ func (u *Anousith) History(ctx context.Context, a, search, filter string, page i
 			}
 		}
 	}
+	search = strings.TrimSpace(search)
+	detailMatches := map[string]bool{}
+	if search != "" {
+		var ids []string
+		// Search operator-facing fields only, not bank credentials or arbitrary JSON.
+		if e = g.Model(&db.CarrierParcelSnapshot{}).Where("account_id=? AND provider=? AND merchant=? AND revision=?", a, "Anousith Express", c.Merchant, c.Revision).Where(`POSITION(LOWER(?) IN LOWER(CONCAT_WS(' ', receiver_phone, convert_from(data,'UTF8')::jsonb->>'receiverName', convert_from(data,'UTF8')::jsonb->>'itemName', convert_from(data,'UTF8')::jsonb->'destBranchId'->>'branch_name', convert_from(data,'UTF8')::jsonb->'originBranchId'->>'branch_name', convert_from(data,'UTF8')::jsonb->>'billNumber')))>0`, search).Pluck("parcel_id", &ids).Error; e != nil {
+			return out, e
+		}
+		for _, id := range ids {
+			detailMatches[id] = true
+		}
+	}
 	start := max(0, page-1) * 100
 	for _, r := range refs {
 		row := HistoryMatch{historyRef: r, Match: "unlinked"}
@@ -120,7 +149,15 @@ func (u *Anousith) History(ctx context.Context, a, search, filter string, page i
 		case len(found) == 1 && linked[r.Tracking] == found[0].ID && found[0].CarrierMerchant == c.Merchant && found[0].CarrierParcelID == r.ID:
 			row.Match = "linked"
 			row.OrderNumber = found[0].OrderNumber
+			row.OrderID = found[0].ID
 			out.Linked++
+		case byChild[r.Tracking].ID != "" && byChild[r.Tracking].ParcelID == r.ID && orderNumbers[byChild[r.Tracking].OrderID] != "":
+			child := byChild[r.Tracking]
+			row.Match = "replacement"
+			row.OrderID = child.OrderID
+			row.OrderNumber = orderNumbers[child.OrderID]
+			row.ParentTracking = child.ParentTracking
+			out.Replacement++
 		case len(found) > 0:
 			row.Match = "candidate"
 			out.Candidate++
@@ -130,11 +167,44 @@ func (u *Anousith) History(ctx context.Context, a, search, filter string, page i
 		default:
 			out.Unlinked++
 		}
-		if (search == "" || r.Tracking == search || row.OrderNumber == search) && (filter == "" || filter == "all" || row.Match == filter) {
+		if (search == "" || strings.Contains(r.Tracking, search) || strings.Contains(strings.ToLower(row.OrderNumber), strings.ToLower(search)) || detailMatches[r.ID]) && (filter == "" || filter == "all" || row.Match == filter) {
 			if out.Filtered >= start && len(out.Rows) < 100 {
 				out.Rows = append(out.Rows, row)
 			}
 			out.Filtered++
+		}
+	}
+	// Load full actual carrier details for this page only, scoped to exact
+	// merchant, revision, parcel ID and tracking. Missing details remain unknown.
+	ids := make([]string, 0, len(out.Rows))
+	for _, r := range out.Rows {
+		ids = append(ids, r.ID)
+	}
+	if len(ids) > 0 {
+		var snapshots []db.CarrierParcelSnapshot
+		if e = g.Where("account_id=? AND provider=? AND merchant=? AND revision=? AND parcel_id IN ?", a, "Anousith Express", c.Merchant, c.Revision, ids).Find(&snapshots).Error; e != nil {
+			return out, e
+		}
+		byID := map[string]db.CarrierParcelSnapshot{}
+		for _, snap := range snapshots {
+			byID[snap.ParcelID] = snap
+		}
+		for i := range out.Rows {
+			r := &out.Rows[i]
+			snap, ok := byID[r.ID]
+			if !ok || snap.Tracking != r.Tracking {
+				continue
+			}
+			var data carrier.MerchantParcel
+			if json.Unmarshal(snap.Data, &data) != nil || data.Customer.ID.String() != c.Merchant || data.ID.String() != r.ID || data.TrackingID != r.Tracking || data.RequestedOnly || data.StatusOnly {
+				continue
+			}
+			r.Details = &data
+			r.ObservedAt = &snap.LastSeenAt
+			r.Status = data.ItemStatus
+			if numericHistoryTracking.MatchString(r.Tracking) {
+				r.BillURL = AnousithBillURL(r.Tracking)
+			}
 		}
 	}
 	// Do not serve a prior merchant after reconnect or disconnect.
