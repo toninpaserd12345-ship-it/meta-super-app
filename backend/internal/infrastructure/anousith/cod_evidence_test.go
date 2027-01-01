@@ -32,6 +32,9 @@ func TestCODReadOnlyWire(t *testing.T) {
 				if req.OperationName != "ConsolidateLists" || req.Query != codListsQuery || req.Variables.Skip != 100 || req.Variables.Limit != 100 || req.Variables.OrderBy != "createdAt_DESC" {
 					t.Fatal("wrong list contract")
 				}
+				if !strings.Contains(req.Query, "billDate") || !strings.Contains(req.Query, "transferDateNew") || strings.Contains(req.Query, "ConsolidatedDate") {
+					t.Fatal("must use current official COD projection")
+				}
 				w := req.Variables.Where
 				if w["Customer_Id"] != "123" || w["isDeleted"] != float64(0) || w["id_list"] != "456" {
 					t.Fatal("wrong owner scope")
@@ -51,11 +54,11 @@ func TestCODReadOnlyWire(t *testing.T) {
 				if mode != "all" && (w["isCustomerConfirmed"] != float64(1) || w["isBalanceTransfer"] != float64(transferred)) {
 					t.Fatal("wrong status filter")
 				}
-				body := fmt.Sprintf(`{"data":{"consolidateLists":{"total":101,"data":[{"id_list":"456","ConsolidateNumber":"QA-BATCH","AmountOfItem":1,"IncomingBalanceInKip":"290000","Fee":9000,"BalanceOfFeeFromCOD":null,"isCustomerConfirmed":%d,"isBalanceTransfer":%d}]}}}`, confirmed, transferred)
+				body := fmt.Sprintf(`{"data":{"consolidateLists":{"total":101,"data":[{"id_list":"456","ConsolidateNumber":"QA-BATCH","billDate":"2027-01-01","AmountOfItem":1,"IncomingBalanceInKip":"290000","Fee":9000,"BalanceOfFeeFromCOD":null,"isCustomerConfirmed":%d,"isBalanceTransfer":%d}]}}}`, confirmed, transferred)
 				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 			})}
 			p, e := c.CODBundles(context.Background(), "fixture", "123", mode, "456", day, day, 100)
-			if e != nil || calls != 1 || p.Total != 101 || len(p.Rows) != 1 || p.Rows[0].ReportedKIP == nil || *p.Rows[0].ReportedKIP != 290000 || p.Rows[0].ReportedFee == nil || *p.Rows[0].ReportedFee != 9000 || p.Rows[0].ReportedCODFee != nil {
+			if e != nil || calls != 1 || p.Total != 101 || len(p.Rows) != 1 || p.Rows[0].ReportedKIP == nil || *p.Rows[0].ReportedKIP != 290000 || p.Rows[0].ReportedFee == nil || *p.Rows[0].ReportedFee != 9000 || p.Rows[0].ReportedCODFee != nil || p.Rows[0].ConsolidatedDate != "2027-01-01" {
 				t.Fatalf("list: %+v %v", p, e)
 			}
 		})

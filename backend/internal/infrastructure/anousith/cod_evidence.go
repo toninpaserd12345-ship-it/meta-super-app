@@ -14,12 +14,31 @@ import (
 // Read-only contracts observed in Anousith's public Web application
 // main.99fe787e.js and actual COD list/detail screens, January 1 2027.
 // The reported incoming balance is not an independently verified bank receipt.
-const codListsQuery = `query ConsolidateLists($where: ConsolidateListWhereInput, $orderBy: OrderByInput, $skip: Int, $limit: Int) {
- consolidateLists(where: $where, orderBy: $orderBy, skip: $skip, limit: $limit) {
- total
- data { id_list ConsolidateNumber ConsolidatedDate AmountOfItem Fee IncomingBalanceInKip IncomingBalanceInBaht IncomingBalanceInDollar BalanceOfFeeFromCOD isCustomerConfirmed confirmDate isBalanceTransfer transferDate }
- }
-}`
+const codListsQuery = `query ConsolidateLists($where: ConsolidateListWhereInput, $orderBy: OrderByInput, $skip: Int, $limit: Int, $noLimit: Boolean) {
+    consolidateLists(where: $where, orderBy: $orderBy, skip: $skip, limit: $limit, noLimit: $noLimit) {
+      total
+      data {
+        id_list
+        ConsolidateNumber
+        AmountOfItem
+        Fee
+        IncomingBalanceInKip
+        confirmDate
+        IncomingBalanceInBaht
+        IncomingBalanceInDollar
+        BalanceOfFeeFromCOD
+        isCustomerConfirmed
+        isBalanceTransfer
+        transferDate
+        percentCODKIP
+        percentCODTHB
+        percentCODUSD
+        billDate
+        conFirmDateNew
+        transferDateNew
+      }
+    }
+  }`
 const codItemsQuery = `query ItemsV2($limit: Int, $noLimit: Boolean, $skip: Int, $orderBy: OrderByItem, $where: ItemV2WhereInput) {
  itemsV2(limit: $limit, noLimit: $noLimit, skip: $skip, orderBy: $orderBy, where: $where) {
  total
@@ -146,7 +165,7 @@ func (c Client) CODBundles(ctx context.Context, token, merchant, mode, searchID 
 		if transferred != nil && *transferred == 1 && (confirmed == nil || *confirmed != 1) || mode == "confirmed" && (confirmed == nil || transferred == nil || *confirmed != 1 || *transferred != 0) || mode == "transferred" && (confirmed == nil || transferred == nil || *confirmed != 1 || *transferred != 1) {
 			return CODBundlePage{}, &InboxFailure{Stage: "cod_list_status", Cause: QueryDecode}
 		}
-		out.Rows = append(out.Rows, CODBundle{ID: id, Reference: ref, ItemCount: count, ReportedKIP: kip, ReportedTHB: thb, ReportedUSD: usd, ReportedFee: fee, ReportedCODFee: codfee, Confirmed: confirmed, Transferred: transferred, ConsolidatedDate: inboxText(r["ConsolidatedDate"]), ConfirmDate: inboxText(r["confirmDate"]), TransferDate: inboxText(r["transferDate"])})
+		out.Rows = append(out.Rows, CODBundle{ID: id, Reference: ref, ItemCount: count, ReportedKIP: kip, ReportedTHB: thb, ReportedUSD: usd, ReportedFee: fee, ReportedCODFee: codfee, Confirmed: confirmed, Transferred: transferred, ConsolidatedDate: inboxText(r["billDate"]), ConfirmDate: inboxText(r["confirmDate"]), TransferDate: inboxText(r["transferDate"])})
 	}
 	return out, nil
 }
