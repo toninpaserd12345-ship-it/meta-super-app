@@ -351,10 +351,23 @@ function syncVariants() {
 function parseProductVariants(jsonStr?: string): ProductVariant[] {
   if (!jsonStr) return []
   try {
-    return JSON.parse(jsonStr)
+    const rows=JSON.parse(jsonStr)
+    return Array.isArray(rows)?rows.filter(row=>row&&typeof row==='object'&&typeof row.color==='string'&&typeof row.size==='string'):[]
   } catch {
     return []
   }
+}
+
+function catalogVariantOverview(p:Product){
+ const variants=parseProductVariants(p.variants)
+ const valid=p.quantity!=null&&Number.isFinite(p.quantity)&&variants.every(v=>Number.isInteger(v.quantity)&&v.quantity>=0)&&variants.reduce((n,v)=>n+v.quantity,0)===p.quantity
+ return variants.map(v=>({color:v.color,size:v.size,quantity:!setupRequested.value&&valid?v.quantity:null}))
+}
+function catalogPrice(p:Product){
+ const prices=parseProductVariants(p.variants).map(v=>v.price??p.salePrice).filter((v):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>=0)
+ if(!prices.length)return p.salePrice!=null?formatAmount(p.salePrice,p.currency):p.price
+ const min=Math.min(...prices),max=Math.max(...prices)
+ return min===max?formatAmount(min,p.currency):formatAmount(min,p.currency)+' – '+formatAmount(max,p.currency)
 }
 
 const productAutomations = (productId: string) => automations.value.filter((item) => item.productId === productId)
@@ -737,9 +750,10 @@ function goToProductAds(productId: string) {
         </v-menu>
         <template #facts>
           <AppRecordFacts :items="[
-            { label: l({lo:'ລາຄາຂາຍ',th:'ราคาขาย',en:'Price'}), value: product.salePrice != null ? formatAmount(product.salePrice, product.currency) : product.price },
-            { label: setupRequested?l({lo:'Stock ສາງນີ້',th:'สต็อกคลังนี้',en:'Location stock'}):l({lo:'Stock ລວມ',th:'สต็อกรวม',en:'Total stock'}), value: setupRequested || product.quantity==null ? l({lo:'ຍັງບໍ່ນັບ',th:'ยังไม่นับ',en:'Not counted'}) : product.quantity },
+            { label: l({lo:'ລາຄາຂາຍ',th:'ราคาขาย',en:'Price'}), value: catalogPrice(product) },
+            { label: setupRequested?l({lo:'Stock ສາງນີ້',th:'สต็อกคลังนี้',en:'Location stock'}):l({lo:'ຈຳນວນໃນລາຍການ',th:'จำนวนในทะเบียนสินค้า',en:'Catalog stock'}), value: setupRequested || product.quantity==null ? l({lo:'ຍັງບໍ່ນັບ',th:'ยังไม่นับ',en:'Not counted'}) : product.quantity },
           ]"/>
+          <AppVariantOverview v-if="!setupRequested" :items="catalogVariantOverview(product)" :label="l({lo:'ສີ / ເບີ · ຈຳນວນໃນລາຍການ',th:'สี / ไซซ์ · จำนวนในทะเบียน',en:'Color / size · catalog quantity'})"/>
         </template>
       </AppRecordRow>
     </section>

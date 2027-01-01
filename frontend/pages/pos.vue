@@ -18,7 +18,7 @@ const category=ref('')
 const availabilityFilter=ref<'ready'|'all'>('ready')
 const categories=computed(()=>[...new Set(products.value.map(p=>p.category).filter((x):x is string=>!!x))].sort())
 function productVariants(p:Product):ProductVariant[]{
-  try{const rows=JSON.parse(p.variants||'[]');if(Array.isArray(rows)&&rows.length)return rows}catch{return []}
+  try{const rows=JSON.parse(p.variants||'[]');if(Array.isArray(rows)&&rows.length)return rows.filter(v=>v&&typeof v==='object'&&typeof v.color==='string'&&typeof v.size==='string')}catch{return []}
   const colors=p.colors?.split(',').map(v=>v.trim()).filter(Boolean)||[]
   const sizes=p.sizes?.split(',').map(v=>v.trim()).filter(Boolean)||[]
   return (colors.length?colors:['']).flatMap(color=>(sizes.length?sizes:['']).map(size=>({color,size,quantity:p.quantity??0,price:p.salePrice??0})))
@@ -96,6 +96,9 @@ watch(warehouses,w=>{if(!w.some(x=>x.id===warehouse.value))warehouse.value=w.fin
 onMounted(()=>{restorePending();void loadStock()})
 function variantAvailable(p:Product,v:ProductVariant){
  return stock.available({productId:p.id,color:v.color,size:v.size})??0
+}
+function posVariantOverview(p:Product){
+ return productVariants(p).filter(v=>!![v.color,v.size].find(x=>x&&x!=='-')).map(v=>({color:v.color,size:v.size,quantity:stock.available({productId:p.id,color:v.color,size:v.size})??null}))
 }
 function validPrice(p:Product,v:ProductVariant){
  const price=Number(v.price??p.salePrice)
@@ -218,7 +221,7 @@ async function checkout(){
     <div v-else class="product-grid">
      <button v-for="p in results" :key="p.id" class="product" :class="{unavailable:!loading&&!readyToSell(p)}" type="button" :disabled="locked||!readyToSell(p)" @click="select(p)">
       <div class="product-media"><v-icon icon="mdi-package-variant-closed" size="32" aria-hidden="true"/><img v-if="p.imageUrl&&!brokenImages.includes(p.id)" :src="p.imageUrl" alt="" loading="lazy" @error="brokenImages.push(p.id)"/></div>
-      <div class="product-copy"><strong>{{p.name}}</strong><small v-if="p.code||p.barcode">{{p.code||p.barcode}}</small><span class="availability" :class="{ok:readyToSell(p)}">{{status(p)}}</span><b>{{visibleSalePrice(p)}}</b></div>
+      <div class="product-copy"><strong>{{p.name}}</strong><small v-if="p.code||p.barcode">{{p.code||p.barcode}}</small><span class="availability" :class="{ok:readyToSell(p)}">{{status(p)}}</span><b>{{visibleSalePrice(p)}}</b><AppVariantOverview :items="posVariantOverview(p)" :label="l({lo:'ພ້ອມຂາຍຕາມສີ / ເບີ',th:'พร้อมขายตามสี / ไซซ์',en:'Available by color / size'})"/></div>
       <v-icon class="add-icon" icon="mdi-plus" size="20"/>
      </button>
     </div>

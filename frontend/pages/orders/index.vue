@@ -1170,7 +1170,7 @@ async function saveStatusUpdate() {
       <OrderFilter v-model="orderPaymentFilter" icon="mdi-cash-multiple" :label="l({lo:'ການຊຳລະ',th:'การชำระ',en:'Payment'})" :items="paymentOptions"/>
       </div>
     </div>
-    <div class="queue-count"><span aria-live="polite">{{ filteredOrders.length }} / {{ orders.length }}</span>
+    <div class="queue-count"><span aria-live="polite">{{l({lo:'ພົບ',th:'พบ',en:'Showing'})}} {{ filteredOrders.length }} {{l({lo:'ອໍເດີ',th:'ออเดอร์',en:'orders'})}} <small>· {{l({lo:'ທັງໝົດທີ່ໂຫຼດ',th:'ทั้งหมดที่โหลด',en:'loaded total'})}} {{orders.length}}</small></span>
       <button v-if="filtered" type="button" @click="clearReportScope();searchQuery='';activeTab='packing';dispatchFilter=businessDateKey();selectedWarehouseFilter='all';orderPaymentFilter='all';orderChannelFilter='all';orderPageFilter='all';orderCarrierFilter='all';orderOriginFilter='all'">{{ l({lo:'ລ້າງຕົວກອງ',th:'ล้างตัวกรอง',en:'Clear filters'}) }}</button>
       <button v-if="(printEligible.length||blockedAnousithLabels)&&!printSelecting" type="button" @click="printSelecting=true" :aria-label="l({lo:'ພິມສະຕິກເກີ',th:'พิมพ์สติกเกอร์',en:'Print labels'})"><v-icon icon="mdi-printer-outline" size="18"/> {{l({lo:'ພິມ',th:'พิมพ์',en:'Print'})}}</button><button type="button" @click="refresh();checkCarrier()"><v-icon icon="mdi-refresh" :class="{'mdi-spin':pending}" size="18"/> {{ l({lo:'ໂຫຼດໃໝ່',th:'รีเฟรช',en:'Refresh'}) }}</button>
     </div>

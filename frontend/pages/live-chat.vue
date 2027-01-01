@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {isInbound,isOutgoing,normalizeChatTime,mergeChatSeq,unreadCount,latestInboundSeq,type ReadCursor} from '~/utils/chat-unread'
 import {splitChatLinks,singleNativeChatLink} from '~/utils/chat-links'
+import {formatPlainProductPrice} from '~/utils/product-price-text'
 import {canSubmitComposer,shouldClearComposerDraft} from '~/utils/chat-composer'
 import {businessDateKey,formatBusinessTime} from '~/utils/business-time'
 import {initialCheckoutVariant} from '~/utils/checkout-variant'
@@ -414,7 +415,7 @@ const availableCodes = computed<ReplyCodeItem[]>(() => {
         code: p.code || p.name,
         name: p.name,
         type: 'product',
-        details: `${p.price ? `${p.price} · ` : ''}${p.code ? `Code: ${p.code}` : ''}`,
+        details: [p.salePrice!=null&&Number.isFinite(p.salePrice)?`${p.salePrice.toLocaleString('en-US')} ${p.currency||'LAK'}`:formatPlainProductPrice(p.price||''),p.code||''].filter(Boolean).join(' · '),
       })
     }
   }
@@ -1746,7 +1747,7 @@ const formatTime = (ts: string) => {
             :class="[isOutgoing(msg)?'outgoing':'incoming',{'joins-previous':joinsPrevious,'joins-next':joinsNext}]"
           >
             <span v-if="!isOutgoing(msg)&&!joinsNext" class="mobile-message-avatar" aria-hidden="true"><img v-if="activeSenderSummary?.senderPic" :src="activeSenderSummary.senderPic" alt=""/><v-icon v-else icon="mdi-account-circle-outline" size="23"/></span>
-            <div class="bubble-content">
+            <div class="bubble-content" :class="{'bubble-media':msg.type==='image'||msg.type==='video'}">
               <div v-if="msg.type === 'image' && msg.message" class="chat-media-wrapper">
                 <img
                   :src="msg.message"
@@ -1827,8 +1828,8 @@ const formatTime = (ts: string) => {
               @click="selectCode(item, true)"
               :title="item.details"
             >
-              <span class="chip-badge">#{{ item.code }}</span>
               <span class="chip-text">{{ item.name }}</span>
+              <span v-if="item.code!==item.name&&!/^[A-Z]+-[A-F0-9]{6,}$/i.test(item.code)" class="chip-badge">#{{ item.code }}</span>
             </button>
           </div>
         </div>
@@ -2831,7 +2832,7 @@ const formatTime = (ts: string) => {
   font-size: 14px;
   line-height: 1.4;
 }
-.message-image,.message-video{display:block;max-width:min(360px,60vw);max-height:360px;border-radius:10px;object-fit:contain}.message-audio{display:block;width:min(360px,60vw);max-width:100%}.media-placeholder{font-weight:600}
+.message-image,.message-video{display:block;max-width:min(280px,65vw);max-height:260px;width:auto;height:auto;border-radius:10px;object-fit:contain}.message-audio{display:block;width:min(360px,60vw);max-width:100%}.media-placeholder{font-weight:600}
 
 .incoming .bubble-content {
   background: var(--color-surface);
@@ -4223,6 +4224,7 @@ const formatTime = (ts: string) => {
   .chat-main .chat-messages{gap:5px;padding:5px 9px}
   .chat-main .message-bubble.joins-previous{margin-top:-3px}
 }
+.chat-main .message-bubble .bubble-content.bubble-media{padding:0;background:transparent;border:0}.chat-media-wrapper .message-image{max-width:min(280px,65vw);max-height:260px;width:auto;height:auto;object-fit:contain}.chat-media-wrapper .media-view-btn{width:44px;height:44px;display:grid;place-items:center}.quick-tap-chip{min-height:44px}.quick-tap-chip .chip-text{max-width:180px;overflow:hidden;text-overflow:ellipsis}
 </style>
 
 <style scoped>.quick-fields{border:0;padding:0;margin:0;min-width:0;display:contents}.inbox-filter-toggle {display:inline-flex;align-items:center;gap:5px;min-height:44px;min-width:44px;border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-text-secondary);border-radius:8px;padding:0 9px;cursor:pointer;font-size:13px}

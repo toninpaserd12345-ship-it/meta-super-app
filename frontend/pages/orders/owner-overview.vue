@@ -9,7 +9,9 @@ const tr = (lo: string, th: string, en: string) => l({ lo, th, en })
 const today = businessDateKey()
 const filters = reactive({ from: today.slice(0, 8) + '01', through: today, currency: 'LAK', channel: '', warehouse: '' })
 const snapshot = shallowRef<Overview>()
-const profit = shallowRef<{operatingContribution:number|null;missing:Record<string,number>}>()
+type OwnerProfit={operatingContribution:number|null;missing:Record<string,number>;collected?:{gross:number;refunds:number;netProfit:number|null};cash?:{totalMoneyIn:number}}
+const profit = shallowRef<OwnerProfit>()
+const actualNet=computed(()=>profit.value?.collected?.netProfit??null)
 const profitPending=ref(false)
 const profitError=ref(false)
 let profitVersion=0
@@ -20,7 +22,7 @@ watch(snapshot, async (data)=>{
   profitPending.value=true
   const query={from:data.filter.from,through:data.filter.through,currency:data.filter.currency}
   try{
-    const result=await $fetch<{filter:typeof query;operatingContribution:number|null;missing:Record<string,number>}>('/api/proxy/api/v1/orders/profit-statement',{headers:{'X-Packdee-Workspace':workspace},query,retry:0})
+    const result=await $fetch<OwnerProfit&{filter:typeof query}>('/api/proxy/api/v1/orders/profit-statement',{headers:{'X-Packdee-Workspace':workspace},query,retry:0})
     if(version!==profitVersion||workspace!==activeAccount.value?.id)return
     if(!result.filter||Object.entries(query).some(([k,v])=>result.filter[k as keyof typeof query]!==v)||!(result.operatingContribution===null||Number.isFinite(result.operatingContribution))){profitError.value=true;return}
     profit.value=result
@@ -129,6 +131,21 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
     <v-alert v-if="problem" type="error" variant="tonal" role="alert">{{ problem }}</v-alert>
     <v-skeleton-loader v-if="loading && !snapshot" type="article"/>
     <div v-if="snapshot" class="owner-results" :aria-busy="loading">
+      <p class="owner-note owner-period">{{ snapshot.filter.from }} – {{ snapshot.filter.through }} · ICT · {{ snapshot.filter.currency }}
+        <template v-if="snapshot.filter.channel"> · {{ channels.find(item => item.value === snapshot?.filter.channel)?.label }}</template>
+        <template v-if="snapshot.filter.warehouse"> · {{ snapshot.warehouses.find(item => item.id === snapshot?.filter.warehouse)?.name }}</template>
+      </p>
+      <NuxtLink :to="cashLink" class="owner-profit-row" :class="actualNet===null?'profit-unknown':actualNet<0?'profit-loss':'profit-gain'">
+        <span class="owner-profit-icon"><v-icon icon="mdi-chart-line" size="24"/></span>
+        <div><strong>{{actualNet!==null&&actualNet<0?tr('ຂາດທຶນສຸດທິ','ขาดทุนสุทธิ','Net loss'):tr('ກຳໄລສຸດທິ','กำไรสุทธิ','Net profit')}}</strong><small>{{snapshot.filter.channel||snapshot.filter.warehouse?tr('ລາຍງານກຳໄລຄິດລວມທັງຮ້ານ','รายงานกำไรทั้งร้าน','Profit report is workspace-wide'):profitPending?tr('ກຳລັງກວດຫຼັກຖານ','กำลังตรวจหลักฐาน','Checking evidence'):profitError?tr('ໂຫຼດບໍ່ສຳເລັດ','โหลดไม่สำเร็จ','Could not load'):actualNet==null?tr('ຫຼັກຖານຍັງບໍ່ຄົບ','หลักฐานยังไม่ครบ','Evidence incomplete'):tr('ຈາກຍອດຮັບຈິງ','จากยอดรับจริง','From actual collections')}}</small></div>
+        <strong class="profit-value">{{actualNet!=null?money(actualNet,snapshot.filter.currency):tr('ລໍກວດ','รอตรวจ','Unverified')}}</strong><v-icon icon="mdi-chevron-right" size="20"/>
+      </NuxtLink>
+      <section class="owner-at-a-glance" :aria-label="tr('ຍອດສຳຄັນ','ยอดสำคัญ','Key figures')">
+        <NuxtLink :to="orderScopeLink" class="owner-kpi"><span>{{tr('ອໍເດີໃນຊ່ວງນີ້','ออเดอร์ช่วงนี้','Orders in period')}}</span><strong>{{snapshot.cohort.orders}}</strong><small>{{tr('ສົ່ງສຳເລັດ','ส่งสำเร็จ','Delivered')}} {{snapshot.cohort.delivered}}</small></NuxtLink>
+        <NuxtLink :to="profitLink" class="owner-kpi"><span>{{tr('ຍອດຂາຍແທ້','ยอดขายจริง','Actual sales')}}</span><strong>{{profit?.collected?money(profit.collected.gross-profit.collected.refunds,snapshot.filter.currency):'—'}}</strong><small>{{tr('ຄາດຄະເນ','ประมาณการ','Forecast')}} {{money(snapshot.cohort.netSalesMinor,snapshot.filter.currency)}}</small></NuxtLink>
+        <NuxtLink  :to="cashLink" class="owner-kpi"><span>{{tr('ເງິນຮັບແທ້','เงินได้รับจริง','Actual money received')}}</span><strong>{{profit?.cash?.totalMoneyIn!=null?money(profit.cash.totalMoneyIn,snapshot.filter.currency):'—'}}</strong><small>{{snapshot.cash?tr('ຈາກບັນຊີເງິນຮັບ–ຈ່າຍ','จากบัญชีรับ–จ่าย','From cash ledger'):tr('ຍັງບໍ່ມີຫຼັກຖານ','ยังไม่มีหลักฐาน','No recorded evidence')}}</small></NuxtLink>
+        <NuxtLink to="/orders/cod-remittances" class="owner-kpi"><span>{{tr('COD ຄ້າງຮັບປັດຈຸບັນ','COD ค้างรับปัจจุบัน','COD outstanding now')}}</span><strong>{{snapshot.capital?money(snapshot.capital.codOutstandingLak,'LAK'):'—'}}</strong><small>{{tr('ຍອດປັດຈຸບັນທັງຮ້ານ','ยอดปัจจุบันทั้งร้าน','Current workspace balance')}}</small></NuxtLink>
+      </section>
       <section v-if="snapshot.dailyDispatch" class="owner-panel" data-testid="daily-dispatch">
         <header class="owner-section-head"><h2>{{tr('ວຽກມື້ນີ້','งานวันนี้','Today’s shop activity')}}</h2><small>{{snapshot.dailyDispatch.date}} · ICT</small></header>
         <p class="owner-note">{{tr('ທັງຮ້ານ · ນັບຕາມເວລາທີ່ເຮັດຈິງ','ทั้งร้าน · นับตามเวลาที่ทำจริง','Whole shop · recorded event times')}}</p>
@@ -158,21 +175,6 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
         <p class="owner-note">{{tr('ນັບຈາກເວລາສົ່ງມອບ ຫຼື ສາຂາຮັບຈິງ; ບິນ Packdee ເທົ່ານັ້ນ','นับจากส่งมอบหรือสาขารับจริง เฉพาะบิล Packdee','From actual handoff or origin acceptance; Packdee bills only')}}</p>
         <div class="daily-dispatch-metrics"><div><strong>{{snapshot.carrierFollowups.days3}}</strong><span>3–4 {{tr('ມື້','วัน','days')}}</span></div><div><strong>{{snapshot.carrierFollowups.days5}}</strong><span>5–6 {{tr('ມື້','วัน','days')}}</span></div><div><strong>{{snapshot.carrierFollowups.days7}}</strong><span>7+ {{tr('ມື້','วัน','days')}}</span></div><div><strong>{{snapshot.carrierFollowups.returning}}</strong><span>{{tr('ກຳລັງຕີກັບ','กำลังตีกลับ','Returning')}}</span></div></div>
       </section>
-      <p class="owner-note owner-period">{{ snapshot.filter.from }} – {{ snapshot.filter.through }} · ICT · {{ snapshot.filter.currency }}
-        <template v-if="snapshot.filter.channel"> · {{ channels.find(item => item.value === snapshot?.filter.channel)?.label }}</template>
-        <template v-if="snapshot.filter.warehouse"> · {{ snapshot.warehouses.find(item => item.id === snapshot?.filter.warehouse)?.name }}</template>
-      </p>
-      <section class="owner-at-a-glance" :aria-label="tr('ຍອດສຳຄັນ','ยอดสำคัญ','Key figures')">
-        <NuxtLink :to="orderScopeLink" class="owner-kpi"><span>{{tr('ອໍເດີໃນຊ່ວງນີ້','ออเดอร์ช่วงนี้','Orders in period')}}</span><strong>{{snapshot.cohort.orders}}</strong><small>{{tr('ສົ່ງສຳເລັດ','ส่งสำเร็จ','Delivered')}} {{snapshot.cohort.delivered}}</small></NuxtLink>
-        <NuxtLink :to="profitLink" class="owner-kpi"><span>{{tr('ຍອດຂາຍຄາດຄະເນ','ยอดขายประมาณการ','Estimated sales')}}</span><strong>{{money(snapshot.cohort.netSalesMinor,snapshot.filter.currency)}}</strong><small>{{tr('ຍັງບໍ່ແມ່ນກຳໄລ','ยังไม่ใช่กำไร','Not profit')}}</small></NuxtLink>
-        <NuxtLink  :to="cashLink" class="owner-kpi"><span>{{tr('ເງິນສຸດທິທີ່ບັນທຶກ','เงินสุทธิที่บันทึก','Recorded net cash')}}</span><strong>{{snapshot.cash?money(snapshot.cash.netFlowMinor,snapshot.filter.currency):'—'}}</strong><small>{{snapshot.cash?tr('ຈາກບັນຊີເງິນຮັບ–ຈ່າຍ','จากบัญชีรับ–จ่าย','From cash ledger'):tr('ຍັງບໍ່ມີຫຼັກຖານ','ยังไม่มีหลักฐาน','No recorded evidence')}}</small></NuxtLink>
-        <NuxtLink to="/orders/cod-remittances" class="owner-kpi"><span>{{tr('COD ຄ້າງຮັບປັດຈຸບັນ','COD ค้างรับปัจจุบัน','COD outstanding now')}}</span><strong>{{snapshot.capital?money(snapshot.capital.codOutstandingLak,'LAK'):'—'}}</strong><small>{{tr('ຍອດປັດຈຸບັນທັງຮ້ານ','ยอดปัจจุบันทั้งร้าน','Current workspace balance')}}</small></NuxtLink>
-      </section>
-      <NuxtLink :to="profitLink" class="owner-profit-row">
-        <span class="owner-profit-icon"><v-icon icon="mdi-chart-line" size="24"/></span>
-        <div><strong>{{tr('ຜົນປະກອບການ','ผลประกอบการ','Operating contribution')}}</strong><small>{{snapshot.filter.channel||snapshot.filter.warehouse?tr('ລາຍງານກຳໄລຄິດລວມທັງຮ້ານ','รายงานกำไรทั้งร้าน','Profit report is workspace-wide'):profitPending?tr('ກຳລັງກວດຫຼັກຖານ','กำลังตรวจหลักฐาน','Checking evidence'):profitError?tr('ໂຫຼດບໍ່ສຳເລັດ','โหลดไม่สำเร็จ','Could not load'):profit?.operatingContribution==null?tr('ຫຼັກຖານຍັງບໍ່ຄົບ','หลักฐานยังไม่ครบ','Evidence incomplete'):tr('ບໍ່ລວມພາສີ ແລະຄ່າເສື່ອມ','ไม่รวมภาษีและค่าเสื่อม','Before tax and depreciation')}}</small></div>
-        <strong class="profit-value">{{profit?.operatingContribution!=null?money(profit.operatingContribution,snapshot.filter.currency):'—'}}</strong><v-icon icon="mdi-chevron-right" size="20"/>
-      </NuxtLink>
       <section class="owner-panel owner-queue">
         <header class="owner-section-head"><h2>{{tr('ວຽກຕ້ອງເຮັດ','งานที่ต้องทำ','Needs attention')}}</h2><NuxtLink to="/orders/operations">{{tr('ທັງໝົດ','ทั้งหมด','All tasks')}}<v-icon icon="mdi-chevron-right" size="18"/></NuxtLink></header>
         <div class="owner-task-list">
@@ -292,7 +294,7 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
 .owner-filters label { display: grid; gap: 4px; min-width: 0; font-size: 13px; }
 .owner-filters :is(input,select) { width: 100%; min-width: 0; min-height: 44px; padding-inline: 8px; }
 .owner-panel { min-width: 0; padding: 14px; border: 1px solid var(--color-border-subtle); border-radius: 12px; background: var(--color-surface); }
-.daily-dispatch-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}.daily-dispatch-metrics>div{padding:14px 0;border-bottom:1px solid var(--color-border-subtle);display:grid;gap:4px}.daily-dispatch-metrics strong{font-size:24px;font-variant-numeric:tabular-nums}.daily-dispatch-metrics span,.daily-backlog{font-size:13px;color:var(--color-text-secondary)}.daily-backlog{display:grid;gap:7px;padding:12px 0}.daily-backlog b{color:var(--color-text)}@media(min-width:700px){.daily-dispatch-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.daily-dispatch-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}.daily-dispatch-metrics>div{padding:14px 0;border-bottom:1px solid var(--color-border-subtle);display:grid;gap:4px}.daily-dispatch-metrics strong{font-size:24px;font-variant-numeric:tabular-nums}.daily-dispatch-metrics span,.daily-backlog{font-size:13px;color:var(--color-text-secondary)}.daily-backlog{display:flex;flex-wrap:wrap;gap:8px 16px;padding:8px 0}.daily-backlog a{min-height:44px;display:inline-flex;align-items:center;gap:6px}.daily-backlog b{color:var(--color-text)}@media(min-width:700px){.daily-dispatch-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .owner-panel h2 { margin: 0 0 8px; font-size: 16px; overflow-wrap: anywhere; }
 .owner-note { margin: 4px 0 8px; font-size: 12px; color: var(--color-text-secondary); overflow-wrap: anywhere; }
 .owner-data-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding-block: 8px; border-bottom: 1px solid var(--color-border-subtle); overflow-wrap: anywhere; }
@@ -353,4 +355,5 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
 .owner-profit-icon{width:40px;height:40px;display:grid;place-items:center;background:var(--color-primary-softer);border-radius:8px;color:var(--color-primary)}
 .profit-value{font-size:16px;font-variant-numeric:tabular-nums;max-width:120px;overflow-wrap:anywhere;text-align:right}
 @media(max-width:480px){.owner-profit-row{grid-template-columns:32px minmax(0,1fr) auto 18px;gap:8px}.owner-profit-icon{width:32px;height:36px}.profit-value{font-size:14px;max-width:90px}}
+.owner-profit-row.profit-gain{background:#ecf8ef;color:#155b33}.owner-profit-row.profit-loss{background:#fff1ef;color:#9c2620}.owner-profit-row.profit-unknown{background:#fff7e7;color:#754b09}.owner-profit-row.profit-gain small,.owner-profit-row.profit-loss small,.owner-profit-row.profit-unknown small{color:inherit}.owner-profit-row .profit-value{font-size:clamp(18px,2.3vw,25px);max-width:none;overflow-wrap:anywhere}
 </style>
