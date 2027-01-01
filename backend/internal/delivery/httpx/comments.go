@@ -11,6 +11,20 @@ import (
 )
 
 func (h *Handler) listInboxComments(c fiber.Ctx) error {
+	page, comment := strings.TrimSpace(c.Query("pageId")), strings.TrimSpace(c.Query("commentId"))
+	if page != "" || comment != "" {
+		if page == "" || comment == "" || len(page) > 255 || len(comment) > 255 {
+			return fail(c, 400, "invalid_comment", "Select one valid comment.")
+		}
+		row, err := h.meta.GetInboxComment(c.Context(), c.Locals("accountID").(string), page, comment)
+		if errors.Is(err, domain.ErrCommentNotFound) {
+			return fail(c, 404, "comment_not_found", "Comment not found.")
+		}
+		if err != nil {
+			return fail(c, 503, "comments_unavailable", "Comment could not be loaded.")
+		}
+		return c.JSON(fiber.Map{"items": []*domain.InboxComment{row}, "hasMore": false})
+	}
 	offset, err := strconv.Atoi(c.Query("offset", "0"))
 	if err != nil || offset < 0 {
 		return fail(c, 400, "invalid_offset", "Invalid offset.")

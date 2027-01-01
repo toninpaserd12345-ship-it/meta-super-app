@@ -4,7 +4,6 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -540,13 +539,7 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 	if event.Object != "page" {
 		return errors.New("unsupported webhook object")
 	}
-	slog.Info("Webhook received from Meta:")
-	var prettyJSON bytes.Buffer
-	if err := json.Indent(&prettyJSON, body, "", "  "); err == nil {
-		fmt.Println(prettyJSON.String())
-	} else {
-		fmt.Println(string(body))
-	}
+	slog.Info("Meta webhook received", "object", event.Object, "entries", len(event.Entry))
 	digest := sha256.Sum256(body)
 	key := hex.EncodeToString(digest[:])
 	g.mu.Lock()
@@ -686,14 +679,24 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 				_ = g.leadSink.CaptureLead(ctx, domain.LeadCapture{AccountID: accountID, PageID: entry.ID, SenderID: change.Value.From.ID, SourceType: "post", SourceID: change.Value.PostID, ProductID: productID})
 			}
 			if !found {
-				slog.Info("comment automation skipped: no active matching rule", "page_id", entry.ID, "post_id", change.Value.PostID, "comment_id", change.Value.CommentID, "comment_text", commentText)
+				issue := "no_matching_rule"
+				if ambiguousStory {
+					issue = "ambiguous_story"
+				}
+				g.markCommentPendingIssue(ctx, inboxAccount, entry.ID, change.Value.CommentID, "private", issue)
+				g.markCommentPendingIssue(ctx, inboxAccount, entry.ID, change.Value.CommentID, "public", issue)
+				slog.Info("comment automation skipped: no active matching rule", "page_id", entry.ID, "post_id", change.Value.PostID, "comment_id", change.Value.CommentID)
 				continue
 			}
 			if isSpamming {
+				g.markCommentPendingIssue(ctx, inboxAccount, entry.ID, change.Value.CommentID, "private", "cooldown")
+				g.markCommentPendingIssue(ctx, inboxAccount, entry.ID, change.Value.CommentID, "public", "cooldown")
 				slog.Info("comment automation skipped: cooldown active", "page_id", entry.ID, "post_id", change.Value.PostID, "comment_id", change.Value.CommentID, "rule_id", rule.ID)
 				continue
 			}
 			if busy {
+				g.markCommentPendingIssue(ctx, inboxAccount, entry.ID, change.Value.CommentID, "private", "busy")
+				g.markCommentPendingIssue(ctx, inboxAccount, entry.ID, change.Value.CommentID, "public", "busy")
 				slog.Info("comment automation skipped: reply already in progress", "page_id", entry.ID, "post_id", change.Value.PostID, "comment_id", change.Value.CommentID, "rule_id", rule.ID)
 				continue
 			}
@@ -737,6 +740,9 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 				} else {
 					privErr = g.sendPrivateReply(ctx, page, change.Value.CommentID, privateText)
 				}
+			}
+			if privateText == "" {
+				g.markCommentPendingIssue(ctx, inboxAccount, entry.ID, change.Value.CommentID, "private", "missing_product_text")
 			}
 			publicText := commentPublicText(rule.CommentReplyText, privErr == nil)
 			var publicErr error
