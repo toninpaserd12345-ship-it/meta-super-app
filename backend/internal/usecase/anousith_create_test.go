@@ -97,7 +97,7 @@ func (f *createFixture) RoundTrip(r *http.Request) (*http.Response, error) {
 		body = `{"data":{"createItemV2":{"_id":"parcel-123"}}}`
 	case "itemsFinalCustomers":
 		f.polls.Add(1)
-		body = `{"data":{"itemsFinalCustomers":{"total":3,"data":[{"trackingId":"TRACK123","itemStatus":"TRANSIT_TO_DEST_BRANCH","customerId":{"id_list":"123"}},{"trackingId":"TRACK456","itemStatus":"COMPLETED","customerId":{"id_list":"123"}},{"trackingId":"FOREIGN","itemStatus":"COMPLETED","customerId":{"id_list":"999"}}]}}}`
+		body = `{"data":{"itemsFinalCustomers":{"total":4,"data":[{"trackingId":"8260000080001","itemStatus":"TRANSIT_TO_DEST_BRANCH","customerId":{"id_list":"123"}},{"trackingId":"TRACK123","itemStatus":"TRANSIT_TO_DEST_BRANCH","customerId":{"id_list":"123"}},{"trackingId":"TRACK456","itemStatus":"COMPLETED","customerId":{"id_list":"123"}},{"trackingId":"FOREIGN","itemStatus":"COMPLETED","customerId":{"id_list":"999"}}]}}}`
 	case "ItemsFinalCustomers":
 		body = `{"data":{"itemsFinalCustomers":{"total":0,"data":[]}}}`
 		if f.tracking.Load() {
@@ -117,7 +117,7 @@ func TestCarrierCreateDB(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = g.AutoMigrate(&db.OrderModel{}, &db.AnousithConnection{}, &db.AnousithDirectory{}, &db.AnousithCooldown{}, &db.AnousithShipment{}); e != nil {
+	if e = g.AutoMigrate(&db.OrderModel{}, &db.AnousithConnection{}, &db.AnousithDirectory{}, &db.AnousithCooldown{}, &db.AnousithShipment{}, &db.CarrierRedispatch{}); e != nil {
 		t.Fatal(e)
 	}
 	ctx := context.Background()
@@ -222,6 +222,10 @@ func TestCarrierCreateDB(t *testing.T) {
 	if e = g.Create(&db.AnousithShipment{AccountID: a, OrderID: second.ID, Merchant: "123", Tracking: "TRACK456", CarrierStatus: "REQUESTED"}).Error; e != nil {
 		t.Fatal(e)
 	}
+	child := db.CarrierRedispatch{ID: uuid.NewString(), AccountID: a, Merchant: "123", Tracking: "8260000080001", OrderID: o.ID, ParentTracking: "TRACK123", Status: "REQUESTED", ObservedAt: time.Now()}
+	if e = g.Create(&child).Error; e != nil {
+		t.Fatal(e)
+	}
 	if e = svc.ProcessTracking(ctx); e != nil {
 		t.Fatal(e)
 	}
@@ -231,6 +235,10 @@ func TestCarrierCreateDB(t *testing.T) {
 	var secondStored db.OrderModel
 	if e = g.Where("id=?", second.ID).First(&secondStored).Error; e != nil || secondStored.FulfillmentStatus != "delivered" || secondStored.PaymentStatus != "unpaid" {
 		t.Fatalf("second tracking/payment %+v %v", secondStored.FulfillmentStatus, e)
+	}
+	var updatedChild db.CarrierRedispatch
+	if e = g.Where("id=?", child.ID).Take(&updatedChild).Error; e != nil || updatedChild.Status != "REQUESTED" || updatedChild.CurrentStatus != "TRANSIT_TO_DEST_BRANCH" || updatedChild.LastCheckedAt == nil {
+		t.Fatalf("child status %+v %v", updatedChild, e)
 	}
 	if e = svc.ProcessTracking(ctx); e != nil || fake.polls.Load() != 1 || fake.creates.Load() != 1 {
 		t.Fatalf("unexpected request count: polls %d creates %d: %v", fake.polls.Load(), fake.creates.Load(), e)

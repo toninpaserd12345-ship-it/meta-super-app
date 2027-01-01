@@ -84,6 +84,7 @@ type OwnerCapital struct {
 	SupplierOutstandingMinor int64   `json:"supplierOutstandingMinor"`
 	SupplierOverdueMinor     int64   `json:"supplierOverdueMinor"`
 	NextDueDate              *string `json:"nextDueDate,omitempty"`
+	AdvanceOutstandingLAK    int64   `json:"advanceOutstandingLak"`
 	CODOutstandingLAK        int64   `json:"codOutstandingLak"`
 	UnreadLeadAlerts         int64   `json:"unreadLeadAlerts"`
 	OpenOlderThan3Days       int64   `json:"openOlderThan3Days"`
@@ -456,6 +457,13 @@ func loadOwnerCapital(ctx context.Context, worker *Orders, tx *gorm.DB, account 
 		cod = cod.Where("warehouse_id=?", f.Warehouse)
 	}
 	if err = cod.Select("CAST(COALESCE(SUM(GREATEST(0,cod_amount-COALESCE(cod_recorded_gross_lak,0))),0) AS BIGINT)").Scan(&out.CODOutstandingLAK).Error; err != nil {
+		return err
+	}
+	advance := tx.Model(&db.CODAdvance{}).Where("cod_advances.account_id=?", account)
+	if f.Warehouse != "" {
+		advance = advance.Joins("JOIN order_models ON order_models.id=cod_advances.order_id AND order_models.account_id=cod_advances.account_id").Where("order_models.warehouse_id=?", f.Warehouse)
+	}
+	if err = advance.Select("COALESCE(SUM(cod_advances.gross_lak-cod_advances.recovered_lak),0)").Scan(&out.AdvanceOutstandingLAK).Error; err != nil {
 		return err
 	}
 	if err = tx.Model(&db.LeadModel{}).Where("account_id=? AND alert_read=false", account).Count(&out.UnreadLeadAlerts).Error; err != nil {

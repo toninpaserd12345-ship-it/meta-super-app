@@ -193,6 +193,36 @@ func (h *Handler) customerHistory(c fiber.Ctx) error {
 	return c.JSON(out)
 }
 
+func (h *Handler) listCODAdvances(c fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	rows, e := h.Orders.ListCODAdvances(c.Context(), c.Locals("accountID").(string))
+	if e != nil {
+		return fail(c, 500, "advance_unavailable", "Unable to load advance ledger.")
+	}
+	return c.JSON(fiber.Map{"items": rows})
+}
+func (h *Handler) recordCODAdvance(c fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	var input usecase.CODAdvanceInput
+	if len(c.Body()) > 50000 || c.Bind().JSON(&input) != nil {
+		return c.SendStatus(400)
+	}
+	row, e := h.Orders.RecordCODAdvance(c.Context(), c.Locals("accountID").(string), userID(c), input)
+	if errors.Is(e, usecase.ErrRemittance) {
+		return fail(c, 400, "advance_invalid", "Check actual payment evidence.")
+	}
+	if errors.Is(e, usecase.ErrClosedCashDate) {
+		return fail(c, 409, "cash_date_closed", "Cash date already closed.")
+	}
+	if errors.Is(e, usecase.ErrRemittanceConflict) {
+		return fail(c, 409, "advance_conflict", "Advance or carrier evidence conflicts.")
+	}
+	if e != nil {
+		return fail(c, 500, "advance_unavailable", "Unable to record advance.")
+	}
+	return c.JSON(row)
+}
+
 func (h *Handler) listCODRemittances(c fiber.Ctx) error {
 	c.Set("Cache-Control", "private, no-store")
 	rows, e := h.Orders.ListCODRemittances(c.Context(), c.Locals("accountID").(string))

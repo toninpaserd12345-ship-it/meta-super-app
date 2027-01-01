@@ -4,22 +4,38 @@ import type {Order,ItemsResponse} from '~/types/automation'
 definePageMeta({middleware:'auth'})
 const {can,activeAccount}=useAuth(),{l}=useLocale()
 if(!can('analytics:read')||!can('settings:update'))throw createError({statusCode:403})
-type Batch={id:string;provider:string;reference:string;bankReference:string;transferredAt:string;grossLak:number;freightLak:number;feeLak:number;netLak:number;lines:{orderId:string}[]}
+type Batch={id:string;provider:string;reference:string;bankReference:string;transferredAt:string;grossLak:number;freightLak:number;feeLak:number;netLak:number;lines:{orderId:string}[];bankNetLak?:number;advanceNetLak?:number;advanceDeductionsLak?:number;externalNetLak?:number;supplemental?:{id:string;tracking:string;source:string;netLak:number}[]}
 type Line={orderId:string;grossLak:number|string;freightLak:number|string;feeLak:number|string}
+type Advance={id:string;orderId:string;tracking:string;reference:string;grossLak:number;recoveredLak:number;occurredAt:string}
+type Supplement={key:number;source:'merchant_advance'|'external';advanceId:string;tracking:string;reference:string;evidenceNote:string;grossLak:number|string;freightLak:number|string;feeLak:number|string}
+const advances=shallowRef<Advance[]>([]),supplemental=ref<Supplement[]>([])
+let supplementKey=0
 const orders=shallowRef<Order[]>([]),batches=shallowRef<Batch[]>([])
+const advanceOrder=ref(''),advanceRef=ref(''),advanceDate=ref(businessDateKey()),advanceGross=ref<number|string>(''),advanceNote=ref(''),advanceConfirm=ref(false)
+const returnOrders=computed(()=>orders.value.filter(o=>o.deliveryCourier==='Anousith Express'&&o.isCod&&o.currency==='LAK'&&o.carrierSubmittedAt&&o.carrierSyncState==='synced'&&o.origin!=='carrier_import'&&(['DEST_BRANCH_RECEIVED_BACKWARD','TRANSIT_TO_ORIGIN_BRANCH','ORIGIN_BRANCH_RECEIVED_BACKWARD'].includes(o.carrierTrackingStatus||'')||(o.carrierTrackingStatus==='COMPLETED'&&o.fulfillmentStatus==='returned'))))
+const openAdvances=computed(()=>advances.value.filter(x=>x.grossLak>x.recoveredLak))
+const advanceSelected=computed(()=>returnOrders.value.find(o=>o.id===advanceOrder.value))
+const validAdvance=computed(()=>!!advanceSelected.value&&!!advanceRef.value.trim()&&!!advanceNote.value.trim()&&!!advanceDate.value&&advanceConfirm.value&&int(advanceGross.value)&&Number(advanceGross.value)>0&&Number(advanceGross.value)<=Number(advanceSelected.value?.codAmount||0))
+watch([advanceOrder,advanceRef,advanceDate,advanceGross,advanceNote],()=>advanceConfirm.value=false)
+function addSupplement(){if(supplemental.value.length+selected.value.length>=100)return;supplemental.value.push({key:++supplementKey,source:'merchant_advance',advanceId:'',tracking:'',reference:'',evidenceNote:'',grossLak:'',freightLak:0,feeLak:0})}
+function chooseAdvance(x:Supplement){const a=openAdvances.value.find(a=>a.id===x.advanceId);x.tracking=a?.tracking||'';x.grossLak=a?a.grossLak-a.recoveredLak:''}
+const supplementNet=(x:Supplement)=>Number(x.grossLak||0)-Number(x.freightLak||0)-Number(x.feeLak||0)
+const supplementTotal=computed(()=>supplemental.value.reduce((s,x)=>s+supplementNet(x),0))
+const supplementsValid=computed(()=>supplemental.value.every(x=>!!x.reference.trim()&&!!x.evidenceNote.trim()&&!!x.tracking.trim()&&int(x.grossLak)&&Number(x.grossLak)>0&&int(x.freightLak)&&int(x.feeLak)&&supplementNet(x)>=0&&(x.source==='external'||!!x.advanceId)))
+
 const provider=ref(''),search=ref(''),reference=ref(''),bankReference=ref(''),transferDate=ref(businessDateKey()),net=ref<number|string>(''),confirm=ref(false)
 const billRoute=useRoute()
 const selectedBatch=computed(()=>typeof billRoute.query.batch==='string'?billRoute.query.batch:'')
-const view=ref<'pending'|'recorded'>(billRoute.query.view==='recorded'?'recorded':'pending')
+const view=ref<'pending'|'recorded'|'advance'>(billRoute.query.view==='recorded'?'recorded':'pending')
 const visibleBatches=computed(()=>selectedBatch.value?batches.value.filter(b=>b.id===selectedBatch.value):batches.value)
-const views=computed(()=>[{value:'pending' as const,label:l({lo:'ລໍຮັບເງິນ',th:'รอรับเงิน',en:'Outstanding'})},{value:'recorded' as const,label:l({lo:'ປະຫວັດຮັບເງິນ',th:'ประวัติรับเงิน',en:'Recorded'})}])
+const views=computed(()=>[{value:'pending' as const,label:l({lo:'ລໍຮັບເງິນ',th:'รอรับเงิน',en:'Outstanding'})},{value:'recorded' as const,label:l({lo:'ປະຫວັດຮັບເງິນ',th:'ประวัติรับเงิน',en:'Recorded'})},{value:'advance' as const,label:l({lo:'ເງິນສຳຮອງ',th:'เงินสำรอง',en:'Advances'})}])
 const loaded=ref(false),limit=ref(50)
 const selected=ref<Line[]>([]),busy=ref(false),saving=ref(false),error=ref(''),success=ref('')
 const base='/api/proxy/api/v1/orders'
 let revision=0
 const outstanding=(o:Order)=>Math.max(0,Number(o.codAmount||0)-Number(o.codRecordedGrossLak||0))
 const eligible=computed(()=>orders.value.filter(o=>o.isCod&&o.currency==='LAK'&&o.fulfillmentStatus==='delivered'&&o.paymentStatus!=='refunded'&&outstanding(o)>0&&!!o.deliveryCourier))
-const providers=computed(()=>[...new Set(eligible.value.map(o=>o.deliveryCourier))])
+const providers=computed(()=>[...new Set(['Anousith Express',...eligible.value.map(o=>o.deliveryCourier)])])
 const matching=computed(()=>eligible.value.filter(o=>o.deliveryCourier===provider.value&&(!search.value||[o.orderNumber,o.deliveryTracking,o.customerPhone].some(x=>String(x||'').toLowerCase().includes(search.value.toLowerCase())))))
 const candidates=computed(()=>matching.value.slice(0,limit.value))
 const grossOutstanding=computed(()=>eligible.value.reduce((sum,o)=>sum+outstanding(o),0))
@@ -30,12 +46,12 @@ function toggle(o:Order){
  if(selected.value.some(x=>x.orderId===o.id))selected.value=selected.value.filter(x=>x.orderId!==o.id)
  else if(selected.value.length<100)selected.value.push({orderId:o.id,grossLak:outstanding(o),freightLak:0,feeLak:0})
 }
-watch(provider,()=>{selected.value=[];confirm.value=false})
-watch([()=>selected.value,reference,bankReference,transferDate,net],()=>{confirm.value=false},{deep:true})
+watch(provider,()=>{selected.value=[];supplemental.value=[];confirm.value=false})
+watch([()=>selected.value,()=>supplemental.value,reference,bankReference,transferDate,net],()=>{confirm.value=false},{deep:true})
 const int=(n:number|string)=>n!==''&&Number.isSafeInteger(Number(n))&&Number(n)>=0
 const totals=computed(()=>selected.value.reduce((r,x)=>({gross:r.gross+Number(x.grossLak||0),freight:r.freight+Number(x.freightLak||0),fee:r.fee+Number(x.feeLak||0)}),{gross:0,freight:0,fee:0}))
-const expected=computed(()=>totals.value.gross-totals.value.freight-totals.value.fee)
-const valid=computed(()=>!!provider.value&&!!reference.value.trim()&&!!bankReference.value.trim()&&!!transferDate.value&&confirm.value&&selected.value.length>0&&int(net.value)&&Number(net.value)>0&&Number(net.value)===expected.value&&selected.value.every(x=>int(x.grossLak)&&Number(x.grossLak)>0&&Number(x.grossLak)<=outstanding(lineOrder(x.orderId)!)&&int(x.freightLak)&&int(x.feeLak)&&Number(x.freightLak)+Number(x.feeLak)<=Number(x.grossLak)))
+const expected=computed(()=>totals.value.gross-totals.value.freight-totals.value.fee+supplementTotal.value)
+const valid=computed(()=>!!provider.value&&!!reference.value.trim()&&!!bankReference.value.trim()&&!!transferDate.value&&confirm.value&&selected.value.length+supplemental.value.length>0&&supplementsValid.value&&int(net.value)&&Number(net.value)>0&&Number(net.value)===expected.value&&selected.value.every(x=>int(x.grossLak)&&Number(x.grossLak)>0&&Number(x.grossLak)<=outstanding(lineOrder(x.orderId)!)&&int(x.freightLak)&&int(x.feeLak)&&Number(x.freightLak)+Number(x.feeLak)<=Number(x.grossLak)))
 const money=(x:number)=>x.toLocaleString('en-US')+' LAK'
 async function load(){
  const workspace=activeAccount.value?.id
@@ -43,9 +59,9 @@ async function load(){
  const key=++revision;busy.value=true;error.value=''
  try{
    const headers={'X-Packdee-Workspace':workspace}
-   const [o,b]=await Promise.all([$fetch<ItemsResponse<Order>>(base,{headers,retry:0}),$fetch<{items:Batch[]}>(base+'/cod-remittances',{headers,retry:0})])
+   const [o,b,a]=await Promise.all([$fetch<ItemsResponse<Order>>(base,{headers,retry:0}),$fetch<{items:Batch[]}>(base+'/cod-remittances',{headers,retry:0}),$fetch<{items:Advance[]}>(base+'/cod-advances',{headers,retry:0})])
    if(key!==revision||workspace!==activeAccount.value?.id)return
-   orders.value=o.items||[];batches.value=b.items||[];loaded.value=true
+   orders.value=o.items||[];batches.value=b.items||[];advances.value=a.items||[];loaded.value=true
    if(!provider.value&&providers.value.length===1)provider.value=providers.value[0]||''
  }catch{if(key===revision)error.value=l({lo:'ໂຫຼດບິນ COD ບໍ່ສຳເລັດ.',th:'โหลดบิล COD ไม่สำเร็จ',en:'Unable to load COD records.'})}
  finally{if(key===revision)busy.value=false}
@@ -55,15 +71,27 @@ async function save(){
  if(!workspace||!valid.value||saving.value)return
  saving.value=true;error.value='';success.value=''
  try{
-  const body={provider:provider.value,reference:reference.value.trim(),bankReference:bankReference.value.trim(),transferDate:transferDate.value,netLak:Number(net.value),confirmed:true,items:selected.value.map(x=>({orderId:x.orderId,grossLak:Number(x.grossLak),freightLak:Number(x.freightLak),feeLak:Number(x.feeLak)}))}
+  const body={provider:provider.value,reference:reference.value.trim(),bankReference:bankReference.value.trim(),transferDate:transferDate.value,netLak:Number(net.value),confirmed:true,items:selected.value.map(x=>({orderId:x.orderId,grossLak:Number(x.grossLak),freightLak:Number(x.freightLak),feeLak:Number(x.feeLak)})),supplemental:supplemental.value.map(x=>({source:x.source,reference:x.reference.trim(),tracking:x.tracking.trim(),evidenceNote:x.evidenceNote.trim(),advanceId:x.source==='merchant_advance'?x.advanceId:'',grossLak:Number(x.grossLak),freightLak:Number(x.freightLak),feeLak:Number(x.feeLak)}))}
   await $fetch(base+'/cod-remittances',{method:'POST',headers:{'X-Packdee-Workspace':workspace},body,retry:0})
   if(workspace!==activeAccount.value?.id)return
   success.value=l({lo:'ບັນທຶກການຮັບເງິນແລ້ວ.',th:'บันทึกรับเงินเรียบร้อย',en:'Receipt evidence recorded.'})
-  selected.value=[];reference.value='';bankReference.value='';net.value='';confirm.value=false;await load()
+  selected.value=[];supplemental.value=[];reference.value='';bankReference.value='';net.value='';confirm.value=false;await load()
  }catch{error.value=l({lo:'ບັນທຶກບໍ່ສຳເລັດ. ກວດເລກບິນ, ລາຍການຊ້ຳ ແລະຍອດໂອນ.',th:'บันทึกไม่สำเร็จ ตรวจเลขบิล รายการซ้ำและยอดโอน',en:'Not recorded. Check reference, duplicate items and bank amount.'})}
  finally{saving.value=false}
 }
-watch(()=>activeAccount.value?.id,()=>{revision++;loaded.value=false;orders.value=[];batches.value=[];selected.value=[];provider.value='';reference.value='';bankReference.value='';net.value='';confirm.value=false;error.value='';success.value='';void load()})
+async function saveAdvance(){
+ const workspace=activeAccount.value?.id
+ if(!workspace||!validAdvance.value||saving.value)return
+ saving.value=true;error.value='';success.value=''
+ try{
+  await $fetch(base+'/cod-advances',{method:'POST',headers:{'X-Packdee-Workspace':workspace},retry:0,body:{orderId:advanceOrder.value,reference:advanceRef.value.trim(),date:advanceDate.value,grossLak:Number(advanceGross.value),evidenceNote:advanceNote.value.trim(),confirmed:true}})
+  if(workspace!==activeAccount.value?.id)return
+  advanceOrder.value='';advanceRef.value='';advanceGross.value='';advanceNote.value='';advanceConfirm.value=false
+  success.value=l({lo:'ບັນທຶກເງິນສຳຮອງແລ້ວ',th:'บันทึกเงินสำรองแล้ว',en:'Advance recorded'});await load()
+ }catch{error.value=l({lo:'ບັນທຶກບໍ່ໄດ້. ກວດບິນຕີກັບແລະຫຼັກຖານ.',th:'บันทึกไม่ได้ ตรวจบิลตีกลับและหลักฐานจริง',en:'Not recorded. Verify return and payment evidence.'})}
+ finally{saving.value=false}
+}
+watch(()=>activeAccount.value?.id,()=>{revision++;loaded.value=false;orders.value=[];batches.value=[];advances.value=[];supplemental.value=[];advanceOrder.value='';advanceRef.value='';advanceGross.value='';advanceNote.value='';advanceConfirm.value=false;selected.value=[];provider.value='';reference.value='';bankReference.value='';net.value='';confirm.value=false;error.value='';success.value='';void load()})
 onMounted(()=>void load())
 </script>
 <template>
@@ -83,7 +111,36 @@ onMounted(()=>void load())
    </label>
    <v-btn v-if="candidates.length<matching.length" variant="text" block @click="limit+=50">{{l({lo:'ເບິ່ງເພີ່ມ',th:'ดูเพิ่มเติม',en:'Show more'})}} · {{candidates.length}} / {{matching.length}}</v-btn>
   </div>
-  <div v-if="selected.length&&view==='pending'" class="sheet">
+  <section v-if="view==='pending'&&provider==='Anousith Express'" class="sheet">
+   <h2>{{l({lo:'ເງິນອື່ນໃນບິນໂອນດຽວກັນ',th:'เงินประเภทอื่นในยอดโอนเดียวกัน',en:'Other funds in this transfer'})}}</h2>
+   <p class="muted">{{l({lo:'ເງິນສຳຮອງຄືນ ແລະບິນນອກລະບົບ ບໍ່ແມ່ນຍອດຂາຍ. ກວດເອກະສານຈິງກ່ອນ.',th:'เงินคืนจากที่ร้านสำรองและบิลนอกระบบไม่ใช่ยอดขาย ต้องมีหลักฐานจริง',en:'Advance recovery and external bills are not sales. Verify actual evidence first.'})}}</p>
+   <div v-for="x in supplemental" :key="x.key" class="line">
+    <div class="fields">
+    <label>{{l({lo:'ປະເພດເງິນ',th:'ประเภทเงิน',en:'Funding source'})}}<select v-model="x.source" @change="x.advanceId='';x.tracking='';x.grossLak=''"><option value="merchant_advance">{{l({lo:'ເງິນສຳຮອງຄືນ',th:'เงินสำรองคืน',en:'Advance recovery'})}}</option><option value="external">{{l({lo:'ບິນນອກ Packdee',th:'บิลนอก Packdee',en:'External-only bill'})}}</option></select></label>
+    <label v-if="x.source==='merchant_advance'">{{l({lo:'ລາຍການເງິນສຳຮອງ',th:'รายการเงินสำรอง',en:'Advance'})}}<select v-model="x.advanceId" @change="chooseAdvance(x)"><option value="">—</option><option v-for="a in openAdvances" :key="a.id" :value="a.id">{{a.tracking}} · {{money(a.grossLak-a.recoveredLak)}}</option></select></label>
+    <label>Tracking<input v-model.trim="x.tracking" :readonly="x.source==='merchant_advance'" inputmode="numeric"></label>
+    <label>{{l({lo:'ເລກອ້າງອີງລາຍການ',th:'เลขอ้างอิงรายการจริง',en:'Statement line reference'})}}<input v-model.trim="x.reference" maxlength="120"></label>
+    <label>{{l({lo:'ຫຼັກຖານແຫຼ່ງເງິນ',th:'หลักฐานที่มาของเงิน',en:'Funding evidence'})}}<input v-model.trim="x.evidenceNote" maxlength="500"></label>
+    <label>{{l({lo:'ຍອດເຕັມ',th:'ยอดเต็ม',en:'Gross'})}}<input v-model="x.grossLak" type="number" min="1" step="1"></label>
+    <label>{{l({lo:'ຄ່າສົ່ງຫັກ',th:'ค่าส่งหัก',en:'Freight'})}}<input v-model="x.freightLak" type="number" min="0" step="1"></label>
+    <label>{{l({lo:'ຄ່າທຳນຽມຫັກ',th:'ค่าธรรมเนียมหัก',en:'Fee'})}}<input v-model="x.feeLak" type="number" min="0" step="1"></label>
+    </div>
+    <strong>{{money(supplementNet(x))}}</strong><v-btn variant="text" @click="supplemental=supplemental.filter(y=>y.key!==x.key)">{{l({lo:'ເອົາອອກ',th:'นำออก',en:'Remove'})}}</v-btn>
+   </div><v-btn variant="outlined" @click="addSupplement">{{l({lo:'ເພີ່ມລາຍການ',th:'เพิ่มรายการ',en:'Add component'})}}</v-btn>
+  </section>
+  <section v-if="view==='advance'" class="sheet">
+   <h2>{{l({lo:'ບັນທຶກເງິນຮ້ານສຳຮອງ',th:'บันทึกเงินที่ร้านสำรองจ่าย',en:'Record merchant advance'})}}</h2>
+   <p class="muted">{{l({lo:'ບັນທຶກສະເພາະເງິນຈ່າຍຈິງສຳລັບບິນຕີກັບ. ບໍ່ແມ່ນຄຳສັ່ງໂອນ.',th:'บันทึกเฉพาะเงินจ่ายจริงของบิลตีกลับ ไม่ใช่คำสั่งโอนเงิน',en:'Record actual paid advances for returned parcels only. This does not transfer funds.'})}}</p>
+   <form @submit.prevent="saveAdvance"><div class="fields">
+    <label>{{l({lo:'ບິນຕີກັບ',th:'บิลตีกลับ',en:'Returned parcel'})}}<select v-model="advanceOrder" required><option value="">—</option><option v-for="o in returnOrders" :key="o.id" :value="o.id">{{o.deliveryTracking}} · {{o.orderNumber}}</option></select></label>
+    <label>{{l({lo:'ເລກອ້າງອີງຈ່າຍ',th:'เลขอ้างอิงจ่ายเงิน',en:'Payment reference'})}}<input v-model.trim="advanceRef" maxlength="120" required></label>
+    <label>{{l({lo:'ວັນຈ່າຍ',th:'วันที่จ่าย',en:'Payment date'})}}<input v-model="advanceDate" type="date" required></label>
+    <label>{{l({lo:'ຈຳນວນ LAK',th:'ยอดเงิน LAK',en:'Amount LAK'})}}<input v-model="advanceGross" type="number" min="1" step="1" required></label>
+    <label>{{l({lo:'ຫຼັກຖານຈ່າຍຈິງ',th:'หลักฐานจ่ายเงินจริง',en:'Payment evidence'})}}<input v-model.trim="advanceNote" maxlength="500" required></label>
+   </div><label class="confirm"><input v-model="advanceConfirm" type="checkbox">{{l({lo:'ຢືນຢັນຈ່າຍຈິງແລ້ວ',th:'ยืนยันว่าจ่ายเงินจริงแล้ว',en:'I verified the actual outflow'})}}</label><v-btn type="submit" color="primary" :disabled="!returnOrders.length||!validAdvance||saving">{{l({lo:'ບັນທຶກ',th:'บันทึก',en:'Record'})}}</v-btn></form>
+   <div v-for="a in advances" :key="a.id" class="batch"><div><strong>{{a.tracking}}</strong><small>{{a.reference}} · {{formatBusinessDate(a.occurredAt)}}</small><small>{{l({lo:'ຈ່າຍ',th:'จ่าย',en:'Paid'})}} {{money(a.grossLak)}} · {{l({lo:'ໄດ້ຄືນ',th:'ได้คืน',en:'Recovered'})}} {{money(a.recoveredLak)}}</small></div><strong>{{money(a.grossLak-a.recoveredLak)}}</strong></div>
+  </section>
+  <div v-if="(selected.length||supplemental.length)&&view==='pending'" class="sheet">
    <h2>{{l({lo:'ກະທົບຍອດ',th:'กระทบยอด',en:'Reconcile'})}} · {{selected.length}}</h2>
    <form @submit.prevent="save">
     <div class="fields"><label>{{l({lo:'ເລກບິນສະຫຼຸບ COD',th:'เลขบิลสรุป COD',en:'Carrier statement reference'})}}<input v-model.trim="reference" maxlength="120" required></label><label>{{l({lo:'ເລກອ້າງອີງເງິນໂອນ (ບໍ່ແມ່ນເລກບັນຊີ)',th:'เลขอ้างอิงการโอน (ไม่ใช่เลขบัญชี)',en:'Bank transfer reference (not account number)'})}}<input v-model.trim="bankReference" maxlength="120" required></label><label>{{l({lo:'ວັນທີເງິນເຂົ້າ',th:'วันที่เงินเข้า',en:'Date received'})}}<input v-model="transferDate" type="date" required></label></div>
@@ -91,7 +148,7 @@ onMounted(()=>void load())
      <div class="fields"><label>{{l({lo:'COD ທີ່ເກັບໄດ້',th:'COD ที่เก็บได้',en:'Gross collected'})}}<input v-model="line.grossLak" type="number" min="1" :max="outstanding(lineOrder(line.orderId)!)" step="1" required></label><label>{{l({lo:'ຄ່າສົ່ງທີ່ຫັກຈາກຍອດ',th:'ค่าส่งที่หักจากยอด',en:'Freight deducted'})}}<input v-model="line.freightLak" type="number" min="0" step="1" required></label><label>{{l({lo:'ຄ່າທຳນຽມທີ່ຫັກ',th:'ค่าธรรมเนียมที่หัก',en:'Fees deducted'})}}<input v-model="line.feeLak" type="number" min="0" step="1" required></label></div>
      <v-btn variant="text" size="small" @click="selected=selected.filter(x=>x.orderId!==line.orderId)">{{l({lo:'ເອົາອອກ',th:'นำออก',en:'Remove'})}}</v-btn>
     </div>
-    <div class="totals"><span>{{l({lo:'COD ລວມ',th:'COD รวม',en:'Gross'})}}</span><strong>{{money(totals.gross)}}</strong><span>{{l({lo:'ຫັກຄ່າສົ່ງ + ທຳນຽມ',th:'หักค่าส่ง + ค่าธรรมเนียม',en:'Deductions'})}}</span><strong>{{money(totals.freight+totals.fee)}}</strong><span>{{l({lo:'ຄຳນວນຍອດສຸດທິ',th:'ยอดสุทธิที่คำนวณ',en:'Expected net'})}}</span><strong>{{money(expected)}}</strong></div>
+    <div class="totals"><span>{{l({lo:'COD ລວມ',th:'COD รวม',en:'Gross'})}}</span><strong>{{money(totals.gross)}}</strong><span>{{l({lo:'ຫັກຄ່າສົ່ງ + ທຳນຽມ',th:'หักค่าส่ง + ค่าธรรมเนียม',en:'Deductions'})}}</span><strong>{{money(totals.freight+totals.fee)}}</strong><span>{{l({lo:'ຄຳນວນຍອດສຸດທິ',th:'ยอดสุทธิที่คำนวณ',en:'Expected net'})}}</span><strong>{{money(expected)}}</strong><span v-if="supplemental.length">{{l({lo:'ເງິນອື່ນ (ບໍ່ແມ່ນຍອດຂາຍ)',th:'เงินอื่น (ไม่ใช่ยอดขาย)',en:'Other funds (not revenue)'})}}</span><strong v-if="supplemental.length">{{money(supplementTotal)}}</strong></div>
     <label>{{l({lo:'ຍອດເງິນທີ່ເຂົ້າທະນາຄານແທ້',th:'ยอดเงินที่เข้าธนาคารจริง',en:'Actual bank receipt'})}}<input v-model="net" type="number" min="1" step="1" required></label>
     <p v-if="net!==''&&Number(net)!==expected" role="alert" class="muted">{{l({lo:'ຍອດບໍ່ກົງ, ກວດລາຍການກ່ອນບັນທຶກ.',th:'ยอดไม่ตรง ตรวจสอบก่อนบันทึก',en:'Net differs from the listed amount. Reconcile before saving.'})}}</p>
     <label class="confirm"><input v-model="confirm" type="checkbox">{{l({lo:'ຢືນຢັນວ່າກວດເງິນເຂົ້າແທ້ ແລະຍອດກົງກັບບິນ.',th:'ยืนยันว่าเงินเข้าจริงและยอดตรงบิล',en:'I verified the received funds and matching statement.'})}}</label>
@@ -101,7 +158,7 @@ onMounted(()=>void load())
   <div v-if="error||success" role="status" class="sheet">{{error||success}}</div>
   <div v-show="view==='recorded'" class="sheet"><h2>{{l({lo:'ປະຫວັດຍອດຮັບທີ່ບັນທຶກແລ້ວ',th:'ประวัติยอดรับที่บันทึก',en:'Recorded receipts'})}}</h2>
    <NuxtLink v-if="selectedBatch" :to="{path:'/orders/cod-remittances',query:{view:'recorded'}}">{{l({lo:"ເບິ່ງບິນທັງໝົດ",th:"ดูบิลทั้งหมด",en:"View all receipts"})}}</NuxtLink>
-   <div v-for="b in visibleBatches" :key="b.id" class="batch"><div><strong>{{b.reference}} · {{b.provider}}</strong><small>{{formatBusinessDate(b.transferredAt)}} · {{b.lines?.length||0}} Order · {{l({lo:'Owner ຢືນຢັນ',th:'Owner ยืนยัน',en:'Owner confirmed'})}}</small></div><strong>{{money(b.netLak)}}</strong></div>
+   <div v-for="b in visibleBatches" :key="b.id" class="batch"><div><strong>{{b.reference}} · {{b.provider}}</strong><small>{{formatBusinessDate(b.transferredAt)}} · {{b.lines?.length||0}} Order · {{l({lo:'Owner ຢືນຢັນ',th:'Owner ยืนยัน',en:'Owner confirmed'})}}</small></div><strong>{{money(b.bankNetLak||b.netLak)}}</strong><small v-if="b.supplemental?.length">COD: {{money(b.netLak)}} · {{l({lo:"ສຳຮອງຄືນ",th:"สำรองคืน",en:"Advance"})}} {{money(b.advanceNetLak||0)}} · {{l({lo:"ນອກລະບົບ",th:"นอกระบบ",en:"External"})}} {{money(b.externalNetLak||0)}}</small></div>
    <p v-if="loaded&&!visibleBatches.length&&!busy" class="muted">{{l({lo:'ຍັງບໍ່ມີຍອດຮັບທີ່ກວດບັນທຶກແລ້ວ.',th:'ยังไม่มียอดรับที่ตรวจและบันทึก',en:'No reconciled receipts recorded.'})}}</p>
   </div>
  </section>

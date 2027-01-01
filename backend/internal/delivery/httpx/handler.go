@@ -268,6 +268,8 @@ func (h *Handler) App() *fiber.App {
 	auth.Get("/api/v1/orders/cash-export", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.exportCash)
 	auth.Get("/api/v1/orders/cash-overview", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.cashOverview)
 	auth.Post("/api/v1/orders/cash-events", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.recordMoney)
+	auth.Get("/api/v1/orders/cod-advances", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.listCODAdvances)
+	auth.Post("/api/v1/orders/cod-advances", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.recordCODAdvance)
 	auth.Get("/api/v1/orders/cod-remittances", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.listCODRemittances)
 	auth.Post("/api/v1/orders/cod-remittances", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.recordCODRemittance)
 	auth.Get("/api/v1/orders/return-inspections", requireAccount(h.auth, "orders:read"), h.warehouseOperation, h.listReturnInspections)

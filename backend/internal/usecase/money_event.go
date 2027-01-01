@@ -104,6 +104,13 @@ func (u *Orders) RecordMoney(ctx context.Context, a, actor string, in MoneyInput
 		if e := openCashDate(tx, a, in.Date); e != nil {
 			return e
 		}
+		var advanceCount int64
+		if e := tx.Model(&db.CODAdvance{}).Where("account_id=? AND reference=?", a, in.Reference).Count(&advanceCount).Error; e != nil {
+			return e
+		}
+		if advanceCount > 0 {
+			return ErrMoneyConflict
+		}
 		out = db.MoneyEvent{ID: uuid.NewString(), AccountID: a, CreatorID: actor, Kind: in.Kind, Reference: in.Reference, Category: in.Category, Method: in.Method, Currency: in.Currency, AmountMinor: in.AmountMinor, OccurredAt: at, Note: in.Note, Fingerprint: fingerprint}
 		if in.Kind != "expense" {
 			var order db.OrderModel
@@ -138,12 +145,17 @@ func (u *Orders) RecordMoney(ctx context.Context, a, actor string, in MoneyInput
 }
 
 type CashTotals struct {
-	Currency      string `json:"currency"`
-	ReceiptsMinor int64  `json:"receiptsMinor"`
-	RefundsMinor  int64  `json:"refundsMinor"`
-	ExpenseMinor  int64  `json:"expenseMinor"`
-	CODNetMinor   int64  `json:"codNetMinor"`
-	NetFlowMinor  int64  `json:"netFlowMinor"`
+	Currency               string `json:"currency"`
+	ReceiptsMinor          int64  `json:"receiptsMinor"`
+	RefundsMinor           int64  `json:"refundsMinor"`
+	ExpenseMinor           int64  `json:"expenseMinor"`
+	AdvancePaidMinor       int64  `json:"advancePaidMinor"`
+	AdvanceRecoveryMinor   int64  `json:"advanceRecoveryMinor"`
+	AdvanceDeductionsMinor int64  `json:"advanceDeductionsMinor"`
+	ExternalCODMinor       int64  `json:"externalCodMinor"`
+	BankCODMinor           int64  `json:"bankCodMinor"`
+	CODNetMinor            int64  `json:"codNetMinor"`
+	NetFlowMinor           int64  `json:"netFlowMinor"`
 }
 type CashExpenseCategory struct {
 	Currency    string `json:"currency"`
@@ -214,9 +226,21 @@ func (u *Orders) CashOverview(ctx context.Context, a, from, through string) (Cas
 	if out.CODSettled.GrossLAK > 0 {
 		row("LAK").CODNetMinor = out.CODSettled.NetLAK
 	}
+	mixed, e := codAdvanceSummary(g, a, start, end)
+	if e != nil {
+		return out, e
+	}
+	if mixed.BankNetLAK > 0 || mixed.AdvancePaidLAK > 0 {
+		r := row("LAK")
+		r.AdvancePaidMinor = mixed.AdvancePaidLAK
+		r.AdvanceRecoveryMinor = mixed.AdvanceNetLAK
+		r.AdvanceDeductionsMinor = mixed.AdvanceDeductionsLAK
+		r.ExternalCODMinor = mixed.ExternalNetLAK
+		r.BankCODMinor = mixed.BankNetLAK
+	}
 	for _, currency := range []string{"LAK", "THB", "USD"} {
 		if r := total[currency]; r != nil {
-			r.NetFlowMinor = r.ReceiptsMinor + r.CODNetMinor - r.RefundsMinor - r.ExpenseMinor
+			r.NetFlowMinor = r.ReceiptsMinor + r.CODNetMinor + r.AdvanceRecoveryMinor - r.AdvancePaidMinor - r.RefundsMinor - r.ExpenseMinor
 			out.Totals = append(out.Totals, *r)
 		}
 	}

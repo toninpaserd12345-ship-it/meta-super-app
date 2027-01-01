@@ -21,7 +21,7 @@ func TestCODRemittanceDB(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = g.AutoMigrate(&db.OrderModel{}, &db.CashDayClose{}, &db.CODRemittanceBatch{}, &db.CODRemittanceLine{}, &db.MoneyEvent{}); e != nil {
+	if e = g.AutoMigrate(&db.OrderModel{}, &db.CashDayClose{}, &db.CODRemittanceBatch{}, &db.CODRemittanceLine{}, &db.CODAdvance{}, &db.CODSupplementLine{}, &db.MoneyEvent{}); e != nil {
 		t.Fatal(e)
 	}
 	ctx := context.Background()

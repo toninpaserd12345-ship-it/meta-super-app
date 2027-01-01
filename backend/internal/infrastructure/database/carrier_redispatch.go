@@ -16,6 +16,10 @@ type CarrierRedispatch struct {
 	ReceiverPhone      string                  `json:"receiverPhone"`
 	DestinationBranch  string                  `json:"destinationBranch"`
 	DestinationAddress string                  `json:"destinationAddress"`
+	CurrentStatus      string                  `json:"currentStatus,omitempty"`
+	CurrentFulfillment string                  `json:"currentFulfillment,omitempty"`
+	LastCheckedAt      *time.Time              `json:"lastCheckedAt,omitempty"`
+	NextCheckAt        *time.Time              `gorm:"index" json:"-"`
 	Status             string                  `json:"status"`
 	ObservedAt         time.Time               `json:"observedAt"`
 	ActorID            string                  `json:"actorId"`

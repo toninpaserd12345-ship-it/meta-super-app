@@ -87,23 +87,44 @@ func (u *Anousith) ProcessTracking(ctx context.Context) error {
 		}
 		return nil
 	})
-	if e != nil || len(links) == 0 {
+	if e != nil {
 		return e
 	}
-	a := links[0].AccountID
+	var children []db.CarrierRedispatch
+	// Use the same paced carrier read, not a second call for every child.
+	if len(links) > 0 {
+		children, e = claimRedispatchTracking(g, now, links[0].AccountID, links[0].Merchant, 100-len(links))
+	} else {
+		children, e = claimRedispatchTracking(g, now, "", "", 100)
+	}
+	if e != nil {
+		return e
+	}
+	if len(links) == 0 && len(children) == 0 {
+		return nil
+	}
+	a, merchant := "", ""
+	if len(links) > 0 {
+		a, merchant = links[0].AccountID, links[0].Merchant
+	} else {
+		a, merchant = children[0].AccountID, children[0].Merchant
+	}
 	session, token, e := u.session(g, a)
 	if e != nil {
 		return nil
 	}
-	if session.Merchant != links[0].Merchant {
+	if session.Merchant != merchant {
 		return nil
 	}
 	if e = checkCooldown(g, a); e != nil {
 		return nil
 	}
-	ids := make([]string, 0, len(links))
+	ids := make([]string, 0, len(links)+len(children))
 	for _, l := range links {
 		ids = append(ids, l.Tracking)
+	}
+	for _, child := range children {
+		ids = append(ids, child.Tracking)
 	}
 	statuses, e := u.api.TrackMany(ctx, session.Merchant, token, ids)
 	if persist := saveCooldown(g, a, e); persist != nil {
@@ -118,6 +139,11 @@ func (u *Anousith) ProcessTracking(ctx context.Context) error {
 	for _, link := range links {
 		status := statuses[link.Tracking]
 		if e = u.applyTrackingBatch(ctx, session, link, status, now); e != nil {
+			return e
+		}
+	}
+	for _, child := range children {
+		if e = u.applyRedispatchTracking(ctx, session, child, statuses[child.Tracking], now); e != nil {
 			return e
 		}
 	}

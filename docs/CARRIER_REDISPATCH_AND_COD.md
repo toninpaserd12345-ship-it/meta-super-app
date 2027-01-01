@@ -30,3 +30,9 @@ A carrier may manually re-key a returned Packdee parcel, redirect it to a differ
 ## Implementation checkpoint (2027-01-01)
 - Mixed COD arithmetic/source validation is implemented in `backend/internal/usecase/cod_mixed_validation.go`; isolated Go test passes. This is intentionally not wired into posting: no carrier evidence/authentication, advance ledger, atomic bank reference reconciliation, cash reporting or Web workflow yet. Do not deploy as a completed feature.
 - QA approach: group compatible implementation work first, run the automated suite once per batch, fix failures, then perform targeted end-to-end Web checks on critical cash, stock and shipment paths before release.
+
+## Integrated development batch (2027-01-01)
+- Owner-only advance ledger and mixed bank receipt transaction, using exact returned original tracking, actual carrier snapshots for external lines, manual funding-source/payment evidence, unique references, and separate customer COD/advance/external totals. Cash statement, cash close and CSV preserve the distinction; unknown sources and unsupported amounts cannot post. Existing legacy batch customer net remains unchanged.
+- Replacement tracking now shares the paced verified carrier tracking worker; original association status remains immutable; latest status is shown separately. No inferred sale or custody change.
+- Actual web recheck: 27 summary bills (2026-12-02–2027-01-01); one transferred summary shows one parcel, carrier COD 290,000 LAK and separate 9,000 LAK parcel fee. A separate fee is not necessarily deducted from this bank transfer. Provider settlement/funding-source API and actual bank receipts still required for automated reconciliation; do not import these historical bills as Packdee sales.
+- No real payment, settlement posting, parcel creation, or customer send was performed. QA uses disposable storage, and live web reads are genuine.

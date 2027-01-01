@@ -49,7 +49,7 @@ type Link = { id: string; number: string }
 type Overview = {
  carrierFollowups?:{days3:number;days5:number;days7:number;returning:number}
  dailyDispatch?:{date:string;newOrders:number;packedToday:number;sentToday:number;pickupToday:number;awaitPacking:number;packedAwaitingHandoff:number;carrierAwaiting:number;carrierOrigin:number;carrierTransit:number;carrierDestination:number;carrierDelivered:number;carrierReturning:number}
-  capital: {stockMinor:number;knownStockUnits:number;unknownStockUnits:number;supplierOutstandingMinor:number;supplierOverdueMinor:number;nextDueDate?:string;codOutstandingLak:number;unreadLeadAlerts:number;openOlderThan3Days:number}
+  capital: {stockMinor:number;knownStockUnits:number;unknownStockUnits:number;supplierOutstandingMinor:number;supplierOverdueMinor:number;nextDueDate?:string;codOutstandingLak:number;advanceOutstandingLak?:number;unreadLeadAlerts:number;openOlderThan3Days:number}
   funnel?: {rows:{channel:string;conversations:number;convertedConversations:number;orders:number;delivered:number;settled:number}[];unanswered30Days?:number}
   filter: typeof filters
   generatedAt: string
@@ -231,6 +231,7 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
           {label:tr('ທຶນສາງທີ່ຢືນຢັນ','ทุนสต็อกที่ยืนยัน','Verified stock value'),value:money(snapshot.capital.stockMinor,snapshot.filter.currency)},
           {label:tr('ຍອດຄ້າງ Supplier','ยอดค้าง Supplier','Supplier payable'),value:money(snapshot.capital.supplierOutstandingMinor,snapshot.filter.currency)},
           {label:tr('COD ຄ້າງຮັບ','COD ค้างรับ','COD outstanding'),value:money(snapshot.capital.codOutstandingLak,'LAK')},
+          {label:tr('ເງິນສຳຮອງຄ້າງຄືນ','เงินสำรองรอคืน','Unrecovered advance'),value:money(snapshot.capital.advanceOutstandingLak||0,'LAK')},
           {label:tr('ໜີ້ເກີນກຳນົດ','หนี้เกินกำหนด','Overdue payable'),value:money(snapshot.capital.supplierOverdueMinor,snapshot.filter.currency)}
         ]"/>
         <p class="owner-note">{{tr('ສິນຄ້າບໍ່ຮູ້ທຶນ','สินค้าไม่ทราบต้นทุน','Units with unknown cost')}}: {{snapshot.capital.unknownStockUnits}} · {{tr('ກຳນົດຈ່າຍ','กำหนดจ่าย','Next due')}}: {{snapshot.capital.nextDueDate||'—'}}</p>

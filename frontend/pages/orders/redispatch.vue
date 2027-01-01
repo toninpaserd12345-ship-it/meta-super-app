@@ -5,7 +5,7 @@ definePageMeta({middleware:'auth'})
 const {can,activeAccount}=useAuth(),{l}=useLocale(),route=useRoute()
 if(!can('orders:read'))throw createError({statusCode:403})
 const canAssociate=computed(()=>can('orders:update')&&can('settings:update'))
-type Child={id:string;tracking:string;parentTracking:string;receiverName:string;receiverPhone:string;destinationBranch:string;destinationAddress?:string;status:string;observedAt:string;items?:{orderItemId:string;quantity:number}[]}
+type Child={id:string;tracking:string;parentTracking:string;receiverName:string;receiverPhone:string;destinationBranch:string;destinationAddress?:string;status:string;currentStatus?:string;currentFulfillment?:string;lastCheckedAt?:string;observedAt:string;items?:{orderItemId:string;quantity:number}[]}
 const order=shallowRef<Order>(),children=shallowRef<Child[]>([]),preview=shallowRef<Child>()
 const tracking=ref(''),quantities=ref<Record<string,number>>({}),confirmed=ref(false)
 const busy=ref(false),saving=ref(false),loading=ref(false),problem=ref(''),done=ref('')
@@ -82,9 +82,10 @@ async function save(){
    <h2>{{l({lo:'ບິນສົ່ງໃໝ່',th:'บิลส่งใหม่',en:'Replacement history'})}} · {{children.length}}</h2>
    <p v-if="!children.length" class="muted">{{l({lo:'ຍັງບໍ່ມີ Tracking ສົ່ງໃໝ່',th:'ยังไม่มี Tracking ส่งใหม่',en:'No replacement tracking yet'})}}</p>
    <article v-for="c in children" :key="c.id" class="history-row">
-    <strong class="tracking">{{c.tracking}}</strong><span>{{statusText(c.status)}}</span><div>{{c.receiverName}} · {{c.receiverPhone}}</div><div>{{c.destinationBranch}}</div><small v-if="c.destinationAddress">{{c.destinationAddress}}</small>
+    <strong class="tracking">{{c.tracking}}</strong><span>{{statusText(c.currentStatus||c.status)}}</span><div>{{c.receiverName}} · {{c.receiverPhone}}</div><div>{{c.destinationBranch}}</div><small v-if="c.destinationAddress">{{c.destinationAddress}}</small>
     <small v-for="i in c.items||[]" :key="i.orderItemId">{{order?.items?.find(x=>x.id===i.orderItemId)?.productName||i.orderItemId}} × {{i.quantity}}</small>
-    <small>{{l({lo:'ສະຖານະເມື່ອບັນທຶກ',th:'สถานะตอนบันทึก',en:'Status at association'})}} · {{new Date(c.observedAt).toLocaleDateString()}}</small>
+    <small v-if="c.lastCheckedAt">{{l({lo:'ກວດກັບຂົນສົ່ງລ່າສຸດ',th:'ตรวจจากขนส่งล่าสุด',en:'Last carrier check'})}} · {{new Date(c.lastCheckedAt).toLocaleString()}}</small>
+    <small>{{l({lo:'ສະຖານະເມື່ອບັນທຶກ',th:'สถานะตอนบันทึก',en:'Status at association'})}} · {{statusText(c.status)}} · {{new Date(c.observedAt).toLocaleDateString()}}</small>
    </article>
   </section>
  </main>

@@ -124,7 +124,11 @@ func (u *Orders) ExportCash(ctx context.Context, a, from, through string) ([]byt
 	if e = g.Where("account_id=? AND transferred_at>=? AND transferred_at<?", a, st, end).Order("transferred_at,created_at").Limit(10001).Find(&batches).Error; e != nil {
 		return nil, e
 	}
-	if len(events) > 10000 || len(batches) > 10000 {
+	var advances []db.CODAdvance
+	if e = g.Where("account_id=? AND occurred_at>=? AND occurred_at<?", a, st, end).Order("occurred_at,created_at").Limit(10001).Find(&advances).Error; e != nil {
+		return nil, e
+	}
+	if len(events) > 10000 || len(batches) > 10000 || len(advances) > 10000 {
 		return nil, ErrMoneyEvidence
 	}
 	b := bytes.Buffer{}
@@ -137,8 +141,17 @@ func (u *Orders) ExportCash(ctx context.Context, a, from, through string) ([]byt
 		}
 		_ = w.Write([]string{r.OccurredAt.In(zone).Format(time.DateOnly), "owner_cash_ledger", r.Kind, safeCSV(r.Reference), order, r.Currency, strconv.FormatInt(r.AmountMinor, 10), "", "", safeCSV(r.Note)})
 	}
+	for _, r := range advances {
+		_ = w.Write([]string{r.OccurredAt.In(zone).Format(time.DateOnly), safeCSV(r.Provider), "merchant_advance_out", safeCSV(r.Reference), r.OrderID, "LAK", strconv.FormatInt(-r.GrossLAK, 10), "", "", safeCSV(r.EvidenceNote)})
+	}
 	for _, r := range batches {
 		_ = w.Write([]string{r.TransferredAt.In(zone).Format(time.DateOnly), safeCSV(r.Provider), "cod_remittance_net", safeCSV(r.Reference), "", "LAK", strconv.FormatInt(r.NetLAK, 10), strconv.FormatInt(r.GrossLAK, 10), strconv.FormatInt(r.FreightLAK+r.FeeLAK, 10), ""})
+		if r.AdvanceGrossLAK > 0 {
+			_ = w.Write([]string{r.TransferredAt.In(zone).Format(time.DateOnly), safeCSV(r.Provider), "merchant_advance_recovery_net", safeCSV(r.Reference), "", "LAK", strconv.FormatInt(r.AdvanceNetLAK, 10), strconv.FormatInt(r.AdvanceGrossLAK, 10), strconv.FormatInt(r.AdvanceDeductionsLAK, 10), ""})
+		}
+		if r.ExternalNetLAK > 0 {
+			_ = w.Write([]string{r.TransferredAt.In(zone).Format(time.DateOnly), safeCSV(r.Provider), "external_cod_reference_only", safeCSV(r.Reference), "", "LAK", "", "", "", strconv.FormatInt(r.ExternalNetLAK, 10)})
+		}
 	}
 	w.Flush()
 	if w.Error() != nil {

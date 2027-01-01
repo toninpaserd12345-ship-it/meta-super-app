@@ -15,17 +15,22 @@ import (
 type ProfitStatementFilter = AttributionFilter
 
 type ProfitStatementCash struct {
-	Receipts         int64 `json:"receipts"`
-	Refunds          int64 `json:"refunds"`
-	CODGross         int64 `json:"codGross"`
-	CODNet           int64 `json:"codNet"`
-	Overhead         int64 `json:"overhead"`
-	Inventory        int64 `json:"inventory"`
-	AdsPayments      int64 `json:"adsPayments"`
-	ShippingPayments int64 `json:"shippingPayments"`
-	Capex            int64 `json:"capex"`
-	Unclassified     int64 `json:"unclassified"`
-	Net              int64 `json:"net"`
+	Receipts          int64 `json:"receipts"`
+	Refunds           int64 `json:"refunds"`
+	CODGross          int64 `json:"codGross"`
+	AdvancePaid       int64 `json:"advancePaid"`
+	AdvanceRecovery   int64 `json:"advanceRecovery"`
+	AdvanceDeductions int64 `json:"advanceDeductions"`
+	ExternalCOD       int64 `json:"externalCod"`
+	BankCOD           int64 `json:"bankCod"`
+	CODNet            int64 `json:"codNet"`
+	Overhead          int64 `json:"overhead"`
+	Inventory         int64 `json:"inventory"`
+	AdsPayments       int64 `json:"adsPayments"`
+	ShippingPayments  int64 `json:"shippingPayments"`
+	Capex             int64 `json:"capex"`
+	Unclassified      int64 `json:"unclassified"`
+	Net               int64 `json:"net"`
 }
 
 type ProfitStatementCohort struct {
@@ -95,11 +100,24 @@ func (u *Orders) ProfitStatement(ctx context.Context, account string, f ProfitSt
 				return err
 			}
 			out.Cash.CODGross, out.Cash.CODNet = period.Gross, period.Net
+			mixed, e := codAdvanceSummary(tx, account, start, end)
+			if e != nil {
+				return e
+			}
+			out.Cash.AdvancePaid = mixed.AdvancePaidLAK
+			out.Cash.AdvanceRecovery = mixed.AdvanceNetLAK
+			out.Cash.AdvanceDeductions = mixed.AdvanceDeductionsLAK
+			out.Cash.ExternalCOD = mixed.ExternalNetLAK
+			out.Cash.BankCOD = mixed.BankNetLAK
+			if mixed.AdvanceDeductionsLAK > 0 {
+				out.Missing["advance_deduction_review"]++
+			}
+
 		}
 		for _, event := range events {
 			out.addCash(event)
 		}
-		out.Cash.Net = out.Cash.Receipts + out.Cash.CODNet - out.Cash.Refunds - out.Cash.Overhead - out.Cash.Capex - out.Cash.Inventory - out.Cash.AdsPayments - out.Cash.ShippingPayments - out.Cash.Unclassified
+		out.Cash.Net = out.Cash.Receipts + out.Cash.CODNet + out.Cash.AdvanceRecovery - out.Cash.AdvancePaid - out.Cash.Refunds - out.Cash.Overhead - out.Cash.Capex - out.Cash.Inventory - out.Cash.AdsPayments - out.Cash.ShippingPayments - out.Cash.Unclassified
 		if err := loadStatementCohort(tx, account, orders, &out); err != nil {
 			return err
 		}
