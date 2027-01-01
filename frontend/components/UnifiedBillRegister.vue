@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {businessDateKey,formatBusinessDateTime} from '~/utils/business-time'
 import {carrierStatusLabels} from '~/utils/carrier-status'
-import {billSearch,unifiedBills,billStage,unifiedVisibleBill,salesHistoryOrders,linkedCarrierOrder,carrierHandoffRows,type BillStage,type CarrierBill,type CODBill,type BillRow} from '~/utils/unified-bills'
+import {billSearch,unifiedBills,billStage,unifiedVisibleBill,salesHistoryOrders,linkedCarrierOrder,carrierHandoffRows,carrierReceiptState,type BillStage,type CarrierBill,type CODBill,type BillRow} from '~/utils/unified-bills'
 import {openParcelLabels,closeParcelLabels,uniqueLabels,eligibleCarrierLabel,validCarrierTracking,type ParcelLabel} from '~/utils/parcel-label'
 import type {Order} from '~/types/automation'
 const BillLink=resolveComponent('NuxtLink')
@@ -56,7 +56,7 @@ const localProducts=(p:CarrierBill)=>localOrder(p)?.items||[]
 const handoffRows=computed(()=>carrierHandoffRows(scopedOrders.value,scope.value==='activity'?parcels.value:[],handoffDay.value,businessDateKey,handoffBasis.value))
 const handoffCounts=computed(()=>Object.fromEntries(['all','confirmed','waiting','unverified'].map(k=>[k,handoffRows.value.filter(r=>k==='all'||r.state===k).length])))
 const handoffVisible=computed(()=>handoffRows.value.filter(r=>handoffFilter.value==='all'||r.state===handoffFilter.value))
-const baseRows=computed(()=>rows.value.filter(r=>unifiedVisibleBill(r,kind.value,rows.value)&&(carrier.value==='all'||rowCarrier(r)===carrier.value)&&(!receivedDay.value||r.kind==='parcel'&&!!r.parcel.originReceiveDate&&businessDateKey(r.parcel.originReceiveDate)===receivedDay.value)&&(billSearch(r,search.value)||r.kind==='parcel'&&localProducts(r.parcel).some(i=>[i.productName,i.productCode,i.color,i.size].some(v=>String(v||'').toLowerCase().includes(search.value.trim().toLowerCase()))))))
+const baseRows=computed(()=>rows.value.filter(r=>unifiedVisibleBill(r,kind.value,rows.value)&&(carrier.value==='all'||rowCarrier(r)===carrier.value)&&(!receivedDay.value||r.kind==='parcel'&&carrierReceiptState(r.parcel)==='confirmed'&&!!r.parcel.originReceiveDate&&businessDateKey(r.parcel.originReceiveDate)===receivedDay.value)&&(billSearch(r,search.value)||r.kind==='parcel'&&localProducts(r.parcel).some(i=>[i.productName,i.productCode,i.color,i.size].some(v=>String(v||'').toLowerCase().includes(search.value.trim().toLowerCase()))))))
 const stageCounts=computed(()=>Object.fromEntries(stageOptions.value.map(o=>[o.value,baseRows.value.filter(r=>o.value==='all'||billStage(r)===o.value).length])))
 const filtered=computed(()=>baseRows.value.filter(r=>stage.value==='all'||billStage(r)===stage.value))
 const visible=computed(()=>filtered.value.slice(0,limit.value))
@@ -160,7 +160,7 @@ const sourceLink=(p:CarrierBill)=>({path:'/orders/carrier-inbox',query:{from:app
      <div class="bill-headline"><strong>{{rowTitle(r)}}</strong><span class="bill-stage" :data-stage="billStage(r)">{{posOnly&&r.kind==='order'?paymentStatus(r.order):rowStatus(r)}}</span></div>
      <small>{{typeLabel(r.kind)}} · {{r.kind==='order'?r.order.orderNumber:r.kind==='parcel'?r.parcel.trackingId||r.parcel._id:r.batch.provider}}<template v-if="r.kind==='parcel'"> · {{parcelSource(r.parcel)}}<template v-if="r.parcel.linkedOrderNumber"> · {{r.parcel.linkedOrderNumber}}</template></template></small>
      <template v-if="r.kind==='parcel'">
-      <small v-if="r.parcel.originReceiveDate">{{t('ສາຂາຮັບ','สาขารับ','Branch received')}} · {{formatBusinessDateTime(r.parcel.originReceiveDate)}}</small>
+      <small v-if="r.parcel.originReceiveDate">{{carrierReceiptState(r.parcel)==='confirmed'?t('ສາຂາຮັບ','สาขารับ','Branch received'):t('ວັນທີລາຍງານ','วันที่รายงาน','Reported date')}} · {{formatBusinessDateTime(r.parcel.originReceiveDate)}}</small>
       <small v-if="r.parcel.parentTracking">{{t('ຈາກບິນເດີມ','จากบิลเดิม','Original parcel')}} · {{r.parcel.parentTracking}}</small>
       <small v-if="r.parcel.observedAt">{{t('ກວດລ່າສຸດ','ตรวจล่าสุด','Last verified')}} · {{formatBusinessDateTime(r.parcel.observedAt)}}</small>
       <small v-if="r.parcel.receiverName||r.parcel.receiverPhone">{{[r.parcel.receiverName,r.parcel.receiverPhone].filter(Boolean).join(' · ')}}</small>

@@ -50,6 +50,7 @@ export function linkedCarrierOrder(p:CarrierBill, orders:Order[]):Order|undefine
 }
 export function carrierReceiptState(p:CarrierBill|undefined):'confirmed'|'waiting'|'unverified' {
  if(!p)return 'unverified'
+ if(p.itemStatus==='LOCKED')return 'unverified'
  if(p.originReceiveDate&&!p.statusOnly&&!p.requestedOnly&&Number.isFinite(Date.parse(p.originReceiveDate))){return p.itemStatus==='REQUESTED'?'unverified':'confirmed'}
  // A request is not an acknowledgment by the branch.
  if(p.itemStatus==='REQUESTED')return 'waiting'

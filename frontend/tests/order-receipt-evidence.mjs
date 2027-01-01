@@ -152,3 +152,5 @@ assert.equal(carrierHandoffRows([issuedOnly],[realParcel],'2027-01-01',s=>s.slic
 assert.equal(carrierHandoffRows([issuedOnly],[realParcel],'2027-01-01',s=>s.slice(0,10),'handoff').length,0)
 assert.equal(carrierReceiptState({...realParcel,itemStatus:'REQUESTED'}),'unverified')
 console.log('PASS issue-day and physical handoff-day cohorts are separate')
+
+assert.equal(carrierReceiptState({...realParcel,itemStatus:'LOCKED'}),'unverified')
