@@ -8,6 +8,7 @@ definePageMeta({ middleware: 'auth' })
 const { can, activeAccount } = useAuth()
 const { l, locale } = useLocale()
 const router = useRouter()
+const route = useRoute()
 
 if (!can('customers:read')) throw createError({ statusCode: 403 })
 
@@ -158,7 +159,9 @@ const updatingStatusId = ref<string | null>(null)
 // Filtering & Search
 const searchQuery = ref('')
 useListViewMemory('leads',()=>({search:searchQuery.value}),state=>{searchQuery.value=state.search})
-const selectedStatus = ref('all')
+const selectedStatus = ref(route.query.filter==='unread'?'unread':'all')
+watch(()=>route.query.filter, value=>{selectedStatus.value=value==='unread'?'unread':'all';if(value==='unread')searchQuery.value=''})
+if(route.query.filter==='unread')searchQuery.value=''
 const selectedSource = ref('all')
 const leadLimit=ref(60)
 watch([searchQuery,selectedStatus,selectedSource],()=>{leadLimit.value=60})
@@ -166,7 +169,9 @@ watch(()=>activeAccount.value?.id,()=>{purchaseConfirmation.value=null;settingsD
 
 const filteredLeads = computed(() => {
   let list = leads.value
-  if (selectedStatus.value !== 'all') {
+  if (selectedStatus.value === 'unread') {
+    list = list.filter(l => !l.alertRead)
+  } else if (selectedStatus.value !== 'all') {
     list = list.filter(l => (l.status || 'new').toLowerCase() === selectedStatus.value)
   }
   if (selectedSource.value !== 'all') {
@@ -187,7 +192,7 @@ const filteredLeads = computed(() => {
 
 const shownLeads=computed(()=>filteredLeads.value.slice(0,leadLimit.value))
 const statusCounts = computed(() => {
-  const counts: Record<string, number> = { all: leads.value.length }
+  const counts: Record<string, number> = { all: leads.value.length, unread: leads.value.filter(l=>!l.alertRead).length }
   for (const opt of STATUS_OPTIONS) counts[opt.key] = 0
   for (const lead of leads.value) {
     const st = (lead.status || 'new').toLowerCase()
@@ -316,14 +321,14 @@ onUnmounted(() => {
     </v-alert>
 
     <section v-if="!pending&&!error" class="lead-summary" aria-label="Lead status">
-      <button v-for="opt in [{key:'all',label:{lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'}}, ...STATUS_OPTIONS.filter(opt=>['new','pending_payment','purchased'].includes(opt.key))]" :key="opt.key" type="button" :aria-pressed="selectedStatus===opt.key" @click="selectedStatus=opt.key"><small>{{l(opt.label)}}</small><strong>{{statusCounts[opt.key]||0}}</strong></button>
+      <button v-for="opt in [{key:'all',label:{lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'}}, {key:'unread',label:{lo:'ຍັງບໍ່ກວດ',th:'ยังไม่ตรวจ',en:'Unreviewed'}}, ...STATUS_OPTIONS.filter(opt=>['pending_payment','purchased'].includes(opt.key))]" :key="opt.key" type="button" :aria-pressed="selectedStatus===opt.key" @click="selectedStatus=opt.key"><small>{{l(opt.label)}}</small><strong>{{statusCounts[opt.key]||0}}</strong></button>
     </section>
     <!-- Main Content Panel -->
     <section class="leads-main-panel">
       <!-- Search & Filter Controls -->
       <AppListControls v-model:search="searchQuery" v-model:filter="selectedStatus"
         :search-label="l({lo:'ຄົ້ນຫາ Lead',th:'ค้นหา Lead',en:'Search leads'})"
-        :options="[{value:'all',label:l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'})}, ...STATUS_OPTIONS.map(option => ({value:option.key,label:l(option.label)}))]"/>
+        :options="[{value:'all',label:l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'})}, {value:'unread',label:l({lo:'ຍັງບໍ່ກວດ',th:'ยังไม่ตรวจ',en:'Unreviewed'})}, ...STATUS_OPTIONS.map(option => ({value:option.key,label:l(option.label)}))]"/>
 
       <!-- Lead Cards / List -->
       <v-progress-linear v-if="pending" indeterminate class="my-4"/>

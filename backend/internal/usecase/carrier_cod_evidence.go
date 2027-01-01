@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	carrier "github.com/meta-super-app/backend/internal/infrastructure/anousith"
@@ -19,11 +20,13 @@ type CODReference struct {
 	Kind        string `json:"kind"`
 }
 type CarrierCODEvidence struct {
-	Batches    carrier.CODBundlePage      `json:"batches"`
-	Batch      *carrier.CODBundle         `json:"batch,omitempty"`
-	Items      *carrier.CODBundleItemPage `json:"items,omitempty"`
-	References map[string]CODReference    `json:"references,omitempty"`
-	CheckedAt  time.Time                  `json:"checkedAt"`
+	Batches          carrier.CODBundlePage      `json:"batches"`
+	Batch            *carrier.CODBundle         `json:"batch,omitempty"`
+	Items            *carrier.CODBundleItemPage `json:"items,omitempty"`
+	References       map[string]CODReference    `json:"references,omitempty"`
+	DetailSource     string                     `json:"detailSource,omitempty"`
+	DetailObservedAt *time.Time                 `json:"detailObservedAt,omitempty"`
+	CheckedAt        time.Time                  `json:"checkedAt"`
 }
 
 func (u *Anousith) CODEvidence(ctx context.Context, a, mode, batchID string, from, through time.Time, offset int) (CarrierCODEvidence, error) {
@@ -70,8 +73,21 @@ func (u *Anousith) CODEvidence(ctx context.Context, a, mode, batchID string, fro
 				return out, e
 			}
 			detail, e := u.api.CODBundleItems(ctx, token, c.Merchant, batchID, offset)
-			if e = finish(e); e != nil {
-				return out, e
+			if upstream := finish(e); upstream != nil {
+				if !errors.Is(upstream, carrier.QueryGraphQL) {
+					return out, upstream
+				}
+				// When the carrier's detail resolver rejects the read, use only an exact
+				// complete match from the merchant's already imported carrier evidence.
+				cached, observed, cacheErr := codSnapshotItems(g, a, c.Merchant, c.Revision, batches.Rows[0], offset)
+				if cacheErr != nil {
+					return out, upstream
+				}
+				detail = cached
+				out.DetailSource = "carrier_snapshot"
+				out.DetailObservedAt = &observed
+			} else {
+				out.DetailSource = "live"
 			}
 			out.Batch = &batches.Rows[0]
 			out.Items = &detail
@@ -123,4 +139,45 @@ func codReferences(g *gorm.DB, a, merchant string, rows []carrier.CODBundleItem)
 		}
 	}
 	return out, nil
+}
+
+// Read-only fallback for a carrier-owned batch already authorized through the
+// live list. Never synthesize a parcel, post money, or return partial matches.
+func codSnapshotItems(g *gorm.DB, account, merchant, revision string, batch carrier.CODBundle, offset int) (carrier.CODBundleItemPage, time.Time, error) {
+	out := carrier.CODBundleItemPage{Rows: []carrier.CODBundleItem{}}
+	if batch.ItemCount == nil || *batch.ItemCount <= 0 || *batch.ItemCount > 100000 || offset < 0 || offset%carrier.CODPageSize != 0 {
+		return out, time.Time{}, carrier.Missing
+	}
+	var snapshots []db.CarrierParcelSnapshot
+	q := g.Where("account_id=? AND provider=? AND merchant=? AND revision=?", account, "Anousith Express", merchant, revision).Where("convert_from(data,'UTF8')::jsonb->>'billNumber' = ?", batch.ID)
+	if err := q.Order("parcel_id asc").Limit(int(*batch.ItemCount) + 1).Find(&snapshots).Error; err != nil {
+		return out, time.Time{}, err
+	}
+	if len(snapshots) != int(*batch.ItemCount) {
+		return out, time.Time{}, carrier.Missing
+	}
+	seen := map[string]bool{}
+	var oldest time.Time
+	text := func(value *string) string {
+		if value == nil {
+			return ""
+		}
+		return *value
+	}
+	for i, snap := range snapshots {
+		var r carrier.MerchantParcel
+		if json.Unmarshal(snap.Data, &r) != nil || r.Customer.ID.String() != merchant || r.ID.String() != snap.ParcelID || r.TrackingID == "" || r.TrackingID != snap.Tracking || seen[snap.Tracking] || r.BillNumber != batch.ID || r.RequestedOnly || r.StatusOnly || r.InvalidMonetaryFields || snap.LastSeenAt.IsZero() {
+			return carrier.CODBundleItemPage{}, time.Time{}, carrier.QueryDecode
+		}
+		seen[snap.Tracking] = true
+		if oldest.IsZero() || snap.LastSeenAt.Before(oldest) {
+			oldest = snap.LastSeenAt
+		}
+		if i < offset || i >= offset+carrier.CODPageSize {
+			continue
+		}
+		out.Rows = append(out.Rows, carrier.CODBundleItem{ID: snap.ParcelID, Tracking: snap.Tracking, ItemName: r.ItemName, ValueKIP: r.ItemValueKIP, RealKIP: r.RealItemValueKIP, ValueTHB: r.ItemValueTHB, ValueUSD: r.ItemValueUSD, PackagePrice: r.PackagePrice, ChargeOnShop: r.ChargeOnShop, OriginReceiveDate: text(r.OriginReceiveDate), SendCompleteDate: text(r.SendCompleteDate)})
+	}
+	out.Total = len(snapshots)
+	return out, oldest, nil
 }
