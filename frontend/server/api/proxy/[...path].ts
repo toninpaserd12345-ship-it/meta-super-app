@@ -22,6 +22,7 @@ export default defineEventHandler(async (event) => {
     }
     if(/^api\/v1\/warehouses\/[^/]+\/anousith-origin$/.test(path)){requireClaim(context,'settings:update');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
     if(/^api\/v1\/orders\/[^/]+\/packing$/.test(path)){requireClaim(context,'orders:update');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
+    if(/^api\/v1\/orders\/[^/]+\/cancel$/.test(path)){requireClaim(context,'orders:delete');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
     if(/^api\/v1\/orders\/[^/]+\/anousith\/(selected-tracking|route-sync)$/.test(path)){requireClaim(context,'orders:update');requireClaim(context,'settings:update');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
     if(path==='api/v1/chat/read')requireClaim(context,'pages:read')
     if(path==='api/v1/anousith/inbox'||path==='api/v1/orders/customer-history')requireClaim(context,'orders:read')

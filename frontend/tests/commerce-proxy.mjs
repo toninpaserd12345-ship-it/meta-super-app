@@ -9,12 +9,14 @@ const mock=createServer(async(req,res)=>{
   res.setHeader('Content-Type','application/json')
   const send=data=>res.end(JSON.stringify(data))
   if(req.url==='/auth/me' && req.headers.authorization==='Bearer test-session') return send({accounts:[{account:{id:'local'},claims:['*']}]})
+  if(req.url==='/auth/me' && req.headers.authorization==='Bearer staff-session') return send({accounts:[{account:{id:'local'},claims:['orders:read','orders:update']}]})
   if(req.url==='/checkout/'+token && !req.headers.authorization) return send(req.method==='POST'?{status:token}:{name:'Synthetic'})
   if(req.url==='/status/'+token && !req.headers.authorization){res.setHeader('Content-Type','text/plain');return res.end('shipping')}
   if(req.headers['x-account-id']==='local'){
     if(req.url==='/api/v1/anousith/requested?date=2030-12-31')return send([])
     if(req.url==='/api/v1/anousith/verification')return send({verified:true})
     if(req.url==='/api/v1/anousith/branches?refresh=1')return send({branches:[]})
+    if(req.url==='/api/v1/orders/'+token+'/cancel' && req.method==='PUT')return send({id:token,fulfillmentStatus:'cancelled'})
     if(req.url==='/api/v1/orders/'+token+'/status' && req.method==='PUT'){
       let raw=''
       for await(const chunk of req)raw+=chunk
@@ -71,6 +73,11 @@ try{
   assert.equal((await (await call('/api/anousith/session')).json()).state,'connected')
   const draft=await fetch(origin+'/api/proxy/api/v1/orders/'+token+'/status',{method:'PUT',headers:{cookie:'app_session=test-session; active_account=local','content-type':'application/json','x-packdee-workspace':'local'},body:JSON.stringify({branchId:'2',shipmentDraft:{originBranchId:'1'}})})
   assert.deepEqual(await draft.json(),{origin:'1',destination:'2'})
+  const cancellation=(session,workspace)=>fetch(origin+'/api/proxy/api/v1/orders/'+token+'/cancel',{method:'PUT',headers:{cookie:'app_session='+session+'; active_account=local','content-type':'application/json',...(workspace?{'x-packdee-workspace':workspace}:{})},body:'{}'})
+  assert.equal((await cancellation('staff-session','local')).status,403)
+  assert.equal((await cancellation('test-session','foreign')).status,403)
+  assert.equal((await cancellation('test-session','')).status,403)
+  assert.deepEqual(await (await cancellation('test-session','local')).json(),{id:token,fulfillmentStatus:'cancelled'})
   const login={workspace:'local',username:'02000000000',password:'synthetic-password'}
   assert.equal((await call('/api/anousith/session',login,'foreign')).status,403)
   assert.deepEqual(await (await call('/api/anousith/session',login)).json(),{state:'connected'})

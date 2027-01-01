@@ -8,6 +8,7 @@ import (
 	"github.com/meta-super-app/backend/internal/infrastructure/database"
 	"github.com/meta-super-app/backend/internal/usecase"
 	"strconv"
+	"strings"
 )
 
 func (h *Handler) listOrders(c fiber.Ctx) error {
@@ -112,6 +113,9 @@ func (h *Handler) updateOrderStatus(c fiber.Ctx) error {
 	if err := c.Bind().JSON(&in); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid request body"})
 	}
+	if in.FulfillmentStatus != nil && strings.TrimSpace(*in.FulfillmentStatus) == "cancelled" && !accountCan(c, "orders:delete") {
+		return fail(c, 403, "order_cancel_forbidden", "You do not have permission to cancel this order.")
+	}
 	in.ActorID = userID(c)
 	order, err := h.Orders.UpdateOrderStatus(c.Context(), accountID, id, in)
 	if err != nil {
@@ -119,6 +123,30 @@ func (h *Handler) updateOrderStatus(c fiber.Ctx) error {
 			return warehouseScopeError(c, err)
 		}
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(orderForRole(c, order))
+}
+
+func (h *Handler) cancelOrder(c fiber.Ctx) error {
+	accountID := c.Locals("accountID").(string)
+	cancelled := "cancelled"
+	order, err := h.Orders.UpdateOrderStatus(c.Context(), accountID, c.Params("id"), usecase.UpdateOrderStatusInput{ActorID: userID(c), FulfillmentStatus: &cancelled})
+	if errors.Is(err, usecase.ErrWarehouseScopeDenied) {
+		return warehouseScopeError(c, err)
+	}
+	if err != nil {
+		code := "order_cancel_rejected"
+		switch {
+		case errors.Is(err, usecase.ErrCancellationStockEvidence):
+			code = "order_stock_evidence_missing"
+		case errors.Is(err, usecase.ErrCancellationHandoff):
+			code = "order_already_handed_off"
+		case errors.Is(err, usecase.ErrCancellationCarrier):
+			code = "order_carrier_exists"
+		case errors.Is(err, usecase.ErrRemittanceConflict):
+			code = "order_cod_recorded"
+		}
+		return fail(c, 409, code, err.Error())
 	}
 	return c.JSON(orderForRole(c, order))
 }

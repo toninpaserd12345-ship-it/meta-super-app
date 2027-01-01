@@ -886,6 +886,18 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 			return err
 		}
 
+		if in.FulfillmentStatus != nil && strings.TrimSpace(*in.FulfillmentStatus) == "cancelled" {
+			// Cancellation is an explicit, standalone accounting-safe operation.
+			// Other order fields, payment, and freight are never changed here.
+			if in.RememberOrigin || in.ShipmentDraft != nil || in.CarrierCategoryID != nil || in.BranchID != nil || in.ActualShipping != nil || in.Fees != nil || in.LabelURL != nil || in.PaymentStatus != nil || in.PaymentMethod != nil || in.DeliveryCourier != nil || in.DeliveryTracking != nil || in.Notes != nil || in.ReturnFee != nil || in.CODTransferStatus != nil {
+				return ErrCancellationSeparate
+			}
+			if order.FulfillmentStatus == "cancelled" {
+				return nil // idempotent replay, no second movement or audit event
+			}
+			return cancelOrderWithEvidence(tx, accountID, order, in.ActorID)
+		}
+
 		// Legacy imported shipments can already have a verified registry even if
 		// the old application did not persist carrier_sync_state.
 		if order.CarrierSyncState == "" && (in.FulfillmentStatus != nil && strings.TrimSpace(*in.FulfillmentStatus) != order.FulfillmentStatus || in.ShipmentDraft != nil || in.DeliveryTracking != nil && strings.TrimSpace(*in.DeliveryTracking) != order.DeliveryTracking || in.DeliveryCourier != nil && strings.TrimSpace(*in.DeliveryCourier) != order.DeliveryCourier) {
@@ -908,19 +920,7 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 				return errors.New("Anousith must confirm shipment status; use carrier sync")
 			}
 		}
-		if in.FulfillmentStatus != nil && *in.FulfillmentStatus == "cancelled" && order.FulfillmentStatus != "cancelled" {
-			// Cancellation must never restock goods already physically handed over,
-			// or void a shipment or merchant advance without verified provider evidence.
-			if carrierHandedOff(order) || order.FulfillmentStatus != "pending" && order.FulfillmentStatus != "confirmed" {
-				return errors.New("physical fulfillment already started; record return and refund separately")
-			}
-			if order.CarrierSyncState != "" || order.CarrierSubmittedAt != nil || order.CarrierParcelID != "" || order.DeliveryCourier == "Anousith Express" && order.DeliveryTracking != "" {
-				return errors.New("cancel carrier parcel before cancelling order")
-			}
-			if order.CODMerchantAdvanceLAK > 0 || order.CODRecordedGrossLAK > 0 || order.CODRecordedNetLAK > 0 {
-				return ErrRemittanceConflict
-			}
-		}
+
 		if order.CODRecordedGrossLAK > 0 {
 			if in.CODTransferStatus != nil && strings.TrimSpace(*in.CODTransferStatus) != order.CODTransferStatus ||
 				in.PaymentStatus != nil && *in.PaymentStatus != order.PaymentStatus ||
@@ -1116,53 +1116,6 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 				return ErrRemittance
 			}
 			updates["cod_transfer_status"] = status
-		}
-
-		// Keep cancellation and stock restoration in the same transaction.
-		if updates["fulfillment_status"] == "cancelled" && oldFulStatus != "cancelled" && order.ExternalStockMode != "already_accounted" {
-			if oldFulStatus != "pending" && oldFulStatus != "confirmed" {
-				return errors.New("physical fulfillment already started; record return and refund separately")
-			}
-			for _, item := range order.Items {
-				if order.RequestKey != nil {
-					var p database.ProductModel
-					if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND id=?", accountID, item.ProductID).First(&p).Error; err != nil {
-						return err
-					}
-					var row database.WarehouseStockModel
-					if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND product_id=? AND warehouse_id=?", accountID, item.ProductID, order.WarehouseID).First(&row).Error; e != nil {
-						return e
-					}
-					if e := RestorePurchaseSKUCost(tx, p, row, item, order.Currency, 0, int64(item.Quantity)); e != nil {
-						return e
-					}
-					sku, e := moveLocationSKU(tx, p, row, item.Color, item.Size, int64(item.Quantity))
-					if e != nil {
-						return e
-					}
-					if sku != "" {
-						if e := tx.Model(&row).Update("sku_stock", sku).Error; e != nil {
-							return e
-						}
-					}
-					if _, err := adjustVariant(tx, p, item.Color, item.Size, item.Quantity); err != nil {
-						return err
-					}
-					if e := movement(tx, accountID, item.ProductID, order.WarehouseID, in.ActorID, uuid.NewString(), "order_cancelled", order.ID, skuKey(item.Color, item.Size), int64(item.Quantity), row.Quantity+int64(item.Quantity)); e != nil {
-						return e
-					}
-				}
-				if err := tx.Model(&database.ProductModel{}).
-					Where("id = ? AND account_id = ? AND quantity IS NOT NULL", item.ProductID, accountID).
-					Update("quantity", gorm.Expr("quantity + ?", item.Quantity)).Error; err != nil {
-					return err
-				}
-				if err := tx.Model(&database.WarehouseStockModel{}).
-					Where("account_id = ? AND product_id = ? AND warehouse_id = ?", accountID, item.ProductID, order.WarehouseID).
-					Update("quantity", gorm.Expr("quantity + ?", item.Quantity)).Error; err != nil {
-					return err
-				}
-			}
 		}
 
 		if e := tx.Model(&order).Updates(updates).Error; e != nil {

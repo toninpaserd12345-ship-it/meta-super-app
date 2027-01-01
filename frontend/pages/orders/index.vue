@@ -7,6 +7,7 @@ import {manualRecoveryKey,restoreManualOrder,clearRejectedManual,type PendingMan
 import { validOrderPhone } from "~/utils/order-phone"
 import { compactAddress, addressAfterRoute, openParcelLabels, closeParcelLabels, validCarrierTracking, requiresAnousithTracking, type ParcelLabel } from '~/utils/parcel-label'
 import { customerNotice, officialNoticeBill } from '~/utils/customer-notice'
+import { cancellationBlock } from '~/utils/order-cancellation'
 import { orderReceiptEvidence } from "~/utils/order-receipt-evidence"
 import { conversationKey, platformLabel } from "~/utils/chat-channel"
 import { supportsAutomaticShipping, shippingChoices } from "~/utils/shipping-providers"
@@ -905,7 +906,42 @@ async function syncAnousith(){
   }finally{carrierBusy.value=false}
 }
 const shipmentOrder=ref<Order>()
+const cancelConfirm=ref(false)
+const cancelPanel=ref(false)
+const cancelBlocked=computed(()=>cancellationBlock(shipmentOrder.value,can('orders:delete')))
+const terminalOrder=computed(()=>['cancelled','returned'].includes(shipmentOrder.value?.fulfillmentStatus||''))
+const cancelBlockText=computed(()=>{
+ const messages={
+  terminal:{lo:'ອໍເດີນີ້ສິ້ນສຸດແລ້ວ',th:'ออเดอร์นี้สิ้นสุดแล้ว',en:'This order is closed.'},
+  handoff:{lo:'ມອບເຄື່ອງແລ້ວ. ໃຫ້ກວດຮັບເຄື່ອງຄືນ.',th:'ส่งมอบสินค้าแล้ว ให้จัดการรับคืนสินค้า',en:'Already handed over. Record the physical return.'},
+  carrier:{lo:'ມີບິນຂົນສົ່ງ. ກວດກັບຂົນສົ່ງກ່ອນ.',th:'มีบิลขนส่งแล้ว ต้องตรวจสอบกับขนส่งก่อน',en:'Carrier bill exists. Reconcile with the carrier first.'},
+  cod:{lo:'ມີເງິນ COD ທີ່ບັນທຶກແລ້ວ. ກວດການເງິນກ່ອນ.',th:'มีเงิน COD บันทึกไว้แล้ว ต้องกระทบยอดก่อน',en:'COD money is recorded. Reconcile it first.'},
+  permission:{lo:'ບໍ່ມີສິດຍົກເລີກ',th:'ไม่มีสิทธิ์ยกเลิก',en:'Cancellation permission required.'}
+ }
+ return cancelBlocked.value?l(messages[cancelBlocked.value]):''
+})
+async function cancelLocalOrder(){
+ const order=shipmentOrder.value, workspace=activeAccount.value?.id
+ if(!order||!workspace||cancelBlocked.value||!cancelConfirm.value||updatingStatus.value||carrierBusy.value)return
+ updatingStatus.value=true
+ notice.value=''
+ try {
+  const saved=await $fetch<Order>('/api/proxy/api/v1/orders/'+encodeURIComponent(order.id)+'/cancel',{method:'PUT',retry:0,body:{},headers:{'X-Packdee-Workspace':workspace}})
+  if(activeAccount.value?.id!==workspace)return
+  if(saved.fulfillmentStatus!=='cancelled')throw new Error('not confirmed')
+  shipmentOrder.value=saved;statusForm.fulfillmentStatus='cancelled';cancelPanel.value=false;cancelConfirm.value=false;statusDialog.value=false
+  noticeType.value='success';notice.value=l({lo:'ຍົກເລີກແລ້ວ. ປະຫວັດເງິນບໍ່ປ່ຽນ.',th:'ยกเลิกแล้ว ประวัติเงินยังคงเดิม',en:'Cancelled. Payment history preserved.'})
+  try{await refresh()}catch{}
+ }catch(err:any){
+  if(activeAccount.value?.id!==workspace)return
+  const code=err?.data?.data?.code||err?.data?.error?.code||err?.data?.code
+  noticeType.value='error'
+  notice.value=code==='order_stock_evidence_missing'?l({lo:'ບໍ່ພົບຫຼັກຖານຕັດ Stock. ກວດປະຫວັດສາງກ່ອນ.',th:'ไม่พบหลักฐานตัด Stock เดิม กรุณาตรวจประวัติคลังก่อน',en:'Original stock deduction could not be verified. Review stock history first.'}):l({lo:'ຍັງບໍ່ຢືນຢັນການຍົກເລີກ. ກວດສະຖານະໃໝ່ກ່ອນລອງ.',th:'ยังไม่ยืนยันการยกเลิก ตรวจสถานะล่าสุดก่อนลองอีกครั้ง',en:'Cancellation not confirmed. Refresh the order before retrying.'})
+  try{await refresh();const current=orders.value.find(o=>o.id===order.id);if(current){shipmentOrder.value=current; statusForm.fulfillmentStatus=current.fulfillmentStatus;if(current.fulfillmentStatus==='cancelled'){cancelPanel.value=false;cancelConfirm.value=false;noticeType.value='success';notice.value=l({lo:'ຢືນຢັນຍົກເລີກແລ້ວ',th:'ยืนยันการยกเลิกแล้ว',en:'Cancellation confirmed.'})}}}catch{}
+ }finally{updatingStatus.value=false}
+}
 function openStatusModal(order: Order) {
+  cancelPanel.value=false;cancelConfirm.value=false
   notice.value=''
   editMode.value=needsCOD(order)?'payment':'tracking'
   shipmentOrder.value=order
@@ -921,7 +957,7 @@ function openStatusModal(order: Order) {
 }
 
 async function saveStatusUpdate() {
-  if (!statusForm.orderId) return
+  if (!statusForm.orderId || cancelPanel.value) return
   if (statusForm.deliveryCourier==='Anousith Express' && statusForm.deliveryTracking.trim() && statusForm.deliveryTracking.trim()!==shipmentOrder.value?.deliveryTracking) {
     carrierNotice.value=l({lo:'ກົດກວດພັດສະດຸກ່ອນບັນທຶກ Tracking',th:'ตรวจสอบเลขพัสดุก่อนบันทึก',en:'Verify the carrier tracking number before saving.'})
     return
@@ -938,7 +974,7 @@ async function saveStatusUpdate() {
         returnFee:shipment.returnFee === '' ? undefined : Number(shipment.returnFee),
         codTransferStatus:shipment.codTransferStatus || undefined,
         paymentStatus: statusForm.paymentStatus,
-        fulfillmentStatus: statusForm.fulfillmentStatus,
+        fulfillmentStatus: terminalOrder.value||statusForm.fulfillmentStatus===shipmentOrder.value?.fulfillmentStatus?undefined:statusForm.fulfillmentStatus,
         branchId:statusForm.deliveryCourier==='Anousith Express'?shipment.branch:'',
         carrierCategoryId:statusForm.deliveryCourier==='Anousith Express'?shipment.category:'',
         deliveryCourier: statusForm.deliveryCourier,
@@ -1533,15 +1569,15 @@ async function saveStatusUpdate() {
           <p v-if="providerLocked&&shipmentOrder" class="text-caption" role="status">{{visibleFulfillment(shipmentOrder)}} · {{l({lo:'ລໍຂົນສົ່ງຢືນຢັນສະຖານະ. ກົດ Sync ເພື່ອກວດ.',th:'รอขนส่งยืนยันสถานะ กด Sync เพื่อตรวจ',en:'Carrier confirms status. Sync to check.'})}}</p>
           <v-select
             v-model="statusForm.fulfillmentStatus"
-            :disabled="providerLocked"
+            :disabled="providerLocked||terminalOrder"
             :items="[
               { value: 'pending', label: l({ lo: 'ລໍຖ້າດຳເນີນການ (Pending)', th: 'รอดำเนินการ (Pending)', en: 'Pending' }) },
               { value: 'confirmed', label: l({ lo: 'ຢືນຢັນແລ້ວ / ຕຽມແພັກ (Confirmed)', th: 'ยืนยันแล้ว / เตรียมแพ็ค (Confirmed)', en: 'Confirmed' }) },
               { value: 'shipping', label: l({ lo: 'ກຳລັງຈັດສົ່ງ (Shipping)', th: 'กำลังจัดส่ง (Shipping)', en: 'Shipping' }) },
               { value: 'returned', label:'Returned' },
               { value: 'delivered', label: l({ lo: 'ຈັດສົ່ງສຳເລັດ (Delivered)', th: 'จัดส่งสำเร็จ (Delivered)', en: 'Delivered' }) },
-              { value: 'cancelled', label: l({ lo: 'ຍົກເລີກອໍເດີ (Cancelled - ຄືນສະຕ໋ອກ)', th: 'ยกเลิกออเดอร์ (Cancelled - คืนสต็อก)', en: 'Cancelled (Auto Stock Restore)' }) },
-            ].filter(item=>!supportsAutomaticShipping(statusForm.deliveryCourier)||providerLocked||['pending','confirmed','cancelled'].includes(item.value))"
+              { value: 'cancelled', label: l({ lo: 'ຍົກເລີກແລ້ວ', th: 'ยกเลิกแล้ว', en: 'Cancelled' }) },
+            ].filter(item=>(item.value!=='cancelled'||shipmentOrder?.fulfillmentStatus==='cancelled')&&(!supportsAutomaticShipping(statusForm.deliveryCourier)||providerLocked||['pending','confirmed','cancelled'].includes(item.value)))"
             item-title="label"
             item-value="value"
             :label="l({ lo: 'ສະຖານະການຈັດສົ່ງ', th: 'สถานะการจัดส่ง', en: 'Fulfillment Status' })"
@@ -1550,18 +1586,18 @@ async function saveStatusUpdate() {
             variant="outlined"
           />
 
-          <v-alert
-            v-if="statusForm.fulfillmentStatus === 'cancelled'"
-            type="warning"
-            variant="tonal"
-            class="mb-3 text-caption"
-          >
-            {{ l({
-              lo: ' ໝາຍເຫດ: ເມື່ອປ່ຽນເປັນ "ຍົກເລີກອໍເດີ", ລະບົບຈະຄືນຈຳນວນສິນຄ້າກັບເຂົ້າສາງອັດຕະໂນມັດ.',
-              th: ' หมายเหตุ: เมื่อเปลี่ยนเป็น "ยกเลิกออเดอร์" ระบบจะคืนจำนวนสินค้ากลับเข้าคลังอัตโนมัติ',
-              en: ' Note: Cancelling will automatically restore deducted stock back to the warehouse.',
-            }) }}
-          </v-alert>
+          <div v-if="can('orders:delete') && shipmentOrder" class="mb-3">
+            <v-btn v-if="!cancelBlocked&&!cancelPanel" type="button" variant="text" color="error" prepend-icon="mdi-close-circle-outline" @click="cancelPanel=true;cancelConfirm=false">{{l({lo:'ຍົກເລີກອໍເດີ',th:'ยกเลิกออเดอร์',en:'Cancel order'})}}</v-btn>
+            <p v-else-if="cancelBlocked" class="text-caption" role="status">{{ cancelBlockText }}</p>
+            <v-alert v-if="cancelPanel&&!cancelBlocked" type="warning" variant="tonal">
+              <strong>{{l({lo:'ຍືນຍັນການຍົກເລີກ',th:'ยืนยันการยกเลิก',en:'Confirm cancellation'})}}</strong>
+              <p>{{l({lo:'ລະບົບຄືນ Stock ທີ່ຕັດຈິງເທື່ອດຽວ. ບໍ່ຍົກເລີກບິນຂົນສົ່ງ ຫຼື ຄືນເງິນອັດຕະໂນມັດ.',th:'คืนเฉพาะ Stock ที่ตัดจริงหนึ่งครั้ง ไม่ยกเลิกบิลขนส่งหรือคืนเงินอัตโนมัติ',en:'Restore verified deducted stock once. No carrier cancellation or automatic refund.'})}}</p>
+              <p v-if="shipmentOrder.paymentStatus==='paid'||Number(shipmentOrder.prepaidAmount||0)>0">{{l({lo:'ມີເງິນຮັບແລ້ວ. ຕ້ອງບັນທຶກການຄືນເງິນຈິງແຍກຕ່າງຫາກ.',th:'รับเงินแล้ว ต้องบันทึกการคืนเงินจริงแยกต่างหาก',en:'Payment already received. Record any actual refund separately.'})}}</p>
+              <v-checkbox v-model="cancelConfirm" hide-details :label="l({lo:'ເຄື່ອງຍັງຢູ່ໃນຮ້ານ',th:'ยืนยันสินค้ายังอยู่ที่ร้าน',en:'Goods are still in the shop'})"/>
+              <v-btn variant="text" :disabled="updatingStatus" @click="cancelPanel=false;cancelConfirm=false">{{l({lo:'ກັບຄືນ',th:'ย้อนกลับ',en:'Back'})}}</v-btn>
+              <v-btn type="button" color="error" :loading="updatingStatus" :disabled="!cancelConfirm||updatingStatus||carrierBusy" @click="cancelLocalOrder">{{l({lo:'ຢືນຢັນຍົກເລີກ',th:'ยืนยันยกเลิก',en:'Confirm cancel'})}}</v-btn>
+            </v-alert>
+          </div>
 
           <v-select
             v-model="statusForm.deliveryCourier"
@@ -1642,7 +1678,7 @@ async function saveStatusUpdate() {
           <v-btn
             color="primary"
             :loading="updatingStatus"
-            :disabled="carrierBusy" @click="saveStatusUpdate"
+            :disabled="carrierBusy||cancelPanel" @click="saveStatusUpdate"
           >
             {{ l({ lo: 'ບັນທຶກ', th: 'บันทึก', en: 'Save' }) }}
           </v-btn>
