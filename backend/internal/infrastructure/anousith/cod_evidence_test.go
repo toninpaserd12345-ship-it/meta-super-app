@@ -138,3 +138,44 @@ func TestCODCurrentDates(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestCODOfficialProjectionRequiresCompleteKnownIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, id, track string
+		total           int
+		fail            bool
+	}{
+		{"valid", "1", "TRACK", 1, false}, {"wrong parcel", "2", "TRACK", 1, true}, {"foreign tracking", "1", "OTHER", 1, true}, {"count mismatch", "1", "TRACK", 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := Client{Transport: loginTransport(func(r *http.Request) (*http.Response, error) {
+				var req struct {
+					OperationName, Query string
+					Variables            struct{ Where map[string]any }
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Fatal(err)
+				}
+				if req.OperationName != "ItemsV2" || req.Query != codOfficialItemsQuery || req.Variables.Where["billNumber"] != float64(456) || req.Variables.Where["isDeleted"] != float64(0) {
+					t.Fatal("incorrect official contract")
+				}
+				body := fmt.Sprintf(`{"data":{"itemsV2":{"total":%d,"data":[{"_id":%q,"trackingId":%q,"itemValueKIP":290000,"realItemValueKIP":290000,"receiverName":"synthetic","receiverPhone":"synthetic"}]}}}`, tc.total, tc.id, tc.track)
+				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}
+			p, e := c.CODBundleItemsOfficial(context.Background(), "fixture", "123", "456", map[string]string{"TRACK": "1"})
+			if tc.fail {
+				if e == nil || len(p.Rows) != 0 {
+					t.Fatal("unverified identity returned")
+				}
+				return
+			}
+			if e != nil || len(p.Rows) != 1 || p.Rows[0].ValueKIP == nil || *p.Rows[0].ValueKIP != 290000 {
+				t.Fatalf("unexpected evidence: %+v %v", p, e)
+			}
+			raw, _ := json.Marshal(p)
+			if strings.Contains(string(raw), "synthetic") {
+				t.Fatal("receiver details leaked")
+			}
+		})
+	}
+}

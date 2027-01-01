@@ -72,14 +72,34 @@ func (u *Anousith) CODEvidence(ctx context.Context, a, mode, batchID string, fro
 			if e = checkCooldown(g, a); e != nil {
 				return out, e
 			}
-			detail, e := u.api.CODBundleItems(ctx, token, c.Merchant, batchID, offset)
+			var detail carrier.CODBundleItemPage
+			var cached carrier.CODBundleItemPage
+			var observed time.Time
+			var cacheErr error
+			if offset == 0 && batches.Rows[0].ItemCount != nil && *batches.Rows[0].ItemCount > 0 && *batches.Rows[0].ItemCount <= carrier.CODPageSize {
+				cached, observed, cacheErr = codSnapshotItems(g, a, c.Merchant, c.Revision, batches.Rows[0], 0)
+			} else {
+				cacheErr = carrier.Missing
+			}
+			if cacheErr == nil {
+				known := make(map[string]string, len(cached.Rows))
+				for _, row := range cached.Rows {
+					known[row.Tracking] = row.ID
+				}
+				detail, e = u.api.CODBundleItemsOfficial(ctx, token, c.Merchant, batchID, known)
+			} else {
+				detail, e = u.api.CODBundleItems(ctx, token, c.Merchant, batchID, offset)
+			}
 			if upstream := finish(e); upstream != nil {
-				if !errors.Is(upstream, carrier.QueryGraphQL) {
+				var detailFailure *carrier.InboxFailure
+				if !errors.Is(upstream, carrier.QueryGraphQL) && !(errors.As(upstream, &detailFailure) && detailFailure.Stage == "cod_items_null") {
 					return out, upstream
 				}
 				// When the carrier's detail resolver rejects the read, use only an exact
 				// complete match from the merchant's already imported carrier evidence.
-				cached, observed, cacheErr := codSnapshotItems(g, a, c.Merchant, c.Revision, batches.Rows[0], offset)
+				if cacheErr != nil {
+					cached, observed, cacheErr = codSnapshotItems(g, a, c.Merchant, c.Revision, batches.Rows[0], offset)
+				}
 				if cacheErr != nil {
 					return out, upstream
 				}

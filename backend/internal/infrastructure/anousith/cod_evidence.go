@@ -45,6 +45,30 @@ const codItemsQuery = `query ItemsV2($limit: Int, $noLimit: Boolean, $skip: Int,
  data { _id trackingId itemName itemValueKIP itemValueTHB itemValueUSD packagePrice realItemValueKIP realItemValueTHB realItemValueUSD sendCompleteDate originReceiveDate isSummary billNumber customerId { id_list } }
  }
 }`
+
+// Exact projection used by the current customer COD detail screen. The receiver fields are discarded, never returned or logged.
+const codOfficialItemsQuery = `query ItemsV2($limit: Int, $noLimit: Boolean, $skip: Int, $orderBy: OrderByItem, $where: ItemV2WhereInput) {
+  itemsV2(limit: $limit, noLimit: $noLimit, skip: $skip, orderBy: $orderBy, where: $where) {
+    total
+    data {
+      _id
+      trackingId
+      itemName
+      itemValueKIP
+      itemValueTHB
+      itemValueUSD
+      packagePrice
+      realItemValueKIP
+      realItemValueTHB
+      realItemValueUSD
+      receiverName
+      receiverPhone
+      sendCompleteDate
+      originReceiveDate
+      isSummary
+    }
+  }
+}`
 const CODPageSize = 100
 
 // No provider mutation, no bank posting, no inferred funding source.
@@ -189,6 +213,19 @@ func (c Client) CODBundles(ctx context.Context, token, merchant, mode, searchID 
 
 // Caller first authorizes this exact batch through CODBundles scoped to its merchant.
 func (c Client) CODBundleItems(ctx context.Context, token, merchant, batchID string, offset int) (CODBundleItemPage, error) {
+	return c.codBundleItems(ctx, token, merchant, batchID, offset, nil)
+}
+
+// Official detail projection has no customer or batch ID fields. The caller must
+// first verify the live merchant batch and provide a complete, independently
+// scoped registry of tracking -> parcel ID from previously synced carrier data.
+func (c Client) CODBundleItemsOfficial(ctx context.Context, token, merchant, batchID string, known map[string]string) (CODBundleItemPage, error) {
+	if len(known) == 0 || len(known) > CODPageSize {
+		return CODBundleItemPage{}, Unavailable
+	}
+	return c.codBundleItems(ctx, token, merchant, batchID, 0, known)
+}
+func (c Client) codBundleItems(ctx context.Context, token, merchant, batchID string, offset int, known map[string]string) (CODBundleItemPage, error) {
 	out := CODBundleItemPage{Rows: []CODBundleItem{}}
 	if token == "" || !codID(merchant) || !codID(batchID) || offset < 0 || offset > 100000 || offset%CODPageSize != 0 {
 		return out, Unavailable
@@ -200,18 +237,28 @@ func (c Client) CODBundleItems(ctx context.Context, token, merchant, batchID str
 			Data  []map[string]json.RawMessage
 		}
 	}
-	err := c.call(ctx, "ItemsV2", codItemsQuery, token, map[string]any{"where": map[string]any{"billNumber": id, "isDeleted": 0}, "orderBy": "sendCompleteDate_DESC", "skip": offset, "limit": CODPageSize}, &response)
+	query := codItemsQuery
+	if known != nil {
+		query = codOfficialItemsQuery
+	}
+	err := c.call(ctx, "ItemsV2", query, token, map[string]any{"where": map[string]any{"billNumber": id, "isDeleted": 0}, "orderBy": "sendCompleteDate_DESC", "skip": offset, "limit": CODPageSize}, &response)
 	if err != nil {
 		return out, &InboxFailure{Stage: "cod_items", Cause: err}
 	}
-	if response.ItemsV2 == nil || response.ItemsV2.Total < 0 || len(response.ItemsV2.Data) > CODPageSize {
+	if response.ItemsV2 == nil {
+		return out, &InboxFailure{Stage: "cod_items_null", Cause: QueryDecode}
+	}
+	if response.ItemsV2.Total < 0 || len(response.ItemsV2.Data) > CODPageSize {
 		return out, &InboxFailure{Stage: "cod_items_response", Cause: QueryDecode}
+	}
+	if known != nil && (response.ItemsV2.Total != len(known) || len(response.ItemsV2.Data) != len(known)) {
+		return out, &InboxFailure{Stage: "cod_items_count", Cause: QueryDecode}
 	}
 	out.Total = response.ItemsV2.Total
 	ids, tracking := map[string]bool{}, map[string]bool{}
 	for _, r := range response.ItemsV2.Data {
 		id, track := inboxText(r["_id"]), strings.TrimSpace(inboxText(r["trackingId"]))
-		if id == "" || track == "" || ids[id] || tracking[track] || codOwner(r["customerId"]) != merchant || inboxText(r["billNumber"]) != batchID {
+		if id == "" || track == "" || ids[id] || tracking[track] || (known == nil && (codOwner(r["customerId"]) != merchant || inboxText(r["billNumber"]) != batchID)) || (known != nil && known[track] != id) {
 			return CODBundleItemPage{}, &InboxFailure{Stage: "cod_items_identity", Cause: QueryDecode}
 		}
 		ids[id] = true
