@@ -56,7 +56,7 @@ type Overview = {
   funnel?: {rows:{channel:string;conversations:number;convertedConversations:number;orders:number;delivered:number;settled:number}[];unanswered30Days?:number}
   filter: typeof filters
   generatedAt: string
-  cohort: { orders: number; delivered: number; returned: number; cancelled: number; netSalesMinor: number; costKnownOrders: number; costEligibleOrders: number; knownProductCostMinor: number; verifiedAdsOrders: number }
+  cohort: { orders: number; delivered: number; completedPOS?:number; completedPickup?:number; completedCarrier?:number; completedOther?:number; returned: number; cancelled: number; netSalesMinor: number; costKnownOrders: number; costEligibleOrders: number; knownProductCostMinor: number; verifiedAdsOrders: number }
   cash?: { receiptsMinor: number; refundsMinor: number; expenseMinor: number; codNetMinor: number; netFlowMinor: number }
   cod: { verifiedGrossLak: number; verifiedNetLak: number; remainingLak: number; legacyOrders: number; legacyGrossLak: number }
   queues: Record<string, { count: number; orders: Link[] | null }>
@@ -141,7 +141,7 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
         <strong class="profit-value">{{actualNet!=null?money(actualNet,snapshot.filter.currency):tr('ລໍກວດ','รอตรวจ','Unverified')}}</strong><v-icon icon="mdi-chevron-right" size="20"/>
       </NuxtLink>
       <section class="owner-at-a-glance" :aria-label="tr('ຍອດສຳຄັນ','ยอดสำคัญ','Key figures')">
-        <NuxtLink :to="orderScopeLink" class="owner-kpi"><span>{{tr('ອໍເດີໃນຊ່ວງນີ້','ออเดอร์ช่วงนี้','Orders in period')}}</span><strong>{{snapshot.cohort.orders}}</strong><small>{{tr('ສົ່ງສຳເລັດ','ส่งสำเร็จ','Delivered')}} {{snapshot.cohort.delivered}}</small></NuxtLink>
+        <NuxtLink :to="orderScopeLink" class="owner-kpi"><span>{{tr('ອໍເດີໃນຊ່ວງນີ້','ออเดอร์ช่วงนี้','Orders in period')}}</span><strong>{{snapshot.cohort.orders}}</strong><small>{{tr('ມອບສິນຄ້າສຳເລັດ','ส่งมอบสินค้าสำเร็จ','Fulfilled')}} {{snapshot.cohort.delivered}}</small></NuxtLink>
         <NuxtLink :to="profitLink" class="owner-kpi"><span>{{tr('ຍອດຂາຍແທ້','ยอดขายจริง','Actual sales')}}</span><strong>{{profit?.collected?money(profit.collected.gross-profit.collected.refunds,snapshot.filter.currency):'—'}}</strong><small>{{tr('ຄາດຄະເນ','ประมาณการ','Forecast')}} {{money(snapshot.cohort.netSalesMinor,snapshot.filter.currency)}}</small></NuxtLink>
         <NuxtLink  :to="cashLink" class="owner-kpi"><span>{{tr('ເງິນຮັບແທ້','เงินได้รับจริง','Actual money received')}}</span><strong>{{profit?.cash?.totalMoneyIn!=null?money(profit.cash.totalMoneyIn,snapshot.filter.currency):'—'}}</strong><small>{{snapshot.cash?tr('ຈາກບັນຊີເງິນຮັບ–ຈ່າຍ','จากบัญชีรับ–จ่าย','From cash ledger'):tr('ຍັງບໍ່ມີຫຼັກຖານ','ยังไม่มีหลักฐาน','No recorded evidence')}}</small></NuxtLink>
         <NuxtLink to="/orders/cod-remittances" class="owner-kpi"><span>{{tr('COD ຄ້າງຮັບປັດຈຸບັນ','COD ค้างรับปัจจุบัน','COD outstanding now')}}</span><strong>{{snapshot.capital?money(snapshot.capital.codOutstandingLak,'LAK'):'—'}}</strong><small>{{tr('ຍອດປັດຈຸບັນທັງຮ້ານ','ยอดปัจจุบันทั้งร้าน','Current workspace balance')}}</small></NuxtLink>
@@ -163,11 +163,13 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
         <p class="owner-note">{{tr('ສະຖານະປັດຈຸບັນຂອງ Order ທີ່ Sync ແລ້ວ · ບໍ່ແມ່ນຍອດມື້ນີ້','สถานะปัจจุบันของออเดอร์ที่ซิงค์แล้ว · ไม่ใช่ยอดวันนี้','Current linked-order status · not daily event counts')}}</p>
         <div class="daily-dispatch-metrics">
           <div><strong>{{snapshot.dailyDispatch.carrierAwaiting}}</strong><span>{{tr('ລໍສາຂາຮັບ','รอสาขารับ','Awaiting branch receipt')}}</span></div>
-          <div><strong>{{snapshot.dailyDispatch.carrierBranchReceived??'—'}}</strong><span>{{tr('ສາຂາຮັບແລ້ວ','สาขารับแล้ว','Branch accepted')}}</span></div>
+          <div><strong>{{snapshot.dailyDispatch.carrierOrigin}}</strong><span>{{tr('ຕົ້ນທາງຮັບແລ້ວ','ต้นทางรับแล้ว','Origin accepted')}}</span></div>
+          <div><strong>{{snapshot.dailyDispatch.carrierTransit}}</strong><span>{{tr('ກຳລັງຂົນສົ່ງ','กำลังขนส่ง','In transit')}}</span></div>
+          <div><strong>{{snapshot.dailyDispatch.carrierDestination}}</strong><span>{{tr('ຮອດປາຍທາງ','ถึงปลายทาง','At destination')}}</span></div>
           <div><strong>{{snapshot.dailyDispatch.carrierDelivered}}</strong><span>{{tr('ສົ່ງສຳເລັດ','ส่งสำเร็จ','Delivered')}}</span></div>
           <div><strong>{{snapshot.dailyDispatch.carrierReturning}}</strong><span>{{tr('ຕີກັບ','ตีกลับ','Returns')}}</span></div>
         </div>
-        <p class="owner-note">{{tr('ສາຂາຮັບແລ້ວລວມບິນທີ່ກຳລັງຂົນສົ່ງ ແລະ ຕີກັບ ຕາມ Anousith','สาขารับแล้วรวมบิลที่กำลังขนส่งและตีกลับตามตัวกรอง Anousith','Branch-received group includes transit and returns, as in Anousith')}}</p>
+
         <NuxtLink to="/orders/carrier-history">{{tr('ບິນເກົ່າ ແລະ Tracking ທັງໝົດ','บิลเก่าและ Tracking ทั้งหมด','All carrier history')}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
       </section>
       <section v-if="snapshot.carrierFollowups" class="owner-panel" data-testid="carrier-followups">
@@ -205,7 +207,11 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
           <h2>{{ tr('ອໍເດີຕາມວັນສ້າງ', 'ออเดอร์ตามวันที่สร้าง', 'Orders by creation date') }}</h2>
           <AppRecordFacts :items="[
             {label:tr('ອໍເດີ', 'ออเดอร์', 'Orders'), value:snapshot.cohort.orders},
-            {label:tr('ສົ່ງສຳເລັດ', 'ส่งสำเร็จ', 'Delivered'), value:snapshot.cohort.delivered},
+            {label:tr('ມອບສິນຄ້າສຳເລັດ', 'ส่งมอบสินค้าสำเร็จ', 'Fulfilled'), value:snapshot.cohort.delivered},
+            {label:'POS',value:snapshot.cohort.completedPOS??'—'},
+            {label:tr('ຮັບເອງ','รับเอง','Store pickup'),value:snapshot.cohort.completedPickup??'—'},
+            {label:'Anousith',value:snapshot.cohort.completedCarrier??'—'},
+            {label:tr('ອື່ນໆ / ລໍກວດ','อื่น ๆ / รอตรวจ','Other / review'),value:snapshot.cohort.completedOther??'—'},
             {label:tr('ຍອດຂາຍຄາດຄະເນ', 'ยอดขายประมาณการ', 'Estimated sales'), value:money(snapshot.cohort.netSalesMinor,snapshot.filter.currency)},
           ]"/>
           <p class="owner-note">{{ tr('ຕີກັບ / ຍົກເລີກ', 'ตีกลับ / ยกเลิก', 'Returned / cancelled') }} {{ snapshot.cohort.returned }} / {{ snapshot.cohort.cancelled }}</p>
@@ -245,7 +251,7 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
         <p class="owner-note">{{tr('ຈັບຄູ່ Page, User ແລະ Channel ທີ່ກົງກັນໃນໄລຍະທີ່ເລືອກ. ເງິນຮັບຕາມຫຼັກຖານຈິງປັດຈຸບັນ. Chat ລວມທັງຮ້ານ.', 'จับคู่ Page, User และ Channel ในช่วงที่เลือก เงินรับตามหลักฐานปัจจุบัน แชทรวมทั้งร้าน', 'Exact page, user and channel match in selected date cohort. Settlement based on current evidence. Conversations are workspace-wide.')}}</p>
         <p v-if="!snapshot.funnel" class="owner-note">{{tr('ຍັງບໍ່ມີແຫຼ່ງຂໍ້ມູນ Chat ທີ່ກວດໄດ້','ยังไม่มีข้อมูล Chat ที่ตรวจสอบได้','Chat evidence unavailable')}}</p>
         <p v-if="snapshot.funnel?.unanswered30Days!=null"><NuxtLink to="/live-chat">{{tr('Chat ທີ່ລູກຄ້າຕອບຫຼ້າສຸດ (30 ມື້)','แชทที่ลูกค้าส่งล่าสุด (30 วัน)','Chats with last message from customer (30 days)')}}: {{snapshot.funnel.unanswered30Days}}</NuxtLink></p>
-        <div v-for="row in snapshot.funnel?.rows" :key="row.channel" class="owner-data-row"><strong>{{row.channel}}</strong><AppRecordFacts :items="[{label:'Chat',value:String(row.conversations)},{label:tr('ປິດການຂາຍ','ปิดการขาย','Converted chats'),value:String(row.convertedConversations)},{label:'Order',value:String(row.orders)},{label:tr('ສົ່ງແລ້ວ','ส่งแล้ว','Delivered'),value:String(row.delivered)},{label:tr('ຮັບເງິນຄົບ','รับเงินครบ','Settled'),value:String(row.settled)}]"/></div>
+        <div v-for="row in snapshot.funnel?.rows" :key="row.channel" class="owner-data-row"><strong>{{row.channel}}</strong><AppRecordFacts :items="[{label:'Chat',value:String(row.conversations)},{label:tr('ປິດການຂາຍ','ปิดการขาย','Converted chats'),value:String(row.convertedConversations)},{label:'Order',value:String(row.orders)},{label:tr('ມອບສິນຄ້າສຳເລັດ','ส่งมอบสำเร็จ','Fulfilled'),value:String(row.delivered)},{label:tr('ຮັບເງິນຄົບ','รับเงินครบ','Settled'),value:String(row.settled)}]"/></div>
       </section>
       </div>
 

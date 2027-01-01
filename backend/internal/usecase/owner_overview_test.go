@@ -59,3 +59,18 @@ func TestOwnerCODOpenForecastSeparateFromActual(t *testing.T) {
 		t.Fatalf("unexpected forecast/actual: %+v", out.COD)
 	}
 }
+
+func TestOwnerCompletedModesAreSeparate(t *testing.T) {
+	out := OwnerOverview{Filter: OwnerOverviewFilter{Currency: "LAK"}, Queues: map[string]OwnerQueue{}}
+	orders := []db.OrderModel{
+		{ID: "pos", Origin: "pos", FulfillmentStatus: "delivered"},
+		{ID: "pickup", DeliveryCourier: "Store Pickup", FulfillmentStatus: "delivered"},
+		{ID: "carrier", DeliveryCourier: "Anousith Express", CarrierSyncState: "synced", CarrierTrackingStatus: "COMPLETED", DeliveryTracking: "123456789", FulfillmentStatus: "delivered"},
+		{ID: "manual", DeliveryCourier: "Other", FulfillmentStatus: "delivered"},
+		{ID: "shopadvance", DeliveryCourier: "Anousith Express", CarrierSyncState: "synced", CarrierTrackingStatus: "COMPLETED", DeliveryTracking: "123456780", FulfillmentStatus: "delivered", CODMerchantAdvanceLAK: 500},
+	}
+	summarizeOwnerCohort(&out, orders, nil, nil)
+	if out.Cohort.Delivered != 4 || out.Cohort.CompletedPOS != 1 || out.Cohort.CompletedPickup != 1 || out.Cohort.CompletedCarrier != 1 || out.Cohort.CompletedOther != 1 {
+		t.Fatalf("incorrect breakdown %+v", out.Cohort)
+	}
+}

@@ -26,6 +26,10 @@ type OwnerOverviewFilter struct {
 type OwnerCohort struct {
 	Orders                int   `json:"orders"`
 	Delivered             int   `json:"delivered"`
+	CompletedPOS          int   `json:"completedPOS"`
+	CompletedPickup       int   `json:"completedPickup"`
+	CompletedCarrier      int   `json:"completedCarrier"`
+	CompletedOther        int   `json:"completedOther"`
 	Returned              int   `json:"returned"`
 	Cancelled             int   `json:"cancelled"`
 	NetSalesMinor         int64 `json:"netSalesMinor"`
@@ -285,6 +289,16 @@ func summarizeOwnerCohort(out *OwnerOverview, orders []db.OrderModel, cod map[st
 		case "delivered":
 			if o.CODMerchantAdvanceLAK == 0 {
 				out.Cohort.Delivered++
+				switch {
+				case o.Origin == "pos":
+					out.Cohort.CompletedPOS++
+				case o.DeliveryCourier == "Store Pickup":
+					out.Cohort.CompletedPickup++
+				case o.DeliveryCourier == "Anousith Express" && o.CarrierSyncState == "synced" && o.CarrierTrackingStatus == "COMPLETED" && numericHistoryTracking.MatchString(o.DeliveryTracking):
+					out.Cohort.CompletedCarrier++
+				default:
+					out.Cohort.CompletedOther++
+				}
 			}
 		case "returned":
 			out.Cohort.Returned++
