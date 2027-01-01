@@ -95,6 +95,7 @@ onMounted(load)
     </AppPageHeader>
   <AppFinanceNav :from="from" :through="through" :currency="currency"/>
     <AppReportPeriod v-model:from="from" v-model:through="through" v-model:currency="currency" :today="today" :busy="busy" @apply="load"/>
+    <div class="panel"><strong>Meta Ads · ຄ່າໂຄສະນາແທ້</strong><AppFinanceAdSpend :from="from" :through="through" :currency="currency"/></div>
     <v-skeleton-loader v-if="busy&&!report" type="article" aria-busy="true"/>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="report">

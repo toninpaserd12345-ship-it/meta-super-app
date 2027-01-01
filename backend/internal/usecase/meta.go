@@ -160,6 +160,18 @@ func (u *Meta) ListAds(ctx context.Context, userID, accountID, campaignID string
 	}
 	return u.connector.ListAds(ctx, userID, accountID, campaignID)
 }
+func (u *Meta) FinanceSpend(ctx context.Context, user, account, from, through string) (*domain.MetaFinanceSpend, error) {
+	if _, _, err := ownerWindow(OwnerOverviewFilter{From: from, Through: through, Currency: "LAK"}, time.Now()); err != nil {
+		return nil, err
+	}
+	source, ok := u.connector.(interface {
+		FinanceSpend(context.Context, string, string, string, string) (*domain.MetaFinanceSpend, error)
+	})
+	if !ok {
+		return nil, errors.New("Meta finance spend not available")
+	}
+	return source.FinanceSpend(ctx, user, account, from, through)
+}
 func (u *Meta) AdsInsights(ctx context.Context, userID, accountID, adAccountID, level, since, until string) (*domain.MetaInsightsReport, error) {
 	if adAccountID == "" {
 		return nil, errors.New("ad account is required")

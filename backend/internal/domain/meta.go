@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 var ErrMetaReconnectRequired = errors.New("facebook authorization expired; reconnect Facebook")
@@ -84,6 +85,30 @@ type MetaAdAccount struct {
 	BusinessID    string `json:"businessId,omitempty"`
 	BusinessName  string `json:"businessName,omitempty"`
 }
+
+// MetaFinanceSpend reports the provider's actual account-level spend in its
+// original currency. It is evidence, not a bank transaction or converted LAK.
+type MetaFinanceSpendRow struct {
+	AdAccount string   `json:"adAccount"`
+	Name      string   `json:"name"`
+	Currency  string   `json:"currency,omitempty"`
+	Timezone  string   `json:"timezone,omitempty"`
+	Country   string   `json:"country,omitempty"`
+	TaxStatus *int     `json:"taxStatus,omitempty"`
+	Spend     *float64 `json:"spend"`
+	Status    string   `json:"status"`
+}
+type MetaFinanceSpend struct {
+	From        string                `json:"from"`
+	Through     string                `json:"through"`
+	Rows        []MetaFinanceSpendRow `json:"rows"`
+	Totals      map[string]float64    `json:"totals"`
+	GeneratedAt time.Time             `json:"generatedAt"`
+	Complete    bool                  `json:"complete"`
+	FXDate      string                `json:"fxDate,omitempty"`
+	FXRates     map[string]float64    `json:"fxRates,omitempty"`
+}
+
 type MetaCampaign struct {
 	ID              string `json:"id"`
 	Name            string `json:"name"`

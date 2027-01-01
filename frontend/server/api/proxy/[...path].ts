@@ -35,6 +35,8 @@ export default defineEventHandler(async (event) => {
     if(path==='api/v1/orders/staff-performance'){requireClaim(context,'analytics:read');requireClaim(context,'users:read')}
     if(path==='api/v1/orders/staff-commission'){requireClaim(context,'settings:update');requireClaim(context,'users:update')}
     if(path.startsWith('api/v1/procurement/'))requireClaim(context,'settings:update')
+    if(path==='api/v1/orders/finance-ad-preferences'){requireClaim(context,'analytics:read');requireClaim(context,'settings:update');if(event.method!=='PUT'||requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
+    if(path==='api/v1/orders/finance-ad-spend'){requireClaim(context,'analytics:read');requireClaim(context,'settings:update');if(event.method!=='GET'||requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
     if(path==='api/v1/orders/owner-overview')requireClaim(context,'orders:read')
     if(path==='api/v1/orders/customer-overview'){requireClaim(context,'customers:read');requireClaim(context,'orders:read')}
     if(/^api\/v1\/team\/warehouse-scopes(?:\/[^/]+)?$/.test(path)){

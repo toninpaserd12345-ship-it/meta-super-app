@@ -266,6 +266,8 @@ func (h *Handler) App() *fiber.App {
 	auth.Get("/api/v1/orders/stock-insights", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.stockInsights)
 	auth.Get("/api/v1/orders/carrier-performance", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.carrierPerformance)
 	auth.Get("/api/v1/orders/owner-overview", requireAccount(h.auth, "orders:read"), requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.ownerOverview)
+	auth.Put("/api/v1/orders/finance-ad-preferences", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.financeAdPreferences)
+	auth.Get("/api/v1/orders/finance-ad-spend", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.financeAdSpend)
 	auth.Get("/api/v1/orders/profit-statement", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.profitStatement)
 	auth.Get("/api/v1/orders/ad-profit", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.commerceAttribution)
 	auth.Get("/api/v1/orders/staff-performance", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "users:read"), h.unrestrictedWarehouse, h.staffPerformance)

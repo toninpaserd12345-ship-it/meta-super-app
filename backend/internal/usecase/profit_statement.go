@@ -328,6 +328,16 @@ func (out *ProfitStatement) addCohortOrder(o db.OrderModel, cash attributionCash
 }
 
 func loadStatementSpend(tx *gorm.DB, account string, start, end time.Time, out *ProfitStatement) error {
+	selection, err := readFinanceAdPreferences(tx, account)
+	if err != nil {
+		return err
+	}
+	inclusion := map[string]bool{}
+	for _, a := range selection.Selected {
+		inclusion[a] = true
+	}
+	included := func(a string) bool { return !selection.Configured || inclusion[a] }
+
 	var snapshots []db.InsightSnapshot
 	if err := tx.Where("account_id=? AND period=?", account, out.Filter.From+"/"+out.Filter.Through).Find(&snapshots).Error; err != nil {
 		return err
@@ -340,7 +350,7 @@ func loadStatementSpend(tx *gorm.DB, account string, start, end time.Time, out *
 	known := map[string]bool{}
 	for _, ad := range evidence {
 		byAd[ad.AdID] = ad
-		if ad.AdAccount != "" {
+		if ad.AdAccount != "" && included(ad.AdAccount) {
 			known[ad.AdAccount] = true
 		}
 	}
@@ -349,11 +359,21 @@ func loadStatementSpend(tx *gorm.DB, account string, start, end time.Time, out *
 		return e
 	}
 	for _, row := range observed {
-		known[row.AdAccount] = true
+		if included(row.AdAccount) {
+			known[row.AdAccount] = true
+		}
+	}
+	if selection.Configured {
+		for _, a := range selection.Selected {
+			known[a] = true
+		}
 	}
 	covered := map[string]bool{}
 	var spend int64
 	for _, snapshot := range snapshots {
+		if !included(snapshot.AdAccount) {
+			continue
+		}
 		known[snapshot.AdAccount] = true
 		zone, err := time.LoadLocation(snapshot.Zone)
 		var lines []db.SpendSnapshot
@@ -398,6 +418,9 @@ func loadStatementSpend(tx *gorm.DB, account string, start, end time.Time, out *
 	sort.Strings(out.UncoveredAdAccounts)
 	if len(covered) > 0 {
 		out.SavedSpend = &spend
+	}
+	if selection.Configured && spend > 0 {
+		out.Missing["ads_vat_fx_review"]++
 	}
 	if len(known) == 0 || len(out.UncoveredAdAccounts) > 0 {
 		out.Missing["saved_spend_coverage"]++

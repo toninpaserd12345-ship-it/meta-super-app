@@ -79,8 +79,9 @@ type GraphConnector struct {
 	productRepo   domain.ProductRepository
 	leadSink      domain.LeadSink
 
-	adHierarchyCache map[string]adHierarchyInfo
-	insightsCache    map[string]insightsCacheEntry
+	adHierarchyCache  map[string]adHierarchyInfo
+	insightsCache     map[string]insightsCacheEntry
+	financeSpendCache map[string]financeSpendCacheEntry
 
 	profileMu    sync.RWMutex
 	userProfiles map[string]struct{ Name, Pic string }

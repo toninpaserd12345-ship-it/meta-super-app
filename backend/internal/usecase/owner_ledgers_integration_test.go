@@ -63,7 +63,7 @@ func openOwnerLedgerFixture(t *testing.T) *gorm.DB {
 	}
 	t.Cleanup(func() { _ = testPool.Close() })
 	if err := g.AutoMigrate(
-		&db.AccountModel{}, &db.WarehouseModel{}, &db.ProductModel{}, &db.WarehouseStockModel{},
+		&db.AccountModel{}, &db.FinanceAdPreference{}, &db.WarehouseModel{}, &db.ProductModel{}, &db.WarehouseStockModel{},
 		&db.OrderModel{}, &db.OrderItemModel{}, &db.MoneyEvent{}, &db.CashDayClose{},
 		&db.CODRemittanceBatch{}, &db.CODRemittanceLine{}, &db.CODAdvance{}, &db.CODSupplementLine{}, &db.StockMovement{}, &db.StockReservation{}, &db.StockReservationLine{}, &db.StockTransfer{},
 		&db.PurchaseSKUCost{}, &db.ReturnInspection{}, &db.ReturnInspectionItem{}, &db.CarrierRedispatch{}, &db.CarrierRedispatchItem{},

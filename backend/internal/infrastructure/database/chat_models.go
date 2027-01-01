@@ -56,3 +56,11 @@ type AdAccountObservation struct {
 	AdAccount      string    `gorm:"primaryKey" json:"adAccount"`
 	LastObservedAt time.Time `json:"lastObservedAt"`
 }
+
+// FinanceAdPreference stores a shop's selected report accounts and overrides.
+// An absent row means all currently visible Meta accounts are previewed.
+type FinanceAdPreference struct {
+	AccountID     string `gorm:"primaryKey;type:uuid"`
+	SelectionJSON string
+	UpdatedAt     time.Time
+}
