@@ -26,10 +26,13 @@ if(from.value>through.value)from.value=through.value
 const report = shallowRef<Report>()
 const busy = ref(false), error = ref('')
 const adAccount = ref(''), campaign = ref(''), adSet = ref('')
-const accounts = computed(() => [...new Set(report.value?.rows.map(row => row.adAccount))].sort())
+const accounts = computed(() => [...new Set([...(report.value?.rows.map(row => row.adAccount) || []), ...(report.value?.observedAccounts?.map(row => row.adAccount) || []), ...(report.value?.uncoveredAccounts || [])])].filter(Boolean).sort())
+const coverage = computed(() => accounts.value.map(id => ({id, observed:report.value?.observedAccounts?.find(row=>row.adAccount===id)?.lastObservedAt, missing:report.value?.uncoveredAccounts.includes(id)})))
 const campaigns = computed(() => [...new Set(report.value?.rows.filter(row => !adAccount.value || row.adAccount === adAccount.value).map(row => row.campaign))].filter(Boolean).sort())
 const adSets = computed(() => [...new Set(report.value?.rows.filter(row => (!adAccount.value || row.adAccount === adAccount.value) && (!campaign.value || row.campaign === campaign.value)).map(row => row.adSet))].filter(Boolean).sort())
 const visibleRows = computed(() => report.value?.rows.filter(row => (!adAccount.value || row.adAccount === adAccount.value) && (!campaign.value || row.campaign === campaign.value) && (!adSet.value || row.adSet === adSet.value)) ?? [])
+const allAccounts = computed(()=>!adAccount.value&&!campaign.value&&!adSet.value)
+const displayedRows = computed(()=>allAccounts.value&&report.value?.unattributed?.orders?[...visibleRows.value,report.value.unattributed]:visibleRows.value)
 watch(adAccount, () => { campaign.value = ''; adSet.value = '' })
 watch(campaign, () => { adSet.value = '' })
 const labels: Record<string, string> = {
@@ -95,14 +98,17 @@ onMounted(load)
     </AppPageHeader>
   <AppFinanceNav :from="from" :through="through" :currency="currency"/>
     <AppReportPeriod v-model:from="from" v-model:through="through" v-model:currency="currency" :today="today" :busy="busy" @apply="load"/>
-    <div class="panel"><strong>Meta Ads · ຄ່າໂຄສະນາແທ້</strong><AppFinanceAdSpend :from="from" :through="through" :currency="currency"/></div>
+    <div class="panel"><strong>Meta Ads · ຄ່າໂຄສະນາຕາມບັນຊີຮ້ານ</strong><AppFinanceAdSpend :from="from" :through="through" :currency="currency" @saved="load"/></div>
     <v-skeleton-loader v-if="busy&&!report" type="article" aria-busy="true"/>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="report">
       <div class="panel">
         <strong>{{ report.filter.from }} – {{ report.filter.through }} · {{ report.zone }}</strong>
         <p>ເລືອກອໍເດີຕາມວັນສ້າງ. ລວມຫຼັກຖານຮັບເງິນທີ່ບັນທຶກຮອດປັດຈຸບັນ. ສ່ວນຕ່າງຫຼັງຕົ້ນທຶນແລະໂຄສະນາຍັງບໍ່ລວມລາຍຈ່າຍປະຈຳ. ຄ່າຫຸ້ມຫໍ່ໃຊ້ຍອດທີ່ບັນທຶກໃນອໍເດີ.</p>
-        <p v-if="report.observedAccounts?.length">ບັນຊີໂຄສະນາທີ່ກວດເຫັນຈາກ Meta: {{report.observedAccounts.length}} · ບໍ່ລວມບັນຊີທີ່ບໍ່ເຄີຍໂຫຼດ</p><p v-for="account in report.observedAccounts||[]" :key="account.adAccount">{{account.adAccount}} · {{formatBusinessDate(account.lastObservedAt)}} · {{report.uncoveredAccounts.includes(account.adAccount)?'ຂາດລາຍງານຕົງຊ່ວງ':'ມີຫຼັກຖານລາຍງານ'}}</p><p v-if="report.uncoveredAccounts.length">ຂາດຄ່າໂຄສະນາຕົງຊ່ວງ · {{ report.uncoveredAccounts.join(' · ') }}</p>
+        <div class="coverage"><strong>ຫຼັກຖານໂຄສະນາຕໍ່ອໍເດີ</strong><span>{{coverage.length}} ບັນຊີ · {{report.uncoveredAccounts.length}} ຂາດລາຍງານຕົງຊ່ວງ</span></div>
+        <details v-if="coverage.length" class="account-coverage"><summary>ເບິ່ງລາຍລະອຽດບັນຊີ</summary>
+          <div v-for="account in coverage" :key="account.id" class="coverage-row"><strong>{{account.id}}</strong><small>{{account.observed?formatBusinessDate(account.observed):'—'}} · {{account.missing?'ຂາດລາຍງານຕົງຊ່ວງ':'ມີລາຍງານຕົງຊ່ວງ'}}</small></div>
+        </details>
         <p v-if="report.unperiodizedSpendRows">ລາຍການຄ່າໂຄສະນາບໍ່ລະບຸຊ່ວງວັນທີ {{ report.unperiodizedSpendRows }} ລາຍການຖືກແຍກອອກ.</p>
         <p v-if="report.otherCurrencyOrders">ອໍເດີສະກຸນອື່ນ {{ report.otherCurrencyOrders }}</p>
       </div>
@@ -111,8 +117,8 @@ onMounted(load)
         <label>ແຄມເປນ<select v-model="campaign"><option value="">ທັງໝົດ</option><option v-for="id in campaigns" :key="id">{{ id }}</option></select></label>
         <label>ຊຸດໂຄສະນາ<select v-model="adSet"><option value="">ທັງໝົດ</option><option v-for="id in adSets" :key="id">{{ id }}</option></select></label>
       </div>
-      <p v-if="!visibleRows.length">ບໍ່ພົບໂຄສະນາຕາມເງື່ອນໄຂ.</p>
-      <details v-for="row in [...visibleRows, report.unattributed]" :key="row.ad || 'unattributed'" class="panel">
+      <p v-if="!displayedRows.length">ບໍ່ພົບໂຄສະນາຕາມເງື່ອນໄຂ.</p>
+      <details v-for="row in displayedRows" :key="row.ad || 'unattributed'" class="panel">
         <summary><strong>{{ row.ad ? 'ໂຄສະນາ ' + row.ad : 'ອໍເດີທີ່ຍັງເຊື່ອມໂຄສະນາບໍ່ໄດ້' }}</strong><span>{{ row.orders }} ອໍເດີ · {{ row.contributionMinor === null ? 'ຫຼັກຖານຍັງບໍ່ຄົບ' : fmt(row.contributionMinor) }}</span></summary>
         <p v-if="row.ad">{{ row.adAccount }} / {{ row.campaign || '—' }} / {{ row.adSet || '—' }}</p>
         <dl>
@@ -145,6 +151,9 @@ onMounted(load)
 .attribution { max-width: 1100px; margin: auto; display: grid; gap: 12px; padding-bottom: 24px; }
 .panel { min-width: 0; padding: 12px 16px; background: var(--color-surface, white); border: 1px solid var(--color-border, #dce2ea); border-radius: 12px; overflow-wrap: anywhere; }
 .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; align-items: end; }
+.coverage { display:grid; gap:4px; margin-top:12px; padding:10px 0; border-top:1px solid var(--color-border,#dce2ea); }
+.coverage span,.coverage-row small { color:var(--color-text-secondary,#64748b); font-size:13px; }
+.coverage-row { display:grid; gap:2px; padding:8px 0; border-top:1px solid var(--color-border,#dce2ea); }
 label { display: grid; gap: 4px; min-width: 0; }
 input, select { min-height: 44px; width: 100%; min-width: 0; padding: 6px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; }
 .filters :deep(.v-btn), summary { min-height: 44px; }
