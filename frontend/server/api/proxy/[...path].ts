@@ -58,6 +58,15 @@ export default defineEventHandler(async (event) => {
     setHeader(event, 'Pragma', 'no-cache')
     setHeader(event, 'Expires', '0')
 
+    if(path==='api/v1/chat/whatsapp-attachment'){
+      requireClaim(context,'pages:read')
+      if(event.method!=='GET'||requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})
+      const qs=new URLSearchParams({pageId:String(query.pageId||''),mid:String(query.mid||'')})
+      const response=await fetch(getUpstreamUrl(event,path)+'?'+qs.toString(),{headers:{Authorization:`Bearer ${getSessionToken(event)}`,'X-Account-ID':context.activeAccount.id},redirect:'error',cache:'no-store'})
+      if(!response.ok||!response.body)throw createError({statusCode:response.status||424,statusMessage:'WhatsApp attachment unavailable'})
+      return new Response(response.body,{headers:{'Content-Type':response.headers.get('Content-Type')||'application/octet-stream','Content-Disposition':response.headers.get('Content-Disposition')||'attachment','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})
+    }
+
     // EventSource needs the upstream response body to remain a stream. Parsing
     // this endpoint with ofetch buffers the response and leaves Live Chat stuck.
     if (event.method === 'GET' && path === 'api/v1/chat/stream') {

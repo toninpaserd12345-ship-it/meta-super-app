@@ -255,3 +255,13 @@ func (u *Meta) SendSenderAction(ctx context.Context, pageID, recipientID, action
 func (u *Meta) SendMedia(ctx context.Context, accountID, pageID, recipientID, mediaType, mediaURL string) error {
 	return u.connector.SendMedia(ctx, accountID, pageID, recipientID, mediaType, mediaURL)
 }
+
+func (u *Meta) WhatsAppMedia(ctx context.Context, account, page, reference string) (domain.WhatsAppMedia, error) {
+	source, ok := u.connector.(interface {
+		WhatsAppMedia(context.Context, string, string, string) (domain.WhatsAppMedia, error)
+	})
+	if !ok {
+		return domain.WhatsAppMedia{}, errors.New("WhatsApp attachment unavailable")
+	}
+	return source.WhatsAppMedia(ctx, account, page, reference)
+}

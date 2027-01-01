@@ -254,3 +254,18 @@ func (s *ChatStream) ClaimClientMessage(ctx context.Context, account, page, reci
 	}
 	return false, errors.New("message queue unavailable")
 }
+
+type inboundAttachmentRepository interface {
+	WhatsAppAttachment(context.Context, string, string, string) (ChatEvent, error)
+}
+
+func (s *ChatStream) WhatsAppAttachment(ctx context.Context, account, page, mid string) (ChatEvent, error) {
+	if s == nil || account == "" || page == "" || mid == "" || len(page) > 50 || len(mid) > 120 {
+		return ChatEvent{}, errors.New("invalid attachment scope")
+	}
+	repo, ok := s.repo.(inboundAttachmentRepository)
+	if !ok {
+		return ChatEvent{}, errors.New("attachment unavailable")
+	}
+	return repo.WhatsAppAttachment(ctx, account, page, mid)
+}

@@ -173,3 +173,13 @@ func (r *GormChat) ClaimClientMessage(ctx context.Context, account, page, recipi
 	tx := r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
 	return tx.RowsAffected == 1, tx.Error
 }
+
+func (r *GormChat) WhatsAppAttachment(ctx context.Context, account, page, mid string) (usecase.ChatEvent, error) {
+	var row database.ChatMessageModel
+	g := r.db.WithContext(ctx)
+	err := g.Where("account_id=? AND page_id=? AND platform='whatsapp' AND inbound=true AND type='wa_attachment'", account, page).Where(clause.Eq{Column: clause.Column{Name: g.NamingStrategy.ColumnName("chat_message_models", "MID")}, Value: mid}).Take(&row).Error
+	if err != nil {
+		return usecase.ChatEvent{}, err
+	}
+	return usecase.ChatEvent{AccountID: row.AccountID, PageID: row.PageID, MID: row.MID, Message: row.Message, Platform: row.Platform, Type: row.Type, Inbound: row.Inbound}, nil
+}

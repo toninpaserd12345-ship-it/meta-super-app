@@ -416,3 +416,11 @@ type MetaConnector interface {
 	SetLeadSink(LeadSink)
 	CountConnectedPages(context.Context, string, ...string) (int, error)
 }
+
+// WhatsAppMedia is server-local binary data; bearer tokens and provider URLs
+// must never be exposed to the browser.
+type WhatsAppMedia struct {
+	Data        []byte
+	ContentType string
+	Filename    string
+}

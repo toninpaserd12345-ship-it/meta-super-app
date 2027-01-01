@@ -67,9 +67,31 @@ function waAttachmentLabel(message:string){
  const types:Record<string,string>={image:l({lo:'ຮູບພາບ',th:'รูปภาพ',en:'Photo'}),video:l({lo:'ວິດີໂອ',th:'วิดีโอ',en:'Video'}),audio:l({lo:'ຂໍ້ຄວາມສຽງ',th:'ข้อความเสียง',en:'Voice message'}),document:l({lo:'ໄຟລ໌',th:'ไฟล์',en:'File'}),sticker:l({lo:'ສະຕິກເກີ',th:'สติกเกอร์',en:'Sticker'})}
  return types[waAttachment(message).kind]||l({lo:'ໄຟລ໌ແນບ',th:'ไฟล์แนบ',en:'Attachment'})
 }
+function whatsappPhone(platform:string|undefined,sender:string|undefined){
+  return platform==='whatsapp'&&sender&&/^[1-9][0-9]{7,14}$/.test(sender)?'+'+sender:''
+}
+const waOpened=ref<Record<string,{url:string;mime:string}>>({})
+const waLoading=ref('')
+const waMediaError=ref('')
+function resetWaMedia(){for(const file of Object.values(waOpened.value))URL.revokeObjectURL(file.url);waOpened.value={};waMediaError.value=''}
+async function openWaMedia(msg:ChatMessage){
+  if(!msg.mid||!msg.page_id||waLoading.value)return
+  const workspace=activeAccount.value?.id,key=activeSender.value,mid=msg.mid
+  if(!workspace||!key)return
+  waLoading.value=mid;waMediaError.value=''
+  try{
+    const blob=await $fetch<Blob>('/api/proxy/api/v1/chat/whatsapp-attachment',{query:{pageId:msg.page_id,mid},headers:{'X-Packdee-Workspace':workspace},responseType:'blob',retry:0})
+    if(workspace!==activeAccount.value?.id||key!==activeSender.value)return
+    const objectUrl=URL.createObjectURL(blob)
+    waOpened.value={...waOpened.value,[mid]:{url:objectUrl,mime:blob.type}}
+  }catch{waMediaError.value=mid}
+  finally{waLoading.value=''}
+}
 const leads = ref<Record<string, Lead>>({})
 const conversations = ref<Record<string, ChatMessage[]>>({})
 const activeSender = ref<string | null>(null)
+watch(activeSender,()=>{if(import.meta.client)resetWaMedia()})
+onBeforeUnmount(()=>{if(import.meta.client)resetWaMedia()})
 const inboxTab = ref<'messages'|'comments'>('messages')
 const inputMessage = ref('')
 const composerInput = ref<HTMLTextAreaElement|null>(null)
@@ -848,7 +870,7 @@ watch(quickOrderDialog, async (open, _, cleanup) => {
   rememberDestination.value=true
   preferredDestinationName.value=lead?.defaultAnousithBranchName||''
   Object.assign(quickOrderForm, { branchId:lead?.defaultAnousithBranchId||'',carrierCategoryId:'46',productId:'', quantity:1, notes:'', warehouseId:'',deliveryCourier:warehouses.value.find((w:Warehouse)=>w.isDefault)?.defaultCourier|| (lead?.defaultAnousithBranchId?'Anousith Express':''),deliveryTracking:'', shippingFee:0 })
-  Object.assign(recipient, { name:lead?.name || conversations.value[activeSender.value]?.find(m=>m.platform!=='system' && m.sender_name)?.sender_name || '', phone:lead?.phone || '', address:lead?.address || '', method:'cod' })
+  Object.assign(recipient, { name:lead?.name || conversations.value[activeSender.value]?.find(m=>m.platform!=='system' && m.sender_name)?.sender_name || '', phone:lead?.phone || whatsappPhone(activeSenderSummary.value?.platform,activeSenderSummary.value?.senderId), address:lead?.address || '', method:'cod' })
   if (lead?.id && lead.sourceType === 'ad') {
     const result = await $fetch<{productId:string}>('/api/proxy/api/v1/orders/bound/' + encodeURIComponent(lead.id)).catch(() => null)
     if (!stale && result) {
@@ -1098,7 +1120,7 @@ watch(() => activeSender.value, (id) => {
   if (id) {
     const l = leads.value[id]
     leadForm.name = l?.name || activeSenderSummary.value?.senderName || ''
-    leadForm.phone = l?.phone || ''
+    leadForm.phone = l?.phone || whatsappPhone(activeSenderSummary.value?.platform,activeSenderSummary.value?.senderId)
     leadForm.address = l?.address || ''
     leadForm.notes = l?.notes || ''
     leadForm.assignedUserId = l?.assignedUserId || ''
@@ -1805,7 +1827,16 @@ const formatTime = (ts: string) => {
               </div>
               <audio v-else-if="msg.type === 'audio' && msg.message" :src="msg.message" controls class="message-audio"/>
               <span v-else-if="msg.type === 'image'" class="media-placeholder">{{locale==='lo'?'ຮູບພາບ':'Image'}}</span>
-              <div v-else-if="msg.type==='wa_attachment'" class="wa-attachment-reference"><v-icon icon="mdi-paperclip" size="20"/><div><strong>{{waAttachmentLabel(msg.message)}}</strong><small>{{waAttachment(msg.message).filename||l({lo:'ຮັບແລ້ວ · ຍັງເບິ່ງໄຟລ໌ບໍ່ໄດ້',th:'ได้รับแล้ว · ยังเปิดไฟล์ไม่ได้',en:'Received · preview unavailable'})}}</small><span v-if="waAttachment(msg.message).caption">{{waAttachment(msg.message).caption}}</span></div></div>
+              <div v-else-if="msg.type==='wa_attachment'" class="wa-attachment-reference"><v-icon icon="mdi-paperclip" size="20"/><div><strong>{{waAttachmentLabel(msg.message)}}</strong><small v-if="waAttachment(msg.message).filename">{{waAttachment(msg.message).filename}}</small><span v-if="waAttachment(msg.message).caption">{{waAttachment(msg.message).caption}}</span>
+                <template v-if="msg.mid&&waOpened[msg.mid]">
+                  <img v-if="waOpened[msg.mid]?.mime.startsWith('image/')" :src="waOpened[msg.mid]?.url" class="message-image" :alt="waAttachmentLabel(msg.message)"/>
+                  <video v-else-if="waOpened[msg.mid]?.mime.startsWith('video/')" :src="waOpened[msg.mid]?.url" controls playsinline class="message-video"/>
+                  <audio v-else-if="waOpened[msg.mid]?.mime.startsWith('audio/')" :src="waOpened[msg.mid]?.url" controls class="message-audio"/>
+                  <a :href="waOpened[msg.mid]?.url" :download="waAttachment(msg.message).filename||'whatsapp-attachment'">{{l({lo:'ດາວໂຫຼດ',th:'ดาวน์โหลด',en:'Download'})}}</a>
+                </template>
+                <button v-else type="button" class="wa-media-open" :disabled="!msg.mid||!!waLoading" @click="openWaMedia(msg)">{{waLoading===msg.mid?l({lo:'ກຳລັງໂຫຼດ',th:'กำลังโหลด',en:'Loading'}):l({lo:'ເປີດໄຟລ໌',th:'เปิดไฟล์',en:'Open attachment'})}}</button>
+                <small v-if="waMediaError===msg.mid" role="status">{{l({lo:'ດຶງໄຟລ໌ຈາກ WhatsApp ບໍ່ໄດ້ · ລອງອີກຄັ້ງ',th:'ดึงไฟล์จาก WhatsApp ไม่ได้ · ลองอีกครั้ง',en:'WhatsApp file unavailable · retry'})}}</small>
+              </div></div>
               <span v-else class="chat-text-parts"><template v-for="(part,i) in splitChatLinks(displayOrderNotice(msg.message,msg.type,msg.platform))" :key="i"><a v-if="part.url" class="chat-link-button" :href="part.url" target="_blank" rel="noopener noreferrer" :title="part.text"><v-icon icon="mdi-link" size="16"/><span>{{l({lo:'ເປີດ Link',th:'เปิดลิงก์',en:'Open link'})}}<small>{{part.host}}</small></span><v-icon icon="mdi-open-in-new" size="16"/></a><span v-else>{{part.text}}</span></template></span>
             </div>
             <div class="bubble-time">{{ formatTime(msg.timestamp) }}</div>
@@ -2843,7 +2874,7 @@ const formatTime = (ts: string) => {
   font-size: 14px;
   line-height: 1.4;
 }
-.wa-attachment-reference{display:flex;gap:8px;align-items:flex-start}.wa-attachment-reference>div{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}.wa-attachment-reference small{opacity:.75}.message-image,.message-video{display:block;max-width:min(280px,65vw);max-height:260px;width:auto;height:auto;border-radius:10px;object-fit:contain}.message-audio{display:block;width:min(360px,60vw);max-width:100%}.media-placeholder{font-weight:600}
+.wa-attachment-reference{display:flex;gap:8px;align-items:flex-start}.wa-attachment-reference>div{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}.wa-attachment-reference small{opacity:.75}.wa-media-open{min-height:44px;font-weight:600;color:rgb(var(--v-theme-primary));text-align:left}.message-image,.message-video{display:block;max-width:min(280px,65vw);max-height:260px;width:auto;height:auto;border-radius:10px;object-fit:contain}.message-audio{display:block;width:min(360px,60vw);max-width:100%}.media-placeholder{font-weight:600}
 
 .incoming .bubble-content {
   background: var(--color-surface);
