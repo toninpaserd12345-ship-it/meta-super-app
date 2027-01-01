@@ -6,8 +6,8 @@ const currency=defineModel<string>('currency')
 const emit=defineEmits<{apply:[]}>()
 const {l}=useLocale()
 const route=useRoute(),router=useRouter()
-function commitPeriod(){
-  const query={...route.query,from:from.value,through:through.value,...(currency.value?{currency:currency.value}:{})}
+function commitPeriod(start:string,end:string,selectedCurrency?:string){
+  const query={...route.query,from:start,through:end,...(selectedCurrency?{currency:selectedCurrency}:{})}
   void router.replace({path:route.path,query,hash:route.hash})
   emit('apply')
 }
@@ -20,9 +20,9 @@ const presets=computed(()=>[
  {label:l({lo:'ເດືອນນີ້',th:'เดือนนี้',en:'This month'}),start:props.today.slice(0,8)+'01'},
 ])
 const activePreset=computed(()=>through.value===props.today?presets.value.find(p=>p.start===from.value)?.label:undefined)
-function pick(start:string){if(props.busy)return;from.value=start;through.value=props.today;customOpen.value=false;commitPeriod()}
+function pick(start:string){if(props.busy)return;from.value=start;through.value=props.today;customOpen.value=false;commitPeriod(start,props.today,currency.value)}
 function toggle(){if(!customOpen.value){draftFrom.value=from.value;draftThrough.value=through.value;draftCurrency.value=currency.value}customOpen.value=!customOpen.value}
-function apply(){if(props.busy||!draftFrom.value||!draftThrough.value||draftFrom.value>draftThrough.value||draftThrough.value>props.today)return;from.value=draftFrom.value;through.value=draftThrough.value;if(currency.value!==undefined&&draftCurrency.value)currency.value=draftCurrency.value;customOpen.value=false;commitPeriod()}
+function apply(){if(props.busy||!draftFrom.value||!draftThrough.value||draftFrom.value>draftThrough.value||draftThrough.value>props.today)return;from.value=draftFrom.value;through.value=draftThrough.value;if(currency.value!==undefined&&draftCurrency.value)currency.value=draftCurrency.value;customOpen.value=false;commitPeriod(draftFrom.value,draftThrough.value,draftCurrency.value)}
 </script>
 <template>
   <div class="report-period">
