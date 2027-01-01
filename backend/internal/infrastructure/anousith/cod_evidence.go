@@ -42,7 +42,7 @@ const codListsQuery = `query ConsolidateLists($where: ConsolidateListWhereInput,
 const codItemsQuery = `query ItemsV2($limit: Int, $noLimit: Boolean, $skip: Int, $orderBy: OrderByItem, $where: ItemV2WhereInput) {
  itemsV2(limit: $limit, noLimit: $noLimit, skip: $skip, orderBy: $orderBy, where: $where) {
  total
- data { _id trackingId itemName itemValueKIP itemValueTHB itemValueUSD packagePrice realItemValueKIP realItemValueTHB realItemValueUSD sendCompleteDate originReceiveDate isSummary billNumber charge_on_shop is_pay_service_or_cod customerId { id_list } }
+ data { _id trackingId itemName itemValueKIP itemValueTHB itemValueUSD packagePrice realItemValueKIP realItemValueTHB realItemValueUSD sendCompleteDate originReceiveDate isSummary billNumber customerId { id_list } }
  }
 }`
 const CODPageSize = 100
@@ -86,6 +86,23 @@ type CODBundlePage struct {
 type CODBundleItemPage struct {
 	Total int             `json:"total"`
 	Rows  []CODBundleItem `json:"rows"`
+}
+
+// Prefer the timestamps used by the current carrier UI over legacy date fields.
+func codDate(row map[string]json.RawMessage, keys ...string) string {
+	for _, key := range keys {
+		raw := strings.TrimSpace(inboxText(row[key]))
+		if raw == "" {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+			return t.Format(time.RFC3339Nano)
+		}
+		if t, err := time.Parse(time.DateOnly, raw); err == nil {
+			return t.Format(time.DateOnly)
+		}
+	}
+	return ""
 }
 
 func codOwner(raw json.RawMessage) string {
@@ -165,7 +182,7 @@ func (c Client) CODBundles(ctx context.Context, token, merchant, mode, searchID 
 		if transferred != nil && *transferred == 1 && (confirmed == nil || *confirmed != 1) || mode == "confirmed" && (confirmed == nil || transferred == nil || *confirmed != 1 || *transferred != 0) || mode == "transferred" && (confirmed == nil || transferred == nil || *confirmed != 1 || *transferred != 1) {
 			return CODBundlePage{}, &InboxFailure{Stage: "cod_list_status", Cause: QueryDecode}
 		}
-		out.Rows = append(out.Rows, CODBundle{ID: id, Reference: ref, ItemCount: count, ReportedKIP: kip, ReportedTHB: thb, ReportedUSD: usd, ReportedFee: fee, ReportedCODFee: codfee, Confirmed: confirmed, Transferred: transferred, ConsolidatedDate: inboxText(r["billDate"]), ConfirmDate: inboxText(r["confirmDate"]), TransferDate: inboxText(r["transferDate"])})
+		out.Rows = append(out.Rows, CODBundle{ID: id, Reference: ref, ItemCount: count, ReportedKIP: kip, ReportedTHB: thb, ReportedUSD: usd, ReportedFee: fee, ReportedCODFee: codfee, Confirmed: confirmed, Transferred: transferred, ConsolidatedDate: codDate(r, "billDate"), ConfirmDate: codDate(r, "conFirmDateNew", "confirmDate"), TransferDate: codDate(r, "transferDateNew", "transferDate")})
 	}
 	return out, nil
 }

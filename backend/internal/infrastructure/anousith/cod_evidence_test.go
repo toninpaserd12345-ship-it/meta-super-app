@@ -122,3 +122,19 @@ func TestCODForeignListRejected(t *testing.T) {
 		t.Fatal("foreign evidence returned")
 	}
 }
+
+func TestCODCurrentDates(t *testing.T) {
+	var row map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(`{"transferDate":null,"transferDateNew":"2026-12-28T02:08:00Z","conFirmDateNew":"2026-12-25T10:26:00Z","confirmDate":"2026-12-23","billDate":"2026-12-22"}`), &row); err != nil {
+		t.Fatal(err)
+	}
+	if got := codDate(row, "transferDateNew", "transferDate"); got != "2026-12-28T02:08:00Z" {
+		t.Fatal(got)
+	}
+	if got := codDate(row, "conFirmDateNew", "confirmDate"); got != "2026-12-25T10:26:00Z" {
+		t.Fatal(got)
+	}
+	if got := codDate(row, "billDate"); got != "2026-12-22" {
+		t.Fatal(got)
+	}
+}
