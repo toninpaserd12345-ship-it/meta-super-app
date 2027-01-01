@@ -301,6 +301,15 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			}
 		}
 		if in.POS {
+			// Keep stored-request replays intact; validate new money evidence before stock mutations.
+			if !validPOSMoney(in.Discount, currency) || in.CashReceived != nil && !validPOSMoney(*in.CashReceived, currency) {
+				return ErrMoneyEvidence
+			}
+			for _, line := range in.Items {
+				if !validPOSMoney(line.UnitPrice, currency) || line.UnitPrice <= 0 {
+					return ErrMoneyEvidence
+				}
+			}
 			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "money-event:"+accountID).Error; err != nil {
 				return err
 			}

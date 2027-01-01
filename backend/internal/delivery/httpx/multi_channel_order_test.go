@@ -160,6 +160,13 @@ func TestMultiChannelCartDB(t *testing.T) {
 	pos.CashReceived = &short
 	post(pos, 400)
 	pos.CashReceived = &tender
+	pos.Discount = 0.5
+	post(pos, 400)
+	pos.Discount = 0
+	fraction := 500.5
+	pos.CashReceived = &fraction
+	post(pos, 400)
+	pos.CashReceived = &tender
 	for id, want := range map[string]int64{p: 7, q: 5} {
 		var row db.WarehouseStockModel
 		check(g.Where("account_id=? AND warehouse_id=? AND product_id=?", a, w, id).First(&row).Error)

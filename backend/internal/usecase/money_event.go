@@ -42,6 +42,16 @@ func monetaryScale(currency string) int64 {
 		return 0
 	}
 }
+
+// Reject unrepresentable POS amounts rather than silently rounding tender.
+func validPOSMoney(amount float64, currency string) bool {
+	scale := monetaryScale(currency)
+	if scale == 0 || math.IsNaN(amount) || math.IsInf(amount, 0) || amount < 0 {
+		return false
+	}
+	raw := amount * float64(scale)
+	return raw <= 1e13 && math.Abs(raw-math.Round(raw)) < 0.00001
+}
 func (u *Orders) RecordMoney(ctx context.Context, a, actor string, in MoneyInput) (db.MoneyEvent, error) {
 	out := db.MoneyEvent{}
 	in.Reference = strings.TrimSpace(in.Reference)
