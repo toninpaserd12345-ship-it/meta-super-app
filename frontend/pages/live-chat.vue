@@ -62,7 +62,17 @@ const conversations = ref<Record<string, ChatMessage[]>>({})
 const activeSender = ref<string | null>(null)
 const inboxTab = ref<'messages'|'comments'>('messages')
 const inputMessage = ref('')
-const composerInput = ref<HTMLInputElement|null>(null)
+const composerInput = ref<HTMLTextAreaElement|null>(null)
+// Keep a native multiline composer: one row when empty, growing only as needed.
+// The browser owns selection, IME, dictation and keyboard; no simulated keyboard.
+function fitComposer(){
+  const input=composerInput.value
+  if(!input||!import.meta.client)return
+  input.style.height='44px'
+  const border=input.offsetHeight-input.clientHeight
+  input.style.height=Math.max(44,input.scrollHeight+border)+'px'
+}
+watch([composerInput,inputMessage],fitComposer,{flush:'post'})
 const conversationList=ref<HTMLElement|null>(null)
 let savedConversationScroll=0
 type PendingChat = ChatMessage & {workspace:string;actor:string;conversation:string;localState:'pending'|'unknown'|'failed'}
@@ -202,7 +212,7 @@ const onMessageScroll = () => {
 const onMessageViewportResize = () => {
   if (!import.meta.client) return
   cancelAnimationFrame(resizeFrame)
-  resizeFrame = requestAnimationFrame(syncMessageViewport)
+  resizeFrame = requestAnimationFrame(()=>{fitComposer();syncMessageViewport()})
 }
 watch(messagesContainer, (el) => {
   messageViewportObserver?.disconnect()
@@ -1792,11 +1802,6 @@ const formatTime = (ts: string) => {
       </div>
 
       <div class="chat-input-wrapper">
-        <div class="mobile-business-actions">
-          <button v-if="canOrder" type="button" :disabled="!quickRecoveryReady||!!pendingQuickOrder||submittingOrder" @click="quickOrderDialog=true"><v-icon icon="mdi-cart-plus" size="18"/>{{l({lo:'ສ້າງອໍເດີ',th:'สร้างออเดอร์',en:'Create order'})}}</button>
-          <button type="button" @click="pancakeDrawerOpen=true"><v-icon icon="mdi-account-details-outline" size="18"/>{{l({lo:'ຂໍ້ມູນລູກຄ້າ',th:'ข้อมูลลูกค้า',en:'Customer details'})}}</button>
-          <button type="button" @click="replySetsDialog=true"><v-icon icon="mdi-lightning-bolt" size="18"/>{{l({lo:'ຊຸດຂໍ້ຄວາມ',th:'ชุดข้อความ',en:'Reply sets'})}}</button>
-        </div>
         <!-- Quick 1-Tap Codes Bar: Specially optimized for iPhone 11 and Mobile -->
         <div class="quick-chips-bar" v-if="availableCodes.length">
           <div class="quick-chips-header">
@@ -1892,11 +1897,11 @@ const formatTime = (ts: string) => {
             <v-icon icon="mdi-paperclip" size="18"/>
             <span class="quick-btn-text">{{ l({ lo: 'ໄຟລ໌', th: 'ไฟล์', en: 'Attach' }) }}</span>
           </button>
-          <input
+          <textarea
             ref="composerInput"
             v-model="inputMessage"
             @keydown.enter="onComposerEnter"
-            type="text"
+            rows="1"
             inputmode="text"
             enterkeyhint="send"
             autocomplete="off"
@@ -1907,7 +1912,7 @@ const formatTime = (ts: string) => {
               th: 'พิมพ์ข้อความ',
               en: 'Message'
             })"
-          />
+          ></textarea>
           <button class="message-send-btn" type="button" :aria-label="l({lo:'ສົ່ງຂໍ້ຄວາມ',th:'ส่งข้อความ',en:'Send message'})" :disabled="sending||!inputMessage.trim()" @mousedown.prevent @click="sendComposerMessage">
             <v-progress-circular v-if="sending" indeterminate size="18" width="2"/>
             <v-icon v-else icon="mdi-send"/>
@@ -3122,20 +3127,28 @@ const formatTime = (ts: string) => {
 }
 .chat-error{position:absolute;left:16px;right:16px;bottom:calc(100% + 8px);padding:8px 12px;color:var(--color-error);background:var(--color-error-soft);border:1px solid color-mix(in srgb,var(--color-error) 30%,transparent);border-radius:9px;font-size:12px;z-index:10}
 
-.chat-input input {
+.chat-input textarea {
   flex: 1 1 0;
   min-width: 0;
-  height: 44px;
-  border: 1px solid var(--color-border);
-  border-radius: 22px;
-  padding: 0 20px;
-  font-size: 14px;
-  outline: none;
+  box-sizing:border-box;
+  height:44px;
+  min-height:44px;
+  max-height:112px;
+  resize:none;
+  overflow-y:auto;
+  border:1px solid var(--color-border);
+  border-radius:22px;
+  padding:10px 16px;
+  font:inherit;
+  font-size:16px;
+  line-height:22px;
+  color:var(--color-text);
+  background:var(--color-surface);
+  outline:none;
 }
 
-.chat-input input:focus {
-  border-color: var(--color-primary);
-}
+.chat-input textarea:focus {border-color:var(--color-primary)}
+.chat-input textarea:focus-visible{outline:2px solid var(--color-primary);outline-offset:1px}
 
 .chat-input button {
   width: 44px;
@@ -3240,7 +3253,7 @@ const formatTime = (ts: string) => {
     padding: 8px 10px;
     gap: 8px;
   }
-  .chat-input input {
+  .chat-input textarea {
     height: 44px;
     font-size: 16px;
   }
@@ -4095,8 +4108,8 @@ const formatTime = (ts: string) => {
   .chat-layout .quick-chips-bar,.chat-input .quick-reply-btn{display:none}
   .mobile-composer-tools{display:block;flex:0 0 44px}
   .chat-input .mobile-tools-trigger{border-radius:50%;background:var(--color-primary-softer);color:var(--color-primary);border:0}
-  .chat-main .chat-input{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:6px;padding:2px 8px}
-  .chat-input input{width:100%;min-width:0;padding:0 12px;font-size:16px;height:44px}
+  .chat-main .chat-input{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:end;gap:6px;padding:2px 8px}
+  .chat-input textarea{width:100%;min-width:0;padding:11px 12px;font-size:16px;line-height:22px;height:44px}
   .chat-input-wrapper{padding-bottom:env(safe-area-inset-bottom,0px)}
   .code-suggestions{padding:4px 8px;min-height:44px}
   .suggestion-label{display:none}
@@ -4117,7 +4130,7 @@ const formatTime = (ts: string) => {
   .chat-main .bubble-time{margin-top:1px;font-size:11px}
 }
 /* Mobile inbox and conversation: native-feeling, white, no nested frame. */
-.mobile-inbox-top,.mobile-quick-filter,.mobile-chat-avatar,.mobile-header-status,.mobile-chat-more,.mobile-message-avatar,.mobile-business-actions{display:none}
+.mobile-inbox-top,.mobile-quick-filter,.mobile-chat-avatar,.mobile-header-status,.mobile-chat-more,.mobile-message-avatar{display:none}
 @media(max-width:640px){
   .chat-layout:not(.mobile-in-chat){height:calc(100dvh - var(--packdee-mobile-nav-height) - env(safe-area-inset-bottom));max-height:calc(100dvh - var(--packdee-mobile-nav-height) - env(safe-area-inset-bottom));border:0;border-radius:0;background:white}
   .chat-page.has-recovery .chat-layout:not(.mobile-in-chat){height:calc(100dvh - 220px - env(safe-area-inset-bottom));max-height:calc(100dvh - 220px - env(safe-area-inset-bottom))}
@@ -4187,23 +4200,22 @@ const formatTime = (ts: string) => {
   .chat-link-button{border:0;background:#fff;border-radius:10px;color:#1256ad;text-align:center}
   .chat-input-wrapper{border:0;background:#fff}
   .chat-main .chat-input{padding:2px 7px;gap:5px}
-  .chat-main .chat-input input{border:0;background:#f0f2f5;border-radius:22px;padding-inline:12px;pointer-events:auto;touch-action:manipulation;-webkit-user-select:text;user-select:text;position:relative;z-index:1;color:var(--color-text);caret-color:var(--color-primary)}
+  .chat-main .chat-input textarea{border:0;background:#f0f2f5;border-radius:22px;padding-inline:12px;pointer-events:auto;touch-action:manipulation;-webkit-user-select:text;user-select:text;position:relative;z-index:1;color:var(--color-text);caret-color:var(--color-primary)}
   .chat-main .chat-input .mobile-tools-trigger{background:transparent;color:var(--color-primary)}
   .chat-main .chat-input .message-send-btn{background:transparent;color:var(--color-primary)}
-  .mobile-business-actions{display:flex;gap:7px;overflow-x:auto;scrollbar-width:none;padding:3px 9px 4px;white-space:nowrap;background:white}
-  .mobile-business-actions button{min-height:44px;padding:0 12px;display:flex;align-items:center;gap:5px;border:1px solid #e6e9ed;border-radius:22px;background:white;color:#24313c;font-size:13px;font-weight:600;flex:none}
-  .mobile-business-actions button:disabled{opacity:.5}
+  .chat-main .chat-input .message-send-btn:not(:disabled):active,.chat-main .chat-input .mobile-tools-trigger:active{background:var(--color-primary-softer)}
+  .chat-main .chat-input textarea::placeholder{color:var(--color-text-secondary)}
   :global(html.packdee-keyboard-open .chat-main .chat-header-actions){display:flex}
   :global(html.packdee-keyboard-open .chat-main .chat-header-sub){display:flex}
   :global(html.packdee-keyboard-open .chat-main .chat-header){min-height:46px}
-  :global(html.packdee-keyboard-open .chat-main .mobile-business-actions){display:none}
+  :global(html.packdee-keyboard-open .chat-main .chat-input textarea){max-height:88px}
   :global(html.packdee-keyboard-open .chat-main .chat-messages){gap:5px;padding:5px 9px}
   :global(html.packdee-keyboard-open .chat-main .message-bubble.joins-previous){margin-top:-3px}
 }
 @media(max-width:640px) and (max-height:480px){
   .chat-main .chat-header{min-height:46px}
+  .chat-main .chat-input textarea{max-height:88px}
   .chat-main .chat-header-actions,.chat-main .chat-header-sub{display:flex}
-  .chat-main .mobile-business-actions{display:none}
   .chat-main .chat-messages{gap:5px;padding:5px 9px}
   .chat-main .message-bubble.joins-previous{margin-top:-3px}
 }
