@@ -2,7 +2,7 @@
 import type { AutomationFlow, ItemsResponse, Product, ProductVariant, Warehouse, WarehouseStock } from '~/types/automation'
 import { useProductAdStrategy, type ProductAdStrategy } from '~/composables/useProductAdStrategy'
 import { normalizeMediaFile } from '~/composables/useMediaUpload'
-import { stockAdjustmentStorageKey, restoreStockAdjustment, clearRejectedStockAdjustment, type PendingStockAdjustment } from '~/utils/stock-adjustment-retry'
+import { stockAdjustmentStorageKey, restoreStockAdjustment, clearRejectedStockAdjustment, validStockMovementQuantity, stockMovementMode, type PendingStockAdjustment } from '~/utils/stock-adjustment-retry'
 
 definePageMeta({ middleware: 'auth' })
 
@@ -143,11 +143,12 @@ function changeStockReason(reason:'received'|'damaged'|'count'){
 }
 function resetStockAdjustment(){
  pendingAdjustment.value=undefined;adjustmentKey=''
- stockReason.value=(setupRequested.value&&!currentLocation.value)||(stockVariants.value.length&&currentLocation.value?.quantity&&!Object.keys(allocation.value).length)?'count':'received'
+ stockReason.value=stockMovementMode(!!currentLocation.value,stockVariants.value.length>0,!!currentLocation.value?.quantity,Object.keys(allocation.value).length>0)
  stockNote.value='';stockSKU.value=stockVariants.value[0]?skuKey(stockVariants.value[0]):'';stockForm.quantity=stockReason.value==='count'?null:0
  stockCounts.value=Object.fromEntries(stockVariants.value.map(v=>[skuKey(v),null]))
 }
-const variantEntries=computed(()=>stockVariants.value.map(v=>({color:v.color,size:v.size,quantity:stockCounts.value[skuKey(v)]})))
+const availableAllocation=computed<Record<string,number>>(()=>{try{return JSON.parse(currentLocation.value?.availableSkuStock||'{}')}catch{return {}}})
+const variantEntries=computed(()=>stockVariants.value.map(v=>({color:v.color,size:v.size,quantity:stockCounts.value[skuKey(v)]===null||String(stockCounts.value[skuKey(v)]??'')===''?null:stockCounts.value[skuKey(v)]})))
 const movementTotal=computed(()=>variantEntries.value.reduce((n,v)=>n+(Number(v.quantity)||0),0))
 const canAdjust=computed(()=>{
  if(pendingAdjustment.value)return !stockSaving.value
@@ -156,10 +157,10 @@ const canAdjust=computed(()=>{
  if(stockVariants.value.length){
   const counts=variantEntries.value
   if(stockReason.value!=='count'&&(currentLocation.value?.quantity??0)>0&&!Object.keys(allocation.value).length)return false
-  if(stockReason.value==='count')return counts.every(v=>typeof v.quantity==='number'&&Number.isInteger(v.quantity)&&v.quantity>=0)
-  return movementTotal.value>0&&counts.every(v=>v.quantity==null||typeof v.quantity==='number'&&Number.isInteger(v.quantity)&&v.quantity>=0&&(stockReason.value!=='damaged'||v.quantity<=(allocation.value[skuKey(v)]??0)))
+  if(stockReason.value==='count')return counts.every(v=>validStockMovementQuantity(v.quantity,'count'))
+  return movementTotal.value>0&&counts.every(v=>v.quantity==null||validStockMovementQuantity(v.quantity,stockReason.value,availableAllocation.value[skuKey(v)]??allocation.value[skuKey(v)]??0,true))
  }
- return typeof stockForm.quantity==='number'&&Number.isInteger(stockForm.quantity)&&stockForm.quantity>=(stockReason.value==='count'?0:1)&&(stockReason.value!=='damaged'||stockForm.quantity<=(currentLocation.value?.quantity??0))
+ return validStockMovementQuantity(stockForm.quantity,stockReason.value,currentLocation.value?.availableQuantity??currentLocation.value?.quantity??0)
 })
 function auditLines(raw?:string){
  try{const d=JSON.parse(raw||'{}');if(Array.isArray(d.lines))return d.lines.map((x:any)=>{let label='';try{label=JSON.parse(x.sku||'[]').filter(Boolean).join(' · ')}catch{};return {label:label||'SKU',before:x.before,after:x.after,delta:x.delta}})}catch{}
@@ -733,7 +734,7 @@ function goToProductAds(productId: string) {
         <template #facts>
           <AppRecordFacts :items="[
             { label: l({lo:'ລາຄາຂາຍ',th:'ราคาขาย',en:'Price'}), value: product.salePrice != null ? formatAmount(product.salePrice, product.currency) : product.price },
-            { label: l({lo:'Stock ລວມ',th:'สต็อกรวม',en:'Total stock'}), value: setupRequested || product.quantity==null ? l({lo:'ຍັງບໍ່ນັບ',th:'ยังไม่นับ',en:'Not counted'}) : product.quantity },
+            { label: setupRequested?l({lo:'Stock ສາງນີ້',th:'สต็อกคลังนี้',en:'Location stock'}):l({lo:'Stock ລວມ',th:'สต็อกรวม',en:'Total stock'}), value: setupRequested || product.quantity==null ? l({lo:'ຍັງບໍ່ນັບ',th:'ยังไม่นับ',en:'Not counted'}) : product.quantity },
           ]"/>
         </template>
       </AppRecordRow>
@@ -996,20 +997,21 @@ function goToProductAds(productId: string) {
               @update:model-value="onWarehouseSelectChanged"
             />
             <div class="stock-reasons">
-              <v-btn v-for="reason in (['received','damaged','count'] as const)" :key="reason" :variant="stockReason===reason?'flat':'outlined'" :color="stockReason===reason?'primary':undefined" :disabled="adjustmentLocked" @click="changeStockReason(reason)">{{reason==='received'?l({lo:'ຮັບເຂົ້າ',th:'รับเข้า',en:'Receive'}):reason==='damaged'?l({lo:'ເຄື່ອງເສຍ',th:'สินค้าเสีย',en:'Damage'}):l({lo:'ນັບຈິງ',th:'นับจริง',en:'Count'})}}</v-btn>
+              <v-btn v-for="reason in (['received','damaged','count'] as const)" :key="reason" :variant="stockReason===reason?'flat':'outlined'" :color="stockReason===reason?'primary':undefined" :disabled="adjustmentLocked" :aria-pressed="stockReason===reason" @click="changeStockReason(reason)">{{reason==='received'?l({lo:'ຮັບເຂົ້າ',th:'รับเข้า',en:'Receive'}):reason==='damaged'?l({lo:'ເຄື່ອງເສຍ',th:'สินค้าเสีย',en:'Damage'}):l({lo:'ນັບຈິງ',th:'นับจริง',en:'Count'})}}</v-btn>
             </div>
+            <p class="text-caption mb-3">{{stockReason==='count'?l({lo:'ໃສ່ຈຳນວນທີ່ນັບໄດ້ຈິງ ແທນຍອດເກົ່າ. ໃສ່ 0 ຖ້າບໍ່ມີສິນຄ້າ.',th:'ใส่ยอดที่นับได้จริงแทนยอดเดิม ใส่ 0 หากไม่มีสินค้า',en:'Replace the old balance with the physical count. Enter 0 if empty.'}):stockReason==='received'?l({lo:'ໃສ່ຈຳນວນຮັບເຂົ້າເພີ່ມ ບໍ່ແມ່ນຍອດລວມ.',th:'ใส่จำนวนรับเพิ่ม ไม่ใช่ยอดรวม',en:'Enter the additional quantity received, not total stock.'}):l({lo:'ໃສ່ຈຳນວນເຄື່ອງເສຍທີ່ຈະຫັກອອກ.',th:'ใส่จำนวนสินค้าเสียที่จะหักออก',en:'Enter damaged units to deduct.'})}}</p>
             <v-alert v-if="stockVariants.length&&currentLocation?.quantity&&!Object.keys(allocation).length" type="warning" variant="tonal" class="mb-3">{{l({lo:'ກະລຸນານັບຈຳນວນທຸກ SKU ໃນສາງນີ້ກ່ອນຂາຍ',th:'นับทุก SKU ในคลังนี้ก่อนขาย',en:'Count every SKU in this location before selling.'})}}</v-alert>
             <div v-if="stockVariants.length" class="sku-stock-grid">
               <div class="sku-stock-row"><strong>SKU</strong><strong>{{l({lo:'ຄົງເຫຼືອ',th:'คงเหลือ',en:'On hand'})}}</strong><strong>{{stockReason==='count'?l({lo:'ນັບຈິງ',th:'นับจริง',en:'Counted'}):stockReason==='damaged'?l({lo:'ເສຍ',th:'เสีย',en:'Damage'}):l({lo:'ຮັບເຂົ້າ',th:'รับเข้า',en:'Receive'})}}</strong></div>
               <div v-for="v in stockVariants" :key="skuKey(v)" class="sku-stock-row">
                <div><strong>{{[v.color,v.size].filter(x=>x&&x!=='-').join(' · ')||'Standard'}}</strong><small>{{v.sku}}</small></div>
-               <span>{{allocation[skuKey(v)]??(currentLocation?.quantity?'—':0)}}</span>
-               <input v-model.number="stockCounts[skuKey(v)]" type="number" inputmode="numeric" min="0" :disabled="adjustmentLocked" :aria-label="[v.sku,v.color,v.size].filter(Boolean).join(' · ')" :placeholder="stockReason==='count'?'—':'0'"/>
+               <span>{{currentLocation?(allocation[skuKey(v)]??(currentLocation.quantity?'—':0)):'—'}}</span>
+               <input v-model.number="stockCounts[skuKey(v)]" type="number" inputmode="numeric" min="0" max="1000000" step="1" :disabled="adjustmentLocked" :aria-label="[v.sku,v.color,v.size].filter(Boolean).join(' · ')" :placeholder="stockReason==='count'?'—':'0'"/>
               </div>
               <div class="text-end text-caption mt-2">{{l({lo:'ລວມ',th:'รวม',en:'Total'})}}: {{movementTotal.toLocaleString()}}</div>
             </div>
-            <v-text-field v-else v-model.number="stockForm.quantity" type="number" min="0" :disabled="adjustmentLocked" :label="l({lo:'ຈຳນວນ',th:'จำนวน',en:'Quantity'})" density="compact" variant="outlined"/>
-            <v-text-field v-model="stockNote" :disabled="adjustmentLocked" :label="l({lo:'ໝາຍເຫດ / ສາເຫດ',th:'หมายเหตุ / สาเหตุ',en:'Note / reason'})" density="compact" variant="outlined"/>
+            <v-text-field v-else v-model.number="stockForm.quantity" type="number" inputmode="numeric" min="0" max="1000000" step="1" :disabled="adjustmentLocked" :label="stockReason==='count'?l({lo:'ຈຳນວນທີ່ນັບໄດ້',th:'จำนวนที่นับได้',en:'Physical count'}):stockReason==='received'?l({lo:'ຈຳນວນຮັບເຂົ້າ',th:'จำนวนรับเข้า',en:'Quantity received'}):l({lo:'ຈຳນວນເຄື່ອງເສຍ',th:'จำนวนสินค้าเสีย',en:'Damaged quantity'})" density="compact" variant="outlined"/>
+            <v-text-field v-model="stockNote" :disabled="adjustmentLocked" :label="l({lo:'ໝາຍເຫດ / ສາເຫດ',th:'หมายเหตุ / สาเหตุ',en:'Note / reason'})+(stockReason==='received'?'':' *')" :required="stockReason!=='received'" density="compact" variant="outlined"/>
             <v-btn color="primary" block :loading="stockSaving" :disabled="!canAdjust" @click="saveWarehouseStock">{{pendingAdjustment?l({lo:'ລອງລາຍການເດີມ',th:'ลองรายการเดิม',en:'Retry same movement'}):l({lo:'ບັນທຶກ Stock',th:'บันทึกสต็อก',en:'Save stock movement'})}}</v-btn>
             <v-btn v-if="pendingAdjustment" block variant="text" @click="resolveStockAdjustment">{{l({lo:'ກວດປະຫວັດກ່ອນ',th:'ตรวจประวัติก่อน',en:'Check movement history'})}}</v-btn>
             <details v-if="stockHistory.length" class="mt-3"><summary>{{l({lo:'ປະຫວັດການປັບ Stock',th:'ประวัติปรับสต็อก',en:'Stock adjustment history'})}}</summary><div v-for="m in stockHistory" :key="m.id" class="stock-location-item"><div><strong>{{m.reason}} · {{m.delta>0?'+':''}}{{m.delta}}</strong><small>{{m.note}} · {{new Date(m.createdAt).toLocaleString()}}</small><small v-for="(line,i) in auditLines(m.sku)" :key="i">{{line.label}}: {{line.before??'—'}} → {{line.after}}</small></div><span>{{m.balance}}</span></div></details>
