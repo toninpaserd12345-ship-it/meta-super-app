@@ -95,11 +95,16 @@ assert.equal(editWrites[0].options.body.activate, true);
 assert.equal(fixtureFlows.length,1);assert.equal(fixtureFlows[0].name,'Edited QA');assert.equal(fixtureFlows[0].isActive,true);
 openEditor(fixtureFlows[0],true);assert.equal(draft.value.editingId,'');assert.equal(conflicts.value.length,3);assert.equal(ready.value,false);
 await activate();assert.equal(fixtureFlows.length,1);
+assert.equal(formatPlainProductPrice('299000 LAK'),'299,000 LAK');
+assert.equal(formatPlainProductPrice('1234.50 USD'),'1,234.50 USD');
+assert.equal(formatPlainProductPrice('special 299000 LAK'),'special 299000 LAK');
+assert.equal(choiceTitle({name:'Same campaign',id:'123456'}),'Same campaign · ID 123456');
 console.log('PASS: synthetic multi-post/campaign selection, removal, message ordering, product variables, local draft save/reload, non-sending preview, activation, pause/edit/reactivate, duplicate conflict.');
 `
 const result = await build({
   stdin: { contents: fixtures + '\n' + source + '\n' + tests, resolveDir: root, loader: 'ts' },
   bundle: true,
+  alias: {'~':root},
   platform: 'node',
   format: 'esm',
   write: false,

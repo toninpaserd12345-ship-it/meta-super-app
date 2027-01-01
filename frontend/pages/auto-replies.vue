@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {formatPlainProductPrice} from "~/utils/product-price-text"
 import type { AutomationFlow, AutomationTarget, ItemsResponse, MetaAd, MetaAdAccount, MetaCampaign, MetaPage, MetaPost, Product, ReplySet } from '~/types/automation'
 
 definePageMeta({ middleware: 'auth' })
@@ -37,6 +38,11 @@ const targetLabel = (type: string) => ({ post: tr('ໂພສ', 'โพสต์'
 const pageName = (id: string) => pages.value.find(p => p.id === id)?.name || id
 const productName = (id: string) => products.value.find(p => p.id === id)?.name || tr('ບໍ່ພົບສິນຄ້າ', 'ไม่พบสินค้า', 'Missing product')
 const setName = (id: string) => sets.value.find(s => s.id === id)?.name || tr('ບໍ່ພົບຊຸດຂໍ້ຄວາມ', 'ไม่พบชุดข้อความ', 'Missing reply set')
+function choiceTitle(item:unknown){
+ if(!item||typeof item!=='object')return String(item||'')
+ const {id,name}=item as {id?:string;name?:string}
+ return !name||name===id?id||'':name+' · ID '+(id||'')
+}
 const shortTarget = (target: AutomationTarget) => (target.name || target.value).replace(/\s+/g, ' ').slice(0, 110)
 const keyOf = (target: AutomationTarget) => target.type + ':' + target.value
 const errorText = (error: unknown) => {
@@ -131,7 +137,7 @@ const choices = computed<Choice[]>(() => {
 const visibleChoices = computed(() => (selectedOnly.value ? draft.value.targets : choices.value).filter(item => (item.name + ' ' + item.value).toLowerCase().includes((targetQuery.value || '').trim().toLowerCase())))
 const pickerItems = computed(() => {
   const items = picker.value === 'page' ? connectedPages.value.map(p => ({ id: p.id, name: p.name, image: p.pictureUrl, detail: '', disabled: false })) :
-    picker.value === 'product' ? products.value.map(p => ({ id: p.id, name: p.name, image: p.imageUrl, detail: p.price, disabled: false })) :
+    picker.value === 'product' ? products.value.map(p => ({ id: p.id, name: p.name, image: p.imageUrl, detail: formatPlainProductPrice(p.price||""), disabled: false })) :
     sets.value.map(s => ({ id: s.id, name: s.name, image: undefined, detail: enabledMessages(s).length + ' ' + tr('ຂໍ້ຄວາມ', 'ข้อความ', 'messages'), disabled: !validSet(s) }))
   return items.filter(item => item.name.toLowerCase().includes(pickerSearch.value.trim().toLowerCase()))
 })
@@ -415,7 +421,7 @@ function confirmAction() {
             <button v-for="type in (['campaign','ad','post'] as const)" :key="type" :class="{ chosen: tab === type }" :aria-pressed="tab === type" @click="changeTab(type)">{{ targetLabel(type) }} <small v-if="draft.targets.some(t => t.type === type)">{{ draft.targets.filter(t => t.type === type).length }}</small></button>
           </div>
           <p v-if="tab === 'campaign' && !selectedOnly" class="help">{{ tr('ແຄມເປນຄອບຄຸມທຸກໂຄສະນາປັດຈຸບັນ ແລະໃໝ່ພາຍໃນແຄມເປນ', 'แคมเปญครอบคลุมโฆษณาปัจจุบันและใหม่ทั้งหมดในแคมเปญ', 'Campaigns cover current and future ads in that campaign.') }}</p>
-          <template v-if="!selectedOnly && tab !== 'post'"><v-autocomplete v-model="adAccount" :items="adAccounts" item-title="name" item-value="id" :label="t('auto.adAccount')" variant="outlined" hide-details @update:model-value="loadTargets"/><v-autocomplete v-if="tab === 'ad'" v-model="campaign" :items="campaigns" item-title="name" item-value="id" :label="targetLabel('campaign')" variant="outlined" hide-details @update:model-value="loadTargets"/></template>
+          <template v-if="!selectedOnly && tab !== 'post'"><v-autocomplete v-model="adAccount" :items="adAccounts" :item-title="choiceTitle" item-value="id" :label="t('auto.adAccount')" variant="outlined" hide-details @update:model-value="loadTargets"/><v-autocomplete v-if="tab === 'ad'" v-model="campaign" :items="campaigns" :item-title="choiceTitle" item-value="id" :label="targetLabel('campaign')" variant="outlined" hide-details @update:model-value="loadTargets"/></template>
           <v-text-field v-model="targetQuery" :label="tr('ຄົ້ນຫາເປົ້າໝາຍ', 'ค้นหาเป้าหมาย', 'Search targets')" prepend-inner-icon="mdi-magnify" variant="outlined" density="comfortable" hide-details clearable/>
           <v-alert v-if="conflicts.length || overlap" type="warning" variant="tonal">{{ tr('ມີເປົ້າໝາຍຊ້ຳ ຫຼືໂຄສະນາຢູ່ໃນແຄມເປນທີ່ເລືອກແລ້ວ', 'มีเป้าหมายซ้ำหรือโฆษณาอยู่ในแคมเปญที่เลือกแล้ว', 'Conflicting targets or an ad inside a selected campaign. Remove the overlap.') }}</v-alert>
           <div v-if="!selectedOnly && targetLoading" class="loading-row"><v-progress-circular indeterminate size="24" color="primary"/></div>
@@ -423,7 +429,7 @@ function confirmAction() {
           <div v-else-if="visibleChoices.length" class="target-list">
             <button v-for="item in visibleChoices" :key="keyOf(item)" class="target-row" :class="{ picked: selectedKeys.has(keyOf(item)) }" :aria-pressed="selectedKeys.has(keyOf(item))" :disabled="!selectedKeys.has(keyOf(item)) && !!usedBy(item)" @click="toggleTarget(item)">
               <div class="thumb"><img v-if="item.image" :src="item.image" :alt="shortTarget(item)" loading="lazy"/><v-icon v-else :icon="item.type === 'post' ? 'mdi-post-outline' : 'mdi-bullhorn-outline'"/></div>
-              <div class="target-copy"><strong>{{ shortTarget(item) }}</strong><small>{{ targetLabel(item.type) }} · {{ usedBy(item) ? t('auto.alreadyUsed') : item.status || item.value }}</small></div>
+              <div class="target-copy"><strong>{{ shortTarget(item) }}</strong><small>{{ targetLabel(item.type) }} · {{ usedBy(item) ? t('auto.alreadyUsed') : item.status || item.value }}</small><small v-if="item.name!==item.value" class="target-id">ID {{item.value}}</small></div>
               <v-icon :icon="selectedKeys.has(keyOf(item)) ? (selectedOnly ? 'mdi-close-circle-outline' : 'mdi-check-circle') : 'mdi-circle-outline'" :color="selectedKeys.has(keyOf(item)) ? 'primary' : undefined"/>
             </button>
           </div>
@@ -473,7 +479,7 @@ function confirmAction() {
 </template>
 
 <style scoped>
-.automation-app{max-width:1100px;margin:auto;min-width:0;color:var(--color-text)}
+.target-id{overflow-wrap:anywhere;font-size:11px;opacity:.8}.automation-app{max-width:1100px;margin:auto;min-width:0;color:var(--color-text)}
 .titlebar,.section-head,.dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
 .titlebar{margin:4px 0 18px}.titlebar h1{font-size:clamp(21px,4vw,30px);margin:0;overflow-wrap:anywhere}.titlebar p{margin:5px 0 0;color:var(--color-text-secondary);font-size:13px}.titlebar>div{min-width:0}
 .list-tools{display:grid;gap:12px;margin-bottom:14px;grid-template-columns:minmax(0,1fr) auto;align-items:center}
