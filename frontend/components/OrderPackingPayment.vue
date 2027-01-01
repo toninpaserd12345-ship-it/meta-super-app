@@ -3,6 +3,8 @@ import type {Order} from '~/types/automation'
 import {packingPaymentEvidence} from '~/utils/order-receipt-evidence'
 import {supportsAutomaticShipping} from '~/utils/shipping-providers'
 const {l}=useLocale()
+const {can}=useAuth()
+const canViewShopCosts=computed(()=>can("analytics:read")&&can("settings:update"))
 const props=defineProps<{order:Order}>()
 const facts=computed(()=>packingPaymentEvidence(props.order,supportsAutomaticShipping(props.order.deliveryCourier)))
 const formatMoney=(amount:number,currency:string)=>new Intl.NumberFormat().format(amount)+' '+currency
@@ -16,7 +18,7 @@ const feeLabel=(mode:string)=>mode==='shop'?l({lo:'ຮ້ານຮັບຄ່�
           <div class="packing-fee-row" :data-tone="facts.freightMode"><v-icon :icon="facts.freightMode==='unknown'?'mdi-alert-circle-outline':facts.freightMode==='pickup'?'mdi-storefront-outline':facts.freightMode==='shop'?'mdi-store-outline':'mdi-truck-outline'" size="16"/><span>{{feeLabel(facts.freightMode)}}</span><b v-if="facts.freightMode==='recipient'&&facts.carrierQuote!==null">{{formatMoney(facts.carrierQuote!,'LAK')}}</b></div>
           <div v-if="order.isCod&&(facts.prepaid??0)>0" class="packing-fee-row"><span>{{l({lo:'ຈ່າຍລ່ວງໜ້າ',th:'จ่ายล่วงหน้า',en:'Prepaid'})}}</span><b>{{formatMoney(facts.prepaid!,order.currency)}}</b></div>
           <div v-if="facts.includesOrderShipping" class="packing-fee-row"><span>{{l({lo:'ຄ່າສົ່ງຮວມໃນ COD',th:'ค่าส่งรวมใน COD',en:'Order freight in COD'})}}</span><b>{{formatMoney(facts.orderFreight!,order.currency)}}</b></div>
-          <div v-if="order.isCod&&facts.freightMode==='shop'" class="packing-fee-row"><span>{{facts.actualDeductions===null?l({lo:'ຍອດຫັກ COD ລໍກວດ',th:'รอตรวจยอดหัก COD',en:'COD deductions pending verification'}):l({lo:'ຫັກ COD ລວມ',th:'หัก COD รวม',en:'Total COD deductions'})}}</span><b v-if="facts.actualDeductions!==null">{{formatMoney(facts.actualDeductions!,'LAK')}}</b></div>
+          <div v-if="order.isCod&&facts.freightMode==='shop'" class="packing-fee-row"><span>{{facts.actualDeductions===null?l({lo:'ຍອດຫັກ COD ລໍກວດ',th:'รอตรวจยอดหัก COD',en:'COD deductions pending verification'}):canViewShopCosts?l({lo:'ຫັກ COD ລວມ',th:'หัก COD รวม',en:'Total COD deductions'}):l({lo:'ບັນທຶກຍອດຫັກ COD ແລ້ວ',th:'บันทึกยอดหัก COD แล้ว',en:'COD deductions recorded'})}}</span><b v-if="canViewShopCosts&&facts.actualDeductions!==null">{{formatMoney(facts.actualDeductions!,'LAK')}}</b></div>
           <div v-if="facts.amountAtDestinationEstimate!==null" class="packing-due-row"><span>{{l({lo:'ຈ່າຍປາຍທາງ (ປະມານ)',th:'จ่ายปลายทาง (ประมาณ)',en:'Est. due at destination'})}}</span><strong>{{formatMoney(facts.amountAtDestinationEstimate!,'LAK')}}</strong></div>
         </div>
 </template>
