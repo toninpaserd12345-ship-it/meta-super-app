@@ -1,0 +1,59 @@
+package usecase
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	carrier "github.com/meta-super-app/backend/internal/infrastructure/anousith"
+	db "github.com/meta-super-app/backend/internal/infrastructure/database"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+type CarrierFinanceReport struct {
+	Report    carrier.FinanceReport `json:"report"`
+	From      string                `json:"from"`
+	Through   string                `json:"through"`
+	CheckedAt time.Time             `json:"checkedAt"`
+}
+
+func (u *Anousith) FinanceReport(ctx context.Context, a string, from, through time.Time) (CarrierFinanceReport, error) {
+	g := u.db.WithContext(ctx).Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
+	c, token, e := u.session(g, a)
+	if errors.Is(e, gorm.ErrRecordNotFound) {
+		e = carrier.Unauthorized
+	}
+	if e != nil {
+		return CarrierFinanceReport{}, e
+	}
+	if through.Before(from) || through.After(from.AddDate(0, 0, 30)) {
+		return CarrierFinanceReport{}, carrier.Unavailable
+	}
+	key := fmt.Sprintf("carrier-finance:%s:%s:%s:%s", a, c.Revision, from.Format(time.DateOnly), through.Format(time.DateOnly))
+	v, e, _ := u.requests.Do(key, func() (any, error) {
+		if e := checkCooldown(g, a); e != nil {
+			return nil, e
+		}
+		report, e := u.api.FinanceReport(ctx, token, c.Merchant, from, through)
+		if errors.Is(e, carrier.Unauthorized) {
+			g.Model(&db.AnousithConnection{}).Where("account_id=? AND revision=?", a, c.Revision).Update("ciphertext", nil)
+		}
+		if se := saveCooldown(g, a, e); se != nil {
+			return nil, se
+		}
+		if e != nil {
+			return nil, e
+		}
+		var current db.AnousithConnection
+		if e := g.Where("account_id=? AND revision=? AND merchant=? AND ciphertext IS NOT NULL", a, c.Revision, c.Merchant).Take(&current).Error; e != nil {
+			return nil, carrier.Unauthorized
+		}
+		return CarrierFinanceReport{Report: report, From: from.Format(time.DateOnly), Through: through.Format(time.DateOnly), CheckedAt: time.Now()}, nil
+	})
+	if e != nil {
+		return CarrierFinanceReport{}, e
+	}
+	return v.(CarrierFinanceReport), nil
+}

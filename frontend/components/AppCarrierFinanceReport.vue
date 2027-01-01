@@ -1,0 +1,46 @@
+<script setup lang="ts">
+import {businessDateKey,formatBusinessDateTime} from '~/utils/business-time'
+const props=defineProps<{from:string;through:string}>()
+const {activeAccount}=useAuth(),{l}=useLocale()
+const tr=(lo:string,th:string,en:string)=>l({lo,th,en})
+type Report={origin:number|null;transit:number|null;destination:number|null;completed:number|null;originFeeKip:number|null;destinationFeeKip:number|null;outstandingKip:number|null;outstandingThb:number|null;outstandingUsd:number|null;collectedKip:number|null;collectedThb:number|null;collectedUsd:number|null}
+type Evidence={report:Report;from:string;through:string;checkedAt:string}
+const data=shallowRef<Evidence>(),busy=ref(false),error=ref(false)
+let epoch=0
+const rangeValid=computed(()=>!!props.from&&!!props.through&&props.from<=props.through&&props.through<=businessDateKey()&&Date.parse(props.through)-Date.parse(props.from)<=30*86400000)
+watch([()=>props.from,()=>props.through,()=>activeAccount.value?.id],()=>{epoch++;data.value=undefined;busy.value=false;error.value=false})
+async function load(){
+ const workspace=activeAccount.value?.id;if(!workspace||busy.value||!rangeValid.value)return
+ const key=++epoch;busy.value=true;error.value=false;data.value=undefined
+ try{
+  const result=await $fetch<Evidence>('/api/proxy/api/v1/anousith/finance-report',{query:{from:props.from,through:props.through},headers:{'X-Packdee-Workspace':workspace},retry:0})
+  if(key!==epoch||activeAccount.value?.id!==workspace)return
+  if(result.from!==props.from||result.through!==props.through||!result.report)throw Error('Report date mismatch')
+  data.value=result
+ }catch{if(key===epoch)error.value=true}finally{if(key===epoch)busy.value=false}
+}
+const money=(n:number|null,c='LAK')=>n==null?'—':n.toLocaleString('en-US',{maximumFractionDigits:c==='LAK'?0:2})+' '+c
+const count=(n:number|null)=>n==null?'—':n.toLocaleString('en-US')
+const stages=computed(()=>data.value?[{label:tr('ຕົ້ນທາງ','ต้นทาง','Origin'),count:data.value.report.origin,icon:'mdi-warehouse'},{label:tr('ກຳລັງຂົນສົ່ງ','กำลังขนส่ง','In transit'),count:data.value.report.transit,icon:'mdi-truck-outline'},{label:tr('ຮອດປາຍທາງ','ถึงปลายทาง','Destination'),count:data.value.report.destination,icon:'mdi-map-marker-outline'},{label:tr('ສົ່ງສຳເລັດ','ส่งสำเร็จ','Delivered'),count:data.value.report.completed,icon:'mdi-check-circle-outline'}]:[])
+</script>
+<template>
+ <section class="carrier-report" aria-label="Anousith">
+  <div class="report-head"><div><h3>{{tr('ບັນຊີຂົນສົ່ງ Anousith','บัญชีขนส่ง Anousith','Anousith account report')}}</h3><small>{{tr('ທຸກບິນຂອງບັນຊີຂົນສົ່ງ','ทุกบิลของบัญชีขนส่ง','All carrier-account bills')}}</small></div><v-btn color="primary" variant="tonal" prepend-icon="mdi-sync" :disabled="!rangeValid" :loading="busy" @click="load">{{tr('ດຶງຍອດ','ดึงยอด','Load report')}}</v-btn></div>
+  <p class="report-note">{{tr('ແຍກຈາກເງິນເຂົ້າແທ້ ແລະກຳໄລ Packdee. ລວມບິນນອກລະບົບ. ຄ່າບໍລິການຕົ້ນທາງ/ປາຍທາງບໍ່ແມ່ນຜູ້ຈ່າຍ.','แยกจากเงินเข้าจริงและกำไร Packdee รวมบิลนอกระบบ ค่าบริการต้นทาง/ปลายทางไม่ระบุว่าใครจ่าย','Separate from verified bank receipts and Packdee profit; includes external bills. Origin/destination fees do not establish who paid.')}}</p>
+  <small v-if="!rangeValid">{{tr('ເລືອກຊ່ວງບໍ່ເກີນ 31 ມື້','เลือกช่วงไม่เกิน 31 วัน','Select a period of up to 31 days.')}}</small>
+  <v-alert v-if="error" type="warning" density="compact">{{tr('ດຶງລາຍງານບໍ່ໄດ້. ກວດການເຊື່ອມ Anousith.','ดึงรายงานไม่ได้ ตรวจการเชื่อม Anousith','Carrier report unavailable. Check the Anousith connection.')}}</v-alert>
+  <template v-if="data">
+   <div class="report-metrics">
+    <div><small>{{tr('COD ເກັບໄດ້ຈິງ','COD เก็บได้จริง','Carrier collected COD')}}</small><strong>{{money(data.report.collectedKip)}}</strong><small v-if="data.report.collectedThb">{{money(data.report.collectedThb,'THB')}}</small><small v-if="data.report.collectedUsd">{{money(data.report.collectedUsd,'USD')}}</small></div>
+    <div><small>{{tr('COD ຍັງບໍ່ສຳເລັດ','COD ยังไม่ส่งสำเร็จ','Undelivered COD')}}</small><strong>{{money(data.report.outstandingKip)}}</strong><small v-if="data.report.outstandingThb">{{money(data.report.outstandingThb,'THB')}}</small><small v-if="data.report.outstandingUsd">{{money(data.report.outstandingUsd,'USD')}}</small></div>
+   </div>
+   <div class="report-stages"><div v-for="stage in stages" :key="stage.icon"><v-icon :icon="stage.icon" size="18"/><strong>{{count(stage.count)}}</strong><small>{{stage.label}}</small></div></div>
+   <dl class="report-fees"><dt>{{tr('ຄ່າບໍລິການຕົ້ນທາງ','ค่าบริการต้นทาง','Origin service fee')}}</dt><dd>{{money(data.report.originFeeKip)}}</dd><dt>{{tr('ຄ່າບໍລິການປາຍທາງ','ค่าบริการปลายทาง','Destination service fee')}}</dt><dd>{{money(data.report.destinationFeeKip)}}</dd></dl>
+   <small>{{data.from}} – {{data.through}} · {{formatBusinessDateTime(data.checkedAt)}}</small>
+  </template>
+  <NuxtLink :to="{path:'/orders/cod-provider',query:{from,through}}">{{tr('ເບິ່ງບິນໂອນ COD','ดูบิลโอน COD','View COD statements')}} →</NuxtLink>
+ </section>
+</template>
+<style scoped>
+.carrier-report{display:grid;gap:12px;padding:14px;border:1px solid rgba(var(--v-border-color),.18);border-radius:12px;margin:14px 0;background:rgba(var(--v-theme-primary),.025)}.report-head{display:flex;gap:8px;justify-content:space-between;align-items:center}.report-head h3{margin:0;font-size:16px}.report-note{margin:0;font-size:13px;line-height:1.5}.report-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.report-metrics>div{background:rgb(var(--v-theme-surface));border-radius:10px;padding:12px;display:grid;gap:5px}.report-metrics strong{font-size:19px;overflow-wrap:anywhere}.report-stages{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.report-stages>div{display:grid;justify-items:start;gap:5px;padding:9px;background:rgb(var(--v-theme-surface));border-radius:8px}.report-stages small{font-size:12px}.report-fees{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:0;font-size:13px}.report-fees dd{margin:0;font-weight:600}.carrier-report a{color:rgb(var(--v-theme-primary));min-height:44px;display:flex;align-items:center}@media(max-width:420px){.report-stages{grid-template-columns:repeat(2,minmax(0,1fr))}.report-metrics strong{font-size:16px}}
+</style>

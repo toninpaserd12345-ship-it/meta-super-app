@@ -4,10 +4,11 @@ definePageMeta({middleware:'auth'})
 const {can,activeAccount}=useAuth(),{l}=useLocale()
 if(!can('analytics:read')||!can('settings:update'))throw createError({statusCode:403})
 type Bundle={id:string;reference:string;itemCount:number|null;reportedKip:number|null;reportedThb:number|null;reportedUsd:number|null;reportedFee:number|null;reportedCodFee:number|null;confirmed:number|null;transferred:number|null;consolidatedDate:string;confirmDate:string;transferDate:string}
-type Item={id:string;tracking:string;itemName:string;valueKip:number|null;realKip:number|null;valueThb:number|null;realThb:number|null;valueUsd:number|null;realUsd:number|null;packagePrice:number|null;originReceiveDate:string;sendCompleteDate:string}
+type Item={id:string;tracking:string;itemName:string;valueKip:number|null;realKip:number|null;valueThb:number|null;realThb:number|null;valueUsd:number|null;realUsd:number|null;packagePrice:number|null;chargeOnShop?:number|null;servicePaymentStatus?:string;originReceiveDate:string;sendCompleteDate:string}
 type Evidence={batches:{total:number;rows:Bundle[]};batch?:Bundle;items?:{total:number;rows:Item[]};references?:Record<string,{orderId?:string;orderNumber?:string;kind:string}>;checkedAt:string}
-const today=businessDateKey()
-const from=ref(businessDateKey(new Date(today+'T00:00:00+07:00').getTime()-30*86400000)),through=ref(today),mode=ref<'all'|'confirmed'|'transferred'>('all')
+const today=businessDateKey(),route=useRoute()
+const start=businessDateKey(new Date(today+'T00:00:00+07:00').getTime()-30*86400000)
+const from=ref(typeof route.query.from==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(route.query.from)?route.query.from:start),through=ref(typeof route.query.through==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(route.query.through)?route.query.through:today),mode=ref<'all'|'confirmed'|'transferred'>('all')
 const offset=ref(0),detailOffset=ref(0)
 const list=shallowRef<Evidence>(),detail=shallowRef<Evidence>(),selected=ref<Bundle>(),busy=ref(false),problem=ref('')
 let revision=0
@@ -16,7 +17,7 @@ const label=l
 const tr=(lo:string,th:string,en:string)=>label({lo,th,en})
 const modes=computed(()=>[{value:'all',text:tr('ທັງໝົດ','ทั้งหมด','All')},{value:'confirmed',text:tr('ລໍໂອນ','รอโอน','Awaiting transfer')},{value:'transferred',text:tr('ໂອນແລ້ວ','โอนแล้ว','Transferred')}])
 const money=(n:number|null|undefined,c='LAK')=>n==null?'—':n.toLocaleString('en-US',{maximumFractionDigits:c==='LAK'?0:2})+' '+c
-const status=(b:Bundle)=>b.transferred===1?tr('ໂອນແລ້ວ','โอนแล้ว','Transferred'):b.confirmed===1?tr('ລໍໂອນ','รอโอน','Awaiting transfer'):tr('ລໍຢືນຢັນ','รอยืนยัน','Awaiting confirmation')
+const status=(b:Bundle)=>b.confirmed===null||b.transferred===null?tr('ລໍກວດສະຖານະ','รอตรวจสถานะ','Status unverified'):b.transferred===1?tr('ໂອນແລ້ວ','โอนแล้ว','Transferred'):b.confirmed===1?tr('ລໍໂອນ','รอโอน','Awaiting transfer'):tr('ລໍຢືນຢັນ','รอยืนยัน','Awaiting confirmation')
 const tone=(b:Bundle)=>b.transferred===1?'success':b.confirmed===1?'warning':'neutral'
 function reset(){revision++;list.value=undefined;detail.value=undefined;selected.value=undefined;offset.value=0;detailOffset.value=0;busy.value=false;problem.value=''}
 watch([from,through,mode,()=>activeAccount.value?.id],reset)
@@ -29,7 +30,7 @@ async function fetchEvidence(batch?:Bundle,next=0){
   const response=await $fetch<Evidence>('/api/proxy/api/v1/anousith/cod-evidence',{headers:{'X-Packdee-Workspace':workspace},query:{from:from.value,through:through.value,mode:mode.value,offset:next,...(batch?{batchId:batch.id}:{})},retry:0})
   if(key!==revision||activeAccount.value?.id!==workspace)return
   if(batch){if(!response.batch||response.batch.id!==batch.id)throw new Error("Unverified statement");selected.value=response.batch;detail.value=response;detailOffset.value=next}else{list.value=response;offset.value=next}
- }catch{if(key===revision)problem.value=tr('ດຶງບິນ COD ບໍ່ສຳເລັດ. ກວດການເຊື່ອມ Anousith ແລ້ວລອງໃໝ່.','ดึงบิล COD ไม่สำเร็จ ตรวจการเชื่อม Anousith แล้วลองใหม่','Could not load carrier statements. Check the Anousith connection and retry.')}
+ }catch(e){if(key===revision){const err=e as {data?:{data?:{code?:string};code?:string};statusCode?:number};const code=err.data?.data?.code||err.data?.code||err.statusCode;problem.value=tr('ດຶງບິນ COD ບໍ່ສຳເລັດ. ກວດການເຊື່ອມ Anousith ແລ້ວລອງໃໝ່.','ดึงบิล COD ไม่สำเร็จ ตรวจการเชื่อม Anousith แล้วลองใหม่','Could not load carrier statements. Check the Anousith connection and retry.')+(code?' ('+code+')':'')}}
  finally{if(key===revision)busy.value=false}
 }
 function referenceLabel(kind?:string){
@@ -65,7 +66,7 @@ function referenceLabel(kind?:string){
    <template v-if="detail?.items&&!busy"><div class="provider-meta"><strong>{{detail.items.total}} {{tr('ພັດສະດຸ','พัสดุ','parcels')}}</strong><small>{{formatBusinessDateTime(detail.checkedAt)}}</small></div>
     <div v-for="item in detail.items.rows" :key="item.id" class="provider-item">
      <div><strong>{{item.tracking}}</strong><small>{{item.itemName||'—'}}</small><span class="provider-badge" data-tone="neutral">{{referenceLabel(detail.references?.[item.tracking]?.kind)}}</span></div>
-     <div class="provider-amount"><small>{{tr('COD ລາຍງານ','COD ที่รายงาน','Reported COD')}}</small><strong>{{money(item.valueKip)}}</strong><small v-if="item.valueThb!==null&&item.valueThb!==0">{{money(item.valueThb,'THB')}}</small><small v-if="item.valueUsd!==null&&item.valueUsd!==0">{{money(item.valueUsd,'USD')}}</small><small>{{tr('ຍອດຈິງທີ່ຂົນສົ່ງລາຍງານ','ยอดจริงที่ขนส่งรายงาน','Carrier real value')}}: {{money(item.realKip)}}</small><small v-if="item.realThb!==null&&item.realThb!==0">{{money(item.realThb,'THB')}}</small><small v-if="item.realUsd!==null&&item.realUsd!==0">{{money(item.realUsd,'USD')}}</small><small>{{tr('ຄ່າຝາກ','ค่าฝาก','Parcel fee')}}: {{money(item.packagePrice)}}</small></div>
+     <div class="provider-amount"><small>{{tr('COD ລາຍງານ','COD ที่รายงาน','Reported COD')}}</small><strong>{{money(item.valueKip)}}</strong><small v-if="item.valueThb!==null&&item.valueThb!==0">{{money(item.valueThb,'THB')}}</small><small v-if="item.valueUsd!==null&&item.valueUsd!==0">{{money(item.valueUsd,'USD')}}</small><small>{{tr('ຍອດຈິງທີ່ຂົນສົ່ງລາຍງານ','ยอดจริงที่ขนส่งรายงาน','Carrier real value')}}: {{money(item.realKip)}}</small><small v-if="item.realThb!==null&&item.realThb!==0">{{money(item.realThb,'THB')}}</small><small v-if="item.realUsd!==null&&item.realUsd!==0">{{money(item.realUsd,'USD')}}</small><small>{{tr('ຄ່າຝາກ','ค่าฝาก','Parcel fee')}}: {{money(item.packagePrice)}}</small><small>{{item.chargeOnShop===1?tr('ຈ່າຍຕົ້ນທາງ','ชำระต้นทาง','Origin payment'):item.chargeOnShop===0?tr('ຈ່າຍປາຍທາງ','ชำระปลายทาง','Destination payment'):tr('ລໍກວດຄ່າບໍລິການ','รอตรวจค่าบริการ','Service fee unverified')}} · {{tr('ຜູ້ຈ່າຍລໍກວດ','รอตรวจผู้จ่าย','Payer not verified')}}</small></div>
      <NuxtLink v-if="detail.references?.[item.tracking]?.orderId" :to="{path:'/orders',query:{order:detail.references[item.tracking]?.orderId}}">{{detail.references[item.tracking]?.orderNumber}}</NuxtLink>
      <NuxtLink v-else :to="{path:'/orders/carrier-inbox',query:{tracking:item.tracking}}">{{tr('ເບິ່ງບິນ','ดูบิล','View parcel')}}</NuxtLink>
     </div>

@@ -20,7 +20,7 @@ const codListsQuery = `query ConsolidateLists($where: ConsolidateListWhereInput,
 const codItemsQuery = `query ItemsV2($limit: Int, $noLimit: Boolean, $skip: Int, $orderBy: OrderByItem, $where: ItemV2WhereInput) {
  itemsV2(limit: $limit, noLimit: $noLimit, skip: $skip, orderBy: $orderBy, where: $where) {
  total
- data { _id trackingId itemName itemValueKIP itemValueTHB itemValueUSD packagePrice realItemValueKIP realItemValueTHB realItemValueUSD sendCompleteDate originReceiveDate isSummary billNumber customerId { id_list } }
+ data { _id trackingId itemName itemValueKIP itemValueTHB itemValueUSD packagePrice realItemValueKIP realItemValueTHB realItemValueUSD sendCompleteDate originReceiveDate isSummary billNumber charge_on_shop is_pay_service_or_cod customerId { id_list } }
  }
 }`
 const CODPageSize = 100
@@ -42,18 +42,20 @@ type CODBundle struct {
 	TransferDate     string   `json:"transferDate"`
 }
 type CODBundleItem struct {
-	ID                string   `json:"id"`
-	Tracking          string   `json:"tracking"`
-	ItemName          string   `json:"itemName"`
-	ValueKIP          *int64   `json:"valueKip"`
-	RealKIP           *int64   `json:"realKip"`
-	ValueTHB          *float64 `json:"valueThb"`
-	RealTHB           *float64 `json:"realThb"`
-	ValueUSD          *float64 `json:"valueUsd"`
-	RealUSD           *float64 `json:"realUsd"`
-	PackagePrice      *float64 `json:"packagePrice"`
-	OriginReceiveDate string   `json:"originReceiveDate"`
-	SendCompleteDate  string   `json:"sendCompleteDate"`
+	ID                   string   `json:"id"`
+	Tracking             string   `json:"tracking"`
+	ItemName             string   `json:"itemName"`
+	ValueKIP             *int64   `json:"valueKip"`
+	RealKIP              *int64   `json:"realKip"`
+	ValueTHB             *float64 `json:"valueThb"`
+	RealTHB              *float64 `json:"realThb"`
+	ValueUSD             *float64 `json:"valueUsd"`
+	RealUSD              *float64 `json:"realUsd"`
+	PackagePrice         *float64 `json:"packagePrice"`
+	ChargeOnShop         *int     `json:"chargeOnShop"`
+	ServicePaymentStatus string   `json:"servicePaymentStatus"`
+	OriginReceiveDate    string   `json:"originReceiveDate"`
+	SendCompleteDate     string   `json:"sendCompleteDate"`
 }
 type CODBundlePage struct {
 	Total int         `json:"total"`
@@ -109,17 +111,17 @@ func (c Client) CODBundles(ctx context.Context, token, merchant, mode, searchID 
 	}
 	err := c.call(ctx, "ConsolidateLists", codListsQuery, token, map[string]any{"where": where, "orderBy": "createdAt_DESC", "skip": offset, "limit": CODPageSize}, &response)
 	if err != nil {
-		return out, err
+		return out, &InboxFailure{Stage: "cod_list", Cause: err}
 	}
 	if response.ConsolidateLists == nil || response.ConsolidateLists.Total < 0 || len(response.ConsolidateLists.Data) > CODPageSize {
-		return out, QueryDecode
+		return out, &InboxFailure{Stage: "cod_list_response", Cause: QueryDecode}
 	}
 	out.Total = response.ConsolidateLists.Total
 	ids := map[string]bool{}
 	for _, r := range response.ConsolidateLists.Data {
 		id, ref := inboxText(r["id_list"]), strings.TrimSpace(inboxText(r["ConsolidateNumber"]))
 		if !codID(id) || ref == "" || ids[id] || codOwner(r["Customer_Id"]) != merchant || searchID != "" && id != searchID {
-			return CODBundlePage{}, QueryDecode
+			return CODBundlePage{}, &InboxFailure{Stage: "cod_list_identity", Cause: QueryDecode}
 		}
 		ids[id] = true
 		count, a := inboxInt(r["AmountOfItem"])
@@ -129,11 +131,11 @@ func (c Client) CODBundles(ctx context.Context, token, merchant, mode, searchID 
 		fee, f := inboxDecimal(r["Fee"])
 		codfee, g := inboxDecimal(r["BalanceOfFeeFromCOD"])
 		if !a || !b || !d || !e || !f || !g {
-			return CODBundlePage{}, QueryDecode
+			return CODBundlePage{}, &InboxFailure{Stage: "cod_list_amount", Cause: QueryDecode}
 		}
 		confirmed, transferred := inboxFlag(r["isCustomerConfirmed"]), inboxFlag(r["isBalanceTransfer"])
-		if confirmed == nil || transferred == nil || *transferred == 1 && *confirmed != 1 || mode == "confirmed" && (*confirmed != 1 || *transferred != 0) || mode == "transferred" && (*confirmed != 1 || *transferred != 1) {
-			return CODBundlePage{}, QueryDecode
+		if transferred != nil && *transferred == 1 && (confirmed == nil || *confirmed != 1) || mode == "confirmed" && (confirmed == nil || transferred == nil || *confirmed != 1 || *transferred != 0) || mode == "transferred" && (confirmed == nil || transferred == nil || *confirmed != 1 || *transferred != 1) {
+			return CODBundlePage{}, &InboxFailure{Stage: "cod_list_status", Cause: QueryDecode}
 		}
 		out.Rows = append(out.Rows, CODBundle{ID: id, Reference: ref, ItemCount: count, ReportedKIP: kip, ReportedTHB: thb, ReportedUSD: usd, ReportedFee: fee, ReportedCODFee: codfee, Confirmed: confirmed, Transferred: transferred, ConsolidatedDate: inboxText(r["ConsolidatedDate"]), ConfirmDate: inboxText(r["confirmDate"]), TransferDate: inboxText(r["transferDate"])})
 	}
@@ -155,17 +157,17 @@ func (c Client) CODBundleItems(ctx context.Context, token, merchant, batchID str
 	}
 	err := c.call(ctx, "ItemsV2", codItemsQuery, token, map[string]any{"where": map[string]any{"billNumber": id, "isDeleted": 0}, "orderBy": "sendCompleteDate_DESC", "skip": offset, "limit": CODPageSize}, &response)
 	if err != nil {
-		return out, err
+		return out, &InboxFailure{Stage: "cod_items", Cause: err}
 	}
 	if response.ItemsV2 == nil || response.ItemsV2.Total < 0 || len(response.ItemsV2.Data) > CODPageSize {
-		return out, QueryDecode
+		return out, &InboxFailure{Stage: "cod_items_response", Cause: QueryDecode}
 	}
 	out.Total = response.ItemsV2.Total
 	ids, tracking := map[string]bool{}, map[string]bool{}
 	for _, r := range response.ItemsV2.Data {
 		id, track := inboxText(r["_id"]), strings.TrimSpace(inboxText(r["trackingId"]))
 		if id == "" || track == "" || ids[id] || tracking[track] || codOwner(r["customerId"]) != merchant || inboxText(r["billNumber"]) != batchID {
-			return CODBundleItemPage{}, QueryDecode
+			return CODBundleItemPage{}, &InboxFailure{Stage: "cod_items_identity", Cause: QueryDecode}
 		}
 		ids[id] = true
 		tracking[track] = true
@@ -177,9 +179,9 @@ func (c Client) CODBundleItems(ctx context.Context, token, merchant, batchID str
 		realUSD, g := inboxDecimal(r["realItemValueUSD"])
 		fee, h := inboxDecimal(r["packagePrice"])
 		if !a || !b || !d || !e || !f || !g || !h {
-			return CODBundleItemPage{}, QueryDecode
+			return CODBundleItemPage{}, &InboxFailure{Stage: "cod_items_amount", Cause: QueryDecode}
 		}
-		out.Rows = append(out.Rows, CODBundleItem{ID: id, Tracking: track, ItemName: inboxText(r["itemName"]), ValueKIP: kip, RealKIP: realKIP, ValueTHB: thb, RealTHB: realTHB, ValueUSD: usd, RealUSD: realUSD, PackagePrice: fee, OriginReceiveDate: inboxText(r["originReceiveDate"]), SendCompleteDate: inboxText(r["sendCompleteDate"])})
+		out.Rows = append(out.Rows, CODBundleItem{ID: id, Tracking: track, ItemName: inboxText(r["itemName"]), ValueKIP: kip, RealKIP: realKIP, ValueTHB: thb, RealTHB: realTHB, ValueUSD: usd, RealUSD: realUSD, PackagePrice: fee, ChargeOnShop: inboxFlag(r["charge_on_shop"]), ServicePaymentStatus: inboxText(r["is_pay_service_or_cod"]), OriginReceiveDate: inboxText(r["originReceiveDate"]), SendCompleteDate: inboxText(r["sendCompleteDate"])})
 	}
 	return out, nil
 }

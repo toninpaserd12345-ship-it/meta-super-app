@@ -15,11 +15,11 @@ export default defineEventHandler(async (event) => {
     if(requestedWorkspace && requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403,statusMessage:'Workspace changed; reopen this screen.'})
     if(/^api\/v1\/products\/[^/]+\/share(?:\/revoke)?$/.test(path)){requireClaim(context,'pages:connect');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
     if(path==='api/v1/anousith/history'){requireClaim(context,'settings:update');requireClaim(context,'orders:read');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
-    if(path==='api/v1/anousith/cod-evidence'){requireClaim(context,'analytics:read');requireClaim(context,'settings:update');if(event.method!=='GET'||requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
-    const carrier = ['api/v1/anousith/cod-evidence','api/v1/anousith/history','api/v1/anousith','api/v1/anousith/branches','api/v1/anousith/verification','api/v1/anousith/requested','api/v1/anousith/inbox'].includes(path) || /^api\/v1\/orders\/[^/]+\/anousith$/.test(path)
+    if(['api/v1/anousith/cod-evidence','api/v1/anousith/finance-report'].includes(path)){requireClaim(context,'analytics:read');requireClaim(context,'settings:update');if(event.method!=='GET'||requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
+    const carrier = ['api/v1/anousith/finance-report','api/v1/anousith/cod-evidence','api/v1/anousith/history','api/v1/anousith','api/v1/anousith/branches','api/v1/anousith/verification','api/v1/anousith/requested','api/v1/anousith/inbox'].includes(path) || /^api\/v1\/orders\/[^/]+\/anousith$/.test(path)
     if (carrier) {
       if (getHeader(event,'x-packdee-workspace') !== context.activeAccount.id) throw createError({statusCode:403})
-      requireClaim(context, ['api/v1/anousith/verification','api/v1/anousith/inbox','api/v1/anousith/cod-evidence'].includes(path) ? 'settings:update' : path.startsWith('api/v1/orders/') ? 'orders:update' : event.method === 'GET' ? 'orders:read' : 'settings:update')
+      requireClaim(context, ['api/v1/anousith/verification','api/v1/anousith/inbox','api/v1/anousith/cod-evidence','api/v1/anousith/finance-report'].includes(path) ? 'settings:update' : path.startsWith('api/v1/orders/') ? 'orders:update' : event.method === 'GET' ? 'orders:read' : 'settings:update')
     }
     if(/^api\/v1\/warehouses\/[^/]+\/anousith-origin$/.test(path)){requireClaim(context,'settings:update');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
     if(/^api\/v1\/orders\/[^/]+\/(packing|recipient|items)$/.test(path)){requireClaim(context,'orders:update');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
@@ -48,7 +48,7 @@ export default defineEventHandler(async (event) => {
     if (requiredClaim) requireClaim(context, requiredClaim)
 
     const query=getQuery(event)
-    const carrierQuery=path==='api/v1/anousith/cod-evidence'?{from:query.from,through:query.through,mode:query.mode,batchId:query.batchId,offset:query.offset}:path==='api/v1/anousith/history'?{page:query.page,search:query.search,filter:query.filter}:path==='api/v1/anousith/requested' ? {date:query.date} :
+    const carrierQuery=path==='api/v1/anousith/finance-report'?{from:query.from,through:query.through}:path==='api/v1/anousith/cod-evidence'?{from:query.from,through:query.through,mode:query.mode,batchId:query.batchId,offset:query.offset}:path==='api/v1/anousith/history'?{page:query.page,search:query.search,filter:query.filter}:path==='api/v1/anousith/requested' ? {date:query.date} :
       path==='api/v1/anousith/branches' ? {refresh:query.refresh} : undefined
     // Disable caching for proxy requests
     setHeader(event, 'Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
@@ -106,6 +106,13 @@ export default defineEventHandler(async (event) => {
     if(upstream?.status===429){
       const wait=upstream.headers.get('retry-after')
       if(wait && /^\d+$/.test(wait))setHeader(event,'Retry-After',Number(wait))
+    }
+    if(['api/v1/anousith/cod-evidence','api/v1/anousith/finance-report'].includes(path)){
+      const failure=error as {response?:{status?:number},statusCode?:number,data?:{error?:{code?:unknown}}}
+      const status=failure.response?.status||failure.statusCode||502
+      const knownCode=failure.data?.error?.code
+      const code=typeof knownCode==='string'&&/^(?:inbox_(?:cod_list|cod_items|finance_report)(?:_[a-z]+)?_(?:validation|timeout|transport|http|graphql|decode)|carrier_limit|reconnect|unverified)$/.test(knownCode)?knownCode:status===403?'workspace_denied':status===429?'carrier_limit':status===422?'reconnect':'carrier_unavailable'
+      throw createError({statusCode:status===502?424:status,statusMessage:'Carrier report unavailable',data:{code}})
     }
     if(path==='api/v1/orders'&&event.method==='POST'){
       const failure=error as {response?:{status?:number};data?:{code?:unknown;reason?:unknown;error?:{code?:unknown}}}

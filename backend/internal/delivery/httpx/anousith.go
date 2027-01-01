@@ -172,6 +172,19 @@ func (h *Handler) merchantCreate(ctx context.Context, c fiber.Ctx, a string) (an
 	return h.bookings.Book(ctx, *order, input.CheckOnly)
 }
 
+func (h *Handler) merchantFinanceReport(ctx context.Context, c fiber.Ctx, a string) (any, error) {
+	zone := time.FixedZone("ICT", 7*3600)
+	from, e := time.ParseInLocation(time.DateOnly, c.Query("from"), zone)
+	if e != nil {
+		return nil, invalidCarrierRequest
+	}
+	through, e := time.ParseInLocation(time.DateOnly, c.Query("through"), zone)
+	if e != nil || through.Before(from) || through.After(from.AddDate(0, 0, 30)) || through.Format(time.DateOnly) > time.Now().In(zone).Format(time.DateOnly) {
+		return nil, invalidCarrierRequest
+	}
+	return h.anousith.FinanceReport(ctx, a, from, through)
+}
+
 func (h *Handler) merchantCODEvidence(ctx context.Context, c fiber.Ctx, a string) (any, error) {
 	zone := time.FixedZone("ICT", 7*3600)
 	from, e := time.ParseInLocation(time.DateOnly, c.Query("from"), zone)

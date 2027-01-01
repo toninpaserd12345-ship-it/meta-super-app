@@ -96,6 +96,7 @@ onMounted(()=>void load())
   <div v-if="!ledgerReady&&!busy&&problem" class="sheet ledger-block" role="status"><span>{{l({lo:'ກວດບັນຊີບໍ່ສຳເລັດ. ກະລຸນາໂຫຼດໃໝ່ກ່ອນບັນທຶກ.',th:'ยังตรวจบัญชีไม่สำเร็จ กรุณาโหลดใหม่ก่อนบันทึก',en:'Ledger not verified. Reload before recording or closing.'})}}</span><v-btn variant="tonal" color="primary" @click="load">{{l({lo:'ໂຫຼດໃໝ່',th:'โหลดใหม่',en:'Reload'})}}</v-btn></div>
   <div v-show="view==='overview'" class="sheet"><h2>{{l({lo:'ເງິນຮັບ-ຈ່າຍທີ່ກວດບັນທຶກແລ້ວ',th:'เงินรับจ่ายที่ตรวจแล้ว',en:'Recorded cash flow'})}}</h2><p class="muted">{{l({lo:'ຕາມວັນທີເງິນເຂົ້າ/ອອກ ບໍ່ແມ່ນວັນສ້າງ Order. ບໍ່ແມ່ນກຳໄລ; ບໍ່ລວມລາຍການຍັງບໍ່ກວດເງິນ.',th:'ตามวันที่เงินจริงเข้าออก ไม่ใช่วันสร้างออเดอร์ ไม่ใช่กำไร ไม่รวมรายการที่ยังไม่ตรวจเงิน',en:'Actual receipt/payment dates, not order dates. This is cash flow, not profit; unrecorded payments are excluded.'})}}</p>
    <AppReportPeriod v-model:from="from" v-model:through="through" :today="today" :busy="busy" @apply="load"/>
+   <AppCarrierFinanceReport :from="from" :through="through"/>
    <div class="finance-export"><v-btn variant="text" :loading="exporting" :disabled="!ledgerReady||busy||!validPeriod" prepend-icon="mdi-download" @click="exportCash">CSV</v-btn></div>
    <v-skeleton-loader v-if="busy&&!overview" type="article" aria-busy="true"/>
    <p v-if="overview" class="muted">{{overview.from}} – {{overview.through}} · ICT</p>
