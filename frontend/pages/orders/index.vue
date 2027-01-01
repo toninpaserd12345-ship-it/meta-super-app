@@ -377,6 +377,9 @@ const carrierOptions=computed(()=>[
  ...[...new Set([...shippingChoices.map(x=>x.value),...orders.value.map(x=>x.deliveryCourier||'').filter(Boolean)])].map(value=>({value,title:value==='Store Pickup'?l({lo:'ຮັບເອງທີ່ຮ້ານ',th:'รับเองที่ร้าน',en:'Store pickup'}):value+(supportsAutomaticShipping(value)?' · Sync':' · Manual')}))
 ])
 const carrierMatches=(o:Order)=>orderCarrierFilter.value==='all'||orderCarrierFilter.value==='none'&&!o.deliveryCourier||orderCarrierFilter.value==='manual'&&!!o.deliveryCourier&&o.deliveryCourier!=='Store Pickup'&&!supportsAutomaticShipping(o.deliveryCourier)||orderCarrierFilter.value===o.deliveryCourier
+function verifiedAnousithNumber(o:Order){
+ return supportsAutomaticShipping(o.deliveryCourier)&&o.carrierSyncState==='synced'&&validCarrierTracking(o.deliveryTracking)?o.deliveryTracking:''
+}
 function orderBillDescription(o:Order){
  if(o.deliveryCourier==='Store Pickup')return l({lo:'ຮັບເອງ · ບໍ່ມີບິນຂົນສົ່ງ',th:'รับเอง · ไม่มีบิลขนส่ง',en:'Store pickup · no carrier bill'})
  if(!o.deliveryCourier)return l({lo:'ຍັງບໍ່ເລືອກຂົນສົ່ງ',th:'ยังไม่เลือกขนส่ง',en:'No carrier selected'})
@@ -832,6 +835,10 @@ async function syncAnousith(){
   const id=statusForm.orderId
   const tracking=statusForm.deliveryTracking.trim()
   if (!workspace || !id || !tracking || carrierBusy.value) return
+  if(!validCarrierTracking(tracking)){
+    carrierNotice.value=l({lo:'ເລກພັດສະດຸ Anousith ຕ້ອງເປັນຕົວເລກ 8–30 ຫຼັກ',th:'เลขพัสดุ Anousith ต้องเป็นตัวเลข 8–30 หลัก',en:'Anousith tracking must be 8–30 digits.'})
+    return
+  }
   carrierBusy.value=true
   carrierNotice.value=''
   try{
@@ -1000,10 +1007,11 @@ async function saveStatusUpdate() {
           <v-icon icon="mdi-truck-outline" size="20" aria-hidden="true"/>
           <div><strong>{{order.deliveryCourier==='Store Pickup'?l({lo:'ຮັບເອງທີ່ຮ້ານ',th:'รับเองที่ร้าน',en:'Store pickup'}):order.deliveryCourier||l({lo:'ຍັງບໍ່ເລືອກຂົນສົ່ງ',th:'ยังไม่เลือกขนส่ง',en:'No carrier selected'})}}</strong><small v-if="order.branchName">{{order.branchName}}</small><small v-else-if="order.customerAddress">{{order.customerAddress}}</small>
           <small v-if="!Object.hasOwn(packingLabels,activeTab)" class="source-line">{{orderBillDescription(order)}}</small>
-          <small v-if="supportsAutomaticShipping(order.deliveryCourier)&&order.deliveryTracking&&order.carrierSyncState!=='synced'">{{l({lo:'Tracking ຍັງບໍ່ໄດ້ກວດ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'})}}</small><small v-if="!Object.hasOwn(packingLabels,activeTab)&&order.deliveryTracking">Tracking: {{order.deliveryTracking}}</small>
+          <div v-if="verifiedAnousithNumber(order)" class="queue-carrier-number" data-testid="primary-carrier-number"><v-icon icon="mdi-barcode" size="18"/><span>{{verifiedAnousithNumber(order)}}</span></div>
+          <small v-else-if="supportsAutomaticShipping(order.deliveryCourier)" class="queue-carrier-pending" data-testid="unsynced-carrier-number">{{l({lo:'ຍັງບໍ່ມີເລກບິນຂົນສົ່ງ',th:'ยังไม่มีเลขบิลขนส่งที่ยืนยัน',en:'No verified carrier bill number'})}}</small><small v-else-if="order.deliveryTracking">Tracking: {{order.deliveryTracking}}</small>
           <span v-if="!Object.hasOwn(packingLabels,activeTab)&&order.carrierBillNoticeState" class="bill-notice-status" :data-tone="customerNotice(order.carrierBillNoticeState).tone" data-testid="bill-notice-status">{{l({lo:'ໃບຝາກ',th:'ใบฝาก',en:'Bill'})}}: {{l(customerNotice(order.carrierBillNoticeState).label)}}</span></div>
         </div>
-        <div class="queue-customer"><strong>{{order.customerName || order.orderNumber}}</strong><small>{{order.customerPhone}}</small><small class="queue-order-id" :title="order.orderNumber">{{order.orderNumber}}</small><small v-if="order.pageId" class="source-line" :title="order.pageId">{{platformLabel(order.customerPlatform)}} · {{getPageName(order.pageId)}}</small><small v-else class="source-line">{{orderOriginLabel(order)}}</small></div>
+        <div class="queue-customer"><strong>{{order.customerName || order.orderNumber}}</strong><small>{{order.customerPhone}}</small><small class="queue-order-id" :class="{'primary-order-ref':!verifiedAnousithNumber(order)}" :title="order.orderNumber">Packdee · {{order.orderNumber}}</small><small v-if="order.pageId" class="source-line" :title="order.pageId">{{platformLabel(order.customerPlatform)}} · {{getPageName(order.pageId)}}</small><small v-else class="source-line">{{orderOriginLabel(order)}}</small></div>
         <div class="queue-total packing-payment-slot"><OrderPackingPayment :order="order"/></div>
         <label v-if="printSelecting" class="queue-print-choice"><input v-model="labelSelection" type="checkbox" :value="order.id" :disabled="labelSelection.length>=100&&!labelSelection.includes(order.id)" :aria-label="'Select label '+order.orderNumber"/><span>{{l({lo:'ເລືອກພິມບິນ',th:'เลือกพิมพ์บิล',en:'Select label'})}}</span></label>
         <div v-else class="queue-actions" data-testid="packing-status-actions">
@@ -1324,7 +1332,12 @@ async function saveStatusUpdate() {
 
             </div>
           </div>
-          <span class="receipt-order-no">#{{ selectedOrder.orderNumber }}</span>
+          <div class="receipt-identity">
+            <span v-if="verifiedAnousithNumber(selectedOrder)" class="receipt-order-no" data-testid="primary-carrier-number"><v-icon icon="mdi-barcode" size="20"/> {{verifiedAnousithNumber(selectedOrder)}}</span>
+            <span v-else-if="supportsAutomaticShipping(selectedOrder.deliveryCourier)" class="receipt-carrier-pending">{{l({lo:'ຍັງບໍ່ມີເລກບິນຂົນສົ່ງ',th:'ยังไม่มีเลขบิลขนส่งที่ยืนยัน',en:'No verified carrier bill number'})}}</span>
+            <small v-if="supportsAutomaticShipping(selectedOrder.deliveryCourier)" class="receipt-internal-ref">Packdee · {{selectedOrder.orderNumber}}</small>
+            <span v-else class="receipt-order-no">#{{selectedOrder.orderNumber}}</span>
+          </div>
         </v-card-title>
 
         <v-card-text class="receipt-body">
@@ -1508,7 +1521,8 @@ async function saveStatusUpdate() {
           <v-text-field
             v-model="statusForm.deliveryTracking"
             :label="l({ lo: 'ເລກພັດສະດຸ / Tracking Code', th: 'เลขพัสดุ / Tracking Code', en: 'Tracking Number' })"
-            placeholder="AN123456..."
+             :placeholder="statusForm.deliveryCourier==='Anousith Express'?'8260000000000':'Tracking Code'"
+            :inputmode="statusForm.deliveryCourier==='Anousith Express'?'numeric':'text'"
             class="mb-3"
             density="compact"
             variant="outlined"
@@ -1517,7 +1531,7 @@ async function saveStatusUpdate() {
           <div v-if="statusForm.deliveryCourier==='Anousith Express' && can('orders:update')" class="mb-4">
             <v-btn v-if="shipmentOrder?.deliveryTracking && !shipmentOrder.carrierSyncState" variant="text" color="warning" @click="statusForm.deliveryTracking=''">{{l({lo:'ລ້າງເລກທີ່ຜິດ (ບໍ່ແມ່ນຍົກເລີກພັດສະດຸ)',th:'ล้างเลขที่ผิด (ไม่ยกเลิกพัสดุ)',en:'Clear incorrect number (does not cancel parcel)'})}}</v-btn>
             <p>{{l({lo:'ໃສ່ເລກບິນຈາກ Anousith ແລ້ວກົດກວດ. ຖ້າເລກເກົ່າຜິດ ໃຫ້ລ້າງເລກ ແລະກົດອັບເດດ ກ່ອນກຽມຝາກ.',th:'ตรวจเลขใบส่งที่จองแล้วและบันทึกสถานะทันที',en:'Enter a carrier-issued tracking number and press Verify. To remove an incorrect old number, clear it and save Update before preparing a shipment.'})}}</p>
-            <v-btn :loading="carrierBusy" :disabled="!statusForm.deliveryTracking.trim() || updatingStatus" color="primary" variant="tonal" @click="syncAnousith">{{l({lo:'ກວດພັດສະດຸ',th:'ตรวจพัสดุ',en:'Verify and sync tracking'})}}</v-btn>
+            <v-btn :loading="carrierBusy" :disabled="!validCarrierTracking(statusForm.deliveryTracking.trim()) || updatingStatus" color="primary" variant="tonal" @click="syncAnousith">{{l({lo:'ກວດພັດສະດຸ',th:'ตรวจพัสดุ',en:'Verify and sync tracking'})}}</v-btn>
             <NuxtLink v-if="can('settings:update')" class="d-block" :to="{path:'/settings/anousith',query:{from:'orders'}}">Merchant connection</NuxtLink>
             <p role="status">{{ carrierNotice }}</p>
           </div>
@@ -2684,6 +2698,11 @@ async function saveStatusUpdate() {
 .queue-shipping>div{min-width:0}
 .queue-shipping strong{font-size:14px;font-weight:700;overflow-wrap:anywhere}
 .queue-shipping small{font-size:12px;color:var(--color-text-secondary);margin-top:1px;overflow-wrap:anywhere}
+.queue-carrier-number{display:flex;align-items:center;gap:5px;font-size:14px;font-weight:750;color:var(--color-primary);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;margin-top:5px;min-width:0}
+.queue-carrier-number span{min-width:0;overflow-wrap:anywhere}.queue-carrier-number .v-icon{flex:none}
+.queue-shipping .queue-carrier-pending,.receipt-carrier-pending{color:#896313;font-size:12px;font-weight:600}
+.receipt-identity{display:flex;flex-direction:column;min-width:0;gap:2px;white-space:normal}
+.receipt-internal-ref{font-size:11px;font-weight:500;color:var(--color-text-secondary);overflow-wrap:anywhere}
 .orders-page .packing-card .queue-customer{min-height:0;color:var(--color-text);font-size:13px;display:block;text-align:left;overflow:hidden}
 .orders-page .packing-card .queue-customer strong{font-size:13px;line-height:1.45;font-weight:650}
 .orders-page .packing-card .queue-customer small{font-size:12px;margin-top:2px;line-height:1.5;color:var(--color-text-secondary)}
@@ -2710,7 +2729,7 @@ async function saveStatusUpdate() {
  .orders-page .packing-card .queue-shipping{padding:8px 0;border-block:1px solid var(--color-border-subtle);gap:8px;align-items:flex-start}
  .orders-page .packing-card .queue-customer,.orders-page .packing-card .queue-total{grid-column:auto;text-align:left}
  .orders-page .packing-card .queue-total{text-align:right}
- .orders-page .packing-card .queue-customer .queue-order-id{display:none}
+ .orders-page .packing-card .queue-customer .queue-order-id{display:none}.orders-page .packing-card .queue-customer .queue-order-id.primary-order-ref{display:block;white-space:normal;overflow-wrap:anywhere}
  .orders-page .packing-card .queue-customer .source-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  .orders-page .packing-card .queue-actions{justify-content:flex-start;border-top:1px solid var(--color-border-subtle);padding-top:4px}
  .orders-page .order-source-filters{grid-template-columns:repeat(2,minmax(0,1fr))}

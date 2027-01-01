@@ -28,7 +28,7 @@ export function orderReceiptEvidence(order: Order, automaticCarrier: boolean) {
     returnFee: money(order.returnFee),
     recordedCODGross: order.isCod ? money(order.codRecordedGrossLak) : null,
     recordedCODNet: order.isCod ? money(order.codRecordedNetLak) : null,
-    trackingVerified: automaticCarrier && order.carrierSyncState === 'synced' && !!order.deliveryTracking,
+    trackingVerified: automaticCarrier && order.carrierSyncState === 'synced' && typeof order.deliveryTracking === 'string' && /^\d{8,30}$/.test(order.deliveryTracking),
   }
 }
 

@@ -4,7 +4,7 @@ import ts from 'typescript'
 const exports={}
 new Function('exports',ts.transpile(readFileSync(new URL('../utils/order-receipt-evidence.ts',import.meta.url),'utf8'),{module:ts.ModuleKind.CommonJS}))(exports)
 const {orderReceiptEvidence,packingPaymentEvidence}=exports
-const o={currency:'LAK',isCod:true,codAmount:112000,carrierReferencePrice:8000,shipmentDraft:{feePaid:false,cod:true,codAmount:112000},paymentStatus:'unpaid',fulfillmentStatus:'confirmed',carrierSyncState:'synced',deliveryTracking:'QA-TEST'}
+const o={currency:'LAK',isCod:true,codAmount:112000,carrierReferencePrice:8000,shipmentDraft:{feePaid:false,cod:true,codAmount:112000},paymentStatus:'unpaid',fulfillmentStatus:'confirmed',carrierSyncState:'synced',deliveryTracking:'8260000000001'}
 assert.equal(orderReceiptEvidence(o,true).amountAtDestinationEstimate,120000)
 assert.equal(orderReceiptEvidence(o,true).actualFreight,null)
 assert.equal(orderReceiptEvidence({...o,actualShipping:7000},true).amountAtDestinationEstimate,120000)
@@ -16,6 +16,7 @@ for(const patch of [{currency:'USD'},{paymentStatus:'refunded'},{fulfillmentStat
 assert.equal(orderReceiptEvidence(o,false).amountAtDestinationEstimate,null)
 assert.equal(orderReceiptEvidence({...o,carrierSyncState:undefined},true).trackingVerified,false)
 assert.equal(orderReceiptEvidence(o,true).trackingVerified,true)
+assert.equal(orderReceiptEvidence({...o,deliveryTracking:'unverified'},true).trackingVerified,false)
 assert.equal(orderReceiptEvidence({...o,isCod:false,paymentStatus:'paid',shipmentDraft:{feePaid:false,cod:false}},true).amountAtDestinationEstimate,8000)
 assert.equal(orderReceiptEvidence({...o,actualShipping:0,fees:0},true).fees,0)
 console.log('PASS receipt separates order/COD/carrier quote/actual amounts and unverified tracking')
@@ -30,7 +31,7 @@ await run(...Object.values(scope))
 assert.match(copied,/120000 LAK/)
 assert.match(copied,/112000 LAK/)
 assert.match(copied,/8000 LAK/)
-assert.match(copied,/tacking_number=QA-TEST/)
+assert.match(copied,/tacking_number=8260000000001/)
 scope.selectedOrder.value={...data,carrierSyncState:undefined,deliveryTracking:'FAKE-TRACKING',paymentStatus:'refunded'}
 await run(...Object.values(scope))
 assert.doesNotMatch(copied,/FAKE-TRACKING|tacking_number|120000 LAK/)
