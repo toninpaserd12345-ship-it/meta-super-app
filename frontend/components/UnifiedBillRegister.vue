@@ -77,6 +77,7 @@ function toggle(r:BillRow){
 }
 function printSelection(rows=selected.value){
  printError.value=false
+ if(!rows.length||rows.some(r=>!eligible(r))){printError.value=true;return}
  // The authenticated carrier record owns its COD and recipient fields.
  const labels=rows.filter(r=>r.kind==='parcel').map(r=>{
   const p=(r as Extract<BillRow,{kind:'parcel'}>).parcel

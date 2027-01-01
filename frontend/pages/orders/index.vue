@@ -4,7 +4,7 @@ import {packingLane,packingLabels,scheduledDispatchDate,matchesDispatchDate} fro
 import {checkoutErrorCode} from "~/utils/pos-recovery"
 import {manualRecoveryKey,restoreManualOrder,clearRejectedManual,type PendingManualOrder} from "~/utils/manual-order-recovery"
 import { validOrderPhone } from "~/utils/order-phone"
-import { compactAddress, addressAfterRoute, openParcelLabels, closeParcelLabels, validCarrierTracking, type ParcelLabel } from '~/utils/parcel-label'
+import { compactAddress, addressAfterRoute, openParcelLabels, closeParcelLabels, validCarrierTracking, requiresAnousithTracking, type ParcelLabel } from '~/utils/parcel-label'
 import { customerNotice, officialNoticeBill } from '~/utils/customer-notice'
 import { orderReceiptEvidence } from "~/utils/order-receipt-evidence"
 import { platformLabel } from "~/utils/chat-channel"
@@ -286,16 +286,17 @@ const waybillOrder = ref<Order | null>(null)
 function printableOrder(order: Order) {
   return order.origin!=='pos' && !!order.deliveryCourier && order.deliveryCourier!=='Store Pickup' &&
     ['pending','confirmed','shipping'].includes(order.fulfillmentStatus) &&
-    (!supportsAutomaticShipping(order.deliveryCourier) || (order.carrierSyncState==='synced' && validCarrierTracking(order.deliveryTracking)))
+    (!requiresAnousithTracking(order.deliveryCourier) || (order.carrierSyncState==='synced' && validCarrierTracking(order.deliveryTracking)))
 }
 function orderLabel(order: Order, useCurrentSender=false): ParcelLabel {
+  if(!printableOrder(order))throw new Error('Unverified or unavailable shipping label')
   if(!useCurrentSender)initSenderInfo(order)
-  const verified=supportsAutomaticShipping(order.deliveryCourier)&&order.carrierSyncState==='synced'&&validCarrierTracking(order.deliveryTracking)
+  const verified=requiresAnousithTracking(order.deliveryCourier)&&order.carrierSyncState==='synced'&&validCarrierTracking(order.deliveryTracking)
   const evidence=orderReceiptEvidence(order,supportsAutomaticShipping(order.deliveryCourier))
   const cod=order.isCod===true&&order.paymentStatus==='unpaid'&&!evidence.settled
     ? evidence.cod===null?'ກວດຍອດ COD / Verify COD':formatMoney(evidence.cod,order.currency)
     : order.paymentStatus==='paid'||evidence.settled||order.isCod===false?'0 / Non-COD':'—'
-  return {code:verified?order.deliveryTracking!:order.orderNumber,codeKind:verified?'carrier':'order',carrier:order.deliveryCourier||'—',recipient:order.customerName||'',phone:order.customerPhone||'',destination:compactAddress(order.branchName,order.customerAddress),sender:senderShopName.value,senderPhone:senderShopPhone.value,origin:compactAddress(order.shippingOriginBranchName,senderShopAddress.value),contents:order.shipmentDraft?.parcelName||order.items?.map(i=>i.productName+' × '+i.quantity).join(', ')||'',cod,serviceFee:evidence.carrierQuote==null?undefined:formatMoney(evidence.carrierQuote,'LAK'),feeNote:evidence.carrierQuote==null?undefined:l({lo:'ອ້າງອີງ',th:'ประมาณการ',en:'Estimate'}),estimatedTotal:evidence.amountAtDestinationEstimate==null?undefined:formatMoney(evidence.amountAtDestinationEstimate,'LAK'),reference:order.orderNumber}
+  return {code:verified?order.deliveryTracking!:order.orderNumber,codeKind:verified?'carrier':'order',carrier:order.deliveryCourier||'—',recipient:order.customerName||'',phone:order.customerPhone||'',destination:compactAddress(order.branchName,order.customerAddress),sender:senderShopName.value,senderPhone:senderShopPhone.value,origin:compactAddress(order.shippingOriginBranchName,senderShopAddress.value),contents:order.shipmentDraft?.parcelName||order.items?.map(i=>i.productName+' × '+i.quantity).join(', ')||'',cod,serviceFee:evidence.carrierQuote==null?undefined:formatMoney(evidence.carrierQuote,'LAK'),feeNote:evidence.carrierQuote==null?undefined:l({lo:'ອ້າງອີງ',th:'ประมาณการ',en:'Estimate'}),estimatedTotal:evidence.amountAtDestinationEstimate==null?undefined:formatMoney(evidence.amountAtDestinationEstimate,'LAK'),reference:verified?undefined:order.orderNumber}
 }
 function printLabels(labels: ParcelLabel[], paper:'thermal'|'a4'='thermal') {
   try { if(openParcelLabels(labels,paper))return } catch {}
@@ -305,13 +306,13 @@ function printLabels(labels: ParcelLabel[], paper:'thermal'|'a4'='thermal') {
 function openWaybill(order: Order) {
   if(order.origin==='pos'){openReceipt(order);void printSalesReceipt();return}
   if(!printableOrder(order))return
-  if(supportsAutomaticShipping(order.deliveryCourier)){printLabels([orderLabel(order)]);return}
+  if(requiresAnousithTracking(order.deliveryCourier)){printLabels([orderLabel(order)]);return}
   waybillOrder.value=order
   initSenderInfo(order)
   waybillDialog.value=true
 }
 function triggerPrint() {
-  if(waybillOrder.value){const label=orderLabel(waybillOrder.value,true);waybillDialog.value=false;printLabels([label])}
+  if(waybillOrder.value&&printableOrder(waybillOrder.value)){const label=orderLabel(waybillOrder.value,true);waybillDialog.value=false;printLabels([label])}
 }
 const labelSelection=ref<string[]>([])
 const printSelecting=ref(false)
@@ -489,7 +490,9 @@ watch(()=>activeAccount.value?.id,()=>{preparing.value=undefined;statusDialog.va
 // Filtered Orders
 const productImageById=computed(()=>new Map(products.value.map(p=>[p.id,p.imageUrl])))
 const packingItemImage=(item:OrderItem)=>item.productImage||productImageById.value.get(item.productId)||''
-const packingPrintableOrder=(o:Order)=>!!o.orderNumber&&packingLane(o)!==null&&o.origin!=='pos'
+const packingPrintCandidate=(o:Order)=>!!o.orderNumber&&packingLane(o)!==null&&o.origin!=='pos'&&!!o.deliveryCourier&&o.deliveryCourier!=='Store Pickup'
+const packingPrintableOrder=(o:Order)=>packingPrintCandidate(o)&&printableOrder(o)
+const blockedAnousithLabels=computed(()=>filteredOrders.value.filter(o=>packingPrintCandidate(o)&&requiresAnousithTracking(o.deliveryCourier)&&!verifiedAnousithNumber(o)).length)
 const printEligible=computed(()=>filteredOrders.value.filter(packingPrintableOrder))
 const selectedPrintOrders=computed(()=>printEligible.value.filter(o=>labelSelection.value.includes(o.id)))
 function cancelPrintMode(){labelSelection.value=[];printSelecting.value=false}
@@ -988,11 +991,12 @@ async function saveStatusUpdate() {
     </div>
     <div class="queue-count"><span aria-live="polite">{{ filteredOrders.length }} / {{ orders.length }}</span>
       <button v-if="filtered" type="button" @click="searchQuery='';activeTab='packing';dispatchFilter=businessDateKey();selectedWarehouseFilter='all';orderPaymentFilter='all';orderChannelFilter='all';orderPageFilter='all';orderCarrierFilter='all';orderOriginFilter='all'">{{ l({lo:'ລ້າງຕົວກອງ',th:'ล้างตัวกรอง',en:'Clear filters'}) }}</button>
-      <button v-if="printEligible.length&&!printSelecting" type="button" @click="printSelecting=true" :aria-label="l({lo:'ພິມສະຕິກເກີ',th:'พิมพ์สติกเกอร์',en:'Print labels'})"><v-icon icon="mdi-printer-outline" size="18"/> {{l({lo:'ພິມ',th:'พิมพ์',en:'Print'})}}</button><button type="button" @click="refresh();checkCarrier()"><v-icon icon="mdi-refresh" :class="{'mdi-spin':pending}" size="18"/> {{ l({lo:'ໂຫຼດໃໝ່',th:'รีเฟรช',en:'Refresh'}) }}</button>
+      <button v-if="(printEligible.length||blockedAnousithLabels)&&!printSelecting" type="button" @click="printSelecting=true" :aria-label="l({lo:'ພິມສະຕິກເກີ',th:'พิมพ์สติกเกอร์',en:'Print labels'})"><v-icon icon="mdi-printer-outline" size="18"/> {{l({lo:'ພິມ',th:'พิมพ์',en:'Print'})}}</button><button type="button" @click="refresh();checkCarrier()"><v-icon icon="mdi-refresh" :class="{'mdi-spin':pending}" size="18"/> {{ l({lo:'ໂຫຼດໃໝ່',th:'รีเฟรช',en:'Refresh'}) }}</button>
     </div>
     </div>
     <section v-if="printSelecting" class="print-selection-toolbar" data-testid="packing-print-mode" aria-label="Print labels">
       <div class="print-selection-heading"><strong><v-icon icon="mdi-printer-outline" size="20"/> {{l({lo:'ເລືອກບິນພິມ',th:'เลือกบิลพิมพ์',en:'Select labels to print'})}}</strong><button type="button" class="print-cancel" @click="cancelPrintMode">{{l({lo:'ຍົກເລີກ',th:'ยกเลิก',en:'Cancel'})}}</button></div>
+      <p v-if="blockedAnousithLabels" role="status" data-testid="blocked-carrier-labels">{{blockedAnousithLabels}} {{l({lo:'ບິນອານຸສິດຍັງບໍ່ມີ Tracking ທີ່ຢືນຢັນ. ຕ້ອງ Sync ກ່ອນພິມ.',th:'บิลอานุสิทธิ์ยังไม่มีเลขพัสดุที่ยืนยัน ต้อง Sync ก่อนพิมพ์',en:'Anousith labels await verified tracking. Sync before printing.'})}}</p>
       <div class="print-selection-actions"><span aria-live="polite">{{selectedPrintOrders.length}} / {{printEligible.length}}</span><button type="button" :disabled="!printEligible.length||pending" @click="selectPrintOrders">{{printEligible.length>100?l({lo:'ເລືອກ 100 ບິນ',th:'เลือก 100 บิล',en:'Select 100'}):l({lo:'ເລືອກທັງໝົດ',th:'เลือกทั้งหมด',en:'Select all'})}}</button><button type="button" class="print-submit" :disabled="!selectedPrintOrders.length||pending" @click="printSelectedOrders">PDF ({{selectedPrintOrders.length}})</button></div>
     </section>
     <p v-if="pending" role="status" class="queue-empty">{{l({lo:'ກຳລັງໂຫຼດ…',th:'กำลังโหลด…',en:'Loading orders…'})}}</p>

@@ -23,6 +23,11 @@ export function validCarrierTracking(value: unknown): value is string {
   return typeof value === 'string' && /^\d{8,30}$/.test(value)
 }
 
+// Anousith labels must never fall back to the merchant order barcode.
+export function requiresAnousithTracking(carrier: unknown): boolean {
+  return typeof carrier==='string'&&/^(anousith(?: express)?|ອານຸສິດ)$/i.test(carrier.trim())
+}
+
 export function eligibleCarrierLabel(p:{trackingId?:string;receiverName?:string;receiverPhone?:string;itemStatus?:string;isBackward?:number|null;requestedOnly?:boolean;statusOnly?:boolean}): boolean {
   return !p.requestedOnly&&!p.statusOnly&&validCarrierTracking(p.trackingId)&&!!p.receiverName&&!!p.receiverPhone&&!!p.itemStatus&&!p.itemStatus.includes('BACKWARD')&&p.isBackward!==1&&!['CANCELLED','COMPLETED'].includes(p.itemStatus)
 }
@@ -64,10 +69,10 @@ export function labelDocument(labels: ParcelLabel[], paper: 'thermal' | 'a4' = '
   const items = uniqueLabels(labels)
   if (!items.length || items.length > 100) throw new Error('Select 1–100 parcels')
   const cards = items.map(label => {
-    if (label.codeKind === 'carrier' && !validCarrierTracking(label.code)) throw new Error('Unverified tracking')
+    if ((requiresAnousithTracking(label.carrier) && label.codeKind !== 'carrier') || (label.codeKind === 'carrier' && !validCarrierTracking(label.code))) throw new Error('Unverified tracking')
     return `<article class="label"><header><strong>PACKDEE</strong><span>ໃບຕິດພັດສະດຸ</span></header>
       <div class="carrier">${escape(label.carrier)}</div>
-      <section class="parcel-contents"><small>ຊື່ພັດສະດຸ</small><b>${escape(label.contents.length>120?label.contents.slice(0,117)+'…':label.contents)}</b>${label.reference&&label.reference!==label.code?'<small>'+escape(label.reference)+'</small>':''}</section>
+      <section class="parcel-contents"><small>ຊື່ພັດສະດຸ</small><b>${escape(label.contents.length>120?label.contents.slice(0,117)+'…':label.contents)}</b>${!requiresAnousithTracking(label.carrier)&&label.reference&&label.reference!==label.code?'<small>'+escape(label.reference)+'</small>':''}</section>
       <section class="label-route"><div><small>ຕົ້ນທາງ</small><b>${escape(compactAddress(label.origin))}</b></div><div><small>ປາຍທາງ</small><b>${escape(compactAddress(label.destination))}</b></div></section>
       <section class="label-people"><div><small>ຈາກ</small><b>${escape(label.sender)}</b>${label.senderPhone?'<div>'+escape(label.senderPhone)+'</div>':''}</div><div><small>ເຖິງ</small><strong>${escape(label.recipient)}</strong><b class="phone">${escape(label.phone)}</b></div></section>
       <section class="label-charges"><div><small>ຄ່າຂົນສົ່ງ</small><b>${escape(label.serviceFee)}</b>${label.feeNote?'<small>'+escape(label.feeNote)+'</small>':''}</div><div><small>COD</small><b class="cod">${escape(label.cod)}</b></div></section>
