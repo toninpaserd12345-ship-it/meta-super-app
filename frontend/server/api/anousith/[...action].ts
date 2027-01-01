@@ -23,7 +23,7 @@ export default defineEventHandler(async event => {
   const url=new URL(getUpstreamUrl(event,path))
   const query=getQuery(event)
   if(action==='inbox')for(const k of ['from','through','refresh'])url.searchParams.set(k,String(query[k]??''))
-  if(history&&method==='GET')for(const k of ['page','search','filter'])if(query[k]!==undefined)url.searchParams.set(k,String(query[k]))
+  if(history&&method==='GET')for(const k of ['page','search','filter','register'])if(query[k]!==undefined)url.searchParams.set(k,String(query[k]))
   if(action==='requested')url.searchParams.set('date',String(query.date??''))
   if(action==='branches' && query.refresh!==undefined)url.searchParams.set('refresh',String(query.refresh))
   let body:string|undefined

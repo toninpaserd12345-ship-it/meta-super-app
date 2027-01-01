@@ -130,6 +130,31 @@ func TestCarrierHistoryDB(t *testing.T) {
 	if replacement.Replacement != 1 || replacement.Unlinked != 200 || len(replacement.Rows) != 1 || replacement.Rows[0].OrderID != o.ID || replacement.Rows[0].ParentTracking != o.DeliveryTracking {
 		t.Fatal("replacement source", replacement)
 	}
+	register, e := u.CarrierRegister(ctx, a)
+	check(e)
+	if register.Partial || len(register.Rows) != 203 {
+		t.Fatal("register must show all actual carrier statuses without matching a date cache", len(register.Rows), register.Partial)
+	}
+	linked, children := 0, 0
+	for _, row := range register.Rows {
+		if row.Customer.ID.String() != "" || row.ItemStatus != "REQUESTED" {
+			t.Fatal("wrong data source", row.ItemStatus)
+		}
+		if row.TrackingID == o.DeliveryTracking && row.LinkedOrderID == o.ID {
+			linked++
+		}
+		if row.ParentTracking == o.DeliveryTracking && row.LinkedOrderID == o.ID {
+			children++
+		}
+	}
+	if linked != 1 || children != 1 {
+		t.Fatal("wrong lineage", linked, children)
+	}
+	otherRegister, e := u.CarrierRegister(ctx, b)
+	check(e)
+	if len(otherRegister.Rows) != 0 {
+		t.Fatal("register workspace leak")
+	}
 	last, e := u.History(ctx, a, "", "all", 3)
 	check(e)
 	if len(last.Rows) != 3 {

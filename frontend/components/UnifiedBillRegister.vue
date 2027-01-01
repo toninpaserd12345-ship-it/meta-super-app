@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {businessDateKey,formatBusinessDateTime} from '~/utils/business-time'
 import {carrierStatusLabels} from '~/utils/carrier-status'
-import {billSearch,unifiedBills,billStage,salesHistoryOrders,type BillStage,type CarrierBill,type CODBill,type BillRow} from '~/utils/unified-bills'
+import {billSearch,unifiedBills,billStage,unifiedVisibleBill,salesHistoryOrders,type BillStage,type CarrierBill,type CODBill,type BillRow} from '~/utils/unified-bills'
 import {openParcelLabels,closeParcelLabels,uniqueLabels,eligibleCarrierLabel,validCarrierTracking,type ParcelLabel} from '~/utils/parcel-label'
 import type {Order} from '~/types/automation'
 const BillLink=resolveComponent('NuxtLink')
@@ -11,7 +11,7 @@ const {can,activeAccount}=useAuth(),{l}=useLocale()
 const t=(lo:string,th:string,en:string)=>l({lo,th,en})
 const allowedCarrier=computed(()=>!props.posOnly&&can('settings:update')&&can('orders:read'))
 const allowedCOD=computed(()=>!props.posOnly&&can('analytics:read')&&can('settings:update'))
-const today=businessDateKey(),from=ref(props.posOnly?new Date(Date.parse(today)-30*86400000).toISOString().slice(0,10):today.slice(0,8)+'01'),through=ref(today)
+const today=businessDateKey(),from=ref(new Date(Date.parse(today)-30*86400000).toISOString().slice(0,10)),through=ref(today)
 const appliedFrom=ref(from.value),appliedThrough=ref(through.value)
 const parcels=shallowRef<CarrierBill[]>([]),batches=shallowRef<CODBill[]>([]),carrierIssue=ref(false),codIssue=ref(false),partial=ref(false),busy=ref(false),loaded=ref(false),fetchedAt=ref('')
 const search=ref(''),kind=ref(props.posOnly?'order':'all'),carrier=ref('all'),stage=ref<BillStage>('all'),limit=ref(50),detail=ref<CarrierBill|null>(null)
@@ -19,9 +19,9 @@ const search=ref(''),kind=ref(props.posOnly?'order':'all'),carrier=ref('all'),st
 useListViewMemory(props.posOnly?'pos-receipts':'unified-bills',()=>({search:search.value,kind:kind.value,carrier:carrier.value,stage:stage.value,from:appliedFrom.value,through:appliedThrough.value,today}),state=>{
  search.value=state.search;kind.value=state.kind;carrier.value=state.carrier;stage.value=state.stage
  from.value=state.from;through.value=state.through===state.today?today:state.through
- if(!dateValid.value){from.value=today.slice(0,8)+'01';through.value=today}
+ if(!dateValid.value){from.value=new Date(Date.parse(today)-30*86400000).toISOString().slice(0,10);through.value=today}
 },['view'])
-const stageOptions=computed(()=>[{value:'all',label:t('ທັງໝົດ','ทั้งหมด','All')},{value:'waiting',label:t('ລໍສາຂາຮັບ','รอสาขารับ','Awaiting branch')},{value:'accepted',label:t('ສາຂາຮັບແລ້ວ','สาขารับแล้ว','Accepted')},{value:'completed',label:t('ສົ່ງສຳເລັດ','ส่งสำเร็จ','Delivered')},{value:'returned',label:t('ຕີກັບ','ตีกลับ','Returns')} ] as {value:BillStage;label:string}[])
+const stageOptions=computed(()=>[{value:'all',label:t('ທັງໝົດ','ทั้งหมด','All')},{value:'waiting',label:t('ລໍສາຂາຮັບ','รอสาขารับ','Awaiting branch')},{value:'preparing',label:t('ກຽມຂົນສົ່ງ','เตรียมขนส่ง','Preparing')},{value:'accepted',label:t('ສາຂາຮັບແລ້ວ','สาขารับแล้ว','Accepted')},{value:'transit',label:t('ກຳລັງຂົນສົ່ງ','กำลังขนส่ง','In transit')},{value:'destination',label:t('ຮອດປາຍທາງ','ถึงสาขาปลายทาง','At destination')},{value:'completed',label:t('ສົ່ງສຳເລັດ','ส่งสำเร็จ','Delivered')},{value:'returned',label:t('ຕີກັບ','ตีกลับ','Returns')},{value:'other',label:t('ໃບຂາຍ / ອື່ນໆ','ใบขาย / อื่นๆ','Sales / other')} ] as {value:BillStage;label:string}[])
 let revision=0
 const dateValid=computed(()=>!!from.value&&!!through.value&&through.value<=today&&Date.parse(through.value)>=Date.parse(from.value)&&(Date.parse(through.value)-Date.parse(from.value))/86400000<=30)
 async function load(refresh=false){
@@ -30,7 +30,7 @@ async function load(refresh=false){
  const start=from.value,end=through.value;appliedFrom.value=start;appliedThrough.value=end;limit.value=50
  const headers={'X-Packdee-Workspace':workspace}
  const results=await Promise.allSettled([
-  allowedCarrier.value?$fetch<{rows:CarrierBill[];partial?:boolean;fetchedAt?:string}>('/api/anousith/inbox',{query:{from:start,through:end,refresh:refresh?'1':'0'},headers,retry:0}):Promise.resolve(null),
+  allowedCarrier.value?$fetch<{rows:CarrierBill[];partial?:boolean;fetchedAt?:string}>('/api/anousith/history',{query:{register:'1'},headers,retry:0}):Promise.resolve(null),
   allowedCOD.value?$fetch<{items:CODBill[]}>('/api/proxy/api/v1/orders/cod-remittances',{headers,retry:0}):Promise.resolve(null)
  ])
  if(key!==revision||workspace!==activeAccount.value?.id)return
@@ -43,16 +43,19 @@ onMounted(()=>void load())
 watch(()=>activeAccount.value?.id,()=>{revision++;busy.value=false;loaded.value=false;parcels.value=[];batches.value=[];void load()})
 onBeforeUnmount(()=>{revision++})
 watch([kind,search,carrier,stage],()=>{limit.value=50})
+watch(kind,()=>{stage.value='all'})
 const inRange=(d:string)=>{const day=businessDateKey(d);return !!day&&day>=appliedFrom.value&&day<=appliedThrough.value}
 const scopedOrders=computed(()=>salesHistoryOrders(props.orders,activeAccount.value?.id,!!props.posOnly))
 const rows=computed(()=>unifiedBills(props.orderError?[]:scopedOrders.value.filter(o=>inRange(o.createdAt)),allowedCarrier.value?parcels.value:[],allowedCOD.value?batches.value.filter(b=>inRange(b.transferredAt)):[]))
 const rowCarrier=(r:BillRow)=>r.kind==='order'?r.order.deliveryCourier||'':r.kind==='parcel'?'Anousith Express':r.batch.provider
 const carriers=computed(()=>[...new Set(rows.value.map(rowCarrier).filter(Boolean))].sort())
-const filtered=computed(()=>rows.value.filter(r=>(kind.value==='all'||kind.value===r.kind)&&(carrier.value==='all'||rowCarrier(r)===carrier.value)&&(stage.value==='all'||billStage(r)===stage.value)&&billSearch(r,search.value)))
+const baseRows=computed(()=>rows.value.filter(r=>unifiedVisibleBill(r,kind.value,rows.value)&&(carrier.value==='all'||rowCarrier(r)===carrier.value)&&billSearch(r,search.value)))
+const stageCounts=computed(()=>Object.fromEntries(stageOptions.value.map(o=>[o.value,baseRows.value.filter(r=>o.value==='all'||billStage(r)===o.value).length])))
+const filtered=computed(()=>baseRows.value.filter(r=>stage.value==='all'||billStage(r)===stage.value))
 const visible=computed(()=>filtered.value.slice(0,limit.value))
 const money=(v:number|null|undefined,currency='LAK')=>typeof v==='number'&&Number.isFinite(v)?v.toLocaleString('en-US')+' '+currency:'—'
 const typeLabel=(type:string)=>type==='order'?t('ໃບຂາຍ','ใบขาย','Sales order'):type==='parcel'?t('ໃບຝາກ','ใบฝาก','Carrier bill'):t('ໃບຮັບເງິນ COD','ใบรับเงิน COD','COD receipt')
-const parcelSource=(p:CarrierBill)=>p.billSource==='packdee_booked'?t('ສ້າງຈາກ Packdee','สร้างจาก Packdee','Packdee booked'):p.billSource==='carrier_imported'?t('ນຳເຂົ້າແລ້ວ','นำเข้าแล้ว','Imported'):p.linkedOrderId?t('ເຊື່ອມແລ້ວ','เชื่อมแล้ว','Linked'):t('ຍັງບໍ່ເຊື່ອມ','ยังไม่เชื่อม','Unlinked')
+const parcelSource=(p:CarrierBill)=>p.billSource==='packdee_booked'?t('ສ້າງຈາກ Packdee','สร้างจาก Packdee','Packdee booked'):p.billSource==='carrier_replacement'?t('ບິນແຍກ/ສົ່ງຕໍ່','บิลแยก/ส่งต่อ','Replacement'):p.billSource==='carrier_imported'?t('ນຳເຂົ້າແລ້ວ','นำเข้าแล้ว','Imported'):p.linkedOrderId?t('ເຊື່ອມແລ້ວ','เชื่อมแล้ว','Linked'):t('ຍັງບໍ່ເຊື່ອມ','ยังไม่เชื่อม','Unlinked')
 const parcelStatus=(p:CarrierBill)=>{const key=p.itemStatus==='COMPLETED'&&p.isBackward===1?'RETURN_COMPLETED':p.itemStatus||'';return carrierStatusLabels[key]?l(carrierStatusLabels[key]):key||t('ບໍ່ຮູ້','ไม่ทราบ','Unknown')}
 const parcelCOD=(p:CarrierBill)=>p.statusOnly||p.requestedOnly?'—':String(p.isCod)==='0'?t('ບໍ່ເກັບ COD','ไม่เก็บ COD','Non-COD'):String(p.isCod)==='1'?[p.itemValueKIP==null?'':money(p.itemValueKIP),p.itemValueTHB?money(p.itemValueTHB,'THB'):'',p.itemValueUSD?money(p.itemValueUSD,'USD'):''].filter(Boolean).join(' · ')||'—':'—'
 const linkedPayment=(p:CarrierBill)=>{
@@ -88,19 +91,19 @@ function printSelection(rows=selected.value){
 }
 const parcelURL=(p:CarrierBill)=>validCarrierTracking(p.trackingId)&&!p.statusOnly?'https://app.anousith.express/landing/search_tracking/bill_share?tacking_number='+encodeURIComponent(p.trackingId):''
 const rowTitle=(r:BillRow)=>r.kind==='parcel'?r.parcel.itemName||r.parcel.receiverName||r.parcel.trackingId||'—':r.kind==='order'?r.order.items?.[0]?.productName||r.order.customerName||r.order.orderNumber:r.batch.reference
-const rowStatus=(r:BillRow)=>r.kind==='parcel'?parcelStatus(r.parcel):r.kind==='order'?props.orderStatus(r.order):t('ບັນທຶກແລ້ວ','บันทึกแล้ว','Recorded')
+const rowStatus=(r:BillRow)=>r.kind==='parcel'?parcelStatus(r.parcel):r.kind==='order'?(r.order.deliveryCourier==='Anousith Express'?t('ໃບຂາຍ','ใบขาย','Sales receipt'):props.orderStatus(r.order)):t('ບັນທຶກແລ້ວ','บันทึกแล้ว','Recorded')
 function printDetail(){if(detail.value){const p=detail.value;printSelection([{kind:'parcel',key:'parcel:anousith:'+p.trackingId,date:p.createdDate||'',parcel:p}])}}
 const sourceLink=(p:CarrierBill)=>({path:'/orders/carrier-inbox',query:{from:appliedFrom.value,through:appliedThrough.value,tracking:p.trackingId}})
 </script>
 <template>
  <section class="bill-register" data-testid="unified-bill-register">
   <nav v-if="!posOnly" class="bill-stages" :aria-label="t('ສະຖານະບິນ','สถานะบิล','Bill status')">
-   <button v-for="option in stageOptions" :key="option.value" type="button" :aria-pressed="stage===option.value" @click="stage=option.value">{{option.label}}</button>
+   <button v-for="option in stageOptions" :key="option.value" type="button" :aria-pressed="stage===option.value" @click="stage=option.value">{{option.label}} · {{stageCounts[option.value]||0}}</button>
   </nav>
   <div class="bill-controls" :class="{'pos-receipt-controls':posOnly}">
    <input v-model="search" type="search" :aria-label="t('ຄົ້ນຫາບິນ','ค้นหาบิล','Search bills')" :placeholder="t('ເລກບິນ, Tracking, ເບີໂທ','เลขบิล Tracking เบอร์โทร','Bill, tracking, phone')"/>
    <button type="button" class="icon-refresh" :aria-label="t('ໂຫຼດໃໝ່','รีเฟรช','Refresh')" :disabled="busy||!dateValid" @click="emit('refreshOrders');load(true)"><v-icon icon="mdi-refresh" size="20"/></button>
-   <details class="bill-period"><summary><v-icon icon="mdi-calendar-range" size="18"/> {{appliedFrom}} – {{appliedThrough}} <v-icon icon="mdi-chevron-down" size="18"/></summary>
+   <details class="bill-period"><summary><v-icon icon="mdi-calendar-range" size="18"/> {{t('ໃບຂາຍ / COD','ใบขาย / COD','Sales / COD')}} · {{appliedFrom}} – {{appliedThrough}} <v-icon icon="mdi-chevron-down" size="18"/></summary>
     <div class="bill-date-controls">
      <label>{{t('ຈາກວັນທີ','ตั้งแต่','From')}}<input v-model="from" type="date" :max="today"/></label>
      <label>{{t('ເຖິງວັນທີ','ถึง','Through')}}<input v-model="through" type="date" :min="from" :max="today"/></label>
@@ -112,6 +115,7 @@ const sourceLink=(p:CarrierBill)=>({path:'/orders/carrier-inbox',query:{from:app
    <select v-if="!posOnly" v-model="carrier" :aria-label="t('ຂົນສົ່ງ','ขนส่ง','Carrier')"><option value="all">{{t('ທຸກຂົນສົ່ງ','ทุกขนส่ง','All carriers')}}</option><option v-for="c in carriers" :key="c" :value="c">{{c}}</option></select>
   </div>
 
+  <p v-if="!posOnly&&allowedCarrier" class="bill-message">{{t('ສະຖານະພັດສະດຸຈາກ Anousith ທຸກວັນ · ບໍ່ອີງສະຖານະແພັກ','สถานะพัสดุจาก Anousith ทุกวัน ไม่อิงสถานะแพ็ก','Carrier statuses from Anousith, all dates, separate from packing')}} · <NuxtLink to="/orders/carrier-history">{{t('ດຶງປະຫວັດໃໝ່','อัปเดตประวัติขนส่ง','Refresh carrier history')}}</NuxtLink></p>
   <p v-if="carrierIssue||partial" role="alert" class="bill-warning">{{t('ຂໍ້ມູນ Anousith ຍັງບໍ່ຄົບ. ກວດການເຊື່ອມຕໍ່ ຫຼືໂຫຼດໃໝ່.','ข้อมูล Anousith ยังไม่ครบ ตรวจการเชื่อมต่อหรือโหลดใหม่','Anousith data is incomplete. Check the connection or reload.')}}</p>
   <p v-if="codIssue||orderError" role="alert" class="bill-warning">{{t('ຂໍ້ມູນ Packdee ບາງສ່ວນໂຫຼດບໍ່ໄດ້','ข้อมูล Packdee บางส่วนโหลดไม่ได้','Some Packdee records could not be loaded.')}}</p>
   <p v-if="!posOnly&&(!allowedCarrier||!allowedCOD)" class="bill-message">{{t('ສະແດງສະເພາະບິນຕາມສິດຂອງເຈົ້າ','แสดงเฉพาะบิลที่คุณมีสิทธิ์ดู','Showing bill types you have access to.')}}</p>
@@ -130,8 +134,10 @@ const sourceLink=(p:CarrierBill)=>({path:'/orders/carrier-inbox',query:{from:app
     <div v-else class="bill-icon"><v-icon :icon="r.kind==='parcel'?'mdi-package-variant-closed':r.kind==='cod'?'mdi-cash-check':'mdi-receipt-text-outline'" size="24"/></div>
     <component :is="r.kind==='cod'?BillLink:'button'" :to="r.kind==='cod'?{path:'/orders/cod-remittances',query:{view:'recorded',batch:r.batch.id}}:undefined" :type="r.kind==='cod'?undefined:'button'" class="bill-content" @click="r.kind==='order'?emit('openOrder',r.order):r.kind==='parcel'?detail=r.parcel:null">
      <div class="bill-headline"><strong>{{rowTitle(r)}}</strong><span class="bill-stage" :data-stage="billStage(r)">{{posOnly&&r.kind==='order'?paymentStatus(r.order):rowStatus(r)}}</span></div>
-     <small>{{typeLabel(r.kind)}} · {{r.kind==='order'?r.order.orderNumber:r.kind==='parcel'?r.parcel.trackingId||r.parcel._id:r.batch.provider}}<template v-if="r.kind==='parcel'"> · {{parcelSource(r.parcel)}}</template></small>
+     <small>{{typeLabel(r.kind)}} · {{r.kind==='order'?r.order.orderNumber:r.kind==='parcel'?r.parcel.trackingId||r.parcel._id:r.batch.provider}}<template v-if="r.kind==='parcel'"> · {{parcelSource(r.parcel)}}<template v-if="r.parcel.linkedOrderNumber"> · {{r.parcel.linkedOrderNumber}}</template></template></small>
      <template v-if="r.kind==='parcel'">
+      <small v-if="r.parcel.parentTracking">{{t('ຈາກບິນເດີມ','จากบิลเดิม','Original parcel')}} · {{r.parcel.parentTracking}}</small>
+      <small v-if="r.parcel.observedAt">{{t('ກວດລ່າສຸດ','ตรวจล่าสุด','Last verified')}} · {{formatBusinessDateTime(r.parcel.observedAt)}}</small>
       <small v-if="r.parcel.receiverName||r.parcel.receiverPhone">{{[r.parcel.receiverName,r.parcel.receiverPhone].filter(Boolean).join(' · ')}}</small>
       <small v-if="r.parcel.originBranchId||r.parcel.destBranchId">{{r.parcel.originBranchId?.branch_name||'—'}} → {{r.parcel.destBranchId?.branch_name||'—'}}</small>
       <div class="bill-amounts"><span>COD <b>{{parcelCOD(r.parcel)}}</b></span><span v-if="r.parcel.packagePrice!=null&&!r.parcel.statusOnly&&!r.parcel.requestedOnly">{{t('ຄ່າບໍລິການ','ค่าบริการ','Fee')}} <b>{{money(r.parcel.packagePrice)}}</b></span></div>

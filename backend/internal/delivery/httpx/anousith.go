@@ -187,6 +187,9 @@ func (h *Handler) merchantInbox(ctx context.Context, c fiber.Ctx, a string) (any
 }
 
 func (h *Handler) merchantHistory(ctx context.Context, c fiber.Ctx, a string) (any, error) {
+	if c.Method() == "GET" && c.Query("register") == "1" {
+		return h.anousith.CarrierRegister(ctx, a)
+	}
 	if c.Method() == "POST" {
 		var in struct {
 			Workspace string `json:"workspace"`

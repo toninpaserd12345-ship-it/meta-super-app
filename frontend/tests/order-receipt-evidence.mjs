@@ -56,7 +56,7 @@ assert.match(source,/data-testid="bill-notice-status"/)
 console.log('PASS customer notice status localization, no false success, official carrier link only')
 const billExports={}
 new Function('exports',ts.transpile(readFileSync(new URL('../utils/unified-bills.ts',import.meta.url),'utf8'),{module:ts.ModuleKind.CommonJS}))(billExports)
-const {unifiedBills,billSearch,billStage}=billExports
+const {unifiedBills,billSearch,billStage,unifiedVisibleBill}=billExports
 const orders=[{id:'same',orderNumber:'SALE-1',customerPhone:'02012345678',deliveryTracking:'1234567890123',createdAt:'2026-12-30T10:00:00Z',totalAmount:110000,items:[{productName:'Shirt'}]}]
 const parcels=[{_id:'same',trackingId:'1234567890123',linkedOrderId:'same',linkedOrderNumber:'SALE-1',itemValueKIP:112000,originReceiveDate:'2026-12-31T10:00:00Z'},{_id:'same',trackingId:'1234567890123'},{_id:'unlinked',trackingId:'1234567890124',itemStatus:'REQUESTED'}]
 const batches=[{id:'same',provider:'Anousith Express',reference:'COD-1',netLak:104000,transferredAt:'2026-12-31T12:00:00Z',lines:[{orderId:'same'}]}]
@@ -88,6 +88,16 @@ assert.equal(billStage({kind:'parcel',parcel:{itemStatus:'TRANSIT_TO_ORIGIN_BRAN
 assert.equal(billStage({kind:'parcel',parcel:{itemStatus:'COMPLETED'}}),'completed')
 assert.equal(billStage({kind:'cod'}),'other')
 assert.equal(billStage({kind:'order',order:{fulfillmentStatus:'confirmed',carrierSyncState:'accepted'}}),'other')
+assert.equal(billStage({kind:'parcel',parcel:{itemStatus:'LOCKED'}}),'preparing')
+assert.equal(billStage({kind:'parcel',parcel:{itemStatus:'TRANSIT_TO_DEST_BRANCH'}}),'transit')
+assert.equal(billStage({kind:'parcel',parcel:{itemStatus:'DEST_BRANCH_RECEIVED_FORWARD'}}),'destination')
+assert.equal(billStage({kind:'order',order:{fulfillmentStatus:'delivered',carrierTrackingStatus:'REQUESTED'}}),'other')
+const linkedSales={...orders[0],deliveryCourier:'Anousith Express',carrierSyncState:'synced'}
+const linkedRows=unifiedBills([linkedSales],[{...parcels[0],itemStatus:'REQUESTED'}],[])
+assert.equal(linkedRows.filter(r=>unifiedVisibleBill(r,'all',linkedRows)).length,1)
+assert.equal(linkedRows.filter(r=>unifiedVisibleBill(r,'order',linkedRows)).length,1)
+assert.equal(linkedRows.filter(r=>billStage(r)==='waiting').length,1)
+
 
 const packing={...o,totalAmount:112000,shippingFee:2000,prepaidAmount:0,deliveryCourier:'Anousith Express'}
 assert.equal(packingPaymentEvidence(packing,true).payment,'cod')
