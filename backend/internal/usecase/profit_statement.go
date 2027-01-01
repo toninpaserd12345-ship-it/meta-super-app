@@ -34,15 +34,21 @@ type ProfitStatementCash struct {
 }
 
 type ProfitStatementCohort struct {
-	Orders        int   `json:"orders"`
-	Finalized     int   `json:"finalized"`
-	Sales         int64 `json:"sales"`
-	Receipts      int64 `json:"receipts"`
-	Refunds       int64 `json:"refunds"`
-	CODGross      int64 `json:"codGross"`
-	CODNet        int64 `json:"codNet"`
-	COGS          int64 `json:"cogs"`
-	RecoveredCOGS int64 `json:"recoveredCogs"`
+	Orders                 int   `json:"orders"`
+	Finalized              int   `json:"finalized"`
+	Sales                  int64 `json:"sales"`
+	Receipts               int64 `json:"receipts"`
+	Refunds                int64 `json:"refunds"`
+	CODGross               int64 `json:"codGross"`
+	CODNet                 int64 `json:"codNet"`
+	COGS                   int64 `json:"cogs"`
+	RecoveredCOGS          int64 `json:"recoveredCogs"`
+	DeliveredProductCost   int64 `json:"deliveredProductCost"`
+	OpenProductCost        int64 `json:"openProductCost"`
+	ReturnedProductCost    int64 `json:"returnedProductCost"`
+	OtherProductCost       int64 `json:"otherProductCost"`
+	KnownProductCostOrders int   `json:"knownProductCostOrders"`
+
 	Shipping      int64 `json:"shipping"`
 	Fees          int64 `json:"fees"`
 	ReturnFreight int64 `json:"returnFreight"`
@@ -262,6 +268,7 @@ func (out *ProfitStatement) addCohortOrder(o db.OrderModel, cash attributionCash
 	} else {
 		orderCOGS := amount(o.ProductCost)
 		c.COGS += orderCOGS
+		c.KnownProductCostOrders++
 		var recoveredCost int64
 		for _, item := range o.Items {
 			result := inspected[item.ID]
@@ -272,10 +279,22 @@ func (out *ProfitStatement) addCohortOrder(o db.OrderModel, cash attributionCash
 				recoveredCost += amount(float64(result.Sellable) * item.CostPrice)
 			}
 		}
+		netCost := orderCOGS
 		if recoveredCost > orderCOGS {
 			flag("return_cost_conflict")
 		} else {
 			c.RecoveredCOGS += recoveredCost
+			netCost -= recoveredCost
+		}
+		switch o.FulfillmentStatus {
+		case "delivered":
+			c.DeliveredProductCost += netCost
+		case "returned":
+			c.ReturnedProductCost += netCost
+		case "pending", "confirmed", "packing", "packed", "shipped", "in_transit", "arrived":
+			c.OpenProductCost += netCost
+		default:
+			c.OtherProductCost += netCost
 		}
 		if o.FulfillmentStatus == "returned" && len(o.Items) == 0 {
 			flag("return_inspection_missing")

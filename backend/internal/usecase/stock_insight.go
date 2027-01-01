@@ -28,15 +28,23 @@ type StockInsightRow struct {
 	ReorderCashMinor    *int64   `json:"reorderCashMinor,omitempty"`
 	NoRecordedDemand    bool     `json:"noRecordedDemand"`
 }
+type StockUncountedProduct struct {
+	ProductID       string `json:"productId"`
+	Product         string `json:"product"`
+	CatalogQuantity *int64 `json:"catalogQuantity"`
+}
 type StockInsightResult struct {
-	Rows       []StockInsightRow `json:"rows"`
-	From       string            `json:"from"`
-	Through    string            `json:"through"`
-	TargetDays int               `json:"targetDays"`
+	UncountedProducts []StockUncountedProduct `json:"uncountedProducts"`
+	UncountedTotal    int64                   `json:"uncountedTotal"`
+	SetupWarehouseID  string                  `json:"setupWarehouseId,omitempty"`
+	Rows              []StockInsightRow       `json:"rows"`
+	From              string                  `json:"from"`
+	Through           string                  `json:"through"`
+	TargetDays        int                     `json:"targetDays"`
 }
 
 func (u *Orders) StockInsights(ctx context.Context, a, from, through string, targetDays int) (StockInsightResult, error) {
-	out := StockInsightResult{Rows: []StockInsightRow{}, From: from, Through: through, TargetDays: targetDays}
+	out := StockInsightResult{Rows: []StockInsightRow{}, UncountedProducts: []StockUncountedProduct{}, From: from, Through: through, TargetDays: targetDays}
 	zone := time.FixedZone("ICT", 7*3600)
 	st, e := time.ParseInLocation(time.DateOnly, from, zone)
 	if e != nil {
@@ -49,6 +57,24 @@ func (u *Orders) StockInsights(ctx context.Context, a, from, through string, tar
 	end = end.AddDate(0, 0, 1)
 	days := end.Sub(st).Hours() / 24
 	g := u.db.WithContext(ctx)
+	// Catalog quantities are not counted warehouse quantities. Keep missing stock
+	// assignments visible without treating them as zero, available, or on hand.
+	missing := g.Table("product_models p").Where("p.account_id=? AND p.status='active' AND NOT EXISTS (SELECT 1 FROM warehouse_stock_models s JOIN warehouse_models w ON w.id=s.warehouse_id AND w.account_id=s.account_id AND w.is_active=TRUE WHERE s.account_id=p.account_id AND s.product_id=p.id)", a)
+	if e = missing.Count(&out.UncountedTotal).Error; e != nil {
+		return out, e
+	}
+	if out.UncountedTotal > 0 {
+		if e = missing.Select("p.id AS product_id,p.name AS product,p.quantity AS catalog_quantity").Order("p.name,p.id").Limit(100).Scan(&out.UncountedProducts).Error; e != nil {
+			return out, e
+		}
+		var locations []db.WarehouseModel
+		if e = g.Select("id").Where("account_id=? AND is_active=TRUE", a).Limit(2).Find(&locations).Error; e != nil {
+			return out, e
+		}
+		if len(locations) == 1 {
+			out.SetupWarehouseID = locations[0].ID
+		}
+	}
 	var stocks []db.WarehouseStockModel
 	if e = g.Where("warehouse_stock_models.account_id=?", a).Preload("Product", "account_id=?", a).Preload("Warehouse", "account_id=?", a).Limit(1001).Find(&stocks).Error; e != nil {
 		return out, e

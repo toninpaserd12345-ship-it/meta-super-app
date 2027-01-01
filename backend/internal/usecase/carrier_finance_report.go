@@ -13,10 +13,12 @@ import (
 )
 
 type CarrierFinanceReport struct {
-	Report    carrier.FinanceReport `json:"report"`
-	From      string                `json:"from"`
-	Through   string                `json:"through"`
-	CheckedAt time.Time             `json:"checkedAt"`
+	Report         carrier.FinanceReport `json:"report"`
+	COD            *CarrierCODSummary    `json:"cod,omitempty"`
+	CODUnavailable bool                  `json:"codUnavailable,omitempty"`
+	From           string                `json:"from"`
+	Through        string                `json:"through"`
+	CheckedAt      time.Time             `json:"checkedAt"`
 }
 
 func (u *Anousith) FinanceReport(ctx context.Context, a string, from, through time.Time) (CarrierFinanceReport, error) {
@@ -46,11 +48,15 @@ func (u *Anousith) FinanceReport(ctx context.Context, a string, from, through ti
 		if e != nil {
 			return nil, e
 		}
+		cod, codErr := u.financeCODSummary(ctx, g, a, token, c.Merchant, from, through)
+		if errors.Is(codErr, carrier.Unauthorized) {
+			g.Model(&db.AnousithConnection{}).Where("account_id=? AND revision=?", a, c.Revision).Update("ciphertext", nil)
+		}
 		var current db.AnousithConnection
 		if e := g.Where("account_id=? AND revision=? AND merchant=? AND ciphertext IS NOT NULL", a, c.Revision, c.Merchant).Take(&current).Error; e != nil {
 			return nil, carrier.Unauthorized
 		}
-		return CarrierFinanceReport{Report: report, From: from.Format(time.DateOnly), Through: through.Format(time.DateOnly), CheckedAt: time.Now()}, nil
+		return CarrierFinanceReport{Report: report, COD: cod, CODUnavailable: codErr != nil, From: from.Format(time.DateOnly), Through: through.Format(time.DateOnly), CheckedAt: time.Now()}, nil
 	})
 	if e != nil {
 		return CarrierFinanceReport{}, e

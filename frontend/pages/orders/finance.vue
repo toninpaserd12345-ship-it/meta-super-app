@@ -96,8 +96,7 @@ onMounted(()=>void load())
   <div v-show="view==='overview'" class="overview-body">
    <AppReportPeriod v-model:from="from" v-model:through="through" :today="today" :busy="busy" @apply="load"/>
    <AppFinanceDashboard :overview="overview" :loading="busy"/>
-   <AppCarrierFinanceReport v-if="overview" :from="overview.from" :through="overview.through" auto-load/>
-   <details class="sheet finance-details"><summary>{{l({lo:"ລາຍລະອຽດເງິນຮັບ-ຈ່າຍ",th:"รายละเอียดรับจ่าย",en:"Cash details"})}}</summary>
+   <details class="sheet finance-details" open><summary>{{l({lo:"ລາຍລະອຽດເງິນຮັບ-ຈ່າຍ",th:"รายละเอียดรับจ่าย",en:"Cash details"})}}</summary>
    <div class="finance-export"><v-btn variant="text" :loading="exporting" :disabled="!ledgerReady||busy||!validPeriod" prepend-icon="mdi-download" @click="exportCash">CSV</v-btn></div>
    <v-skeleton-loader v-if="busy&&!overview" type="article" aria-busy="true"/>
    <p v-if="overview" class="muted">{{overview.from}} – {{overview.through}} · ICT</p>

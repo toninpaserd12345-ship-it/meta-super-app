@@ -11,7 +11,7 @@ func TestProfitStatementCODAndSellableRecovery(t *testing.T) {
 	statement := ProfitStatement{Missing: map[string]int{}, OverheadByCategory: map[string]int64{}}
 	order := db.OrderModel{Currency: "LAK", IsCOD: true, TotalAmount: 100, CODAmount: 100, FulfillmentStatus: "delivered", CostKnown: true, ProductCost: 40, ActualShipping: &freight, Fees: &fee}
 	statement.addCohortOrder(order, attributionCash{}, statementCOD{Gross: 100, Net: 85, Freight: 10, Fee: 5}, nil)
-	if c := statement.Cohort; c.Finalized != 1 || c.Shipping != 10 || c.Fees != 5 || c.CODNet != 85 || len(statement.Missing) != 0 {
+	if c := statement.Cohort; c.Finalized != 1 || c.Shipping != 10 || c.Fees != 5 || c.CODNet != 85 || c.DeliveredProductCost != 40 || c.KnownProductCostOrders != 1 || len(statement.Missing) != 0 {
 		t.Fatalf("COD reconciliation: %+v", statement)
 	}
 	order.IsCOD = false
@@ -19,7 +19,7 @@ func TestProfitStatementCODAndSellableRecovery(t *testing.T) {
 	order.ReturnFee = 10
 	order.Items = []db.OrderItemModel{{ID: "item", Quantity: 2, CostPrice: 20}}
 	statement.addCohortOrder(order, attributionCash{receipt: 100, refund: 100}, statementCOD{}, map[string]statementInspection{"item": {Sellable: 1, Inspected: 2}})
-	if c := statement.Cohort; c.RecoveredCOGS != 20 || c.Refunds != 100 || c.Finalized != 2 {
+	if c := statement.Cohort; c.RecoveredCOGS != 20 || c.Refunds != 100 || c.Finalized != 2 || c.ReturnedProductCost != 20 || c.KnownProductCostOrders != 2 {
 		t.Fatalf("return reconciliation: %+v", statement)
 	}
 	order.ActualShipping = nil
@@ -36,5 +36,23 @@ func TestProfitStatementCashExpenseSeparation(t *testing.T) {
 	c := statement.Cash
 	if c.Overhead != 400 || c.Capex != 100 || c.Inventory != 100 || c.AdsPayments != 100 || c.ShippingPayments != 100 || c.Unclassified != 100 || statement.Missing["unclassified_expense"] != 1 {
 		t.Fatalf("cash categories: %+v", statement)
+	}
+}
+
+func TestProfitProductCostBreakdown(t *testing.T) {
+	statement := ProfitStatement{Missing: map[string]int{}}
+	for _, row := range []struct {
+		status string
+		cost   float64
+		known  bool
+	}{
+		{"delivered", 70, true}, {"shipped", 30, true}, {"pending", 20, true}, {"cancelled", 10, true}, {"confirmed", 0, false},
+	} {
+		o := db.OrderModel{Currency: "LAK", FulfillmentStatus: row.status, ProductCost: row.cost, CostKnown: row.known, DeliveryTracking: "fixture"}
+		statement.addCohortOrder(o, attributionCash{}, statementCOD{}, nil)
+	}
+	c := statement.Cohort
+	if c.DeliveredProductCost != 70 || c.OpenProductCost != 50 || c.OtherProductCost != 10 || c.ReturnedProductCost != 0 || c.KnownProductCostOrders != 4 || statement.Missing["cogs_missing"] != 1 || c.COGS-c.RecoveredCOGS != c.DeliveredProductCost+c.OpenProductCost+c.ReturnedProductCost+c.OtherProductCost {
+		t.Fatalf("product cost breakdown: %+v", statement)
 	}
 }
