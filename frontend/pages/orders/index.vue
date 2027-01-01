@@ -62,6 +62,7 @@ const billView=computed<'orders'|'bills'>({
  get:()=>billRoute.query.view==='bills'?'bills':'orders',
  set:(value)=>{const query={...billRoute.query};if(value==='bills')query.view='bills';else delete query.view;void billRouter.replace({path:billRoute.path,query})}
 })
+const posReceiptHistory=computed(()=>billView.value==='bills'&&billRoute.query.origin==='pos')
 const billViews=computed(()=>[{value:'orders' as const,label:l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})},{value:'bills' as const,label:l({lo:'ບິນທັງໝົດ',th:'บิลทั้งหมด',en:'All bills'})}])
 const selectedWarehouseFilter = ref<string>('all')
 const orderChannelFilter=ref('all')
@@ -923,12 +924,13 @@ async function saveStatusUpdate() {
 
 <template>
   <div class="orders-page" :class="{'bills-view':billView==='bills'}">
-    <AppPageHeader :title="billView==='bills'?l({lo:'ບິນທັງໝົດ',th:'บิลทั้งหมด',en:'All bills'}):l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})">
-        <v-btn v-if="billView!=='bills'&&can('orders:create')" :disabled="!manualRecoveryReady||!!pendingManualOrder||creating" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openCreateOrder">
+    <AppPageHeader :title="posReceiptHistory?l({lo:'ປະຫວັດບິນ POS',th:'ประวัติบิล POS',en:'POS receipts'}):billView==='bills'?l({lo:'ບິນທັງໝົດ',th:'บิลทั้งหมด',en:'All bills'}):l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})">
+        <NuxtLink v-if="posReceiptHistory" to="/pos" class="inline-action"><v-icon icon="mdi-arrow-left" size="20"/> {{l({lo:'ກັບໄປຂາຍ',th:'กลับไปขาย',en:'Back to POS'})}}</NuxtLink>
+        <v-btn v-else-if="billView!=='bills'&&can('orders:create')" :disabled="!manualRecoveryReady||!!pendingManualOrder||creating" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openCreateOrder">
           {{ l({ lo: 'ສ້າງອໍເດີໃໝ່', th: 'สร้างออเดอร์ใหม่', en: 'New Order' }) }}
         </v-btn>
       </AppPageHeader>
-      <div class="order-links">
+      <div v-if="!posReceiptHistory" class="order-links">
         <NuxtLink v-if="can('settings:update')" to="/orders/carrier-inbox"><v-icon icon="mdi-package-variant-closed" size="18"/> {{l({lo:'ບິນຂົນສົ່ງ',th:'บิลขนส่ง',en:'Carrier bills'})}}</NuxtLink>
         <NuxtLink to="/orders/returns"><v-icon icon="mdi-package-variant" size="18"/> {{l({lo:'ຮັບສິນຄ້າຄືນ',th:'รับสินค้าคืน',en:'Returns'})}}</NuxtLink>
         <NuxtLink v-if="can('settings:update')&&(billView!=='bills'||connection!=='connected')" data-testid="carrier-connection" :to="{path:'/settings/shipping',query:{from:'orders'}}" :class="{connected:connection==='connected'}">
@@ -956,8 +958,8 @@ async function saveStatusUpdate() {
       <button class="inline-action" @click="refresh()">{{ l({ lo: 'ລອງໃໝ່', th: 'ลองอีกครั้ง', en: 'Try again' }) }}</button>
     </v-alert>
 
-    <AppWorkflowTabs v-model="billView" :items="billViews" :label="l({lo:'ຈັດການບິນ',th:'จัดการบิล',en:'Manage bills'})"/>
-    <UnifiedBillRegister v-if="billView==='bills'" :orders="orders" :order-pending="pending" :order-error="!!error" :order-status="visibleFulfillment" :payment-status="payment" :can-print-order="printableOrder" :order-label="orderLabel" @open-order="openReceipt" @refresh-orders="refresh"/>
+    <AppWorkflowTabs v-if="!posReceiptHistory" v-model="billView" :items="billViews" :label="l({lo:'ຈັດການບິນ',th:'จัดการบิล',en:'Manage bills'})"/>
+    <UnifiedBillRegister v-if="billView==='bills'" :key="posReceiptHistory?'pos':'all'" :pos-only="posReceiptHistory" :orders="orders" :order-pending="pending" :order-error="!!error" :order-status="visibleFulfillment" :payment-status="payment" :can-print-order="printableOrder" :order-label="orderLabel" @open-order="openReceipt" @refresh-orders="refresh"/>
     <div v-else>
     <div v-show="!printSelecting" class="order-work-controls">
     <nav class="work-lanes" data-testid="order-queue" aria-label="Order queues">

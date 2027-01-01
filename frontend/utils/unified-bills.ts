@@ -29,3 +29,8 @@ export function billStage(row:BillRow):BillStage{
  if(['REQUESTED','LOCKED'].includes(state)||p?.requestedOnly||(!state&&o?.carrierSyncState==='synced'&&['pending','confirmed'].includes(o.fulfillmentStatus)))return 'waiting'
  return 'other'
 }
+
+// A POS receipt history must never include delivery or other-channel bills.
+export function salesHistoryOrders(orders:Order[],workspace:string|undefined,posOnly:boolean):Order[]{
+ return workspace?orders.filter(o=>o.accountId===workspace&&(!posOnly||o.origin==='pos')):[]
+}

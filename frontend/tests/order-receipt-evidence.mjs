@@ -78,7 +78,7 @@ assert.match(register,/allowedCarrier\.value\?\$fetch/)
 assert.match(register,/allowedCOD\.value\?\$fetch/)
 assert.match(register,/key!==revision\|\|workspace!==activeAccount\.value\?\.id/)
 assert.match(register,/Anousith data is incomplete/)
-assert.match(register,/o.accountId===activeAccount.value\?\.id/)
+assert.match(register,/salesHistoryOrders\(props.orders,activeAccount.value\?\.id/)
 console.log('PASS unified bill register keeps distinct records, deduplicates carrier tracking and searches links without combining amounts')
 
 assert.equal(billStage({kind:'parcel',parcel:{itemStatus:'REQUESTED'}}),'waiting')
@@ -102,3 +102,14 @@ assert.equal(packingPaymentEvidence({...packing,codAmount:50000},true).includesO
 assert.equal(packingPaymentEvidence({...packing,paymentStatus:'paid'},true).payment,'paid')
 assert.equal(packingPaymentEvidence({...packing,codTransferStatus:'settled'},true).payment,'cod_review')
 console.log('PASS packing payment cues distinguish payer, COD, paid and recorded deductions')
+
+const {salesHistoryOrders}=billExports
+const saleFixtures=[{id:'pos',accountId:'shop',origin:'pos'},{id:'chat',accountId:'shop',origin:'live_chat'},{id:'foreign',accountId:'other',origin:'pos'}]
+assert.deepEqual(salesHistoryOrders(saleFixtures,'shop',true).map(o=>o.id),['pos'])
+assert.deepEqual(salesHistoryOrders(saleFixtures,'shop',false).map(o=>o.id),['pos','chat'])
+assert.deepEqual(salesHistoryOrders(saleFixtures,undefined,true),[])
+assert.match(register,/!props.posOnly&&can\('settings:update'\)/)
+assert.match(register,/!props.posOnly&&can\('analytics:read'\)/)
+assert.match(source,/:pos-only="posReceiptHistory"/)
+assert.match(readFileSync(new URL('../pages/pos.vue',import.meta.url),'utf8'),/query:\{view:'bills',origin:'pos'\}/)
+console.log('PASS POS receipt history scopes POS sales, suppresses carrier and COD requests, direct receipt navigation')
