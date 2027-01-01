@@ -177,6 +177,9 @@ async function refreshStockHistory(){
 }
 // Product detail modal
 const detailDialog = ref(false)
+const shareDialog = ref(false)
+const shareProduct = shallowRef<Product|null>(null)
+function openProductShare(product: Product){detailDialog.value=false;shareProduct.value=product;shareDialog.value=true}
 const selectedProductForDetail = ref<Product | null>(null)
 
 // Product Ad Strategy modal
@@ -724,6 +727,7 @@ function goToProductAds(productId: string) {
         <v-menu>
           <template #activator="{ props }"><v-btn v-bind="props" variant="text" icon="mdi-dots-vertical" aria-label="More"/></template>
           <v-list>
+            <v-list-item v-if="can('pages:connect')" prepend-icon="mdi-link-variant" :title="l({lo:'Link ສິນຄ້າ',th:'ลิงก์สินค้า',en:'Product link'})" @click="openProductShare(product)"/>
             <v-list-item prepend-icon="mdi-pencil-outline" :title="l({lo:'ແກ້ໄຂ',th:'แก้ไข',en:'Edit'})" :disabled="!can('pages:connect')" @click="openEdit(product)"/>
             <v-list-item prepend-icon="mdi-warehouse" :title="l({lo:'ສະຕັອກຕາມສາງ',th:'สต็อกตามคลัง',en:'Warehouse stock'})" @click="openWarehouseStock(product)"/>
             <v-list-item v-if="productAutomations(product.id).length" prepend-icon="mdi-lightning-bolt-outline" title="Automation" @click="openAdStrategy(product)"/>
@@ -1025,6 +1029,13 @@ function goToProductAds(productId: string) {
     </AppEditorDialog>
 
     <!-- Product Detail Modal -->
+    <AppEditorDialog v-model="shareDialog" max-width="560">
+      <v-card v-if="shareProduct">
+        <v-card-title>{{l({lo:'Link ສິນຄ້າ',th:'ลิงก์สินค้า',en:'Product link'})}}</v-card-title>
+        <v-card-text><ProductShareEditor v-if="shareDialog" :key="shareProduct.id" :product="shareProduct" @close="shareDialog=false"/></v-card-text>
+        <v-card-actions><v-spacer/><v-btn @click="shareDialog=false">{{l({lo:'ປິດ',th:'ปิด',en:'Close'})}}</v-btn></v-card-actions>
+      </v-card>
+    </AppEditorDialog>
     <AppEditorDialog v-model="detailDialog" scrollable max-width="560">
       <v-card v-if="selectedProductForDetail" class="dialog-card">
         <v-card-title class="dialog-title">
@@ -1219,6 +1230,7 @@ function goToProductAds(productId: string) {
         </v-card-text>
         <v-card-actions>
           <v-spacer/>
+          <v-btn v-if="can('pages:connect')" variant="outlined" prepend-icon="mdi-link-variant" @click="openProductShare(selectedProductForDetail)">{{l({lo:'Link ສິນຄ້າ',th:'ลิงก์สินค้า',en:'Product link'})}}</v-btn>
           <v-btn color="primary" @click="detailDialog = false">{{ l({ lo: 'ປິດ', th: 'ปิด', en: 'Close' }) }}</v-btn>
         </v-card-actions>
       </v-card>

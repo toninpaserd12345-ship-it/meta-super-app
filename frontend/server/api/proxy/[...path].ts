@@ -13,6 +13,7 @@ export default defineEventHandler(async (event) => {
     const context = await getAuthContext(event)
     const requestedWorkspace=getHeader(event,'x-packdee-workspace')
     if(requestedWorkspace && requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403,statusMessage:'Workspace changed; reopen this screen.'})
+    if(/^api\/v1\/products\/[^/]+\/share(?:\/revoke)?$/.test(path)){requireClaim(context,'pages:connect');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
     const carrier = ['api/v1/anousith','api/v1/anousith/branches','api/v1/anousith/verification','api/v1/anousith/requested','api/v1/anousith/inbox'].includes(path) || /^api\/v1\/orders\/[^/]+\/anousith$/.test(path)
     if (carrier) {
       if (getHeader(event,'x-packdee-workspace') !== context.activeAccount.id) throw createError({statusCode:403})

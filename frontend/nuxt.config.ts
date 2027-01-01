@@ -56,6 +56,7 @@ export default defineNuxtConfig({
     // The authenticated editor has no public SSR content. Mount it client-side
     // so the saved draft and live workspace data share a single initial render.
     '/auto-replies': { ssr: false },
+    '/product-info': {headers:{'Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer'}},
     '/**': {
       headers: {
         'Content-Security-Policy': "default-src 'self'; img-src 'self' data: https: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' blob: https://connect.facebook.net https://static.cloudflareinsights.com; worker-src 'self' blob:; connect-src 'self' https: blob: data: https://www.facebook.com https://web.facebook.com https://graph.facebook.com https://connect.facebook.net; media-src 'self' https: blob: data:; frame-src https://www.facebook.com https://web.facebook.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",

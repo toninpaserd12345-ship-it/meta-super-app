@@ -11,7 +11,7 @@ export function useAppNavigation(){
  function observe(){
   const key=workspace()
   if(!key||memory.value.workspace!==key)memory.value=newMemory(key)
-  if(!key)return
+  if(!key||route.path==='/product-info')return
   if(memory.value.current!==route.fullPath){
    memory.value.previous=memory.value.current
    memory.value.current=route.fullPath

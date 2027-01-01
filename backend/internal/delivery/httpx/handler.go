@@ -35,6 +35,7 @@ type Handler struct {
 	Reply         *usecase.Reply
 	Automation    *usecase.Automation
 	Product       *usecase.Product
+	ProductShares *usecase.ProductShares
 	Stream        *usecase.ChatStream
 	Leads         *usecase.Leads
 	Inventory     *usecase.Inventory
@@ -103,6 +104,7 @@ func (h *Handler) App() *fiber.App {
 
 	app.Get("/api/v1/meta/webhook", h.verifyMetaWebhook)
 	app.Post("/api/v1/meta/webhook", h.receiveMetaWebhook)
+	app.Post("/product-share/view", h.viewProductShare)
 	app.Get("/checkout/:token", h.checkout)
 	app.Post("/checkout/:token", h.checkout)
 	app.Get("/status/:token", func(c fiber.Ctx) error {
@@ -180,6 +182,9 @@ func (h *Handler) App() *fiber.App {
 	auth.Get("/api/v1/products", requireAccount(h.auth, domain.ClaimPagesRead, "orders:create"), h.products)
 	auth.Post("/api/v1/products", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, h.saveProduct)
 	auth.Delete("/api/v1/products/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, h.deleteProduct)
+	auth.Get("/api/v1/products/:id/share", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, h.productShare)
+	auth.Post("/api/v1/products/:id/share", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, h.productShare)
+	auth.Post("/api/v1/products/:id/share/revoke", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, h.revokeProductShare)
 	auth.Get("/api/v1/products/:id/stock", requireAccount(h.auth, domain.ClaimPagesRead, "orders:create"), h.warehouseOperation, h.getProductStocks)
 	auth.Get("/api/v1/products/:id/stock/history", requireAccount(h.auth, domain.ClaimPagesRead), h.warehouseOperation, h.stockHistory)
 	auth.Post("/api/v1/products/:id/stock/adjust", requireAccount(h.auth, domain.ClaimPagesConnect), h.warehouseOperation, h.adjustStock)

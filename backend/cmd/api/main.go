@@ -200,7 +200,7 @@ func main() {
 			}
 		}()
 	}
-	app := httpx.NewHandler(auth, meta, team, billing, storageUseCase, replyUseCase, automationUseCase, productUseCase, chatStream, leads, inventoryUseCase, ordersUseCase, adAnalyzerUseCase, notificationPreferencesUseCase, tokens, metaMode, cfg.MetaFrontendRedirect, admin).WithAnousith(anousithService).WithOrderPush(orderPush).WithChatMedia(usecase.NewChatMedia(db, storageUseCase)).App()
+	app := httpx.NewHandler(auth, meta, team, billing, storageUseCase, replyUseCase, automationUseCase, productUseCase, chatStream, leads, inventoryUseCase, ordersUseCase, adAnalyzerUseCase, notificationPreferencesUseCase, tokens, metaMode, cfg.MetaFrontendRedirect, admin).WithAnousith(anousithService).WithOrderPush(orderPush).WithChatMedia(usecase.NewChatMedia(db, storageUseCase)).WithProductShares(usecase.NewProductShares(db, cfg.R2PublicURL)).App()
 	go func() {
 		slog.Info("Fiber API listening", "address", cfg.HTTPAddr, "environment", cfg.Environment, "storage", cfg.StorageDriver, "meta", metaMode)
 		if err := app.Listen(cfg.HTTPAddr); err != nil {
