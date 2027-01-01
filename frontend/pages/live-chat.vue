@@ -2,6 +2,7 @@
 import {isInbound,isOutgoing,normalizeChatTime,mergeChatSeq,unreadCount,latestInboundSeq,type ReadCursor} from '~/utils/chat-unread'
 import {splitChatLinks,singleNativeChatLink} from '~/utils/chat-links'
 import {canSubmitComposer,shouldClearComposerDraft} from '~/utils/chat-composer'
+import {applyKeyboardEdit,preferWebKeyboard} from '~/utils/web-keyboard'
 import {businessDateKey,formatBusinessTime} from '~/utils/business-time'
 import {initialCheckoutVariant} from '~/utils/checkout-variant'
 import {checkoutErrorCode} from '~/utils/pos-recovery'
@@ -63,6 +64,25 @@ const activeSender = ref<string | null>(null)
 const inboxTab = ref<'messages'|'comments'>('messages')
 const inputMessage = ref('')
 const composerInput = ref<HTMLInputElement|null>(null)
+const webKeyboardMode=ref(false),webKeyboardOpen=ref(false)
+function rememberKeyboard(mode:'web'|'native'){try{localStorage.setItem('packdee.chat.keyboard.mode',mode)}catch{}}
+function openWebKeyboard(){if(webKeyboardMode.value&&mobileInbox.value)webKeyboardOpen.value=true}
+function closeWebKeyboard(){webKeyboardOpen.value=false;composerInput.value?.blur()}
+function chooseWebKeyboard(){composerInput.value?.blur();webKeyboardMode.value=true;rememberKeyboard('web');webKeyboardOpen.value=true}
+function chooseNativeKeyboard(){webKeyboardOpen.value=false;webKeyboardMode.value=false;rememberKeyboard('native');const el=composerInput.value;if(el){el.readOnly=false;el.inputMode='text';try{el.focus({preventScroll:true})}catch{el.focus()}}}
+function editWebKeyboard(key:string,literal=false){
+ const el=composerInput.value;if(!el||!webKeyboardMode.value)return
+ const old=inputMessage.value,a=el.selectionStart??old.length,b=el.selectionEnd??a
+ const result=applyKeyboardEdit(old,a,b,key,literal);inputMessage.value=result.value
+ // Synchronize the native field immediately, so rapid touch events preserve the cursor.
+ if(el.value!==result.value)el.value=result.value
+ el.setSelectionRange(result.cursor,result.cursor)
+}
+async function pasteWebKeyboard(){
+ const workspace=activeAccount.value?.id,conversation=activeSender.value
+ try{const text=await navigator.clipboard.readText();if(workspace===activeAccount.value?.id&&conversation===activeSender.value&&webKeyboardMode.value&&webKeyboardOpen.value)editWebKeyboard(text.replace(/[\r\n]+/g,' '),true)}catch{loadError.value=l({lo:'ວາງຂໍ້ຄວາມບໍ່ໄດ້. ໃຊ້ Keyboard ເຄື່ອງເພື່ອ Paste.',th:'วางข้อความไม่ได้ ใช้แป้นเครื่องเพื่อวาง',en:'Paste unavailable. Use the native keyboard to paste.'})}
+}
+function onWebComposerKey(event:KeyboardEvent){if(!webKeyboardMode.value||!mobileInbox.value||event.isComposing||event.metaKey||event.ctrlKey||event.altKey||event.key==='Enter')return;if(event.key==='Backspace'||event.key.length===1){event.preventDefault();editWebKeyboard(event.key)}}
 type PendingChat = ChatMessage & {workspace:string;actor:string;conversation:string;localState:'pending'|'unknown'|'failed'}
 const pendingOutbox=ref<PendingChat[]>([])
 let plainSendTail:Promise<void>=Promise.resolve()
@@ -112,6 +132,7 @@ function queuePlainMessage(text:string){
 // Call focus synchronously from the actual tap event. Deferring to nextTick
 // or an async send can lose iOS Safari's user-activation for the keyboard.
 function focusComposer() {
+  if(webKeyboardMode.value&&mobileInbox.value){webKeyboardOpen.value=true;return}
   const input=composerInput.value
   if(!input||!import.meta.client||document.activeElement===input)return
   try{input.focus({preventScroll:true})}catch{input.focus()}
@@ -252,6 +273,7 @@ const pancakeDrawerOpen = ref(false)
 const selectedStaffFilter = ref<'all' | 'mine' | 'unassigned'>('all')
 const cannedPhrasesDialog = ref(false)
 const quickOrderDialog = ref(false)
+watch([replySetsDialog,cannedPhrasesDialog,quickOrderDialog,pancakeDrawerOpen],values=>{if(values.some(Boolean)&&webKeyboardOpen.value)closeWebKeyboard()})
 const linkedOrder=ref<Order>()
 const shippingOrder=ref<Order>()
 async function shippingSaved(result?:{state:string;parcelId?:string;trackingId?:string}){
@@ -482,6 +504,7 @@ const scrollToBottom = () => {
 }
 
 watch(activeSender, () => {
+  closeWebKeyboard()
   scrollToBottom()
 })
 
@@ -1427,6 +1450,8 @@ const connectLiveChat = () => {
 onMounted(() => {
   isMounted.value = true
   if (import.meta.server) return
+  let savedKeyboard:string|null=null;try{savedKeyboard=localStorage.getItem('packdee.chat.keyboard.mode')}catch{}
+  webKeyboardMode.value=preferWebKeyboard(navigator.userAgent,savedKeyboard)
   restorePendingQuick()
   if (route.query.c && typeof route.query.c === 'string') {
     activeSender.value = String(route.query.c);readTarget.value=activeSender.value
@@ -1609,7 +1634,7 @@ const formatTime = (ts: string) => {
       </div>
     </div>
 
-    <div class="chat-main" v-if="activeSender">
+    <div class="chat-main" :class="{'web-keyboard-open':webKeyboardOpen&&webKeyboardMode&&mobileInbox}" v-if="activeSender">
       <div class="chat-header">
         <div class="chat-header-info">
           <button class="mobile-chat-back" @click="goBackToList()" :title="locale === 'lo' ? 'ກັບຄືນ' : 'Back'">
@@ -1856,6 +1881,7 @@ const formatTime = (ts: string) => {
                 <v-list-item prepend-icon="mdi-lightning-bolt" :title="l({lo:'ຊຸດຂໍ້ຄວາມ / ໂຄ້ດ',th:'ชุดข้อความ / โค้ด',en:'Reply sets and codes'})" @click="replySetsDialog = true"/>
                 <v-list-item prepend-icon="mdi-chat-quote-outline" :title="l({lo:'ຕອບດ່ວນ',th:'ตอบด่วน',en:'Quick replies'})" @click="cannedPhrasesDialog = true"/>
                 <v-list-item prepend-icon="mdi-paperclip" :title="l({lo:'ໄຟລ໌ ແລະ ຮູບພາບ',th:'ไฟล์และรูปภาพ',en:'Files and images'})" :disabled="sending" @click="triggerMediaPick"/>
+                <v-list-item prepend-icon="mdi-keyboard-outline" :title="l({lo:'ແປ້ນພິມ Web',th:'แป้นพิมพ์เว็บ',en:'Web keyboard'})" @click="chooseWebKeyboard"/>
               </v-list>
             </v-menu>
           </div>
@@ -1891,8 +1917,12 @@ const formatTime = (ts: string) => {
             ref="composerInput"
             v-model="inputMessage"
             @keydown.enter="onComposerEnter"
+            @keydown="onWebComposerKey"
+            @click="openWebKeyboard"
+            @focus="openWebKeyboard"
             type="text"
-            inputmode="text"
+            :readonly="webKeyboardMode&&mobileInbox"
+            :inputmode="webKeyboardMode&&mobileInbox?'none':'text'"
             enterkeyhint="send"
             autocomplete="off"
             autocapitalize="sentences"
@@ -1908,6 +1938,7 @@ const formatTime = (ts: string) => {
             <v-icon v-else icon="mdi-send"/>
           </button>
         </div>
+        <ChatWebKeyboard v-if="webKeyboardOpen&&webKeyboardMode&&mobileInbox" @key="editWebKeyboard" @close="closeWebKeyboard" @native="chooseNativeKeyboard" @paste="pasteWebKeyboard"/>
       </div>
     </div>
 
@@ -4215,4 +4246,8 @@ const formatTime = (ts: string) => {
 .inbox-history-warning button,.conversation-more{min-height:44px;color:var(--color-primary);font-weight:600;border:0;background:transparent;cursor:pointer}
 .conversation-more{display:block;width:100%;border-top:1px solid var(--color-border-subtle);margin:0;padding:10px 14px;text-align:center;font-size:14px}
 .conversation-more:hover{background:var(--color-surface-soft)}
+</style>
+
+<style scoped>
+@media(max-width:640px){.chat-main.web-keyboard-open :is(.mobile-business-actions,.linked-order,.status-notice-bar){display:none}.chat-main.web-keyboard-open .chat-messages{padding:5px 9px;gap:5px}.chat-main.web-keyboard-open .chat-input-wrapper{padding-bottom:env(safe-area-inset-bottom,0px)}.chat-main.web-keyboard-open .code-suggestions{max-height:45px;overflow:auto;flex-wrap:nowrap}.chat-main.web-keyboard-open .chat-input input[readonly]{cursor:text}}
 </style>
