@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,6 +39,34 @@ func (r *GormChat) SaveMessage(ctx context.Context, msg usecase.ChatEvent) error
 		Timestamp:  msg.Timestamp,
 	}
 	return r.db.WithContext(ctx).Create(&model).Error
+}
+
+// Stable primary key makes provider retries atomic in the chat DB. Check
+// existing legacy rows first so migrating does not duplicate old messages.
+func (r *GormChat) SaveInboundOnce(ctx context.Context, msg usecase.ChatEvent) (usecase.ChatEvent, bool, error) {
+	if !msg.Inbound || msg.Platform != "whatsapp" || msg.AccountID == "" || msg.PageID == "" || msg.SenderID == "" || msg.MID == "" {
+		return msg, false, errors.New("invalid inbound provider scope")
+	}
+	g := r.db.WithContext(ctx)
+	var n int64
+	if e := g.Model(&database.ChatMessageModel{}).Where("account_id=? AND page_id=? AND platform=? AND inbound=true", msg.AccountID, msg.PageID, msg.Platform).Where(clause.Eq{Column: clause.Column{Name: g.NamingStrategy.ColumnName("chat_message_models", "MID")}, Value: msg.MID}).Count(&n).Error; e != nil {
+		return msg, false, e
+	}
+	if n > 0 {
+		return msg, false, nil
+	}
+	key := strings.Join([]string{"packdee-provider-inbound-v1", msg.AccountID, msg.PageID, msg.Platform, msg.MID}, "\x00")
+	model := database.ChatMessageModel{
+		ID: uuid.NewSHA1(uuid.NameSpaceOID, []byte(key)).String(), MID: msg.MID, Inbound: true,
+		AccountID: msg.AccountID, PageID: msg.PageID, SenderID: msg.SenderID, SenderName: msg.SenderName, SenderPic: msg.SenderPic,
+		Message: msg.Message, Type: msg.Type, Platform: msg.Platform, Timestamp: msg.Timestamp,
+	}
+	result := g.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true}).Create(&model)
+	if result.Error != nil || result.RowsAffected != 1 {
+		return msg, false, result.Error
+	}
+	msg.SeqID = model.SeqID
+	return msg, true, nil
 }
 
 func (r *GormChat) GetRecentMessages(ctx context.Context, accountID string, limit int) ([]usecase.ChatEvent, error) {

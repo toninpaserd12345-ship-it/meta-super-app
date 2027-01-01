@@ -102,3 +102,66 @@ func TestLatestInboundBillTextDB(t *testing.T) {
 		t.Fatal("employee cursor leaked")
 	}
 }
+
+func TestWhatsAppDurableInboundDB(t *testing.T) {
+	sock := os.Getenv("PACKDEE_TEST_SOCKET")
+	if sock == "" {
+		t.Skip("disposable PostgreSQL required")
+	}
+	g, e := gorm.Open(postgres.Open("host="+sock+" dbname=postgres sslmode=disable"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = g.AutoMigrate(&db.ChatMessageModel{}, &db.ChatReadCursor{}); e != nil {
+		t.Fatal(e)
+	}
+	repo := NewGormChat(g)
+	stream := usecase.NewChatStream(repo)
+	a, b := uuid.NewString(), uuid.NewString()
+	ctx := context.Background()
+	ch := stream.Subscribe(a)
+	defer stream.Unsubscribe(a, ch)
+	msg := usecase.ChatEvent{AccountID: a, PageID: "qa-wa-phone", SenderID: "qa-sender", SenderName: "QA Sender", MID: "wamid.fixture", Timestamp: "1798650000", Inbound: true, Type: "text", Platform: "whatsapp", Message: "fixture"}
+	result := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		go func() { _, _, err := stream.PersistInboundOnce(ctx, msg); result <- err }()
+	}
+	for i := 0; i < 8; i++ {
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+	}
+	history, e := stream.GetHistory(ctx, a)
+	if e != nil || len(history) != 1 || history[0].SeqID == 0 || history[0].SenderName != "QA Sender" {
+		t.Fatalf("history %+v %v", history, e)
+	}
+	select {
+	case event := <-ch:
+		if event.SeqID != history[0].SeqID {
+			t.Fatal("broadcast not persisted")
+		}
+	default:
+		t.Fatal("missing broadcast")
+	}
+	select {
+	case <-ch:
+		t.Fatal("duplicate broadcast")
+	default:
+	}
+	actor := uuid.NewString()
+	if _, e = stream.MarkRead(ctx, a, actor, usecase.ChatReadState{PageID: msg.PageID, SenderID: msg.SenderID, SeqID: history[0].SeqID}); e != nil {
+		t.Fatal(e)
+	}
+	msg.AccountID = b
+	if _, ok, e := repo.SaveInboundOnce(ctx, msg); e != nil || !ok {
+		t.Fatalf("tenant-scoped MID %v %v", ok, e)
+	}
+	msg.AccountID = a
+	msg.MID = "wamid.legacy"
+	if e = repo.SaveMessage(ctx, msg); e != nil {
+		t.Fatal(e)
+	}
+	if _, ok, e := repo.SaveInboundOnce(ctx, msg); e != nil || ok {
+		t.Fatalf("legacy duplicate %v %v", ok, e)
+	}
+}

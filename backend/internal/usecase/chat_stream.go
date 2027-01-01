@@ -94,12 +94,38 @@ func (s *ChatStream) Unsubscribe(accountID string, ch chan ChatEvent) {
 	}
 }
 
+type durableInboundRepository interface {
+	SaveInboundOnce(context.Context, ChatEvent) (ChatEvent, bool, error)
+}
+
+// Persist the provider event before notifying clients. The chat repository
+// owns the durable deduplication, even when chat and core use different DBs.
+func (s *ChatStream) PersistInboundOnce(ctx context.Context, event ChatEvent) (supported, inserted bool, err error) {
+	if s == nil {
+		return false, false, nil
+	}
+	repo, ok := s.repo.(durableInboundRepository)
+	if !ok {
+		return false, false, nil
+	}
+	saved, inserted, err := repo.SaveInboundOnce(ctx, event)
+	if err != nil || !inserted {
+		return true, inserted, err
+	}
+	s.publish(saved.AccountID, saved)
+	return true, true, nil
+}
+
 func (s *ChatStream) Broadcast(accountID string, event ChatEvent) {
 	// Save to DB first
 	if s.repo != nil && event.Type != "lead_alert" {
 		go s.repo.SaveMessage(context.Background(), event)
 	}
 
+	s.publish(accountID, event)
+}
+
+func (s *ChatStream) publish(accountID string, event ChatEvent) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 

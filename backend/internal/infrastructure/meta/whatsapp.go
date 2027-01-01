@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/meta-super-app/backend/internal/domain"
+	"github.com/meta-super-app/backend/internal/infrastructure/database"
 	"github.com/meta-super-app/backend/internal/usecase"
+	"gorm.io/gorm"
 )
 
 // SendWhatsAppMessage sends a text message via WhatsApp Business API
@@ -130,6 +132,31 @@ type WhatsAppWebhookEvent struct {
 	} `json:"entry"`
 }
 
+// Webhook routing reads the saved connection rather than a potentially stale
+// in-memory cached channel, particularly after a pause or workspace change.
+func (g *GraphConnector) whatsappInboundPage(ctx context.Context, phone, waba string) (string, graphPage, bool, error) {
+	if phone == "" {
+		return "", graphPage{}, false, nil
+	}
+	if g.db == nil {
+		a, p, ok := g.findPage(phone)
+		return a, p, ok, nil
+	}
+	var connection database.MetaWhatsAppConnectionModel
+	err := g.db.WithContext(ctx).Where("phone_number_id=?", phone).Take(&connection).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", graphPage{}, false, nil
+	}
+	if err != nil {
+		return "", graphPage{}, false, err
+	}
+	if !connection.IsConnected || (connection.WABAID != "" && waba != "" && connection.WABAID != waba) {
+		return "", graphPage{}, false, nil
+	}
+	token := g.decryptToken(connection.AccessToken)
+	return connection.AccountID, graphPage{MetaPage: domain.MetaPage{ID: phone, Category: "WhatsApp", Connected: true, TokenReady: token != ""}, AccessToken: token}, true, nil
+}
+
 // processWhatsAppWebhook is called from ReceiveWebhook when object == "whatsapp_business_account"
 func (g *GraphConnector) processWhatsAppWebhook(ctx context.Context, body []byte) error {
 	var event WhatsAppWebhookEvent
@@ -144,7 +171,10 @@ func (g *GraphConnector) processWhatsAppWebhook(ctx context.Context, body []byte
 			}
 
 			phoneNumberID := change.Value.Metadata.PhoneNumberID
-			accountID, page, found := g.findPage(phoneNumberID)
+			accountID, page, found, routeErr := g.whatsappInboundPage(ctx, phoneNumberID, entry.ID)
+			if routeErr != nil {
+				return fmt.Errorf("%w: %v", domain.ErrMetaWebhookRetry, routeErr)
+			}
 			if !found || !strings.EqualFold(page.Category, "WhatsApp") || !page.Connected {
 				slog.Warn("WhatsApp webhook ignored for an unknown or disabled phone", "phone_number_id", phoneNumberID)
 				continue
@@ -153,10 +183,25 @@ func (g *GraphConnector) processWhatsAppWebhook(ctx context.Context, body []byte
 				senderPhone := message.From
 				textBody := strings.TrimSpace(message.Text.Body)
 
-				if senderPhone == "" || textBody == "" {
+				if senderPhone == "" || textBody == "" || message.ID == "" {
 					continue
 				}
-				if message.ID != "" {
+				senderName := ""
+				for _, contact := range change.Value.Contacts {
+					if contact.WaID == senderPhone {
+						senderName = strings.TrimSpace(contact.Profile.Name)
+						break
+					}
+				}
+				event := usecase.ChatEvent{AccountID: accountID, PageID: phoneNumberID, SenderID: senderPhone, SenderName: senderName, Message: textBody, Type: "text", Inbound: true, MID: message.ID, Timestamp: message.Timestamp, Platform: "whatsapp"}
+				durable, accepted, persistErr := g.chatStream.PersistInboundOnce(ctx, event)
+				if persistErr != nil {
+					return fmt.Errorf("%w: %v", domain.ErrMetaWebhookRetry, persistErr)
+				}
+				if durable && !accepted {
+					continue
+				}
+				if !durable {
 					key := "whatsapp-mid:" + phoneNumberID + ":" + message.ID
 					claimed, err := g.claimWebhookEvent(ctx, key)
 					if err != nil {
@@ -201,19 +246,11 @@ func (g *GraphConnector) processWhatsAppWebhook(ctx context.Context, body []byte
 
 				slog.Info("WhatsApp message received", "phone_number_id", phoneNumberID)
 
-				if g.chatStream != nil {
-					g.chatStream.Broadcast(accountID, usecase.ChatEvent{
-						AccountID: accountID,
-						PageID:    phoneNumberID,
-						SenderID:  senderPhone,
-						Message:   textBody,
-						Type:      "text",
-						Inbound:   true, MID: message.ID, Timestamp: message.Timestamp,
-						Platform: "whatsapp",
-					})
+				if !durable && g.chatStream != nil {
+					g.chatStream.Broadcast(accountID, event)
 				}
 
-				if g.automation != nil && !busy && directSet != nil {
+				if g.automation != nil && !busy && directSet != nil && page.AccessToken != "" {
 					sent, sendErr := g.sendWhatsAppReplySet(ctx, accountID, phoneNumberID, page.AccessToken, senderPhone, directSet.ID, nil)
 					if sendErr != nil {
 						slog.Error("send WhatsApp Reply Set by name", "reply_set_id", directSet.ID, "error", sendErr)
@@ -223,7 +260,7 @@ func (g *GraphConnector) processWhatsAppWebhook(ctx context.Context, body []byte
 						g.firstReplies[seenKey] = time.Now()
 						g.mu.Unlock()
 					}
-				} else if g.automation != nil && !busy {
+				} else if g.automation != nil && !busy && page.AccessToken != "" {
 					keywordRules, err := g.automation.GetKeywordRules(ctx, phoneNumberID)
 					if err == nil {
 						sent := false
