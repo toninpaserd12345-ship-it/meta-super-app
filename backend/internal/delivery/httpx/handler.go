@@ -284,7 +284,7 @@ func (h *Handler) App() *fiber.App {
 	auth.Get("/api/v1/orders/:id", requireAccount(h.auth, "orders:read"), h.warehouseOperation, h.getOrder)
 	auth.Put("/api/v1/orders/:id/packing", requireAccount(h.auth, "orders:update"), h.warehouseOperation, h.updateOrderPacking)
 	auth.Put("/api/v1/orders/:id/status", requireAccount(h.auth, domain.ClaimPagesConnect), h.warehouseOperation, h.updateOrderStatus)
-	auth.Delete("/api/v1/orders/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.warehouseOperation, h.deleteOrder)
+	auth.Delete("/api/v1/orders/:id", requireAccount(h.auth, "orders:delete"), h.warehouseOperation, h.deleteOrder)
 	auth.Get("/api/v1/team/warehouse-scopes", requireAccount(h.auth, "users:read"), requireAccount(h.auth, "users:update"), h.warehouseScopeSettings)
 	auth.Put("/api/v1/team/warehouse-scopes/:userID", requireAccount(h.auth, "users:read"), requireAccount(h.auth, "users:update"), h.setWarehouseScope)
 	// Team Management

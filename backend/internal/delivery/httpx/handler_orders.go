@@ -127,6 +127,9 @@ func (h *Handler) deleteOrder(c fiber.Ctx) error {
 	accountID := c.Locals("accountID").(string)
 	id := c.Params("id")
 	if err := h.Orders.DeleteOrder(c.Context(), accountID, id); err != nil {
+		if errors.Is(err, usecase.ErrOrderDeletionRequiresCancellation) {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": fiber.Map{"code": "order_requires_cancellation", "message": err.Error()}})
+		}
 		if errors.Is(err, usecase.ErrWarehouseScopeDenied) {
 			return warehouseScopeError(c, err)
 		}

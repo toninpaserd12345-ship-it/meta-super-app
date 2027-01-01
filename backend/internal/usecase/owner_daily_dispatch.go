@@ -17,6 +17,7 @@ type OwnerDailyDispatch struct {
 	AwaitPacking          int64  `json:"awaitPacking"`
 	PackedAwaitingHandoff int64  `json:"packedAwaitingHandoff"`
 	CarrierAwaiting       int64  `json:"carrierAwaiting"`
+	CarrierBranchReceived int64  `json:"carrierBranchReceived"`
 	CarrierOrigin         int64  `json:"carrierOrigin"`
 	CarrierTransit        int64  `json:"carrierTransit"`
 	CarrierDestination    int64  `json:"carrierDestination"`
@@ -37,7 +38,8 @@ func loadOwnerDailyDispatch(tx *gorm.DB, account string, now time.Time, out *Own
  COUNT(*) FILTER(WHERE dispatch_handoff_at>=@start AND dispatch_handoff_at<@end AND delivery_courier='Store Pickup' AND COALESCE(origin,'')<>'pos') AS pickup_today,
  COUNT(*) FILTER(WHERE COALESCE(origin,'')<>'pos' AND fulfillment_status NOT IN ('cancelled','returned','delivered','shipping') AND payment_status<>'refunded' AND dispatch_handoff_at IS NULL AND packed_at IS NULL AND NOT (delivery_courier='Anousith Express' AND COALESCE(carrier_sync_state,'')='synced' AND COALESCE(carrier_tracking_status,'') IN ('ORIGIN_BRANCH_RECEIVED_FORWARD','TRANSIT_TO_DEST_BRANCH','DEST_BRANCH_RECEIVED_FORWARD','COMPLETED','DEST_BRANCH_RECEIVED_BACKWARD','TRANSIT_TO_ORIGIN_BRANCH','ORIGIN_BRANCH_RECEIVED_BACKWARD','RETURN_COMPLETED'))) AS await_packing,
  COUNT(*) FILTER(WHERE COALESCE(origin,'')<>'pos' AND fulfillment_status NOT IN ('cancelled','returned','delivered','shipping') AND payment_status<>'refunded' AND dispatch_handoff_at IS NULL AND packed_at IS NOT NULL AND NOT (delivery_courier='Anousith Express' AND COALESCE(carrier_sync_state,'')='synced' AND COALESCE(carrier_tracking_status,'') IN ('ORIGIN_BRANCH_RECEIVED_FORWARD','TRANSIT_TO_DEST_BRANCH','DEST_BRANCH_RECEIVED_FORWARD','COMPLETED','DEST_BRANCH_RECEIVED_BACKWARD','TRANSIT_TO_ORIGIN_BRANCH','ORIGIN_BRANCH_RECEIVED_BACKWARD','RETURN_COMPLETED'))) AS packed_awaiting_handoff,
- COUNT(*) FILTER(WHERE delivery_courier='Anousith Express' AND carrier_sync_state='synced' AND delivery_tracking ~ '^[0-9]{8,30}$' AND carrier_tracking_status IN ('REQUESTED','LOCKED')) AS carrier_awaiting,
+ COUNT(*) FILTER(WHERE delivery_courier='Anousith Express' AND carrier_sync_state='synced' AND delivery_tracking ~ '^[0-9]{8,30}$' AND carrier_tracking_status='REQUESTED') AS carrier_awaiting,
+ COUNT(*) FILTER(WHERE delivery_courier='Anousith Express' AND carrier_sync_state='synced' AND delivery_tracking ~ '^[0-9]{8,30}$' AND carrier_tracking_status IN ('TRANSIT_TO_DEST_BRANCH','TRANSIT_TO_ORIGIN_BRANCH','DEST_BRANCH_RECEIVED_FORWARD','ORIGIN_BRANCH_RECEIVED_BACKWARD','DEST_BRANCH_RECEIVED_BACKWARD','ORIGIN_BRANCH_RECEIVED_FORWARD')) AS carrier_branch_received,
  COUNT(*) FILTER(WHERE delivery_courier='Anousith Express' AND carrier_sync_state='synced' AND delivery_tracking ~ '^[0-9]{8,30}$' AND carrier_tracking_status='ORIGIN_BRANCH_RECEIVED_FORWARD') AS carrier_origin,
  COUNT(*) FILTER(WHERE delivery_courier='Anousith Express' AND carrier_sync_state='synced' AND delivery_tracking ~ '^[0-9]{8,30}$' AND carrier_tracking_status='TRANSIT_TO_DEST_BRANCH') AS carrier_transit,
  COUNT(*) FILTER(WHERE delivery_courier='Anousith Express' AND carrier_sync_state='synced' AND delivery_tracking ~ '^[0-9]{8,30}$' AND carrier_tracking_status='DEST_BRANCH_RECEIVED_FORWARD') AS carrier_destination,

@@ -908,8 +908,18 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 				return errors.New("Anousith must confirm shipment status; use carrier sync")
 			}
 		}
-		if order.CarrierSyncState != "" && in.FulfillmentStatus != nil && *in.FulfillmentStatus == "cancelled" && order.FulfillmentStatus != "cancelled" {
-			return errors.New("cancel carrier parcel before cancelling order")
+		if in.FulfillmentStatus != nil && *in.FulfillmentStatus == "cancelled" && order.FulfillmentStatus != "cancelled" {
+			// Cancellation must never restock goods already physically handed over,
+			// or void a shipment or merchant advance without verified provider evidence.
+			if carrierHandedOff(order) || order.FulfillmentStatus != "pending" && order.FulfillmentStatus != "confirmed" {
+				return errors.New("physical fulfillment already started; record return and refund separately")
+			}
+			if order.CarrierSyncState != "" || order.CarrierSubmittedAt != nil || order.CarrierParcelID != "" || order.DeliveryCourier == "Anousith Express" && order.DeliveryTracking != "" {
+				return errors.New("cancel carrier parcel before cancelling order")
+			}
+			if order.CODMerchantAdvanceLAK > 0 || order.CODRecordedGrossLAK > 0 || order.CODRecordedNetLAK > 0 {
+				return ErrRemittanceConflict
+			}
 		}
 		if order.CODRecordedGrossLAK > 0 {
 			if in.CODTransferStatus != nil && strings.TrimSpace(*in.CODTransferStatus) != order.CODTransferStatus ||
@@ -1180,19 +1190,24 @@ func (u *Orders) UpdateOrderStatus(ctx context.Context, accountID, id string, in
 	return u.GetOrder(ctx, accountID, id)
 }
 
+// Posted sales are durable evidence for stock, cash and order history.
+var ErrOrderDeletionRequiresCancellation = errors.New("issued order cannot be deleted; cancel eligible order or record a return")
+
 func (u *Orders) DeleteOrder(ctx context.Context, accountID, id string) error {
 	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		scope, err := requestWarehouseScope(ctx, tx, accountID, true)
 		if err != nil {
 			return err
 		}
-		result := scope.Apply(tx, "", "warehouse_id").Where("id = ? AND account_id = ? AND request_key IS NULL AND COALESCE(carrier_sync_state, '') = ''", id, accountID).Delete(&database.OrderModel{})
-		if result.Error != nil {
-			return result.Error
+		var order database.OrderModel
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND account_id=?", id, accountID).First(&order).Error; err != nil {
+			return err
 		}
-		if result.RowsAffected == 0 {
-			return errors.New("order unavailable or requires cancellation")
+		if err := scope.Require(order.WarehouseID); err != nil {
+			return err
 		}
-		return nil
+		// Do not delete even legacy orders without a request key. Their stock,
+		// receipt, history and carrier records can still be linked.
+		return ErrOrderDeletionRequiresCancellation
 	})
 }

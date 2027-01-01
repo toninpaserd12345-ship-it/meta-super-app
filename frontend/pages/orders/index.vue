@@ -412,7 +412,7 @@ const statusNames=computed<Record<string,string>>(()=>{
 })
 const paymentKeys=['all','cod','awaitingCOD','prepaid','paid','unpaid','refunded']
 const paymentOptions=computed(()=>paymentKeys.map(value=>({value,title:value==='all'?l({lo:'ທຸກການຊຳລະ',th:'การชำระทั้งหมด',en:'All payments'}):statusNames.value[value]||value})))
-const statusOptions=computed(()=>[...statuses.filter(value=>value==='all'||!paymentKeys.includes(value)),...Object.keys(workflowLabels),...Object.keys(carrierStatusLabels).map(key=>'carrier:'+key)].map(value=>({value,title:statusNames.value[value] || value})))
+const statusOptions=computed(()=>[...statuses.filter(value=>value==='all'||!paymentKeys.includes(value)),...Object.keys(workflowLabels),...Object.keys(carrierStatusLabels).filter(key=>key!=='LOCKED').map(key=>'carrier:'+key)].map(value=>({value,title:statusNames.value[value] || value})))
 const locations=computed(()=>[{value:'all',title:l({lo:'ທຸກສາງ',th:'ทุกคลัง',en:'All locations'})},...warehouses.value.map(w=>({value:w.id,title:w.name}))])
 const filtered=computed(()=>!!searchQuery.value || (!lanes.includes(activeTab.value as typeof lanes[number])&&activeTab.value!=='all') || selectedWarehouseFilter.value!=='all'||orderPaymentFilter.value!=='all' || orderChannelFilter.value!=='all'||orderPageFilter.value!=='all'||orderCarrierFilter.value!=='all'||orderOriginFilter.value!=='all')
 function settled(o:Order){return o.codTransferStatus==='settled'||o.codTransferStatus==='transferred'}
@@ -429,13 +429,13 @@ watch([()=>route.query.order,orders],([id,list])=>{
 },{immediate:true})
 
 const lanes=['packing','packed','handedOff'] as const
-const packingCounts=computed(()=>Object.fromEntries(lanes.map(lane=>[lane,orders.value.filter(o=>packingLane(o)===lane&&matchesDispatchDate(o,dispatchFilter.value,businessDateKey())).length])))
+const packingCounts=computed(()=>Object.fromEntries(lanes.map(lane=>[lane,orders.value.filter(o=>matchesOrderView(o,lane)).length])))
 function orderWorkflow(o:Order){
  const raw=carrierStatusKey(o)
  if(['returned','cancelled'].includes(o.fulfillmentStatus)||raw.includes('BACKWARD')||raw==='TRANSIT_TO_ORIGIN_BRANCH'||raw==='RETURN_COMPLETED')return 'exceptions'
  if(o.fulfillmentStatus==='delivered')return 'delivered'
  if(raw==='REQUESTED'||supportsAutomaticShipping(o.deliveryCourier)&&o.carrierSyncState==='synced'&&!raw||['submitting','ambiguous','accepted'].includes(o.carrierSyncState||''))return 'awaitCarrier'
- if(o.fulfillmentStatus==='shipping'||['LOCKED','ORIGIN_BRANCH_RECEIVED_FORWARD','TRANSIT_TO_DEST_BRANCH','DEST_BRANCH_RECEIVED_FORWARD'].includes(raw))return 'carrierActive'
+ if(o.fulfillmentStatus==='shipping'||['ORIGIN_BRANCH_RECEIVED_FORWARD','TRANSIT_TO_DEST_BRANCH','DEST_BRANCH_RECEIVED_FORWARD'].includes(raw))return 'carrierActive'
  return 'toProcess'
 }
 
@@ -527,29 +527,28 @@ let followupTimer:ReturnType<typeof setInterval>|undefined
 onMounted(()=>{followupTimer=setInterval(()=>{if(activeTab.value==='followup'&&document.visibilityState==='visible'&&!pending.value&&!selectedOrder.value&&!printSelecting.value)void refresh()},60000)})
 onBeforeUnmount(()=>{if(followupTimer)clearInterval(followupTimer)})
 watch(()=>route.query.followup,value=>{if(value==='1'){if(billView.value==='bills')billView.value='orders';activeTab.value='followup';searchQuery.value='';selectedWarehouseFilter.value='all';orderCarrierFilter.value='all';orderOriginFilter.value='all';orderChannelFilter.value='all';orderPageFilter.value='all';orderPaymentFilter.value='all'}},{immediate:true})
-const filteredOrders = computed(() => {
-  return orders.value.filter((order) => {
-    if(activeTab.value==='followup'&&!order.carrierFollowup)return false
-    if(Object.hasOwn(packingLabels,activeTab.value)&&(packingLane(order)!==activeTab.value||(!searchQuery.value.trim()&&!matchesDispatchDate(order,dispatchFilter.value,businessDateKey()))))return false
+function matchesOrderView(order:Order,tab:string):boolean {
+    if(tab==='followup'&&!order.carrierFollowup)return false
+    if(Object.hasOwn(packingLabels,tab)&&(packingLane(order)!==tab||(!searchQuery.value.trim()&&!matchesDispatchDate(order,dispatchFilter.value,businessDateKey()))))return false
     if(orderChannelFilter.value!=='all' && orderChannelKey(order)!==orderChannelFilter.value)return false
     if(!carrierMatches(order)||orderOriginFilter.value!=='all'&&(order.origin||'unknown')!==orderOriginFilter.value)return false
-    if(Object.hasOwn(workflowLabels,activeTab.value)&&orderWorkflow(order)!==activeTab.value)return false
+    if(Object.hasOwn(workflowLabels,tab)&&orderWorkflow(order)!==tab)return false
     if(orderPageFilter.value!=='all'&&order.pageId!==orderPageFilter.value)return false
-    if(activeTab.value.startsWith('carrier:')&&carrierStatusKey(order)!==activeTab.value.slice(8))return false
-    if(activeTab.value==='prepare' && (!canPrepare(order)||order.shipmentDraft))return false
-    if(activeTab.value==='drafts' && (!canPrepare(order)||!order.shipmentDraft))return false
-    if(activeTab.value==='checkingBill'&&!['submitting','ambiguous'].includes(order.carrierSyncState||''))return false
-    if(activeTab.value==='billCreated'&&order.carrierSyncState!=='accepted')return false
-    if ((activeTab.value==='awaitingCOD'||orderPaymentFilter.value==='awaitingCOD') && (!order.isCod || settled(order) || order.fulfillmentStatus!=='delivered' || order.paymentStatus==='refunded'))return false
-    if ((activeTab.value==='refunded'||orderPaymentFilter.value==='refunded') && order.paymentStatus!=='refunded')return false
-    if (['confirmed','pending','returned'].includes(activeTab.value) && order.fulfillmentStatus!==activeTab.value)return false
-    if ((activeTab.value === 'prepaid'||orderPaymentFilter.value==='prepaid') && (order.isCod || order.paymentMethod?.toLowerCase().includes('cod'))) return false
-    if ((activeTab.value === 'cod'||orderPaymentFilter.value==='cod') && (!order.isCod && !order.paymentMethod?.toLowerCase().includes('cod'))) return false
-    if ((activeTab.value === 'unpaid'||orderPaymentFilter.value==='unpaid') && order.paymentStatus !== 'unpaid') return false
-    if ((activeTab.value === 'paid'||orderPaymentFilter.value==='paid') && order.paymentStatus !== 'paid') return false
-    if (activeTab.value === 'shipping' && order.fulfillmentStatus !== 'shipping') return false
-    if (activeTab.value === 'delivered' && order.fulfillmentStatus !== 'delivered') return false
-    if (activeTab.value === 'cancelled' && order.fulfillmentStatus !== 'cancelled') return false
+    if(tab.startsWith('carrier:')&&carrierStatusKey(order)!==tab.slice(8))return false
+    if(tab==='prepare' && (!canPrepare(order)||order.shipmentDraft))return false
+    if(tab==='drafts' && (!canPrepare(order)||!order.shipmentDraft))return false
+    if(tab==='checkingBill'&&!['submitting','ambiguous'].includes(order.carrierSyncState||''))return false
+    if(tab==='billCreated'&&order.carrierSyncState!=='accepted')return false
+    if ((tab==='awaitingCOD'||orderPaymentFilter.value==='awaitingCOD') && (!order.isCod || settled(order) || order.fulfillmentStatus!=='delivered' || order.paymentStatus==='refunded'))return false
+    if ((tab==='refunded'||orderPaymentFilter.value==='refunded') && order.paymentStatus!=='refunded')return false
+    if (['confirmed','pending','returned'].includes(tab) && order.fulfillmentStatus!==tab)return false
+    if ((tab === 'prepaid'||orderPaymentFilter.value==='prepaid') && (order.isCod || order.paymentMethod?.toLowerCase().includes('cod'))) return false
+    if ((tab === 'cod'||orderPaymentFilter.value==='cod') && (!order.isCod && !order.paymentMethod?.toLowerCase().includes('cod'))) return false
+    if ((tab === 'unpaid'||orderPaymentFilter.value==='unpaid') && order.paymentStatus !== 'unpaid') return false
+    if ((tab === 'paid'||orderPaymentFilter.value==='paid') && order.paymentStatus !== 'paid') return false
+    if (tab === 'shipping' && order.fulfillmentStatus !== 'shipping') return false
+    if (tab === 'delivered' && order.fulfillmentStatus !== 'delivered') return false
+    if (tab === 'cancelled' && order.fulfillmentStatus !== 'cancelled') return false
 
     // Warehouse filter
     if (selectedWarehouseFilter.value !== 'all' && order.warehouseId !== selectedWarehouseFilter.value) {
@@ -560,15 +559,15 @@ const filteredOrders = computed(() => {
     const q = searchQuery.value.trim().toLowerCase()
     if (!q) return true
     return (
-      order.orderNumber.toLowerCase().includes(q) ||
-      order.customerName.toLowerCase().includes(q) ||
-      order.customerPhone.includes(q) ||
+      (order.orderNumber||'').toLowerCase().includes(q) ||
+      (order.customerName||'').toLowerCase().includes(q) ||
+      (order.customerPhone||'').includes(q) ||
       [order.deliveryCourier,order.branchName,order.shippingOriginBranchName,order.shipmentDraft?.originBranchName,order.shipmentDraft?.recipient,order.shipmentDraft?.phone].join(' ').toLowerCase().includes(q) ||
-      order.items?.some(item=>[item.productCode,item.productName,item.color,item.size].join(' ').toLowerCase().includes(q)) ||
-      (order.deliveryTracking && order.deliveryTracking.toLowerCase().includes(q))
+      !!order.items?.some(item=>[item.productCode,item.productName,item.color,item.size].join(' ').toLowerCase().includes(q)) ||
+      !!(order.deliveryTracking && order.deliveryTracking.toLowerCase().includes(q))
     )
-  })
-})
+}
+const filteredOrders = computed(()=>orders.value.filter(order=>matchesOrderView(order,activeTab.value)))
 
 function formatMoney(amount?: number | null, currency = 'LAK') {
   if (amount == null) return '0 ' + currency

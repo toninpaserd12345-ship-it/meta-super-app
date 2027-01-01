@@ -61,6 +61,9 @@ func (u *Orders) UpdateOrderPacking(ctx context.Context, accountID, id string, i
 		if err := scope.Require(o.WarehouseID); err != nil {
 			return err
 		}
+		if o.Origin == "pos" {
+			return errors.New("POS receipt is not a dispatch order")
+		}
 		if o.FulfillmentStatus == "cancelled" || o.FulfillmentStatus == "returned" || o.PaymentStatus == "refunded" {
 			return errors.New("order is closed")
 		}

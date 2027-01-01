@@ -5,6 +5,7 @@ import (
 	"github.com/google/uuid"
 	db "github.com/meta-super-app/backend/internal/infrastructure/database"
 	"testing"
+	"time"
 )
 
 func TestOrderPackingIntegration(t *testing.T) {
@@ -84,5 +85,39 @@ func TestOrderPackingIntegration(t *testing.T) {
 	var count int64
 	if err = g.Model(&db.WorkspaceAuditEvent{}).Where("account_id=? AND target_id=?", account, a.ID).Count(&count).Error; err != nil || count != 3 {
 		t.Fatalf("audit count %d %v", count, err)
+	}
+}
+
+func TestPostedOrderDeletionAndHandoffCancellationGuard(t *testing.T) {
+	g := openOwnerLedgerFixture(t)
+	if err := g.AutoMigrate(&db.AnousithShipment{}, &db.WorkspaceAuditEvent{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	account := uuid.NewString()
+	order := testCarrierOrder(account)
+	order.RequestKey = nil
+	order.DeliveryCourier = "Own Delivery"
+	order.CarrierSyncState = ""
+	order.PaymentStatus = "unpaid"
+	order.FulfillmentStatus = "confirmed"
+	insertOwnerFixtures(t, g, &order)
+	u := &Orders{db: g}
+	if err := u.DeleteOrder(ctx, account, order.ID); err != ErrOrderDeletionRequiresCancellation {
+		t.Fatalf("legacy order erased: %v", err)
+	}
+	var preserved db.OrderModel
+	if err := g.First(&preserved, "id=?", order.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Model(&order).Update("dispatch_handoff_at", time.Now()).Error; err != nil {
+		t.Fatal(err)
+	}
+	status := "cancelled"
+	if _, err := u.UpdateOrderStatus(ctx, account, order.ID, UpdateOrderStatusInput{FulfillmentStatus: &status}); err == nil {
+		t.Fatal("handed-over goods cancelled")
+	}
+	if err := g.First(&preserved, "id=?", order.ID).Error; err != nil || preserved.FulfillmentStatus != "confirmed" {
+		t.Fatalf("order modified: %v", err)
 	}
 }

@@ -4,7 +4,7 @@ const page=readFileSync(new URL('../pages/orders/owner-overview.vue',import.meta
 const shop=page.slice(page.indexOf('data-testid="daily-dispatch"'),page.indexOf('data-testid="carrier-current"'))
 const carrier=page.slice(page.indexOf('data-testid="carrier-current"'),page.indexOf('class="owner-note owner-period"'))
 for(const key of ['newOrders','packedToday','sentToday','pickupToday','awaitPacking','packedAwaitingHandoff'])assert.match(shop,new RegExp('dailyDispatch\\.'+key))
-for(const key of ['carrierAwaiting','carrierOrigin','carrierTransit','carrierDestination','carrierDelivered','carrierReturning'])assert.match(carrier,new RegExp('dailyDispatch\\.'+key))
+for(const key of ['carrierAwaiting','carrierBranchReceived','carrierDelivered','carrierReturning'])assert.match(carrier,new RegExp('dailyDispatch\\.'+key))
 assert.doesNotMatch(shop,/carrierDelivered/)
 assert.doesNotMatch(carrier,/sentToday/)
 assert.match(carrier,/not daily event counts/)

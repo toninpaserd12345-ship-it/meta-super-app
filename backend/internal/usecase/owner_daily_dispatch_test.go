@@ -41,8 +41,20 @@ func TestOwnerDailyDispatchEventsAndCarrierSnapshot(t *testing.T) {
 	if e := loadOwnerDailyDispatch(g, a, today, &out); e != nil {
 		t.Fatal(e)
 	}
-	if out.Date != "2027-01-01" || out.NewOrders != 2 || out.PackedToday != 1 || out.SentToday != 1 || out.AwaitPacking != 1 || out.PackedAwaitingHandoff != 1 || out.CarrierAwaiting != 1 || out.CarrierOrigin != 1 || out.CarrierDelivered != 0 {
+	if out.Date != "2027-01-01" || out.NewOrders != 2 || out.PackedToday != 1 || out.SentToday != 1 || out.AwaitPacking != 1 || out.PackedAwaitingHandoff != 1 || out.CarrierAwaiting != 1 || out.CarrierOrigin != 1 || out.CarrierBranchReceived != 1 || out.CarrierDelivered != 0 {
 		t.Fatalf("events and carrier states mixed: %+v", out)
+	}
+	locked := testCarrierOrder(a)
+	locked.CreatedAt = yesterday
+	locked.CarrierSyncState, locked.CarrierTrackingStatus, locked.DeliveryTracking = "synced", "LOCKED", "8260000000019"
+	locked.FulfillmentStatus = "shipping"
+	returning := testCarrierOrder(a)
+	returning.CreatedAt = yesterday
+	returning.CarrierSyncState, returning.CarrierTrackingStatus, returning.DeliveryTracking = "synced", "TRANSIT_TO_ORIGIN_BRANCH", "8260000000020"
+	returning.FulfillmentStatus = "shipping"
+	insertOwnerFixtures(t, g, &locked, &returning)
+	if e := loadOwnerDailyDispatch(g, a, today, &out); e != nil || out.CarrierAwaiting != 1 || out.CarrierBranchReceived != 2 || out.CarrierReturning != 1 {
+		t.Fatalf("exact provider status counts: %+v %v", out, e)
 	}
 	var row db.OrderModel
 	if e := g.First(&row, "id=?", two.ID).Error; e != nil || row.CarrierTrackingStatus != "REQUESTED" {
