@@ -31,3 +31,7 @@ export function applyKeyboardEdit(value:string,start:number,end:number,key:strin
  }
  return {value:value.slice(0,a)+key+value.slice(b),cursor:a+key.length}
 }
+
+export function keyboardPlatform(userAgent:string):'ios'|'android'{return /Android/i.test(userAgent)?'android':'ios'}
+export function nextKeyboardLanguage(language:KeyboardLanguage):KeyboardLanguage{return language==='lo'?'th':language==='th'?'en':'lo'}
+export function keyboardEmojiRows(){return [['😀','😃','😊','😂','😍','🥰','😘','😉'],['😅','🥹','😭','😢','😎','🤔','🙌','🙏'],['❤️','👍','👌','✌️','💖','🎉','✅','❌'],['📦','🚚','💬','💰','📱','🛒','✨']]}

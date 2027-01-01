@@ -48,3 +48,11 @@ assert.deepEqual(web.applyKeyboardEdit('abc',1,2,'ກ'),{value:'aກc',cursor:2}
 assert.deepEqual(web.applyKeyboardEdit('📦a',2,2,'ArrowLeft'),{value:'📦a',cursor:0})
 assert.deepEqual(web.applyKeyboardEdit('',0,0,'Backspace',true),{value:'Backspace',cursor:9})
 console.log('PASS web keyboard default/fallback, multilingual keys, selection, marks and emoji')
+
+assert.equal(web.keyboardPlatform('Mozilla Android 15'),'android')
+assert.equal(web.keyboardPlatform('Mozilla iPhone'),'ios')
+assert.equal(web.nextKeyboardLanguage('lo'),'th')
+assert.equal(web.nextKeyboardLanguage('th'),'en')
+assert.equal(web.nextKeyboardLanguage('en'),'lo')
+assert.ok(web.keyboardEmojiRows().flat().includes('📦'))
+console.log('PASS platform-specific keyboard and cyclic language selection')

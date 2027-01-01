@@ -1743,7 +1743,7 @@ const formatTime = (ts: string) => {
         <span>{{ statusNotice }}</span>
       </div>
 
-      <div class="chat-messages" ref="messagesContainer" @scroll.passive="onMessageScroll">
+      <div class="chat-messages" ref="messagesContainer" @scroll.passive="onMessageScroll" @click.self="webKeyboardOpen&&closeWebKeyboard()">
         <ClientOnly>
           <div
             v-for="{msg,joinsPrevious,joinsNext} in messageGroups"
@@ -1881,7 +1881,9 @@ const formatTime = (ts: string) => {
                 <v-list-item prepend-icon="mdi-lightning-bolt" :title="l({lo:'ຊຸດຂໍ້ຄວາມ / ໂຄ້ດ',th:'ชุดข้อความ / โค้ด',en:'Reply sets and codes'})" @click="replySetsDialog = true"/>
                 <v-list-item prepend-icon="mdi-chat-quote-outline" :title="l({lo:'ຕອບດ່ວນ',th:'ตอบด่วน',en:'Quick replies'})" @click="cannedPhrasesDialog = true"/>
                 <v-list-item prepend-icon="mdi-paperclip" :title="l({lo:'ໄຟລ໌ ແລະ ຮູບພາບ',th:'ไฟล์และรูปภาพ',en:'Files and images'})" :disabled="sending" @click="triggerMediaPick"/>
-                <v-list-item prepend-icon="mdi-keyboard-outline" :title="l({lo:'ແປ້ນພິມ Web',th:'แป้นพิมพ์เว็บ',en:'Web keyboard'})" @click="chooseWebKeyboard"/>
+                <v-list-item v-if="!webKeyboardMode" prepend-icon="mdi-keyboard-outline" :title="l({lo:'ແປ້ນພິມ Web',th:'แป้นพิมพ์เว็บ',en:'Web keyboard'})" @click="chooseWebKeyboard"/>
+                <v-list-item v-else prepend-icon="mdi-keyboard-outline" :title="l({lo:'Keyboard ເຄື່ອງ',th:'แป้นเครื่อง',en:'Native keyboard'})" @click="chooseNativeKeyboard"/>
+                <v-list-item v-if="webKeyboardMode&&webKeyboardOpen" prepend-icon="mdi-content-paste" :title="l({lo:'ວາງຂໍ້ຄວາມ',th:'วางข้อความ',en:'Paste'})" @click="pasteWebKeyboard"/>
               </v-list>
             </v-menu>
           </div>
@@ -1938,7 +1940,7 @@ const formatTime = (ts: string) => {
             <v-icon v-else icon="mdi-send"/>
           </button>
         </div>
-        <ChatWebKeyboard v-if="webKeyboardOpen&&webKeyboardMode&&mobileInbox" @key="editWebKeyboard" @close="closeWebKeyboard" @native="chooseNativeKeyboard" @paste="pasteWebKeyboard"/>
+        <ChatWebKeyboard v-if="webKeyboardOpen&&webKeyboardMode&&mobileInbox" :can-send="!sending&&!!inputMessage.trim()" @key="editWebKeyboard" @close="closeWebKeyboard" @submit="submitComposer" @native="chooseNativeKeyboard" @paste="pasteWebKeyboard"/>
       </div>
     </div>
 
@@ -4249,5 +4251,5 @@ const formatTime = (ts: string) => {
 </style>
 
 <style scoped>
-@media(max-width:640px){.chat-main.web-keyboard-open :is(.mobile-business-actions,.linked-order,.status-notice-bar){display:none}.chat-main.web-keyboard-open .chat-messages{padding:5px 9px;gap:5px}.chat-main.web-keyboard-open .chat-input-wrapper{padding-bottom:env(safe-area-inset-bottom,0px)}.chat-main.web-keyboard-open .code-suggestions{max-height:45px;overflow:auto;flex-wrap:nowrap}.chat-main.web-keyboard-open .chat-input input[readonly]{cursor:text}}
+@media(max-width:640px){.chat-main.web-keyboard-open :is(.mobile-business-actions,.linked-order,.status-notice-bar){display:none}.chat-main.web-keyboard-open .chat-messages{padding:5px 9px;gap:5px}.chat-main.web-keyboard-open .chat-input-wrapper{padding-bottom:env(safe-area-inset-bottom,0px);background:#d1d5dc}.chat-main.web-keyboard-open:has(.keyboard-android) .chat-input-wrapper{background:#e6e9ee}.chat-main.web-keyboard-open .chat-input{background:#fff;padding-bottom:6px}.chat-main.web-keyboard-open .code-suggestions{max-height:45px;overflow:auto;flex-wrap:nowrap}.chat-main.web-keyboard-open .chat-input input[readonly]{cursor:text}}
 </style>
