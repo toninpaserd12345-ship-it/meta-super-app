@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 const exports={}
 new Function('exports',ts.transpile(readFileSync(new URL('../utils/order-receipt-evidence.ts',import.meta.url),'utf8'),{module:ts.ModuleKind.CommonJS}))(exports)
-const {orderReceiptEvidence}=exports
+const {orderReceiptEvidence,packingPaymentEvidence}=exports
 const o={currency:'LAK',isCod:true,codAmount:112000,carrierReferencePrice:8000,shipmentDraft:{feePaid:false,cod:true,codAmount:112000},paymentStatus:'unpaid',fulfillmentStatus:'confirmed',carrierSyncState:'synced',deliveryTracking:'QA-TEST'}
 assert.equal(orderReceiptEvidence(o,true).amountAtDestinationEstimate,120000)
 assert.equal(orderReceiptEvidence(o,true).actualFreight,null)
@@ -87,3 +87,17 @@ assert.equal(billStage({kind:'parcel',parcel:{itemStatus:'TRANSIT_TO_ORIGIN_BRAN
 assert.equal(billStage({kind:'parcel',parcel:{itemStatus:'COMPLETED'}}),'completed')
 assert.equal(billStage({kind:'cod'}),'other')
 assert.equal(billStage({kind:'order',order:{fulfillmentStatus:'confirmed',carrierSyncState:'accepted'}}),'other')
+
+const packing={...o,totalAmount:112000,shippingFee:2000,prepaidAmount:0,deliveryCourier:'Anousith Express'}
+assert.equal(packingPaymentEvidence(packing,true).payment,'cod')
+assert.equal(packingPaymentEvidence(packing,true).freightMode,'recipient')
+assert.equal(packingPaymentEvidence(packing,true).includesOrderShipping,true)
+assert.equal(packingPaymentEvidence(packing,true).actualDeductions,null)
+assert.equal(packingPaymentEvidence({...packing,shipmentDraft:{...packing.shipmentDraft,feePaid:true}},true).freightMode,'shop')
+assert.equal(packingPaymentEvidence({...packing,shipmentDraft:undefined},true).freightMode,'unknown')
+assert.equal(packingPaymentEvidence({...packing,isCod:false,paymentStatus:'paid',deliveryCourier:'Store Pickup'},false).freightMode,'pickup')
+assert.equal(packingPaymentEvidence({...packing,codRecordedGrossLak:112000,codRecordedNetLak:104000},true).actualDeductions,8000)
+assert.equal(packingPaymentEvidence({...packing,codAmount:50000},true).includesOrderShipping,false)
+assert.equal(packingPaymentEvidence({...packing,paymentStatus:'paid'},true).payment,'paid')
+assert.equal(packingPaymentEvidence({...packing,codTransferStatus:'settled'},true).payment,'cod_review')
+console.log('PASS packing payment cues distinguish payer, COD, paid and recorded deductions')

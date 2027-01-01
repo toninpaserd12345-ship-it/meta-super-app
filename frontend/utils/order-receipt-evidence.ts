@@ -31,3 +31,17 @@ export function orderReceiptEvidence(order: Order, automaticCarrier: boolean) {
     trackingVerified: automaticCarrier && order.carrierSyncState === 'synced' && !!order.deliveryTracking,
   }
 }
+
+/** Packing cues are evidence-based, not a substitute for a COD remittance. */
+export function packingPaymentEvidence(order: Order, automaticCarrier: boolean) {
+  const e=orderReceiptEvidence(order,automaticCarrier)
+  const total=money(order.totalAmount), orderFreight=money(order.shippingFee)
+  const isCod=order.isCod===true
+  const payment=order.paymentStatus==='refunded'?'refunded':order.paymentStatus==='paid'?'paid':isCod?e.settled?'cod_review':'cod':'unpaid'
+  const freightMode=order.deliveryCourier==='Store Pickup'?'pickup':e.carrierPayer??'unknown'
+  const includesOrderShipping=isCod&&e.cod!==null&&total!==null&&e.cod===total&&(e.prepaid===null||e.prepaid===0)&&orderFreight!==null&&orderFreight>0
+  // An actual gross/net remittance gives total deductions, never the freight-only amount.
+  const actualDeductions=e.recordedCODGross!==null&&e.recordedCODNet!==null&&e.recordedCODGross>=e.recordedCODNet
+    ?e.recordedCODGross-e.recordedCODNet:null
+  return {...e,payment,freightMode,orderFreight,includesOrderShipping,actualDeductions}
+}
