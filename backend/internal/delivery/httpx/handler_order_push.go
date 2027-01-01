@@ -21,6 +21,9 @@ func (h *Handler) orderPushSubscribe(c fiber.Ctx) error {
 	ctx, cancel := requestContext(c)
 	defer cancel()
 	e := h.OrderPush.Register(ctx, c.Locals("accountID").(string), userID(c), body)
+	if errors.Is(e, usecase.ErrWarehouseScopeDenied) {
+		return warehouseScopeError(c, e)
+	}
 	if errors.Is(e, usecase.ErrPushSubscription) {
 		return fail(c, 400, "invalid_subscription", "Invalid browser push subscription.")
 	}

@@ -116,4 +116,47 @@ func TestOrderPushDB(t *testing.T) {
 	if sent != 1 {
 		t.Fatal("revoked or disabled subscription delivered")
 	}
+
+	// Restricted staff may opt in, but only orders in their active warehouse
+	// may be delivered. A changed scope is checked again when the job runs.
+	var staff db.MembershipModel
+	check(g.Where("account_id=? AND user_id=?", a, y).Take(&staff).Error)
+	w1, w2 := uuid.NewString(), uuid.NewString()
+	check(g.Create(&db.WarehouseModel{ID: w1, AccountID: a, Name: "Allowed"}).Error)
+	check(g.Create(&db.WarehouseModel{ID: w2, AccountID: a, Name: "Other"}).Error)
+	check(g.Create(&db.WarehouseScopePolicy{MembershipID: staff.ID, WarehouseIDs: []string{w1}}).Error)
+	check(u.Register(WithWarehouseActor(ctx, y), a, y, sy))
+	check(g.Model(&db.NotificationPreferenceModel{}).Where("account_id=? AND user_id=? AND type=?", a, y, "order_updates").Update("enabled", true).Error)
+	allowed, other := uuid.NewString(), uuid.NewString()
+	check(g.Create(&db.OrderModel{ID: allowed, AccountID: a, WarehouseID: w1, OrderNumber: allowed}).Error)
+	check(g.Create(&db.OrderModel{ID: other, AccountID: a, WarehouseID: w2, OrderNumber: other}).Error)
+	sent = 0
+	u.send = func(_ context.Context, s db.OrderPushSubscription, payload []byte, topic string) (int, error) {
+		sent++
+		if s.UserID != y || s.AccountID != a || topic != strings.ReplaceAll(allowed, "-", "") {
+			t.Fatal("restricted staff received out-of-scope order")
+		}
+		return 201, nil
+	}
+	check(g.Transaction(func(tx *gorm.DB) error {
+		if e := u.Enqueue(tx, a, allowed); e != nil {
+			return e
+		}
+		return u.Enqueue(tx, a, other)
+	}))
+	check(u.Process(ctx))
+	if sent != 1 {
+		t.Fatalf("expected one scoped notification, got %d", sent)
+	}
+	pending := uuid.NewString()
+	check(g.Create(&db.OrderModel{ID: pending, AccountID: a, WarehouseID: w1, OrderNumber: pending}).Error)
+	check(g.Transaction(func(tx *gorm.DB) error { return u.Enqueue(tx, a, pending) }))
+	check(g.Model(&db.WarehouseModel{}).Where("id=?", w1).Update("is_active", false).Error)
+	if !errors.Is(u.Register(WithWarehouseActor(ctx, y), a, y, sy), ErrWarehouseScopeDenied) {
+		t.Fatal("inactive-only scope accepted subscription")
+	}
+	check(u.Process(ctx))
+	if sent != 1 {
+		t.Fatal("inactive warehouse scope delivered")
+	}
 }

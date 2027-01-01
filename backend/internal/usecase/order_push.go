@@ -120,7 +120,7 @@ func (u *OrderPush) Register(ctx context.Context, a, user string, in PushSubscri
 		if err != nil {
 			return err
 		}
-		if scope.Restricted {
+		if scope.Restricted && len(scope.WarehouseIDs) == 0 {
 			return ErrWarehouseScopeDenied
 		}
 		if e := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "push:"+a+":"+user).Error; e != nil {

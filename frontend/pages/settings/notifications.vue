@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {chatSoundEnabled,setChatSound,unlockChatSound} from '~/utils/chat-sound'
 definePageMeta({ middleware: 'auth' })
 
 type NotificationType = 'new_lead' | 'order_updates' | 'ad_performance' | 'connection_health' | 'weekly_summary'
@@ -23,56 +24,21 @@ watch(data, value => {
  savedPreferences.value = value.items.map(item => ({ ...item }))
 }, { immediate: true })
 
-const notificationDefinitions = computed(() => [
- {
- type: 'new_lead' as const,
- icon: 'mdi-account-plus-outline',
- title: l({ lo: 'Lead ໃໝ່', th: 'ลีดใหม่', en: 'New leads' }),
- description: l({ lo: 'ແຈ້ງເມື່ອມີລູກຄ້າໃໝ່ຈາກ Facebook ຫຼື WhatsApp.', th: 'แจ้งเมื่อมีลูกค้าใหม่จาก Facebook หรือ WhatsApp', en: 'When a new customer arrives from Facebook or WhatsApp.' }),
- options: ['instant', 'hourly', 'daily'] as NotificationFrequency[],
- },
- {
- type: 'order_updates' as const,
- icon: 'mdi-package-variant-closed-check',
- title: l({ lo: 'ການປ່ຽນແປງອໍເດີ', th: 'การเปลี่ยนแปลงออเดอร์', en: 'Order updates' }),
- description: l({ lo: 'ການຊຳລະ, ການຈັດສົ່ງ ແລະສະຖານະອໍເດີທີ່ສຳຄັນ.', th: 'การชำระเงิน การจัดส่ง และสถานะออเดอร์ที่สำคัญ', en: 'Important payment, fulfillment, and order status changes.' }),
- options: ['instant', 'daily'] as NotificationFrequency[],
- },
- {
- type: 'ad_performance' as const,
- icon: 'mdi-chart-line',
- title: l({ lo: 'ຜົນງານໂຄສະນາ', th: 'ประสิทธิภาพโฆษณา', en: 'Ad performance' }),
- description: l({ lo: 'ແຈ້ງເມື່ອຄ່າໃຊ້ຈ່າຍ, CPA ຫຼືຜົນງານປ່ຽນແປງສຳຄັນ.', th: 'แจ้งเมื่อค่าใช้จ่าย CPA หรือประสิทธิภาพเปลี่ยนแปลงอย่างสำคัญ', en: 'Significant changes in spend, CPA, or delivery performance.' }),
- options: ['instant', 'daily', 'weekly'] as NotificationFrequency[],
- },
- {
- type: 'connection_health' as const,
- icon: 'mdi-access-point-network',
- title: l({ lo: 'ສະຖານະການເຊື່ອມຕໍ່', th: 'สถานะการเชื่อมต่อ', en: 'Connection health' }),
- description: l({ lo: 'Token, Webhook, Facebook Page ຫຼື WhatsApp ຕ້ອງການກວດສອບ.', th: 'โทเค็น Webhook เพจ Facebook หรือ WhatsApp ต้องได้รับการตรวจสอบ', en: 'Token, Webhook, Facebook Page, or WhatsApp connection needs attention.' }),
- options: ['instant', 'daily'] as NotificationFrequency[],
- },
- {
- type: 'weekly_summary' as const,
- icon: 'mdi-calendar-text-outline',
- title: l({ lo: 'ສະຫຼຸບປະຈຳອາທິດ', th: 'สรุปรายสัปดาห์', en: 'Weekly summary' }),
- description: l({ lo: 'ສະຫຼຸບ Lead, ອໍເດີ, ຍອດຂາຍ ແລະຜົນງານໂຄສະນາ.', th: 'สรุปลีด ออเดอร์ ยอดขาย และประสิทธิภาพโฆษณา', en: 'A weekly roll-up of leads, orders, sales, and ad performance.' }),
- options: ['weekly'] as NotificationFrequency[],
- },
-].filter(definition=>can(definition.type==='new_lead'?'customers:read':definition.type==='order_updates'?'orders:read':definition.type==='connection_health'?'pages:connect':'analytics:read')))
+// Display only operational notifications with an implemented delivery path.
+// Retain prior preferences server-side without promising unimplemented digests.
+const notificationDefinitions = computed(()=>can('orders:read')?[{
+ type:'order_updates' as const,
+ icon:'mdi-package-variant-closed-check',
+ title:l({lo:'ອໍເດີໃໝ່',th:'ออเดอร์ใหม่',en:'New orders'}),
+ description:l({lo:'ແຈ້ງທັນທີເມື່ອມີອໍເດີໃໝ່. ຕ້ອງເປີດ Notification ທີ່ຮູບກະດິ່ງໃນເຄື່ອງນີ້.',th:'แจ้งทันทีเมื่อมีออเดอร์ใหม่ ต้องเปิดการแจ้งเตือนที่ไอคอนกระดิ่งบนอุปกรณ์นี้',en:'Instant new-order alerts. Enable device notifications from the bell.'}),
+}]:[])
+const sound=ref(true)
+onMounted(()=>{sound.value=chatSoundEnabled()})
+async function toggleChatSound(){sound.value=!sound.value;setChatSound(sound.value);if(sound.value)await unlockChatSound()}
+function isInstantEnabled(type:NotificationType){const pref=preferenceFor(type);return pref?.enabled===true&&pref.frequency==='instant'}
 
 function preferenceFor(type: NotificationType) {
  return preferences.value.find(item => item.type === type)
-}
-
-function frequencyLabel(value: NotificationFrequency) {
- const labels = {
- instant: l({ lo: 'ທັນທີ', th: 'ทันที', en: 'Instantly' }),
- hourly: l({ lo: 'ສະຫຼຸບທຸກຊົ່ວໂມງ', th: 'สรุปทุกชั่วโมง', en: 'Hourly digest' }),
- daily: l({ lo: 'ສະຫຼຸບທຸກມື້', th: 'สรุปรายวัน', en: 'Daily digest' }),
- weekly: l({ lo: 'ສະຫຼຸບທຸກອາທິດ', th: 'สรุปรายสัปดาห์', en: 'Weekly digest' }),
- }
- return labels[value]
 }
 
 async function updatePreference(type: NotificationType, patch: Partial<NotificationPreference>) {
@@ -109,7 +75,7 @@ async function updatePreference(type: NotificationType, patch: Partial<Notificat
  <header class="section-header">
  <div>
  <h2 id="notification-title">{{ l({ lo: 'ການແຈ້ງເຕືອນ', th: 'การแจ้งเตือน', en: 'Notification settings' }) }}</h2>
- <p>{{ l({ lo: 'ເລືອກສິ່ງທີ່ຕ້ອງການຮັບ ແລະຄວາມຖີ່ຂອງແຕ່ລະປະເພດ.', th: 'เลือกสิ่งที่ต้องการรับและความถี่ของการแจ้งเตือนแต่ละประเภท', en: 'Choose what you receive and set a separate delivery frequency for every notification type.' }) }}</p>
+ <p>{{ l({ lo: 'ເລືອກການແຈ້ງເຕືອນຂອງເຈົ້າ.', th: 'เลือกการแจ้งเตือนของคุณ', en: 'Choose your notifications.' }) }}</p>
  </div>
  <div class="autosave-note"><v-icon icon="mdi-content-save-check-outline" size="18" />{{ l({ lo: 'ບັນທຶກອັດຕະໂນມັດ', th: 'บันทึกอัตโนมัติ', en: 'Saved automatically' }) }}</div>
  </header>
@@ -125,7 +91,12 @@ async function updatePreference(type: NotificationType, patch: Partial<Notificat
  </div>
 
  <div v-else class="notification-list">
- <article v-for="definition in notificationDefinitions" :key="definition.type" class="notification-row" :class="{ muted: !preferenceFor(definition.type)?.enabled }">
+ <article v-if="can('pages:read')" class="notification-row" :class="{muted:!sound}">
+  <div class="notification-icon" aria-hidden="true"><v-icon :icon="sound?'mdi-volume-high':'mdi-volume-off'" size="22"/></div>
+  <div class="notification-copy"><h3>{{l({lo:'ສຽງແຊັດໃໝ່',th:'เสียงข้อความใหม่',en:'New chat sound'})}}</h3><p>{{l({lo:'ສຽງໃນເຄື່ອງນີ້ ເມື່ອເປີດແອັບຢູ່',th:'เสียงบนอุปกรณ์นี้ขณะเปิดแอป',en:'Sound on this device while the app is open'})}}</p></div>
+  <button type="button" role="switch" class="preference-toggle sound-toggle" :aria-checked="sound" :aria-label="l({lo:'ສຽງແຊັດໃໝ່',th:'เสียงข้อความใหม่',en:'New chat sound'})" @click="toggleChatSound"><span aria-hidden="true"/></button>
+ </article>
+ <article v-for="definition in notificationDefinitions" :key="definition.type" class="notification-row" :class="{ muted: !isInstantEnabled(definition.type) }">
  <div class="notification-icon" aria-hidden="true"><v-icon :icon="definition.icon" size="22" /></div>
  <div class="notification-copy">
  <h3>{{ definition.title }}</h3>
@@ -134,32 +105,15 @@ async function updatePreference(type: NotificationType, patch: Partial<Notificat
 
  <div class="notification-state">
  <span class="control-label">{{ l({ lo: 'ສະຖານະ', th: 'สถานะ', en: 'Status' }) }}</span>
- <v-switch
- :model-value="preferenceFor(definition.type)?.enabled ?? false"
- color="primary"
- hide-details
- density="compact"
- :disabled="!can('dashboard:read') || savingType !== null"
- :aria-label="`${definition.title}: ${l({ lo: 'ສະຖານະ', th: 'สถานะ', en: 'status' })}`"
- @update:model-value="updatePreference(definition.type, { enabled: Boolean($event) })"
- />
- <strong>{{ preferenceFor(definition.type)?.enabled ? l({ lo: 'ເປີດ', th: 'เปิด', en: 'On' }) : l({ lo: 'ປິດ', th: 'ปิด', en: 'Off' }) }}</strong>
+ <button type="button" role="switch" class="preference-toggle"
+ :aria-checked="isInstantEnabled(definition.type)"
+ :disabled="!preferenceFor(definition.type) || savingType !== null"
+ :aria-label="definition.title"
+ @click="updatePreference(definition.type, { enabled: !isInstantEnabled(definition.type), frequency:'instant' })"><span aria-hidden="true"/></button>
+ <strong>{{ isInstantEnabled(definition.type) ? l({ lo: 'ເປີດ', th: 'เปิด', en: 'On' }) : l({ lo: 'ປິດ', th: 'ปิด', en: 'Off' }) }}</strong>
  </div>
 
- <label class="frequency-control">
- <span class="control-label">{{ l({ lo: 'ຄວາມຖີ່ການສົ່ງ', th: 'ความถี่ในการส่ง', en: 'Delivery frequency' }) }}</span>
- <span class="select-wrap">
- <select
- :value="preferenceFor(definition.type)?.frequency"
- :disabled="!preferenceFor(definition.type)?.enabled || !can('dashboard:read') || savingType !== null"
- @change="updatePreference(definition.type, { frequency: ($event.target as HTMLSelectElement).value as NotificationFrequency })"
- >
- <option v-for="option in definition.options" :key="option" :value="option">{{ frequencyLabel(option) }}</option>
- </select>
- <v-icon icon="mdi-chevron-down" size="18" aria-hidden="true" />
- </span>
- </label>
-
+ <small v-if="preferenceFor(definition.type)?.enabled&&preferenceFor(definition.type)?.frequency!=='instant'" class="permission-note">{{l({lo:'ຮູບແບບສະຫຼຸບເກົ່າຍັງບໍ່ສົ່ງ. ເປີດເພື່ອແຈ້ງທັນທີ.',th:'สรุปแบบเดิมยังไม่ส่ง เปิดเพื่อแจ้งทันที',en:'Previous digest is not delivered. Turn on to receive instant alerts.'})}}</small>
  <div class="save-state" role="status" aria-live="polite">
  <template v-if="savingType === definition.type"><v-progress-circular indeterminate size="16" width="2" /> {{ l({ lo: 'ກຳລັງບັນທຶກ', th: 'กำลังบันทึก', en: 'Saving' }) }}</template>
  <template v-else-if="savedType === definition.type"><v-icon icon="mdi-check" size="16" /> {{ l({ lo: 'ບັນທຶກແລ້ວ', th: 'บันทึกแล้ว', en: 'Saved' }) }}</template>
@@ -178,7 +132,7 @@ async function updatePreference(type: NotificationType, patch: Partial<Notificat
 .section-header p { max-width: 68ch; margin: 0; color: var(--color-text-secondary); font-size: 14px; line-height: 1.65; }
 .autosave-note { display: inline-flex; align-items: center; flex: 0 0 auto; gap: 7px; min-height: 36px; padding: 6px 10px; border-radius: 9px; background: var(--color-surface-soft); color: var(--color-text-secondary); font-size: 12px; font-weight: 650; }
 .notification-list { overflow: hidden; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); }
-.notification-row { display: grid; grid-template-columns: 24px minmax(220px, 1fr) 126px minmax(190px, 240px); grid-template-areas: "icon copy state frequency" ". . save save"; align-items: center; column-gap: 14px; row-gap: 4px; min-height: 102px; padding: 17px 18px; transition: background-color var(--transition-fast); }
+.notification-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) 126px; grid-template-areas: "icon copy state" ". copy save" ". note note"; align-items: center; column-gap: 14px; row-gap: 4px; min-height: 102px; padding: 17px 18px; transition: background-color var(--transition-fast); }
 .notification-row + .notification-row { border-top: 1px solid var(--color-border); }
 .notification-row:hover { background: var(--color-background); }
 .notification-icon { grid-area: icon; display: grid; place-items:center; width:24px; height:24px; color:var(--color-text-secondary); }
@@ -188,7 +142,16 @@ async function updatePreference(type: NotificationType, patch: Partial<Notificat
 .control-label { color: var(--color-text-muted); font-size: 12px; font-weight: 650; }
 .notification-state { grid-area: state; display: grid; grid-template-columns: auto auto; grid-template-areas: "label label" "switch value"; align-items: center; justify-content: start; column-gap: 4px; }
 .notification-state .control-label { grid-area: label; margin-bottom: 3px; }
-.notification-state :deep(.v-switch) { grid-area: switch; }
+.notification-state .preference-toggle { grid-area: switch; }
+.sound-toggle { grid-area: state; justify-self: end; }
+.preference-toggle { display:grid; place-items:center; width:52px; height:44px; padding:0; border:0; background:transparent; cursor:pointer; }
+.preference-toggle span { width:44px; height:26px; border-radius:20px; background:#78899a; padding:3px; display:flex; align-items:center; }
+.preference-toggle span::before { content:""; display:block; width:20px; height:20px; border-radius:50%; background:#fff; transition:transform .15s; }
+.preference-toggle[aria-checked="true"] span { background:var(--color-primary); }
+.preference-toggle[aria-checked="true"] span::before { transform:translateX(18px); }
+.preference-toggle:disabled { opacity:.5; cursor:not-allowed; }
+.preference-toggle:focus-visible { outline:2px solid var(--color-primary); outline-offset:2px; }
+.notification-row > .permission-note { grid-area:note; }
 .notification-state strong { grid-area: value; color: var(--color-text); font-size: 13px; }
 .frequency-control { grid-area: frequency; display: grid; gap: 7px; min-width: 0; }
 .select-wrap { position: relative; display: block; }
@@ -202,14 +165,14 @@ async function updatePreference(type: NotificationType, patch: Partial<Notificat
 .inline-action { min-height: 32px; margin-left: 8px; border: 0; background: transparent; color: var(--color-primary); font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 
 @media (max-width: 920px) {
- .notification-row { grid-template-columns: 24px minmax(0, 1fr) 126px; grid-template-areas: "icon copy state" ". frequency frequency" ". save save"; }
+ .notification-row { grid-template-columns: 24px minmax(0, 1fr) 126px; grid-template-areas: "icon copy state" ". copy save" ". note note"; }
  .frequency-control { margin-top: 10px; }
 }
 
 @media (max-width: 640px) {
  .section-header { display: grid; gap: 12px; }
  .autosave-note { width: fit-content; }
- .notification-row { grid-template-columns: 24px minmax(0, 1fr); grid-template-areas: "icon copy" ". state" ". frequency" ". save"; align-items: start; min-height: 0; padding: 17px 15px; }
+ .notification-row { grid-template-columns: 24px minmax(0, 1fr); grid-template-areas: "icon copy" ". state" ". note" ". save"; align-items: start; min-height: 0; padding: 17px 15px; }
  .notification-state { margin-top: 10px; }
  .frequency-control { width: 100%; }
  .save-state { justify-content: flex-start; }

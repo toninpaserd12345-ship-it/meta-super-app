@@ -1,19 +1,19 @@
 <script setup lang="ts">
 import {chatSoundEnabled,setChatSound,unlockChatSound} from '~/utils/chat-sound'
 const {activeAccount,user,can}=useAuth();const {l}=useLocale()
-const open=ref(false),supported=ref(false),configured=ref(false),publicKey=ref(''),subscribed=ref(false),busy=ref(false),sound=ref(true),notice=ref(''),loaded=ref(false)
+const open=ref(false),supported=ref(false),configured=ref<boolean|null>(null),publicKey=ref(''),subscribed=ref(false),busy=ref(false),sound=ref(true),notice=ref(''),loaded=ref(false)
 const api='/api/proxy/api/v1/order-notifications',binding='packdee:push-binding'
 const workspace=()=>activeAccount.value?.id||''
 const currentBinding=()=>`${user.value?.id||''}:${workspace()}`
 function keyBytes(value:string){const base=value.replace(/-/g,'+').replace(/_/g,'/');return Uint8Array.from(atob(base.padEnd(Math.ceil(base.length/4)*4,'=')),x=>x.charCodeAt(0))}
-async function refresh(){const id=workspace();loaded.value=false;configured.value=false;subscribed.value=false;notice.value='';if(!id||!can('orders:read'))return
+async function refresh(){const id=workspace();loaded.value=false;configured.value=null;subscribed.value=false;notice.value='';if(!id||!can('orders:read'))return
  supported.value='serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window
  sound.value=chatSoundEnabled()
  if(!supported.value){loaded.value=true;return}
  try{const data=await $fetch<{configured:boolean;publicKey:string}>(api,{headers:{'X-Packdee-Workspace':id},retry:0});if(id!==workspace())return;configured.value=data.configured;publicKey.value=data.publicKey
  const reg=await navigator.serviceWorker.getRegistration('/');const sub=await reg?.pushManager.getSubscription();if(id!==workspace())return;subscribed.value=!!sub&&localStorage.getItem(binding)===currentBinding()&&Notification.permission==='granted'}catch{notice.value=l({lo:'ກວດສະຖານະ Notification ບໍ່ສຳເລັດ',th:'ตรวจสถานะแจ้งเตือนไม่สำเร็จ',en:'Could not check notification status.'})}finally{if(id===workspace())loaded.value=true}
 }
-onMounted(refresh);watch(()=>activeAccount.value?.id,refresh)
+onMounted(refresh);watch(()=>activeAccount.value?.id,refresh);watch(open,value=>{if(value)sound.value=chatSoundEnabled()})
 async function togglePush(){const id=workspace(),owner=currentBinding();if(busy.value||!supported.value||!configured.value||!id)return;busy.value=true;notice.value='';try{
  if(subscribed.value){const reg=await navigator.serviceWorker.getRegistration('/');const sub=await reg?.pushManager.getSubscription();if(sub){await $fetch(api,{method:'DELETE',headers:{'X-Packdee-Workspace':id},body:{endpoint:sub.endpoint},retry:0});await sub.unsubscribe()}localStorage.removeItem(binding);subscribed.value=false;return}
  // Must be a direct user gesture, not an automatic permission prompt.
@@ -34,7 +34,7 @@ async function toggleSound(){sound.value=!sound.value;setChatSound(sound.value);
    <template v-if="can('orders:read')">
     <button class="notification-row" type="button" :disabled="!loaded||!configured||!supported||busy" @click="togglePush"><v-icon icon="mdi-bell-outline" size="20"/><span>{{l({lo:'Order ໃໝ່ · ເຄື່ອງນີ້',th:'ออเดอร์ใหม่ · เครื่องนี้',en:'New orders · this device'})}}</span><strong>{{subscribed?l({lo:'ເປີດ',th:'เปิด',en:'On'}):l({lo:'ເປີດໃຊ້',th:'เปิดใช้',en:'Enable'})}}</strong></button>
     <p v-if="loaded&&!supported">{{l({lo:'iPhone/iPad: ເພີ່ມ Packdee ໄວ້ Home Screen ແລ້ວເປີດໃໝ່.',th:'iPhone/iPad: เพิ่ม Packdee ไปหน้าจอโฮม แล้วเปิดแอป',en:'On iPhone/iPad, add Packdee to the Home Screen and reopen.'})}}</p>
-    <p v-else-if="loaded&&!configured">{{l({lo:'Web Push ຍັງບໍ່ພ້ອມໃນ Server',th:'Web Push ยังไม่ได้ตั้งค่าที่เซิร์ฟเวอร์',en:'Web Push is not configured on the server.'})}}</p>
+    <p v-else-if="loaded&&configured===false">{{l({lo:'Web Push ຍັງບໍ່ພ້ອມໃນ Server',th:'Web Push ยังไม่ได้ตั้งค่าที่เซิร์ฟเวอร์',en:'Web Push is not configured on the server.'})}}</p>
    </template>
    <p v-if="notice" role="status">{{notice}}</p>
   </v-card>
