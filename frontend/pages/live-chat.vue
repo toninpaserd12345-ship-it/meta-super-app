@@ -5,7 +5,7 @@ import {canSubmitComposer,shouldClearComposerDraft} from '~/utils/chat-composer'
 import {businessDateKey,formatBusinessTime} from '~/utils/business-time'
 import {checkoutErrorCode} from '~/utils/pos-recovery'
 import {clearRejectedManual} from '~/utils/manual-order-recovery'
-import {chatOrderKey,restoreChatOrder,type PendingChatOrder} from '~/utils/chat-order-recovery'
+import {chatOrderRejectionReason,chatOrderRejectionLabels,chatOrderKey,restoreChatOrder,type PendingChatOrder} from '~/utils/chat-order-recovery'
 import { alertIncomingMessage } from '~/utils/chat-sound'
 import { conversationKey, platformLabel } from "~/utils/chat-channel"
 import { validOrderPhone } from "~/utils/order-phone"
@@ -262,7 +262,8 @@ async function shippingSaved(result?:{state:string;parcelId?:string;trackingId?:
  if(activeAccount.value?.id===workspace&&activeSender.value===conversationKey(order.pageId||'',order.senderId||''))linkedOrder.value=current}catch{}
 }
 const orderError=ref('')
-const canOrder=computed(()=>can('pages:connect'))
+const canOrder=computed(()=>can('pages:connect')&&can('orders:create'))
+const resumeRejectedQuick=ref(false)
 const quickOrderForm = reactive({
   reservationId:'',reservationExpiresAt:'',
   branchId:'',carrierCategoryId:'',
@@ -734,7 +735,7 @@ function clearQuick(p:PendingChatOrder){
  try{sessionStorage.removeItem(chatOrderKey(p.workspace,p.actor))}catch{}
  if(quickScope.value.workspace===p.workspace&&quickScope.value.actor===p.actor)pendingQuickOrder.value=undefined
 }
-watch(()=>[quickScope.value.workspace,quickScope.value.actor],restorePendingQuick)
+watch(()=>[quickScope.value.workspace,quickScope.value.actor,canOrder.value],restorePendingQuick)
 async function closeQuickReservation(){
  const p=pendingQuickOrder.value
  if(!p||submittingOrder.value||!p.payload.reservationId||!canOrder.value||p.workspace!==quickScope.value.workspace||p.actor!==quickScope.value.actor)return
@@ -794,6 +795,7 @@ watch(activeSender, () => { shippingOrder.value=undefined; quickOrderDialog.valu
 watch(()=>activeAccount.value?.id,()=>{linkedOrder.value=undefined;shippingOrder.value=undefined;quickOrderDialog.value=false;leads.value={};conversations.value={};activeSender.value=null;inboxPhase.value='loading';inboxProblem.value=false;conversationLimit.value=60;historyRefreshAt=0;historyTask=undefined;evtSource.value?.close();if(import.meta.client){connectLiveChat();void fetchHistoryAndLeads()}})
 watch(quickOrderDialog, async (open, _, cleanup) => {
   if (!open || !activeSender.value || pendingQuickOrder.value) return
+  if(resumeRejectedQuick.value){quickStep.value=1;return}
   let stale = false
   cleanup(() => { stale = true })
   const lead = leads.value[activeSender.value]
@@ -866,7 +868,7 @@ const quickStock=useCartStock()
 const {loading:quickStockLoading,failed:quickStockFailed}=quickStock
 const quickWarehouse=computed(()=>quickOrderForm.warehouseId||warehouses.value.find((w:Warehouse)=>w.isDefault)?.id||warehouses.value[0]?.id||'')
 const quickOriginName=computed(()=>warehouses.value.find((w:Warehouse)=>w.id===quickWarehouse.value)?.defaultAnousithOriginName||'')
-watch([quickWarehouse,quickOrderDialog],()=>{if(quickOrderDialog.value){quickOrderForm.shippingOriginBranchId=warehouses.value.find((w:Warehouse)=>w.id===quickWarehouse.value)?.defaultAnousithOriginId||'';quickOrderForm.rememberOrigin=true}})
+watch([quickWarehouse,quickOrderDialog],()=>{if(quickOrderDialog.value&&!resumeRejectedQuick.value){quickOrderForm.shippingOriginBranchId=warehouses.value.find((w:Warehouse)=>w.id===quickWarehouse.value)?.defaultAnousithOriginId||'';quickOrderForm.rememberOrigin=true}})
 const quickIds=computed(()=>[...new Set(cartItems.value.map(i=>i.line.productId).filter(Boolean))].sort())
 watch([quickIds,quickWarehouse,quickOrderDialog],()=>{if(quickOrderDialog.value)void quickStock.refresh(quickIds.value,quickWarehouse.value)})
 
@@ -1156,12 +1158,23 @@ const submitQuickOrder = async () => {
   }catch(err:any){
     if(!sameScope())return
     const status=err?.statusCode||err?.response?.status
-    if(request&&clearRejectedManual(status,checkoutErrorCode(err),wasPending,!!request.reservationClosed)){
+    if(request&&(clearRejectedManual(status,checkoutErrorCode(err),wasPending,!!request.reservationClosed)||!wasPending&&status===400&&checkoutErrorCode(err)==='reservation_unavailable')){
       clearQuick(request)
       if(!request.reservationClosed&&request.payload.reservationId){
         try{await $fetch('/api/proxy/api/v1/stock-reservations/'+encodeURIComponent(String(request.payload.reservationId)),{method:'DELETE',retry:0,headers:{'X-Packdee-Workspace':workspace}})}catch{}
       }
       if(!sameScope())return
+      if(!wasPending&&activeSender.value===key){
+        quickOrderForm.reservationId='';quickOrderForm.reservationExpiresAt=''
+        requestKey=crypto.randomUUID()
+        orderError.value=l(chatOrderRejectionLabels[chatOrderRejectionReason(err) as keyof typeof chatOrderRejectionLabels])
+        resumeRejectedQuick.value=true
+        quickOrderDialog.value=true
+        await nextTick()
+        resumeRejectedQuick.value=false
+        await quickStock.refresh(quickIds.value,quickWarehouse.value)
+        return
+      }
       quickRecoveryNotice.value=request.reservationClosed?l({lo:'ກວດແລ້ວ: ຍັງບໍ່ມີບິນ. ສ້າງໃໝ່ໄດ້.',th:'ตรวจแล้ว ยังไม่มีบิล สร้างใหม่ได้',en:'Verified: no order was created. Start again.'}):l({lo:'ອໍເດີບໍ່ຜ່ານ. ກວດສິນຄ້າແລ້ວສ້າງໃໝ່.',th:'ออเดอร์ไม่ผ่าน ตรวจสินค้าแล้วสร้างใหม่',en:'Order rejected. Review and start again.'})
     }else quickRecoveryNotice.value=l({lo:'ຍັງບໍ່ຢືນຢັນຜົນ. ລອງອໍເດີເດີມຄືນ (ບໍ່ຊ້ຳບິນ).',th:'ยังไม่ยืนยันผล ลองออเดอร์เดิมอีกครั้ง (ไม่สร้างซ้ำ)',en:'Order result unconfirmed. Retry the same order without duplication.'})
   }finally{submittingOrder.value=false}

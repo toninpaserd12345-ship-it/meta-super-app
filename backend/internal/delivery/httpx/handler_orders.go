@@ -61,9 +61,28 @@ func (h *Handler) createOrder(c fiber.Ctx) error {
 		if errors.Is(err, usecase.ErrReservation) {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error(), "code": "reservation_unavailable"})
 		}
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error(), "code": "order_rejected"})
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error(), "code": "order_rejected", "reason": orderRejectionReason(err)})
 	}
 	return c.Status(fiber.StatusCreated).JSON(orderForRole(c, order))
+}
+
+// Return only known, non-sensitive correction categories to the UI.
+func orderRejectionReason(err error) string {
+	switch err.Error() {
+	case "invalid Lao recipient phone", "invalid recipient phone", "invalid customer phone":
+		return "phone"
+	case "insufficient stock", "insufficient warehouse stock", "warehouse stock missing", "warehouse inactive", "product unavailable", "invalid quantity":
+		return "stock"
+	case "check price and currency", "use updated order checkout for variant products":
+		return "price"
+	case "ambiguous customer channel", "no matching customer in this workspace", "ambiguous customer; select a Page", "customer channel unavailable", "customer channel unavailable; select the correct Page or WhatsApp conversation", "lead mismatch":
+		return "channel"
+	case "pickup requires no carrier, COD or shipping fee", "destination default requires a verified customer and carrier branch", "origin requires a valid carrier branch", "Anousith tracking must be verified after order creation":
+		return "delivery"
+	case "invalid quick order", "invalid manual checkout", "invalid POS checkout", "invalid manual payment status":
+		return "validate"
+	}
+	return "unknown"
 }
 
 // Packing is a narrow operation; it cannot update payment, stock or carrier-owned status.

@@ -102,11 +102,11 @@ export default defineEventHandler(async (event) => {
       if(wait && /^\d+$/.test(wait))setHeader(event,'Retry-After',Number(wait))
     }
     if(path==='api/v1/orders'&&event.method==='POST'){
-      const failure=error as {response?:{status?:number};data?:{code?:unknown;error?:{code?:unknown}}}
+      const failure=error as {response?:{status?:number};data?:{code?:unknown;reason?:unknown;error?:{code?:unknown}}}
       const status=failure.response?.status
       const code=failure.data?.code||failure.data?.error?.code
       if(status===400&&(code==='order_rejected'||code==='reservation_unavailable'))
-        throw createError({statusCode:400,statusMessage:code==='reservation_unavailable'?'Draft reservation unavailable.':'Order rejected.',data:{code}})
+        {const known=['phone','stock','price','channel','delivery','validate','unknown'];const reason=typeof failure.data?.reason==='string'&&known.includes(failure.data.reason)?failure.data.reason:'unknown';throw createError({statusCode:400,statusMessage:code==='reservation_unavailable'?'Draft reservation unavailable.':'Order rejected.',data:{code,reason}})}
       if(status===503&&code==='order_outcome_unknown')
         throw createError({statusCode:503,statusMessage:'Order outcome unconfirmed. Retry the same request.',data:{code}})
     }
