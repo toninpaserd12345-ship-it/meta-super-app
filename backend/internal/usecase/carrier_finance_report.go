@@ -13,12 +13,13 @@ import (
 )
 
 type CarrierFinanceReport struct {
-	Report         carrier.FinanceReport `json:"report"`
-	COD            *CarrierCODSummary    `json:"cod,omitempty"`
-	CODUnavailable bool                  `json:"codUnavailable,omitempty"`
-	From           string                `json:"from"`
-	Through        string                `json:"through"`
-	CheckedAt      time.Time             `json:"checkedAt"`
+	Report          carrier.FinanceReport      `json:"report"`
+	COD             *CarrierCODSummary         `json:"cod,omitempty"`
+	CODUnavailable  bool                       `json:"codUnavailable,omitempty"`
+	ReturnedParcels *CarrierReturnFeeReference `json:"returnedParcels,omitempty"`
+	From            string                     `json:"from"`
+	Through         string                     `json:"through"`
+	CheckedAt       time.Time                  `json:"checkedAt"`
 }
 
 func (u *Anousith) FinanceReport(ctx context.Context, a string, from, through time.Time) (CarrierFinanceReport, error) {
@@ -52,11 +53,17 @@ func (u *Anousith) FinanceReport(ctx context.Context, a string, from, through ti
 		if errors.Is(codErr, carrier.Unauthorized) {
 			g.Model(&db.AnousithConnection{}).Where("account_id=? AND revision=?", a, c.Revision).Update("ciphertext", nil)
 		}
+		// Cached verified carrier bills are reference evidence, not an additional expense.
+		var returns *CarrierReturnFeeReference
+		if register, err := u.CarrierRegister(ctx, a); err == nil {
+			v := summarizeCarrierReturnFees(register, from, through)
+			returns = &v
+		}
 		var current db.AnousithConnection
 		if e := g.Where("account_id=? AND revision=? AND merchant=? AND ciphertext IS NOT NULL", a, c.Revision, c.Merchant).Take(&current).Error; e != nil {
 			return nil, carrier.Unauthorized
 		}
-		return CarrierFinanceReport{Report: report, COD: cod, CODUnavailable: codErr != nil, From: from.Format(time.DateOnly), Through: through.Format(time.DateOnly), CheckedAt: time.Now()}, nil
+		return CarrierFinanceReport{Report: report, COD: cod, CODUnavailable: codErr != nil, ReturnedParcels: returns, From: from.Format(time.DateOnly), Through: through.Format(time.DateOnly), CheckedAt: time.Now()}, nil
 	})
 	if e != nil {
 		return CarrierFinanceReport{}, e
