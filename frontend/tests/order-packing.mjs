@@ -60,3 +60,15 @@ assert.equal(packingLane({...order,fulfillmentStatus:'shipping',carrierTrackingS
 assert.match(ordersPage,/orders.value.filter\(o=>matchesOrderView\(o,lane\)\)/)
 assert.match(ordersPage,/orders.value.filter\(order=>matchesOrderView\(order,activeTab.value\)\)/)
 console.log('PASS shared list/count filter and POS exclusion')
+
+const {parseOwnerOrderScope,matchesOwnerOrderScope}=load('owner-order-scope',path=>{assert.equal(path,'./business-time');return time})
+const report=parseOwnerOrderScope({from:'2026-12-26',through:'2027-01-01',currency:'LAK',channel:'unknown'},'2027-01-01')
+assert.ok(report)
+const reportOrder={createdAt:'2026-12-31T17:00:00Z',currency:'LAK',customerPlatform:'pos'}
+assert.equal(matchesOwnerOrderScope(reportOrder,report),true)
+assert.equal(matchesOwnerOrderScope({...reportOrder,customerPlatform:'facebook'},report),false)
+assert.equal(matchesOwnerOrderScope({...reportOrder,createdAt:'2026-12-25T15:00:00Z'},report),false)
+assert.equal(matchesOwnerOrderScope({...reportOrder,currency:'USD'},report),false)
+assert.equal(parseOwnerOrderScope({from:'2026-02-31',through:'2027-01-01',currency:'LAK'},'2027-01-01'),null)
+assert.match(ordersPage,/data-testid="owner-report-scope"/)
+console.log('PASS dashboard drill-down matches ICT creation date, currency and exact backend channel')

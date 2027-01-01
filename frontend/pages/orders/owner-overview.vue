@@ -27,6 +27,7 @@ watch(snapshot, async (data)=>{
   }catch{if(version===profitVersion)profitError.value=true}
   finally{if(version===profitVersion)profitPending.value=false}
 })
+const orderScopeLink=computed(()=>({path:'/orders',query:snapshot.value?{report:'1',from:snapshot.value.filter.from,through:snapshot.value.filter.through,currency:snapshot.value.filter.currency,channel:snapshot.value.filter.channel||undefined,warehouse:snapshot.value.filter.warehouse||undefined}:{}}))
 const cashLink=computed(()=>({path:'/orders/finance',query:snapshot.value?{from:snapshot.value.filter.from,through:snapshot.value.filter.through}:{}}))
 const profitLink=computed(()=>({path:'/orders/profit-statement',query:snapshot.value?{from:snapshot.value.filter.from,through:snapshot.value.filter.through,currency:snapshot.value.filter.currency}:{}}))
 
@@ -137,7 +138,7 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
           <div><strong>{{snapshot.dailyDispatch.sentToday}}</strong><span>{{tr('ສົ່ງມອບມື້ນີ້','ส่งมอบวันนี้','Sent from shop today')}}</span></div>
           <div><strong>{{snapshot.dailyDispatch.pickupToday}}</strong><span>{{tr('ຮັບເອງມື້ນີ້','รับเองวันนี้','Store pickup today')}}</span></div>
         </div>
-        <div class="daily-backlog"><span>{{tr('ລໍແພັກຕອນນີ້','รอแพ็กตอนนี้','To pack now')}} <b>{{snapshot.dailyDispatch.awaitPacking}}</b></span><span>{{tr('ແພັກແລ້ວ ລໍສົ່ງ','แพ็กแล้ว รอส่ง','Packed, awaiting handover')}} <b>{{snapshot.dailyDispatch.packedAwaitingHandoff}}</b></span></div>
+        <div class="daily-backlog"><NuxtLink :to="{path:'/orders',query:{work:'packing'}}">{{tr('ລໍແພັກຕອນນີ້','รอแพ็กตอนนี้','To pack now')}} <b>{{snapshot.dailyDispatch.awaitPacking}}</b></NuxtLink><NuxtLink :to="{path:'/orders',query:{work:'packed'}}">{{tr('ແພັກແລ້ວ ລໍສົ່ງ','แพ็กแล้ว รอส่ง','Packed, awaiting handover')}} <b>{{snapshot.dailyDispatch.packedAwaitingHandoff}}</b></NuxtLink></div>
         <NuxtLink to="/orders">{{tr('ຈັດການອໍເດີ','จัดการออเดอร์','Manage orders')}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
       </section>
       <section v-if="snapshot.dailyDispatch" class="owner-panel" data-testid="carrier-current">
@@ -162,7 +163,7 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
         <template v-if="snapshot.filter.warehouse"> · {{ snapshot.warehouses.find(item => item.id === snapshot?.filter.warehouse)?.name }}</template>
       </p>
       <section class="owner-at-a-glance" :aria-label="tr('ຍອດສຳຄັນ','ยอดสำคัญ','Key figures')">
-        <NuxtLink to="/orders" class="owner-kpi"><span>{{tr('ອໍເດີໃນຊ່ວງນີ້','ออเดอร์ช่วงนี้','Orders in period')}}</span><strong>{{snapshot.cohort.orders}}</strong><small>{{tr('ສົ່ງສຳເລັດ','ส่งสำเร็จ','Delivered')}} {{snapshot.cohort.delivered}}</small></NuxtLink>
+        <NuxtLink :to="orderScopeLink" class="owner-kpi"><span>{{tr('ອໍເດີໃນຊ່ວງນີ້','ออเดอร์ช่วงนี้','Orders in period')}}</span><strong>{{snapshot.cohort.orders}}</strong><small>{{tr('ສົ່ງສຳເລັດ','ส่งสำเร็จ','Delivered')}} {{snapshot.cohort.delivered}}</small></NuxtLink>
         <NuxtLink :to="profitLink" class="owner-kpi"><span>{{tr('ຍອດຂາຍຄາດຄະເນ','ยอดขายประมาณการ','Estimated sales')}}</span><strong>{{money(snapshot.cohort.netSalesMinor,snapshot.filter.currency)}}</strong><small>{{tr('ຍັງບໍ່ແມ່ນກຳໄລ','ยังไม่ใช่กำไร','Not profit')}}</small></NuxtLink>
         <NuxtLink  :to="cashLink" class="owner-kpi"><span>{{tr('ເງິນສຸດທິທີ່ບັນທຶກ','เงินสุทธิที่บันทึก','Recorded net cash')}}</span><strong>{{snapshot.cash?money(snapshot.cash.netFlowMinor,snapshot.filter.currency):'—'}}</strong><small>{{snapshot.cash?tr('ຈາກບັນຊີເງິນຮັບ–ຈ່າຍ','จากบัญชีรับ–จ่าย','From cash ledger'):tr('ຍັງບໍ່ມີຫຼັກຖານ','ยังไม่มีหลักฐาน','No recorded evidence')}}</small></NuxtLink>
         <NuxtLink to="/orders/cod-remittances" class="owner-kpi"><span>{{tr('COD ຄ້າງຮັບປັດຈຸບັນ','COD ค้างรับปัจจุบัน','COD outstanding now')}}</span><strong>{{snapshot.capital?money(snapshot.capital.codOutstandingLak,'LAK'):'—'}}</strong><small>{{tr('ຍອດປັດຈຸບັນທັງຮ້ານ','ยอดปัจจุบันทั้งร้าน','Current workspace balance')}}</small></NuxtLink>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { businessDateKey, formatBusinessDateTime, formatBusinessTime } from "~/utils/business-time"
+import {parseOwnerOrderScope,matchesOwnerOrderScope} from "~/utils/owner-order-scope"
 import {packingLane,packingLabels,scheduledDispatchDate,matchesDispatchDate} from '~/utils/order-packing'
 import {checkoutErrorCode} from "~/utils/pos-recovery"
 import {manualRecoveryKey,restoreManualOrder,clearRejectedManual,type PendingManualOrder} from "~/utils/manual-order-recovery"
@@ -58,6 +59,13 @@ async function updatePacking(o:Order,action:'pack'|'unpack'|'handoff'|'schedule'
 const orderPaymentFilter = ref('all')
 const searchQuery = ref('')
 const billRoute=useRoute(),billRouter=useRouter()
+const reportMode=computed(()=>billRoute.query.report==='1')
+const reportScope=computed(()=>reportMode.value?parseOwnerOrderScope(billRoute.query,businessDateKey()):null)
+function clearReportScope(){
+ const query={...billRoute.query}
+ for(const key of ['report','from','through','currency','channel','warehouse','work'])delete query[key]
+ void billRouter.replace({path:billRoute.path,query})
+}
 const billView=computed<'orders'|'bills'>({
  get:()=>billRoute.query.view==='bills'?'bills':'orders',
  set:(value)=>{const query={...billRoute.query};if(value==='bills')query.view='bills';else delete query.view;void billRouter.replace({path:billRoute.path,query})}
@@ -370,6 +378,11 @@ watch(() => orderForm.paymentMethod, (method) => {
 
 // Metrics
 const route=useRoute()
+watch(()=>[route.query.report,route.query.from,route.query.through,route.query.currency,route.query.channel,route.query.warehouse,route.query.work],()=>{
+ if(!reportMode.value&&!['packing','packed','handedOff'].includes(String(route.query.work||'')))return
+ activeTab.value=reportMode.value?'all':String(route.query.work)
+ dispatchFilter.value='';searchQuery.value='';selectedWarehouseFilter.value='all';orderPaymentFilter.value='all';orderChannelFilter.value='all';orderPageFilter.value='all';orderCarrierFilter.value='all';orderOriginFilter.value='all';advancedFilters.value=false
+},{immediate:true})
 watch(()=>route.query.origin,value=>{orderOriginFilter.value=typeof value==='string'&&['manual','pos','live_chat','customer_checkout','carrier_import','unknown'].includes(value)?value:'all'},{immediate:true})
 watch(()=>route.query.carrier,value=>{orderCarrierFilter.value=typeof value==='string'&&(['manual','none',...shippingChoices.map(x=>x.value)].includes(value)||orders.value.some(o=>o.deliveryCourier===value))?value:'all'},{immediate:true})
 const carrierOptions=computed(()=>[
@@ -414,7 +427,7 @@ const paymentKeys=['all','cod','awaitingCOD','prepaid','paid','unpaid','refunded
 const paymentOptions=computed(()=>paymentKeys.map(value=>({value,title:value==='all'?l({lo:'ທຸກການຊຳລະ',th:'การชำระทั้งหมด',en:'All payments'}):statusNames.value[value]||value})))
 const statusOptions=computed(()=>[...statuses.filter(value=>value==='all'||!paymentKeys.includes(value)),...Object.keys(workflowLabels),...Object.keys(carrierStatusLabels).filter(key=>key!=='LOCKED').map(key=>'carrier:'+key)].map(value=>({value,title:statusNames.value[value] || value})))
 const locations=computed(()=>[{value:'all',title:l({lo:'ທຸກສາງ',th:'ทุกคลัง',en:'All locations'})},...warehouses.value.map(w=>({value:w.id,title:w.name}))])
-const filtered=computed(()=>!!searchQuery.value || (!lanes.includes(activeTab.value as typeof lanes[number])&&activeTab.value!=='all') || selectedWarehouseFilter.value!=='all'||orderPaymentFilter.value!=='all' || orderChannelFilter.value!=='all'||orderPageFilter.value!=='all'||orderCarrierFilter.value!=='all'||orderOriginFilter.value!=='all')
+const filtered=computed(()=>reportMode.value||!!searchQuery.value || (!lanes.includes(activeTab.value as typeof lanes[number])&&activeTab.value!=='all') || selectedWarehouseFilter.value!=='all'||orderPaymentFilter.value!=='all' || orderChannelFilter.value!=='all'||orderPageFilter.value!=='all'||orderCarrierFilter.value!=='all'||orderOriginFilter.value!=='all')
 function settled(o:Order){return o.codTransferStatus==='settled'||o.codTransferStatus==='transferred'}
 function payment(o:Order){
   if(o.paymentStatus==='refunded')return statusNames.value.refunded
@@ -497,7 +510,7 @@ const blockedAnousithLabels=computed(()=>filteredOrders.value.filter(o=>packingP
 const printEligible=computed(()=>filteredOrders.value.filter(packingPrintableOrder))
 const selectedPrintOrders=computed(()=>printEligible.value.filter(o=>labelSelection.value.includes(o.id)))
 function cancelPrintMode(){labelSelection.value=[];printSelecting.value=false}
-watch([billView,searchQuery,activeTab,dispatchFilter,selectedWarehouseFilter,orderPaymentFilter,orderChannelFilter,orderPageFilter,orderCarrierFilter,orderOriginFilter],cancelPrintMode)
+watch([billView,searchQuery,activeTab,dispatchFilter,reportScope,selectedWarehouseFilter,orderPaymentFilter,orderChannelFilter,orderPageFilter,orderCarrierFilter,orderOriginFilter],cancelPrintMode)
 function selectPrintOrders(){if(printSelecting.value)labelSelection.value=printEligible.value.slice(0,100).map(o=>o.id)}
 function printSelectedOrders(){if(printSelecting.value&&selectedPrintOrders.value.length&&!pending.value)printLabels(selectedPrintOrders.value.map(o=>orderLabel(o)))}
 const followupCount=computed(()=>orders.value.filter(o=>!!o.carrierFollowup).length)
@@ -528,6 +541,7 @@ onMounted(()=>{followupTimer=setInterval(()=>{if(activeTab.value==='followup'&&d
 onBeforeUnmount(()=>{if(followupTimer)clearInterval(followupTimer)})
 watch(()=>route.query.followup,value=>{if(value==='1'){if(billView.value==='bills')billView.value='orders';activeTab.value='followup';searchQuery.value='';selectedWarehouseFilter.value='all';orderCarrierFilter.value='all';orderOriginFilter.value='all';orderChannelFilter.value='all';orderPageFilter.value='all';orderPaymentFilter.value='all'}},{immediate:true})
 function matchesOrderView(order:Order,tab:string):boolean {
+    if(reportMode.value&&(!reportScope.value||!matchesOwnerOrderScope(order,reportScope.value)))return false
     if(tab==='followup'&&!order.carrierFollowup)return false
     if(Object.hasOwn(packingLabels,tab)&&(packingLane(order)!==tab||(!searchQuery.value.trim()&&!matchesDispatchDate(order,dispatchFilter.value,businessDateKey()))))return false
     if(orderChannelFilter.value!=='all' && orderChannelKey(order)!==orderChannelFilter.value)return false
@@ -998,7 +1012,12 @@ async function saveStatusUpdate() {
     </nav>
     <button type="button" data-testid="cod-followup-toggle" class="followup-toggle" :aria-pressed="activeTab==='followup'" @click="activeTab=activeTab==='followup'?'handedOff':'followup'"><v-icon icon="mdi-clock-alert-outline" size="19"/> {{followupFilterLabel}} · {{followupCount}}</button>
     <p v-if="activeTab==='followup'" class="followup-hint">{{l({lo:'ຄຳນວນຈາກເວລາສົ່ງມອບ ຫຼື ສາຂາຮັບຈິງ. ບໍ່ແມ່ນສະຖານະຕີກັບທີ່ຄາດເດົາ.',th:'นับจากเวลาส่งมอบหรือสาขารับจริง ไม่เดาสถานะตีกลับ',en:'Based on actual shop handoff or origin acceptance; no predicted return status.'})}}</p>
-    <div v-if="activeTab!=='followup'" class="dispatch-filter"><label>{{l({lo:'ວັນສົ່ງ',th:'วันส่ง',en:'Dispatch date'})}} <input type="date" v-model="dispatchFilter" :aria-label="l({lo:'ວັນສົ່ງ',th:'วันส่ง',en:'Dispatch date'})"></label><button type="button" @click="dispatchFilter=businessDateKey()">{{l({lo:'ມື້ນີ້',th:'วันนี้',en:'Today'})}}</button><button type="button" @click="dispatchFilter=''">{{l({lo:'ທຸກວັນ',th:'ทุกวัน',en:'All dates'})}}</button></div>
+    <div v-if="reportMode" class="report-scope" data-testid="owner-report-scope">
+      <div v-if="reportScope"><strong>{{l({lo:'ອໍເດີຕາມລາຍງານ',th:'ออเดอร์ตามรายงาน',en:'Report orders'})}}</strong><small>{{reportScope.from}} – {{reportScope.through}} · {{reportScope.currency}}<template v-if="reportScope.channel"> · {{reportScope.channel==='unknown'?l({lo:'ອື່ນໆ',th:'อื่นๆ',en:'Other'}):reportScope.channel}}</template><template v-if="reportScope.warehouse"> · {{warehouses.find(w=>w.id===reportScope?.warehouse)?.name||l({lo:'ສາງທີ່ເລືອກ',th:'คลังที่เลือก',en:'Selected warehouse'})}}</template></small></div>
+      <strong v-else role="alert">{{l({lo:'ຊ່ວງລາຍງານບໍ່ຖືກຕ້ອງ',th:'ช่วงรายงานไม่ถูกต้อง',en:'Invalid report period'})}}</strong>
+      <button type="button" @click="clearReportScope">{{l({lo:'ລ້າງຊ່ວງລາຍງານ',th:'ล้างช่วงรายงาน',en:'Clear report scope'})}}</button>
+    </div>
+    <div v-if="Object.hasOwn(packingLabels,activeTab)&&!reportMode" class="dispatch-filter"><label>{{l({lo:'ວັນສົ່ງ',th:'วันส่ง',en:'Dispatch date'})}} <input type="date" v-model="dispatchFilter" :aria-label="l({lo:'ວັນສົ່ງ',th:'วันส่ง',en:'Dispatch date'})"></label><button type="button" @click="dispatchFilter=businessDateKey()">{{l({lo:'ມື້ນີ້',th:'วันนี้',en:'Today'})}}</button><button type="button" @click="dispatchFilter=''">{{l({lo:'ທຸກວັນ',th:'ทุกวัน',en:'All dates'})}}</button></div>
     <div class="queue-tools compact-order-tools">
       <input type="search" v-model="searchQuery" aria-label="Search orders" :placeholder="l({lo:'ຄົ້ນຫາອໍເດີ ຫຼື ສິນຄ້າ',th:'ค้นหาออเดอร์หรือสินค้า',en:'Search orders or products'})">
 
@@ -1020,7 +1039,7 @@ async function saveStatusUpdate() {
       </div>
     </div>
     <div class="queue-count"><span aria-live="polite">{{ filteredOrders.length }} / {{ orders.length }}</span>
-      <button v-if="filtered" type="button" @click="searchQuery='';activeTab='packing';dispatchFilter=businessDateKey();selectedWarehouseFilter='all';orderPaymentFilter='all';orderChannelFilter='all';orderPageFilter='all';orderCarrierFilter='all';orderOriginFilter='all'">{{ l({lo:'ລ້າງຕົວກອງ',th:'ล้างตัวกรอง',en:'Clear filters'}) }}</button>
+      <button v-if="filtered" type="button" @click="clearReportScope();searchQuery='';activeTab='packing';dispatchFilter=businessDateKey();selectedWarehouseFilter='all';orderPaymentFilter='all';orderChannelFilter='all';orderPageFilter='all';orderCarrierFilter='all';orderOriginFilter='all'">{{ l({lo:'ລ້າງຕົວກອງ',th:'ล้างตัวกรอง',en:'Clear filters'}) }}</button>
       <button v-if="(printEligible.length||blockedAnousithLabels)&&!printSelecting" type="button" @click="printSelecting=true" :aria-label="l({lo:'ພິມສະຕິກເກີ',th:'พิมพ์สติกเกอร์',en:'Print labels'})"><v-icon icon="mdi-printer-outline" size="18"/> {{l({lo:'ພິມ',th:'พิมพ์',en:'Print'})}}</button><button type="button" @click="refresh();checkCarrier()"><v-icon icon="mdi-refresh" :class="{'mdi-spin':pending}" size="18"/> {{ l({lo:'ໂຫຼດໃໝ່',th:'รีเฟรช',en:'Refresh'}) }}</button>
     </div>
     </div>
@@ -2677,6 +2696,9 @@ async function saveStatusUpdate() {
 .bills-view .order-links{margin-block:4px 8px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}.bills-view .order-links>a{flex:0 0 auto;min-height:44px;padding-block:4px}
 .orders-page .queue .print-mode{padding:6px 12px;border-bottom:1px solid var(--color-border-subtle)}.orders-page .print-mode button:last-child{background:var(--color-primary);color:white;margin-left:auto}.orders-page .print-mode button:disabled{opacity:.4}.orders-page .queue-customer{color:var(--color-text)}.orders-page .queue-line .source-line{font-size:12px}.orders-page .queue-line .queue-actions button:last-of-type{min-width:44px}
 @media(max-width:650px){.orders-page .queue-line{padding:12px;gap:6px}.orders-page .queue-line>div:nth-child(3){display:flex;gap:5px 8px;border-top:0;padding-top:0;align-items:baseline}.orders-page .queue-line small{margin-top:2px}.orders-page .queue-line>div:nth-child(3) small{font-size:12px}.orders-page .queue-actions{padding:0;min-height:44px}.orders-page .queue-mobile-stage{padding:2px 5px;margin-top:3px}}
+
+.report-scope{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;background:var(--color-surface);border:1px solid var(--color-border-subtle);border-radius:8px;min-width:0}
+.report-scope div{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}.report-scope small{color:var(--color-text-secondary);font-size:12px}.report-scope strong{font-size:14px}.report-scope button{min-height:44px;color:var(--color-primary);font-size:13px;white-space:normal;text-align:right;font-weight:600}
 </style>
 
 <style>
