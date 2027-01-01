@@ -50,13 +50,13 @@ export function linkedCarrierOrder(p:CarrierBill, orders:Order[]):Order|undefine
 }
 export function carrierReceiptState(p:CarrierBill|undefined):'confirmed'|'waiting'|'unverified' {
  if(!p)return 'unverified'
- if(p.originReceiveDate&&!p.statusOnly&&!p.requestedOnly&&Number.isFinite(Date.parse(p.originReceiveDate)))return 'confirmed'
+ if(p.originReceiveDate&&!p.statusOnly&&!p.requestedOnly&&Number.isFinite(Date.parse(p.originReceiveDate))){return p.itemStatus==='REQUESTED'?'unverified':'confirmed'}
  // A request is not an acknowledgment by the branch.
  if(p.itemStatus==='REQUESTED')return 'waiting'
  return 'unverified'
 }
-export function carrierHandoffRows(orders:Order[],parcels:CarrierBill[],day:string,dateKey:(date:string)=>string) {
- return orders.filter(o=>o.deliveryCourier==='Anousith Express'&&o.carrierSyncState==='synced'&&o.deliveryTracking&&o.dispatchHandoffAt&&dateKey(o.dispatchHandoffAt)===day).map(order=>{
+export function carrierHandoffRows(orders:Order[],parcels:CarrierBill[],day:string,dateKey:(date:string)=>string,basis:'issued'|'handoff'='handoff') {
+ return orders.filter(o=>{const at=basis==='issued'?o.carrierSubmittedAt:o.dispatchHandoffAt;return o.deliveryCourier==='Anousith Express'&&o.carrierSyncState==='synced'&&o.deliveryTracking&&at&&dateKey(at)===day}).map(order=>{
   const parcel=parcels.find(p=>linkedCarrierOrder(p,[order])===order)
   const replacements=parcels.filter(p=>p.linkedOrderId===order.id&&p.parentTracking===order.deliveryTracking&&p.associationKind==='carrier_rekey')
   let state=carrierReceiptState(parcel)

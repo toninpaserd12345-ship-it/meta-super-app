@@ -146,3 +146,9 @@ assert.equal(carrierHandoffRows([twoItems],[rekeyed],'2027-01-01',s=>s.slice(0,1
 assert.equal(carrierHandoffRows([twoItems],[realParcel,rekeyed],'2027-01-01',s=>s.slice(0,10))[0].state,'unverified')
 assert.equal(carrierHandoffRows([twoItems],[{...rekeyed,allocations:[{orderItemId:'item-1',quantity:1}]}],'2027-01-01',s=>s.slice(0,10))[0].state,'unverified')
 console.log('PASS rekeyed carrier bills reconcile only fully acknowledged allocations; duplicate originals flagged')
+
+const issuedOnly={...handed,dispatchHandoffAt:undefined,carrierSubmittedAt:'2027-01-01T01:00:00Z'}
+assert.equal(carrierHandoffRows([issuedOnly],[realParcel],'2027-01-01',s=>s.slice(0,10),'issued').length,1)
+assert.equal(carrierHandoffRows([issuedOnly],[realParcel],'2027-01-01',s=>s.slice(0,10),'handoff').length,0)
+assert.equal(carrierReceiptState({...realParcel,itemStatus:'REQUESTED'}),'unverified')
+console.log('PASS issue-day and physical handoff-day cohorts are separate')
