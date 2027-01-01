@@ -8,13 +8,16 @@ import (
 	"time"
 )
 
+// The official list omits Customer_Id in its projection; the server-side merchant
+// filter and authenticated session scope are mandatory. If owner evidence is
+// returned, validate it; every detail row independently validates merchant and bill.
 // Read-only contracts observed in Anousith's public Web application
 // main.99fe787e.js and actual COD list/detail screens, January 1 2027.
 // The reported incoming balance is not an independently verified bank receipt.
 const codListsQuery = `query ConsolidateLists($where: ConsolidateListWhereInput, $orderBy: OrderByInput, $skip: Int, $limit: Int) {
  consolidateLists(where: $where, orderBy: $orderBy, skip: $skip, limit: $limit) {
  total
- data { id_list ConsolidateNumber ConsolidatedDate AmountOfItem Fee IncomingBalanceInKip IncomingBalanceInBaht IncomingBalanceInDollar BalanceOfFeeFromCOD isCustomerConfirmed confirmDate isBalanceTransfer transferDate Customer_Id { id_list } }
+ data { id_list ConsolidateNumber ConsolidatedDate AmountOfItem Fee IncomingBalanceInKip IncomingBalanceInBaht IncomingBalanceInDollar BalanceOfFeeFromCOD isCustomerConfirmed confirmDate isBalanceTransfer transferDate }
  }
 }`
 const codItemsQuery = `query ItemsV2($limit: Int, $noLimit: Boolean, $skip: Int, $orderBy: OrderByItem, $where: ItemV2WhereInput) {
@@ -113,14 +116,20 @@ func (c Client) CODBundles(ctx context.Context, token, merchant, mode, searchID 
 	if err != nil {
 		return out, &InboxFailure{Stage: "cod_list", Cause: err}
 	}
-	if response.ConsolidateLists == nil || response.ConsolidateLists.Total < 0 || len(response.ConsolidateLists.Data) > CODPageSize {
-		return out, &InboxFailure{Stage: "cod_list_response", Cause: QueryDecode}
+	if response.ConsolidateLists == nil {
+		return out, &InboxFailure{Stage: "cod_list_null", Cause: QueryDecode}
+	}
+	if response.ConsolidateLists.Total < 0 {
+		return out, &InboxFailure{Stage: "cod_list_total", Cause: QueryDecode}
+	}
+	if len(response.ConsolidateLists.Data) > CODPageSize {
+		return out, &InboxFailure{Stage: "cod_list_page", Cause: QueryDecode}
 	}
 	out.Total = response.ConsolidateLists.Total
 	ids := map[string]bool{}
 	for _, r := range response.ConsolidateLists.Data {
 		id, ref := inboxText(r["id_list"]), strings.TrimSpace(inboxText(r["ConsolidateNumber"]))
-		if !codID(id) || ref == "" || ids[id] || codOwner(r["Customer_Id"]) != merchant || searchID != "" && id != searchID {
+		if !codID(id) || ref == "" || ids[id] || len(r["Customer_Id"]) > 0 && codOwner(r["Customer_Id"]) != merchant || searchID != "" && id != searchID {
 			return CODBundlePage{}, &InboxFailure{Stage: "cod_list_identity", Cause: QueryDecode}
 		}
 		ids[id] = true

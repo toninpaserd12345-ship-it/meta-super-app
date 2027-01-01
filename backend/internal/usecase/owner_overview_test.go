@@ -42,3 +42,20 @@ func TestOwnerOverviewCohortDoesNotTreatOrderStatusAsCash(t *testing.T) {
 		t.Fatalf("queues or attribution missing: %+v %+v", overview.Queues, verified)
 	}
 }
+
+func TestOwnerCODOpenForecastSeparateFromActual(t *testing.T) {
+	out := OwnerOverview{Filter: OwnerOverviewFilter{Currency: "LAK"}, Queues: map[string]OwnerQueue{}}
+	orders := []db.OrderModel{
+		{ID: "open", FulfillmentStatus: "shipping", IsCOD: true, Currency: "LAK", CODAmount: 120},
+		{ID: "waiting", FulfillmentStatus: "pending", IsCOD: true, Currency: "LAK", CODAmount: 80},
+		{ID: "delivered", FulfillmentStatus: "delivered", IsCOD: true, Currency: "LAK", CODAmount: 100},
+		{ID: "returned", FulfillmentStatus: "returned", IsCOD: true, Currency: "LAK", CODAmount: 500},
+		{ID: "cancelled", FulfillmentStatus: "cancelled", IsCOD: true, Currency: "LAK", CODAmount: 500},
+		{ID: "external", Origin: "carrier_import", FulfillmentStatus: "shipping", IsCOD: true, Currency: "LAK", CODAmount: 500},
+		{ID: "advance", FulfillmentStatus: "shipping", IsCOD: true, Currency: "LAK", CODAmount: 500, CODMerchantAdvanceLAK: 500},
+	}
+	summarizeOwnerCohort(&out, orders, map[string]ownerRemittance{"delivered": {Gross: 40, Net: 35}}, map[string]bool{})
+	if out.COD.ExpectedOpenLAK != 200 || out.COD.ExpectedOpenOrders != 2 || out.COD.RemainingLAK != 60 || out.COD.VerifiedNetLAK != 35 {
+		t.Fatalf("unexpected forecast/actual: %+v", out.COD)
+	}
+}

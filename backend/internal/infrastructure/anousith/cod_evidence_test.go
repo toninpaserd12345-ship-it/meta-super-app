@@ -51,7 +51,7 @@ func TestCODReadOnlyWire(t *testing.T) {
 				if mode != "all" && (w["isCustomerConfirmed"] != float64(1) || w["isBalanceTransfer"] != float64(transferred)) {
 					t.Fatal("wrong status filter")
 				}
-				body := fmt.Sprintf(`{"data":{"consolidateLists":{"total":101,"data":[{"id_list":"456","ConsolidateNumber":"QA-BATCH","Customer_Id":{"id_list":123},"AmountOfItem":1,"IncomingBalanceInKip":"290000","Fee":9000,"BalanceOfFeeFromCOD":null,"isCustomerConfirmed":%d,"isBalanceTransfer":%d}]}}}`, confirmed, transferred)
+				body := fmt.Sprintf(`{"data":{"consolidateLists":{"total":101,"data":[{"id_list":"456","ConsolidateNumber":"QA-BATCH","AmountOfItem":1,"IncomingBalanceInKip":"290000","Fee":9000,"BalanceOfFeeFromCOD":null,"isCustomerConfirmed":%d,"isBalanceTransfer":%d}]}}}`, confirmed, transferred)
 				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 			})}
 			p, e := c.CODBundles(context.Background(), "fixture", "123", mode, "456", day, day, 100)

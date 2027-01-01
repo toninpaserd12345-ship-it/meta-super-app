@@ -15,7 +15,7 @@ const dateParam=(value:unknown,fallback:string)=>reportDateParam(value,fallback,
 const from=ref(dateParam(route.query.from,today.slice(0,8)+'01')),through=ref(dateParam(route.query.through,today)),overview=shallowRef<Overview>(),orders=shallowRef<Order[]>([])
 if(from.value>through.value)from.value=through.value
 const view=ref<'overview'|'record'|'close'>('overview')
-const sections=computed(()=>[{value:'overview' as const,label:l({lo:'ຮັບ-ຈ່າຍ',th:'รับ-จ่าย',en:'Cash flow'})},{value:'record' as const,label:l({lo:'ບັນທຶກ',th:'บันทึก',en:'Record'})},{value:'close' as const,label:l({lo:'ປິດຍອດ',th:'ปิดยอด',en:'Close day'})}])
+const sections=computed(()=>[{value:'overview' as const,label:l({lo:'ພາບລວມ',th:'ภาพรวม',en:'Overview'})},{value:'record' as const,label:l({lo:'ບັນທຶກ',th:'บันทึก',en:'Record'})},{value:'close' as const,label:l({lo:'ປິດຍອດ',th:'ปิดยอด',en:'Close day'})}])
 
 const kind=ref('expense'),reference=ref(''),orderID=ref(''),category=ref('rent'),method=ref('transfer'),currency=ref('LAK'),amount=ref<number|string>(''),date=ref(today),note=ref(''),confirmed=ref(false),busy=ref(false),saving=ref(false),problem=ref(''),done=ref('')
 let seq=0,previewSeq=0
@@ -90,13 +90,14 @@ onMounted(()=>void load())
 <template>
  <section class="finance">
   <AppPageHeader :title="l({lo:'ການເງິນ',th:'การเงิน',en:'Finance'})"><AppBackButton/></AppPageHeader>
-  <AppFinanceNav :from="from" :through="through"/>
-  <AppWorkflowTabs v-model="view" :items="sections" :label="l({lo:'ການເງິນ',th:'การเงิน',en:'Finance'})" :disabled="saving||closeBusy"/>
+  <AppWorkflowTabs v-if="view!=='overview'" v-model="view" :items="sections" :label="l({lo:'ການເງິນ',th:'การเงิน',en:'Finance'})" :disabled="saving||closeBusy"/>
   <p v-if="problem||done" class="sheet" role="status">{{problem||done}}</p>
   <div v-if="!ledgerReady&&!busy&&problem" class="sheet ledger-block" role="status"><span>{{l({lo:'ກວດບັນຊີບໍ່ສຳເລັດ. ກະລຸນາໂຫຼດໃໝ່ກ່ອນບັນທຶກ.',th:'ยังตรวจบัญชีไม่สำเร็จ กรุณาโหลดใหม่ก่อนบันทึก',en:'Ledger not verified. Reload before recording or closing.'})}}</span><v-btn variant="tonal" color="primary" @click="load">{{l({lo:'ໂຫຼດໃໝ່',th:'โหลดใหม่',en:'Reload'})}}</v-btn></div>
-  <div v-show="view==='overview'" class="sheet"><h2>{{l({lo:'ເງິນຮັບ-ຈ່າຍທີ່ກວດບັນທຶກແລ້ວ',th:'เงินรับจ่ายที่ตรวจแล้ว',en:'Recorded cash flow'})}}</h2><p class="muted">{{l({lo:'ຕາມວັນທີເງິນເຂົ້າ/ອອກ ບໍ່ແມ່ນວັນສ້າງ Order. ບໍ່ແມ່ນກຳໄລ; ບໍ່ລວມລາຍການຍັງບໍ່ກວດເງິນ.',th:'ตามวันที่เงินจริงเข้าออก ไม่ใช่วันสร้างออเดอร์ ไม่ใช่กำไร ไม่รวมรายการที่ยังไม่ตรวจเงิน',en:'Actual receipt/payment dates, not order dates. This is cash flow, not profit; unrecorded payments are excluded.'})}}</p>
+  <div v-show="view==='overview'" class="overview-body">
    <AppReportPeriod v-model:from="from" v-model:through="through" :today="today" :busy="busy" @apply="load"/>
-   <AppCarrierFinanceReport :from="from" :through="through"/>
+   <AppFinanceDashboard :overview="overview" :loading="busy"/>
+   <AppCarrierFinanceReport v-if="overview" :from="overview.from" :through="overview.through" auto-load/>
+   <details class="sheet finance-details"><summary>{{l({lo:"ລາຍລະອຽດເງິນຮັບ-ຈ່າຍ",th:"รายละเอียดรับจ่าย",en:"Cash details"})}}</summary>
    <div class="finance-export"><v-btn variant="text" :loading="exporting" :disabled="!ledgerReady||busy||!validPeriod" prepend-icon="mdi-download" @click="exportCash">CSV</v-btn></div>
    <v-skeleton-loader v-if="busy&&!overview" type="article" aria-busy="true"/>
    <p v-if="overview" class="muted">{{overview.from}} – {{overview.through}} · ICT</p>
@@ -111,6 +112,8 @@ onMounted(()=>void load())
     <dl class="cash-lines"><template v-for="e in overview.expenseBreakdown" :key="e.currency+':'+e.category"><dt>{{catLabel(e.category)}}</dt><dd>{{fmt(e.amountMinor,e.currency)}}</dd></template></dl>
    </section>
    <p v-if="overview&&!overview.totals.length" class="muted">{{l({lo:'ຍັງບໍ່ມີເງິນຮັບ/ຈ່າຍທີ່ບັນທຶກໃນຊ່ວງນີ້.',th:'ไม่มีรายการบันทึกในช่วงนี้',en:'No recorded cash events in this period.'})}}</p>
+   </details>
+   <div class="finance-quick-links"><v-btn variant="tonal" color="primary" prepend-icon="mdi-plus" :disabled="saving||closeBusy" @click="view='record'">{{l({lo:'ບັນທຶກເງິນ',th:'บันทึกเงิน',en:'Record cash'})}}</v-btn><v-btn variant="outlined" prepend-icon="mdi-calendar-check-outline" :disabled="saving||closeBusy" @click="view='close'">{{l({lo:'ປິດຍອດ',th:'ปิดยอด',en:'Close day'})}}</v-btn></div>
   </div>
   <section v-show="view==='close'" class="sheet cash-close" data-testid="cash-close-panel">
    <h2>{{l({lo:'ປິດຍອດປະຈຳວັນ',th:'ปิดยอดประจำวัน',en:'Close cash day'})}}</h2>
@@ -137,7 +140,7 @@ onMounted(()=>void load())
    <label>{{l({lo:'ວິທີຈ່າຍ',th:'วิธีจ่าย',en:'Method'})}}<select v-model="method"><option value="cash">{{l({lo:'ເງິນສົດ',th:'เงินสด',en:'Cash'})}}</option><option value="transfer">{{l({lo:'ໂອນ',th:'โอน',en:'Transfer'})}}</option></select></label><label>{{l({lo:'ສະກຸນເງິນ',th:'สกุลเงิน',en:'Currency'})}}<select v-model="currency" :disabled="kind!=='expense'&&!!orderID"><option>LAK</option><option>THB</option><option>USD</option></select></label>
    <label>{{l({lo:'ຈຳນວນເງິນ',th:'จำนวนเงิน',en:'Amount'})}} · {{currency}}<NumericInput v-model="amount"  :step="currency==='LAK'?1:0.01" min="0" required/></label><label>{{l({lo:'ວັນທີຈິງ',th:'วันที่จริง',en:'Actual date'})}}<input v-model="date" type="date" :max="today" required></label><label>{{l({lo:'ເລກອ້າງອີງ',th:'เลขอ้างอิง',en:'Receipt / transfer reference'})}}<input v-model.trim="reference" maxlength="120" required></label></div><label>{{l({lo:'ໝາຍເຫດ',th:'หมายเหตุ',en:'Note'})}}<textarea v-model="note" maxlength="500" :required="kind==='expense'"></textarea></label><label class="confirm"><input v-model="confirmed" type="checkbox">{{l({lo:'ກວດສອບຫຼັກຖານເງິນແທ້ແລ້ວ. ບໍ່ແມ່ນຄຳສັ່ງໂອນ.',th:'ตรวจหลักฐานเงินจริงแล้ว ไม่ใช่คำสั่งโอน',en:'I checked the actual funds. This records evidence, not a transfer.'})}}</label><v-btn color="primary" type="submit" :loading="saving" :disabled="!valid||saving">{{l({lo:'ບັນທຶກ',th:'บันทึก',en:'Record'})}}</v-btn></form>
   </div>
-  <div v-show="view==='overview'" class="sheet"><h2>{{l({lo:'ລາຍການຮັບ-ຈ່າຍຫຼ້າສຸດ',th:'รายการรับจ่ายล่าสุด',en:'Recent cash events'})}}</h2><p v-if="overview&&!overview.events.length" class="muted">{{l({lo:'ຍັງບໍ່ມີລາຍການ',th:'ยังไม่มีรายการ',en:'No recorded events'})}}</p><div v-for="e in overview?.events||[]" :key="e.id" class="row"><div><strong>{{e.kind==='expense'?catLabel(e.category):e.kind}}</strong><small>{{formatBusinessDate(e.occurredAt)}} · {{e.reference}}</small><small>{{e.note}}</small></div><strong>{{e.kind==='receipt'?'+':'−'}} {{fmt(e.amountMinor,e.currency)}}</strong></div></div>
+  <div v-show="view==='overview'" class="sheet"><h2>{{l({lo:'ລາຍການຮັບ-ຈ່າຍຫຼ້າສຸດ',th:'รายการรับจ่ายล่าสุด',en:'Recent cash events'})}}</h2><p v-if="overview&&!overview.events.length" class="muted">{{l({lo:'ຍັງບໍ່ມີລາຍການ',th:'ยังไม่มีรายการ',en:'No recorded events'})}}</p><div v-for="e in (overview?.events||[]).slice(0,5)" :key="e.id" class="row"><div><strong>{{e.kind==='expense'?catLabel(e.category):e.kind}}</strong><small>{{formatBusinessDate(e.occurredAt)}} · {{e.reference}}</small><small>{{e.note}}</small></div><strong>{{e.kind==='receipt'?'+':'−'}} {{fmt(e.amountMinor,e.currency)}}</strong></div><details v-if="(overview?.events.length||0)>5" class="more-events"><summary>{{l({lo:"ເບິ່ງອີກ",th:"ดูเพิ่มเติม",en:"More events"})}}</summary><div v-for="e in (overview?.events||[]).slice(5)" :key="e.id" class="row"><div><strong>{{e.kind==='expense'?catLabel(e.category):e.kind}}</strong><small>{{formatBusinessDate(e.occurredAt)}} · {{e.reference}}</small><small>{{e.note}}</small></div><strong>{{e.kind==='receipt'?'+':'−'}} {{fmt(e.amountMinor,e.currency)}}</strong></div></details></div>
  </section>
 </template>
 <style scoped>
@@ -149,4 +152,5 @@ onMounted(()=>void load())
 .close-preview{margin:16px 0;padding:12px 0 4px;border-block:1px solid var(--color-border-subtle)}
 .close-preview>h3,.close-history-title{font-size:15px;font-weight:700;margin:0 0 8px}.close-history-title{margin-top:24px}
 .close-preview .totals{font-size:14px}.closed-day-row{width:100%;align-items:center;text-align:left;min-height:44px;background:transparent}.closed-day-row small{margin-left:auto}
+.overview-body{display:grid;gap:12px;min-width:0}.finance-details summary,.more-events summary{cursor:pointer;min-height:44px;display:list-item;line-height:44px;font-weight:650}.finance-details[open] summary{border-bottom:1px solid var(--color-border-subtle,#dce2ea)}.finance-quick-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.finance-quick-links a{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;text-decoration:none;color:rgb(var(--v-theme-primary));border:1px solid var(--color-border-subtle,#dce2ea);border-radius:10px;background:var(--color-surface,#fff);font-size:13px}.overview-body :deep(.carrier-report){margin:0}
 </style>

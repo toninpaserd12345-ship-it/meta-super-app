@@ -36,11 +36,13 @@ type OwnerCohort struct {
 }
 
 type OwnerCOD struct {
-	VerifiedGrossLAK int64 `json:"verifiedGrossLak"`
-	VerifiedNetLAK   int64 `json:"verifiedNetLak"`
-	RemainingLAK     int64 `json:"remainingLak"`
-	LegacyOrders     int   `json:"legacyOrders"`
-	LegacyGrossLAK   int64 `json:"legacyGrossLak"`
+	VerifiedGrossLAK   int64 `json:"verifiedGrossLak"`
+	VerifiedNetLAK     int64 `json:"verifiedNetLak"`
+	RemainingLAK       int64 `json:"remainingLak"`
+	ExpectedOpenLAK    int64 `json:"expectedOpenLak"`
+	ExpectedOpenOrders int   `json:"expectedOpenOrders"`
+	LegacyOrders       int   `json:"legacyOrders"`
+	LegacyGrossLAK     int64 `json:"legacyGrossLak"`
 }
 
 type OwnerOrderLink struct {
@@ -98,6 +100,7 @@ type OwnerOverview struct {
 	GeneratedAt      time.Time             `json:"generatedAt"`
 	Cohort           OwnerCohort           `json:"cohort"`
 	Cash             *CashTotals           `json:"cash,omitempty"`
+	FinanceRevenue   *OwnerFinanceRevenue  `json:"financeRevenue,omitempty"`
 	COD              OwnerCOD              `json:"cod"`
 	Queues           map[string]OwnerQueue `json:"queues"`
 	Spend            []OwnerSpend          `json:"spend"`
@@ -184,6 +187,13 @@ func (u *Orders) OwnerOverview(ctx context.Context, account string, f OwnerOverv
 			return err
 		}
 		ads := summarizeOwnerCohort(&out, orders, remittances, returned)
+		if f.Channel == "" && f.Warehouse == "" {
+			revenue, e := loadOwnerFinanceRevenue(tx, account, f.Currency, orders, remittances, start, end)
+			if e != nil {
+				return e
+			}
+			out.FinanceRevenue = &revenue
+		}
 		worker := *u
 		worker.db = tx
 		cash, err := worker.CashOverview(ctx, account, f.From, f.Through)
@@ -303,10 +313,24 @@ func summarizeOwnerCohort(out *OwnerOverview, orders []db.OrderModel, cod map[st
 			out.Cohort.VerifiedAdsOrders++
 			verifiedAds[o.AdAccount+"\x00"+o.VerifiedAd] = true
 		}
-		if !o.IsCOD || o.Currency != "LAK" || reversed || o.FulfillmentStatus != "delivered" {
+		if !o.IsCOD || o.Currency != "LAK" || reversed {
 			continue
 		}
 		remaining := max(0, int64(math.Round(o.CODAmount))-evidence.Gross)
+		// Estimated gross from orders not delivered yet, never bank receipts.
+		if o.FulfillmentStatus != "delivered" {
+			if o.Origin == "carrier_import" || o.ExternalImportedAt != nil {
+				continue
+			}
+			switch o.FulfillmentStatus {
+			case "pending", "confirmed", "shipping":
+				if remaining > 0 && o.CODTransferStatus != "transferred" {
+					out.COD.ExpectedOpenLAK += remaining
+					out.COD.ExpectedOpenOrders++
+				}
+			}
+			continue
+		}
 		if o.CODTransferStatus == "transferred" && remaining > 0 {
 			out.COD.LegacyOrders++
 			out.COD.LegacyGrossLAK += remaining
