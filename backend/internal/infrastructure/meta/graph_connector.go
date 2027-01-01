@@ -577,6 +577,7 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 			}
 
 			var rule *domain.AutomationRule
+			ambiguousStory := false
 			// 1. Direct Post ID / Ad ID trigger match
 			if change.Value.PostID != "" {
 				if g.automation != nil {
@@ -593,8 +594,11 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 					}
 				}
 			}
+			if rule == nil && g.db != nil && inboxAccount != "" {
+				rule, ambiguousStory = g.cachedCommentRule(ctx, inboxAccount, entry.ID, change.Value.PostID)
+			}
 			// 2. Keyword trigger match on comment text
-			if rule == nil && commentText != "" && g.automation != nil {
+			if rule == nil && !ambiguousStory && commentText != "" && g.automation != nil {
 				keywordRules, _ := g.automation.GetKeywordRules(ctx, entry.ID)
 				for _, kr := range keywordRules {
 					if matchesKeywords(commentText, []string{kr.TriggerValue}) {
@@ -605,7 +609,7 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 				}
 			}
 			// 3. Product code or name exact match on comment text
-			if rule == nil && commentText != "" && g.db != nil && g.productRepo != nil {
+			if rule == nil && !ambiguousStory && commentText != "" && g.db != nil && g.productRepo != nil {
 				accountID, _, _ := g.findPage(entry.ID)
 				var activeRules []database.AutomationRuleModel
 				if err := g.db.WithContext(ctx).Where("page_id = ? AND is_active = ?", entry.ID, true).Find(&activeRules).Error; err == nil {
@@ -723,43 +727,28 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 			sort.SliceStable(items, func(i, j int) bool { return items[i].OrderIndex < items[j].OrderIndex })
 			items = g.resolveReplyItemsContext(ctx, rule, items)
 
-			// 1. Reply to comment publicly with polite confirmation or custom text
-			publicText := strings.TrimSpace(rule.CommentReplyText)
-			if publicText == "" {
-				publicText = "ສະບາຍດີ! ທາງຮ້ານໄດ້ແຈ້ງລາຍລະອຽດໃຫ້ທາງ Inbox ແລ້ວເດີ້ ກວດເບິ່ງແຊັດໄດ້ເລີຍເຈົ້າ 😊"
+			// One private reply per comment. Send the configured product text first;
+			// do not claim publicly that an Inbox message was sent until confirmed.
+			privateText := g.commentProductText(ctx, rule, items)
+			privErr := domain.ErrCommentInvalid
+			if privateText != "" {
+				if g.db != nil {
+					privErr = g.deliverInboxComment(ctx, accountID, entry.ID, change.Value.CommentID, "private", privateText, true)
+				} else {
+					privErr = g.sendPrivateReply(ctx, page, change.Value.CommentID, privateText)
+				}
 			}
+			publicText := commentPublicText(rule.CommentReplyText, privErr == nil)
 			var publicErr error
 			if g.db != nil {
 				publicErr = g.deliverInboxComment(ctx, accountID, entry.ID, change.Value.CommentID, "public", publicText, true)
 			} else {
 				publicErr = g.replyToComment(ctx, page, change.Value.CommentID, publicText)
 			}
-			if err := publicErr; err != nil {
-				slog.Error("automatic comment reply failed", "page_id", entry.ID, "post_id", change.Value.PostID, "comment_id", change.Value.CommentID, "error", err)
+			if publicErr != nil {
+				slog.Warn("automatic comment public reply unconfirmed", "page_id", entry.ID, "comment_id", change.Value.CommentID)
 			}
 
-			// 2. Reply privately: Send configured Reply Set messages directly (no unsolicited product cards)
-			var replyTexts []string
-			for _, step := range items {
-				if step.IsEnabled && step.Type == "text" && strings.TrimSpace(step.Content) != "" {
-					replyTexts = append(replyTexts, strings.TrimSpace(step.Content))
-				}
-			}
-			privateText := strings.Join(replyTexts, "\n\n")
-			if strings.TrimSpace(privateText) == "" {
-				if strings.TrimSpace(rule.CommentReplyText) != "" {
-					privateText = rule.CommentReplyText
-				} else {
-					privateText = "ສະບາຍດີ! ພວກເຮົາໄດ້ສົ່ງຂໍ້ມູນໃຫ້ທ່ານທາງຂໍ້ຄວາມແລ້ວ ສາມາດສອບຖາມເພີ່ມເຕີມໄດ້ເລີຍເຈົ້າ 😊"
-				}
-			}
-
-			var privErr error
-			if g.db != nil {
-				privErr = g.deliverInboxComment(ctx, accountID, entry.ID, change.Value.CommentID, "private", privateText, true)
-			} else {
-				privErr = g.sendPrivateReply(ctx, page, change.Value.CommentID, privateText)
-			}
 			if privErr != nil {
 				slog.Error("automatic private product reply failed", "page_id", entry.ID, "post_id", change.Value.PostID, "comment_id", change.Value.CommentID, "error", privErr)
 				g.releaseReply(replyKey)
@@ -3115,9 +3104,11 @@ func (g *GraphConnector) ListAds(ctx context.Context, _ string, accountID, campa
 	if err != nil {
 		return []domain.MetaAd{}, nil
 	}
-	query := url.Values{"fields": {"id,name,status,effective_status,creative{thumbnail_url,image_url}"}, "limit": {"200"}, "access_token": {token}}
+	query := url.Values{"fields": {"id,name,status,effective_status,adset_id,creative{thumbnail_url,image_url,effective_object_story_id}"}, "limit": {"200"}, "access_token": {token}}
 	endpoint := "https://graph.facebook.com/" + g.cfg.Version + "/" + url.PathEscape(campaignID) + "/ads?" + query.Encode()
 	items := make([]domain.MetaAd, 0)
+	bindings := make([]database.MetaAdPostBinding, 0)
+	observedAt := time.Now().UTC()
 	pageCount := 0
 	for endpoint != "" && pageCount < 10 {
 		pageCount++
@@ -3127,9 +3118,11 @@ func (g *GraphConnector) ListAds(ctx context.Context, _ string, accountID, campa
 				Name            string `json:"name"`
 				Status          string `json:"status"`
 				EffectiveStatus string `json:"effective_status"`
+				AdSetID         string `json:"adset_id"`
 				Creative        struct {
 					ThumbnailURL string `json:"thumbnail_url"`
 					ImageURL     string `json:"image_url"`
+					StoryID      string `json:"effective_object_story_id"`
 				} `json:"creative"`
 			} `json:"data"`
 			Paging struct {
@@ -3140,9 +3133,17 @@ func (g *GraphConnector) ListAds(ctx context.Context, _ string, accountID, campa
 			return nil, err
 		}
 		for _, item := range response.Data {
+			if b, ok := newCommentBinding(accountID, item.ID, campaignID, item.AdSetID, item.Creative.StoryID, observedAt); ok {
+				bindings = append(bindings, b)
+			}
 			items = append(items, domain.MetaAd{ID: item.ID, Name: item.Name, Status: item.Status, EffectiveStatus: item.EffectiveStatus, ThumbnailURL: item.Creative.ThumbnailURL, ImageURL: item.Creative.ImageURL})
 		}
 		endpoint = response.Paging.Next
+	}
+	if g.db != nil && endpoint == "" {
+		if err := g.saveCommentCampaign(ctx, accountID, campaignID, observedAt, bindings); err != nil {
+			slog.Warn("unable to save comment story bindings", "campaign_id", campaignID)
+		}
 	}
 	return items, nil
 }
@@ -4511,29 +4512,8 @@ func (g *GraphConnector) SendMedia(ctx context.Context, accountID, pageID, recip
 }
 
 func (g *GraphConnector) sendPrivateReply(ctx context.Context, page graphPage, commentID, text string) error {
-	form := url.Values{"message": {text}, "access_token": {page.AccessToken}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://graph.facebook.com/"+g.cfg.Version+"/"+url.PathEscape(commentID)+"/private_replies", strings.NewReader(form.Encode()))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := g.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return err
-	}
-	var envelope struct {
-		Error *graphError `json:"error"`
-	}
-	_ = json.Unmarshal(body, &envelope)
-	if resp.StatusCode >= 400 || envelope.Error != nil {
-		return graphResponseError(resp.StatusCode, envelope.Error)
-	}
-	return nil
+	_, err := g.postCommentReply(ctx, page.AccessToken, commentID, "private_replies", text)
+	return err
 }
 
 func (g *GraphConnector) replyToComment(ctx context.Context, page graphPage, commentID, text string) error {

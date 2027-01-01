@@ -20,3 +20,15 @@ type MetaCommentModel struct {
 	PublicReplyID  string
 	PrivateReplyID string
 }
+
+// Verified ad creative story mapping, scoped to its workspace. It is a cache,
+// not an authorization to send; the current active rule and page are checked.
+type MetaAdPostBinding struct {
+	AccountID  string `gorm:"type:uuid;primaryKey;index:idx_comment_story,priority:1"`
+	AdID       string `gorm:"size:255;primaryKey"`
+	PageID     string `gorm:"size:255;index:idx_comment_story,priority:2"`
+	PostID     string `gorm:"size:255;index:idx_comment_story,priority:3"`
+	CampaignID string `gorm:"size:255;index"`
+	AdSetID    string `gorm:"size:255"`
+	VerifiedAt time.Time
+}

@@ -71,6 +71,7 @@ assert.equal(firstReady.value,true);
 picker.value='product';pick('p');picker.value='set';pick('r');
 assert.equal(secondReady.value,true);assert.deepEqual(messages.value.map(m=>m.orderIndex),[0,1,2]);
 assert.equal(renderedContent(messages.value[0].content),'Hello QA product');
+assert.equal(commentPrivatePreview.value,'Hello QA product\\n\\nSecond');
 assert.equal(ready.value,true);
 await nextTick();persistDraft();saveDraft();
 assert.equal(calls.filter(c=>c.options?.method).length,0);

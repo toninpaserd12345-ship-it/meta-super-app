@@ -123,6 +123,19 @@ func main() {
 	leads := usecase.NewLeads(db, metaConnector, chatStream, cfg.MetaGraphVersion)
 	metaConnector.SetLeadSink(leads)
 	go func() {
+		ticker := time.NewTicker(30 * time.Minute)
+		defer ticker.Stop()
+		for {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			if err := metaConnector.RefreshCommentTargets(ctx); err != nil {
+				slog.Warn("comment target refresh incomplete")
+			}
+			cancel()
+			<-ticker.C
+		}
+	}()
+
+	go func() {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
 		for range ticker.C {

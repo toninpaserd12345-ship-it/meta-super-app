@@ -98,6 +98,14 @@ function openContextEditor(){
   persistDraft()
 }
 const messages = computed(() => enabledMessages(selectedSet.value))
+const commentPrivatePreview = computed(()=>{
+ const texts=messages.value.filter(m=>m.type==='text').map(m=>renderedContent(m.content).trim()).filter(t=>t&&!t.includes('{{product.'))
+ const joined=texts.join('\n\n')
+ if(joined&&[...joined].length<=2000)return joined
+ const p=selectedProduct.value;if(!p?.name?.trim())return ''
+ const price=p.price?.trim()||(p.salePrice!=null&&p.salePrice>0&&p.currency?String(p.salePrice)+' '+p.currency:'')
+ return [...[p.name.trim(),price?'ລາຄາ: '+price:'',p.description?.trim()||''].filter(Boolean).join('\n')].slice(0,2000).join('')
+})
 const testMessages = computed(() => previewFlow.value ? enabledMessages(sets.value.find(s => s.id === previewFlow.value?.replySetId)) : messages.value)
 const selectedKeys = computed(() => new Set(draft.value.targets.map(keyOf)))
 const activeFlowCount = computed(() => flows.value.filter(flow => flow.isActive).length)
@@ -435,13 +443,16 @@ function confirmAction() {
             <details class="advanced"><summary>{{ tr('ຕັ້ງຄ່າຂັ້ນສູງ', 'ตั้งค่าขั้นสูง', 'Advanced settings') }}</summary><v-switch v-model="draft.firstMessageOnly" color="primary" :label="t('auto.firstLabel')" hide-details/><v-text-field v-model.number="draft.cooldownSeconds" type="number" min="0" max="86400" :label="t('auto.cooldown')" :hint="t('auto.cooldownHelp')" persistent-hint variant="outlined"/></details>
         </div>
         <section class="surface preview-surface">
-          <div class="section-head"><h2>{{ tr('ຂໍ້ຄວາມສ່ວນຕົວ', 'ข้อความส่วนตัว', 'Private message sequence') }}</h2></div>
-          <div class="public-preview"><small>{{ tr('ຄອມເມັນສາທາລະນະ', 'คอมเมนต์สาธารณะ', 'Public comment') }}</small><p>{{ draft.commentReplyText || tr('ຂໍ້ຄວາມມາດຕະຖານຂອງລະບົບ', 'ข้อความมาตรฐานของระบบ', 'Default comment reply') }}</p></div>
+          <div class="section-head"><h2>{{ tr('Comment → Inbox', 'Comment → Inbox', 'Comment → Inbox') }}</h2></div>
+          <div class="public-preview" data-testid="comment-private-preview"><small>{{tr('1. ຂໍ້ຄວາມ Inbox ຈາກ Comment','1. ข้อความ Inbox จากคอมเมนต์','1. Private comment reply')}}</small><p style="white-space:pre-wrap;overflow-wrap:anywhere">{{commentPrivatePreview||tr('ຍັງບໍ່ມີຂໍ້ມູນສິນຄ້າ','ยังไม่มีข้อมูลสินค้า','No product information yet')}}</p></div>
+          <div class="public-preview"><small>{{ tr('2. ຕອບ Comment ຫຼັງສົ່ງ Inbox ສຳເລັດ', '2. ตอบคอมเมนต์หลังส่ง Inbox สำเร็จ', '2. Public reply after private send') }}</small><p>{{ draft.commentReplyText || tr('ຂໍ້ຄວາມມາດຕະຖານຂອງລະບົບ', 'ข้อความมาตรฐานของระบบ', 'Default comment reply') }}</p></div>
+          <p class="help">{{tr('Meta ອະນຸຍາດ Inbox ໄດ້ 1 ຂໍ້ຄວາມຕໍ່ Comment ພາຍໃນ 7 ວັນ. ຖ້າສົ່ງບໍ່ສຳເລັດ ຈະຕອບເຊີນໃຫ້ລູກຄ້າທັກ Inbox.','Meta อนุญาต 1 ข้อความส่วนตัวต่อคอมเมนต์ภายใน 7 วัน ถ้าส่งไม่สำเร็จจะชวนลูกค้าทัก Inbox','Meta allows one private message per comment within 7 days. If unconfirmed, the public reply invites the customer to message the Page.')}}</p>
+          <h3>{{tr('ຊຸດຂໍ້ຄວາມສຳລັບ Chat','ชุดข้อความสำหรับแชต','Chat reply set')}}</h3>
           <div v-if="messages.length" class="message-sequence">
             <article v-for="(message, index) in messages" :key="message.id || index" class="message-preview"><small><v-icon :icon="mediaIcon(message.type)" size="16"/> {{ index + 1 }} · {{ mediaLabel(message.type) }}</small><p v-if="message.type === 'text'">{{ renderedContent(message.content) }}</p><img v-else-if="message.type === 'image'" :src="message.content" :alt="mediaLabel(message.type)"/><video v-else-if="message.type === 'video'" :src="message.content" controls preload="none" playsinline/><audio v-else-if="message.type === 'audio'" :src="message.content" controls preload="none"/></article>
           </div>
           <p v-else class="help">{{ tr('ເລືອກຊຸດຂໍ້ຄວາມເພື່ອເບິ່ງຕົວຢ່າງ', 'เลือกชุดข้อความเพื่อดูตัวอย่าง', 'Choose a reply set to preview the sequence.') }}</p>
-          <p class="help">{{ tr('ຄອມເມັນອາດໄດ້ຮັບຂໍ້ຄວາມກ່ອນ; ສື່ຈະສົ່ງຕາມການອະນຸຍາດຂອງ Meta', 'คอมเมนต์อาจได้รับข้อความก่อน สื่อจะส่งตามสิทธิ์ของ Meta', 'Comment replies may start with text; media delivery depends on Meta permissions.') }}</p>
+          <p class="help">{{ tr('ຮູບ, ວິດີໂອ ແລະສຽງ ໃຊ້ໃນ Chat; ບໍ່ສົ່ງເປັນໄຟລ໌ຈາກ Comment', 'รูป วิดีโอและเสียงใช้ในแชต ไม่ส่งเป็นไฟล์จากคอมเมนต์', 'Images, videos and audio are for Chat, not sent as attachments from comments.') }}</p>
           <v-alert v-if="!ready" type="warning" variant="tonal">{{ tr('ກວດຂໍ້ມູນໃຫ້ຄົບກ່ອນເປີດໃຊ້', 'ตรวจข้อมูลให้ครบก่อนเปิดใช้', 'Resolve missing or conflicting selections before activation.') }}</v-alert>
           <v-btn v-if="messages.length" variant="outlined" prepend-icon="mdi-eye-outline" @click="previewFlow = null; preview = true">{{ tr('ທົດສອບຕົວຢ່າງ', 'ทดสอบตัวอย่าง', 'Test preview') }}</v-btn>
         </section>
