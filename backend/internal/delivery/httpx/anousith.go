@@ -78,6 +78,8 @@ func (h *Handler) carrierHandler(run merchantOperation, enabled func() bool) fib
 			return fail(c, 400, "shipment_draft", "Check the shipment draft, carrier category, dimensions and COD.")
 		case errors.Is(e, usecase.ErrCarrierCOD):
 			return fail(c, 422, "carrier_cod", "Verify the Anousith COD account.")
+		case errors.Is(e, usecase.ErrRedispatch):
+			return fail(c, 409, "redispatch_evidence", "Check the original return, refresh carrier history and verify quantities.")
 		case errors.Is(e, externalHistoryReadOnly):
 			return fail(c, 409, "external_history_read_only", "External carrier bills are view-only history.")
 		case errors.Is(e, usecase.ErrShipmentConflict):
@@ -207,4 +209,26 @@ func (h *Handler) merchantLinkExternal(_ context.Context, _ fiber.Ctx, _ string)
 }
 func (h *Handler) merchantAdoptExternal(_ context.Context, _ fiber.Ctx, _ string) (any, error) {
 	return nil, externalHistoryReadOnly
+}
+
+func (h *Handler) merchantRedispatch(ctx context.Context, c fiber.Ctx, account string) (any, error) {
+	id := c.Params("id")
+	if _, err := uuid.Parse(id); err != nil {
+		return nil, invalidCarrierRequest
+	}
+	if c.Method() == "GET" {
+		return h.anousith.Redispatches(ctx, account, id)
+	}
+	var in usecase.RedispatchInput
+	if len(c.Body()) > 32768 || c.Bind().JSON(&in) != nil {
+		return nil, invalidCarrierRequest
+	}
+	return h.anousith.AssociateRedispatch(ctx, account, userID(c), id, in)
+}
+func (h *Handler) merchantRedispatchPreview(ctx context.Context, c fiber.Ctx, account string) (any, error) {
+	id := c.Params("id")
+	if _, e := uuid.Parse(id); e != nil {
+		return nil, invalidCarrierRequest
+	}
+	return h.anousith.PreviewRedispatch(ctx, account, id, c.Query("tracking"))
 }

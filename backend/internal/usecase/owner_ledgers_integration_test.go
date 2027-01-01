@@ -66,7 +66,7 @@ func openOwnerLedgerFixture(t *testing.T) *gorm.DB {
 		&db.AccountModel{}, &db.WarehouseModel{}, &db.ProductModel{}, &db.WarehouseStockModel{},
 		&db.OrderModel{}, &db.OrderItemModel{}, &db.MoneyEvent{}, &db.CashDayClose{},
 		&db.CODRemittanceBatch{}, &db.CODRemittanceLine{}, &db.StockMovement{}, &db.StockReservation{}, &db.StockReservationLine{}, &db.StockTransfer{},
-		&db.PurchaseSKUCost{}, &db.ReturnInspection{}, &db.ReturnInspectionItem{},
+		&db.PurchaseSKUCost{}, &db.ReturnInspection{}, &db.ReturnInspectionItem{}, &db.CarrierRedispatch{}, &db.CarrierRedispatchItem{},
 	); err != nil {
 		t.Fatal(err)
 	}

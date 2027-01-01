@@ -100,7 +100,11 @@ func (u *Orders) InspectReturn(ctx context.Context, a, actor, orderID string, in
 			if e := tx.Model(&db.ReturnInspectionItem{}).Where("account_id=? AND order_item_id=?", a, item.ID).Select("COALESCE(SUM(sellable+damaged+lost),0)").Scan(&checked).Error; e != nil {
 				return e
 			}
-			if checked+int64(l.Sellable+l.Damaged+l.Lost) > int64(item.Quantity) {
+			redispatched, err := redispatchAllocated(tx, a, item.ID)
+			if err != nil {
+				return err
+			}
+			if checked+redispatched+int64(l.Sellable+l.Damaged+l.Lost) > int64(item.Quantity) {
 				return ErrReturnInspection
 			}
 			if l.Sellable > 0 {

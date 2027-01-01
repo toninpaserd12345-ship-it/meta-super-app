@@ -211,6 +211,9 @@ func (h *Handler) App() *fiber.App {
 	auth.Post("/api/v1/anousith", requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantLogin))
 	auth.Delete("/api/v1/anousith", requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantDisconnect))
 	auth.Post("/api/v1/orders/:id/shipment/book", requireAccount(h.auth, "orders:update"), h.unrestrictedWarehouse, h.carrierHandler(h.merchantCreate, func() bool { return h.Orders != nil }))
+	auth.Get("/api/v1/orders/:id/anousith/redispatch", requireAccount(h.auth, "orders:read"), h.warehouseOperation, h.merchantHandler(h.merchantRedispatch))
+	auth.Get("/api/v1/orders/:id/anousith/redispatch-preview", requireAccount(h.auth, "orders:update"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantRedispatchPreview))
+	auth.Post("/api/v1/orders/:id/anousith/redispatch", requireAccount(h.auth, "orders:update"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantRedispatch))
 	auth.Post("/api/v1/orders/:id/anousith/link-external", requireAccount(h.auth, "orders:update"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantLinkExternal))
 	auth.Post("/api/v1/orders/:id/anousith", requireAccount(h.auth, "orders:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantTracking))
 	// Orders Management & Stock Deduction

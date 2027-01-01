@@ -1062,6 +1062,7 @@ async function saveStatusUpdate() {
           <button type="button" data-testid="edit-shipment-draft" v-if="order.shipmentDraft && canPrepare(order) && can('pages:connect')" @click="prepare(order)">{{l({lo:'ແກ້ຮ່າງ',th:'แก้ไขร่าง',en:'Edit draft'})}}</button>
           <NuxtLink v-if="order.carrierFollowup&&can('pages:read')&&order.pageId&&order.senderId" class="followup-chat" :to="{path:'/live-chat',query:{c:conversationKey(order.pageId,order.senderId)}}">{{l({lo:'ເປີດແຊັດ',th:'เปิดแชท',en:'Open chat'})}}</NuxtLink>
           <button v-if="order.carrierFollowup&&can('pages:read')&&verifiedAnousithNumber(order)" type="button" @click="copyFollowup(order)">{{l({lo:'ສຳເນົາຂໍ້ຄວາມ',th:'คัดลอกข้อความ',en:'Copy message'})}}</button>
+          <NuxtLink v-if="order.carrierSubmittedAt&&verifiedAnousithNumber(order)&&(order.fulfillmentStatus==='returned'||['DEST_BRANCH_RECEIVED_BACKWARD','TRANSIT_TO_ORIGIN_BRANCH','ORIGIN_BRANCH_RECEIVED_BACKWARD'].includes(carrierStatusKey(order)))" class="followup-chat" :to="{path:'/orders/redispatch',query:{order:order.id}}">{{l({lo:'Tracking ສົ່ງໃໝ່',th:'Tracking ส่งใหม่',en:'Replacement tracking'})}}</NuxtLink>
           <button type="button" aria-label="Order details" @click="openReceipt(order)"><v-icon icon="mdi-chevron-right" size="20"/></button>
         </div>
       </article>

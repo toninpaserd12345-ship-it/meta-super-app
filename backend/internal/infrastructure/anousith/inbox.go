@@ -39,7 +39,8 @@ type MerchantParcel struct {
 		Name string `json:"branch_name"`
 	} `json:"originBranchId"`
 	DestinationBranch struct {
-		Name string `json:"branch_name"`
+		Name    string `json:"branch_name"`
+		Address string `json:"branch_address"`
 	} `json:"destBranchId"`
 	Customer struct {
 		ID json.Number `json:"id_list,omitempty"`

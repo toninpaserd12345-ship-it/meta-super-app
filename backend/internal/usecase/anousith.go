@@ -301,6 +301,16 @@ func (u *Anousith) SyncSelection(ctx context.Context, a, id, tracking string, br
 		if !original.UpdatedAt.Equal(o.UpdatedAt) || o.FulfillmentStatus == "cancelled" || o.FulfillmentStatus == "returned" && next != "returned" || o.FulfillmentStatus == "delivered" && next == "shipping" {
 			return ErrShipmentConflict
 		}
+		if e := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "carrier-child:"+a+":"+tracking).Error; e != nil {
+			return e
+		}
+		var replacementCount int64
+		if e := tx.Model(&db.CarrierRedispatch{}).Where("account_id=? AND tracking=?", a, tracking).Count(&replacementCount).Error; e != nil {
+			return e
+		}
+		if replacementCount > 0 {
+			return ErrShipmentConflict
+		}
 		var link db.AnousithShipment
 		err := tx.Where("account_id=? AND order_id=?", a, id).Take(&link).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
