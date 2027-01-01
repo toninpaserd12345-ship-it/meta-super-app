@@ -75,18 +75,18 @@ try{
     assert.equal((await call(path,undefined,'foreign')).status,403)
     assert.equal((await call(path)).status,200)
   }
-  const codPath='/api/proxy/api/v1/anousith/cod-evidence?from=2027-01-01&through=2027-01-01&mode=all&offset=0&merchant=foreign'
+  const codPath='/api/anousith/cod-evidence?from=2027-01-01&through=2027-01-01&mode=all&offset=0&merchant=foreign'
   const codCall=(session,workspace,method='GET')=>fetch(origin+codPath,{method,headers:{cookie:'app_session='+session+'; active_account=local',...(workspace?{'x-packdee-workspace':workspace}:{})}})
   assert.equal((await codCall('staff-session','local')).status,403)
   assert.equal((await codCall('test-session','foreign')).status,403)
   assert.equal((await codCall('test-session','')).status,403)
-  assert.equal((await codCall('test-session','local','POST')).status,403)
+  assert.equal((await codCall('test-session','local','POST')).status,405)
   assert.equal((await codCall('test-session','local')).status,200)
-  const financePath='/api/proxy/api/v1/anousith/finance-report?from=2027-01-01&through=2027-01-01&merchant=foreign'
+  const financePath='/api/anousith/finance-report?from=2027-01-01&through=2027-01-01&merchant=foreign'
   const financeCall=(session,workspace,method='GET')=>fetch(origin+financePath,{method,headers:{cookie:'app_session='+session+'; active_account=local',...(workspace?{'x-packdee-workspace':workspace}:{})}})
   assert.equal((await financeCall('staff-session','local')).status,403)
   assert.equal((await financeCall('test-session','foreign')).status,403)
-  assert.equal((await financeCall('test-session','local','POST')).status,403)
+  assert.equal((await financeCall('test-session','local','POST')).status,405)
   assert.equal((await financeCall('test-session','local')).status,200)
 
   assert.equal((await (await call('/api/anousith/session')).json()).state,'connected')

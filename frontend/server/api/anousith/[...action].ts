@@ -10,18 +10,21 @@ export default defineEventHandler(async event => {
   const session=action==='session'
   const tracking=/^tracking\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(action)
   const history=action==='history'
-  const lookup=['branches','requested','verification','inbox','history'].includes(action)
+  const report=['cod-evidence','finance-report'].includes(action)
+  const lookup=report||['branches','requested','verification','inbox','history'].includes(action)
   if(!session && !tracking && !lookup) throw createError({statusCode:404})
   if(!(session?['GET','POST','DELETE'].includes(method):tracking?method==='POST':history?['GET','POST'].includes(method):method==='GET'))
     throw createError({statusCode:405})
   const auth=await getAuthContext(event)
   const workspace=auth.activeAccount.id
   if(getHeader(event,'x-packdee-workspace')!==workspace) throw createError({statusCode:403})
-  requireClaim(auth,tracking?'orders:update':method!=='GET'||['verification','inbox','history'].includes(action)?'settings:update':'orders:read')
+  if(report){requireClaim(auth,'analytics:read');requireClaim(auth,'settings:update')}
+  else requireClaim(auth,tracking?'orders:update':method!=='GET'||['verification','inbox','history'].includes(action)?'settings:update':'orders:read')
   if(action==='inbox'||history)requireClaim(auth,'orders:read')
   const path=tracking?'api/v1/orders/'+action.slice(9)+'/anousith':'api/v1/anousith'+(session?'':'/'+action)
   const url=new URL(getUpstreamUrl(event,path))
   const query=getQuery(event)
+  if(report)for(const k of (action==='cod-evidence'?['from','through','mode','batchId','offset']:['from','through']))if(query[k]!==undefined)url.searchParams.set(k,String(query[k]))
   if(action==='inbox')for(const k of ['from','through','refresh'])url.searchParams.set(k,String(query[k]??''))
   if(history&&method==='GET')for(const k of ['page','search','filter','register'])if(query[k]!==undefined)url.searchParams.set(k,String(query[k]))
   if(action==='requested')url.searchParams.set('date',String(query.date??''))
@@ -62,6 +65,10 @@ export default defineEventHandler(async event => {
       if(status>=300 && status<400)return fail(503,'packdee_redirect')
       const safe=['login_session','login_transport','login_http','login_graphql','login_response','login_unavailable']
       const code=data?.error?.code
+      if(report){
+        if(typeof code==='string'&&/^(?:inbox_(?:cod_list|cod_items|finance_report)(?:_[a-z]+)?_(?:validation|timeout|transport|http|graphql|decode)|carrier_limit|reconnect|unverified)$/.test(code))return fail(status,code)
+        return fail([400,401,403,409,422,424,429,502,503,504].includes(status)?status:503,'packdee_report_http_'+status)
+      }
       if((action==="inbox"||history) && typeof code==="string" && /^inbox_(?:requested|accepted|session|cooldown_read|cooldown_write|cache_read|cache_encode|cache_write|cache_decode|link_lookup)_(?:validation|transport|http|graphql|decode|timeout)$/.test(code))return fail(424,code)
       if(action==='inbox'||history){
         if(status===429)return fail(429,'carrier_limit')

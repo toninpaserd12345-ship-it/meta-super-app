@@ -5,19 +5,19 @@ const {activeAccount}=useAuth(),{l}=useLocale()
 const tr=(lo:string,th:string,en:string)=>l({lo,th,en})
 type Report={origin:number|null;transit:number|null;destination:number|null;completed:number|null;originFeeKip:number|null;destinationFeeKip:number|null;outstandingKip:number|null;outstandingThb:number|null;outstandingUsd:number|null;collectedKip:number|null;collectedThb:number|null;collectedUsd:number|null}
 type Evidence={report:Report;from:string;through:string;checkedAt:string}
-const data=shallowRef<Evidence>(),busy=ref(false),error=ref(false)
+const data=shallowRef<Evidence>(),busy=ref(false),error=ref('')
 let epoch=0
 const rangeValid=computed(()=>!!props.from&&!!props.through&&props.from<=props.through&&props.through<=businessDateKey()&&Date.parse(props.through)-Date.parse(props.from)<=30*86400000)
-watch([()=>props.from,()=>props.through,()=>activeAccount.value?.id],()=>{epoch++;data.value=undefined;busy.value=false;error.value=false})
+watch([()=>props.from,()=>props.through,()=>activeAccount.value?.id],()=>{epoch++;data.value=undefined;busy.value=false;error.value=''})
 async function load(){
  const workspace=activeAccount.value?.id;if(!workspace||busy.value||!rangeValid.value)return
- const key=++epoch;busy.value=true;error.value=false;data.value=undefined
+ const key=++epoch;busy.value=true;error.value='';data.value=undefined
  try{
-  const result=await $fetch<Evidence>('/api/proxy/api/v1/anousith/finance-report',{query:{from:props.from,through:props.through},headers:{'X-Packdee-Workspace':workspace},retry:0})
+  const result=await $fetch<Evidence>('/api/anousith/finance-report',{query:{from:props.from,through:props.through},headers:{'X-Packdee-Workspace':workspace},retry:0})
   if(key!==epoch||activeAccount.value?.id!==workspace)return
   if(result.from!==props.from||result.through!==props.through||!result.report)throw Error('Report date mismatch')
   data.value=result
- }catch{if(key===epoch)error.value=true}finally{if(key===epoch)busy.value=false}
+ }catch(e){if(key===epoch){const err=e as {data?:{code?:string;data?:{code?:string}};statusCode?:number};error.value=String(err.data?.code||err.data?.data?.code||err.statusCode||'unavailable')}}finally{if(key===epoch)busy.value=false}
 }
 const money=(n:number|null,c='LAK')=>n==null?'—':n.toLocaleString('en-US',{maximumFractionDigits:c==='LAK'?0:2})+' '+c
 const count=(n:number|null)=>n==null?'—':n.toLocaleString('en-US')
@@ -28,7 +28,7 @@ const stages=computed(()=>data.value?[{label:tr('ຕົ້ນທາງ','ต้�
   <div class="report-head"><div><h3>{{tr('ບັນຊີຂົນສົ່ງ Anousith','บัญชีขนส่ง Anousith','Anousith account report')}}</h3><small>{{tr('ທຸກບິນຂອງບັນຊີຂົນສົ່ງ','ทุกบิลของบัญชีขนส่ง','All carrier-account bills')}}</small></div><v-btn color="primary" variant="tonal" prepend-icon="mdi-sync" :disabled="!rangeValid" :loading="busy" @click="load">{{tr('ດຶງຍອດ','ดึงยอด','Load report')}}</v-btn></div>
   <p class="report-note">{{tr('ແຍກຈາກເງິນເຂົ້າແທ້ ແລະກຳໄລ Packdee. ລວມບິນນອກລະບົບ. ຄ່າບໍລິການຕົ້ນທາງ/ປາຍທາງບໍ່ແມ່ນຜູ້ຈ່າຍ.','แยกจากเงินเข้าจริงและกำไร Packdee รวมบิลนอกระบบ ค่าบริการต้นทาง/ปลายทางไม่ระบุว่าใครจ่าย','Separate from verified bank receipts and Packdee profit; includes external bills. Origin/destination fees do not establish who paid.')}}</p>
   <small v-if="!rangeValid">{{tr('ເລືອກຊ່ວງບໍ່ເກີນ 31 ມື້','เลือกช่วงไม่เกิน 31 วัน','Select a period of up to 31 days.')}}</small>
-  <v-alert v-if="error" type="warning" density="compact">{{tr('ດຶງລາຍງານບໍ່ໄດ້. ກວດການເຊື່ອມ Anousith.','ดึงรายงานไม่ได้ ตรวจการเชื่อม Anousith','Carrier report unavailable. Check the Anousith connection.')}}</v-alert>
+  <v-alert v-if="error" type="warning" density="compact">{{tr('ດຶງລາຍງານບໍ່ໄດ້. ກວດການເຊື່ອມ Anousith.','ดึงรายงานไม่ได้ ตรวจการเชื่อม Anousith','Carrier report unavailable. Check the Anousith connection.')}} ({{error}})</v-alert>
   <template v-if="data">
    <div class="report-metrics">
     <div><small>{{tr('COD ເກັບໄດ້ຈິງ','COD เก็บได้จริง','Carrier collected COD')}}</small><strong>{{money(data.report.collectedKip)}}</strong><small v-if="data.report.collectedThb">{{money(data.report.collectedThb,'THB')}}</small><small v-if="data.report.collectedUsd">{{money(data.report.collectedUsd,'USD')}}</small></div>

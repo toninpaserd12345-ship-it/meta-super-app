@@ -16,6 +16,7 @@ export default defineEventHandler(async (event) => {
     if(/^api\/v1\/products\/[^/]+\/share(?:\/revoke)?$/.test(path)){requireClaim(context,'pages:connect');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
     if(path==='api/v1/anousith/history'){requireClaim(context,'settings:update');requireClaim(context,'orders:read');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
     if(['api/v1/anousith/cod-evidence','api/v1/anousith/finance-report'].includes(path)){requireClaim(context,'analytics:read');requireClaim(context,'settings:update');if(event.method!=='GET'||requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
+    if(/^api\/v1\/orders\/[^/]+\/anousith\/leg-costs$/.test(path)){requireClaim(context,'analytics:read');requireClaim(context,'settings:update');if(event.method!=='GET'||requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
     const carrier = ['api/v1/anousith/finance-report','api/v1/anousith/cod-evidence','api/v1/anousith/history','api/v1/anousith','api/v1/anousith/branches','api/v1/anousith/verification','api/v1/anousith/requested','api/v1/anousith/inbox'].includes(path) || /^api\/v1\/orders\/[^/]+\/anousith$/.test(path)
     if (carrier) {
       if (getHeader(event,'x-packdee-workspace') !== context.activeAccount.id) throw createError({statusCode:403})

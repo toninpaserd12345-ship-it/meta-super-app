@@ -248,6 +248,14 @@ func (h *Handler) merchantAdoptExternal(_ context.Context, _ fiber.Ctx, _ string
 	return nil, externalHistoryReadOnly
 }
 
+func (h *Handler) merchantLegCosts(ctx context.Context, c fiber.Ctx, account string) (any, error) {
+	id := c.Params("id")
+	if _, e := uuid.Parse(id); e != nil {
+		return nil, invalidCarrierRequest
+	}
+	return h.anousith.LegCosts(ctx, account, id)
+}
+
 func (h *Handler) merchantRedispatch(ctx context.Context, c fiber.Ctx, account string) (any, error) {
 	id := c.Params("id")
 	if _, err := uuid.Parse(id); err != nil {

@@ -27,7 +27,7 @@ async function fetchEvidence(batch?:Bundle,next=0){
  const key=++revision;busy.value=true;problem.value=''
  if(batch){selected.value=batch;detail.value=undefined}else{selected.value=undefined;detail.value=undefined;list.value=undefined}
  try{
-  const response=await $fetch<Evidence>('/api/proxy/api/v1/anousith/cod-evidence',{headers:{'X-Packdee-Workspace':workspace},query:{from:from.value,through:through.value,mode:mode.value,offset:next,...(batch?{batchId:batch.id}:{})},retry:0})
+  const response=await $fetch<Evidence>('/api/anousith/cod-evidence',{headers:{'X-Packdee-Workspace':workspace},query:{from:from.value,through:through.value,mode:mode.value,offset:next,...(batch?{batchId:batch.id}:{})},retry:0})
   if(key!==revision||activeAccount.value?.id!==workspace)return
   if(batch){if(!response.batch||response.batch.id!==batch.id)throw new Error("Unverified statement");selected.value=response.batch;detail.value=response;detailOffset.value=next}else{list.value=response;offset.value=next}
  }catch(e){if(key===revision){const err=e as {data?:{data?:{code?:string};code?:string};statusCode?:number};const code=err.data?.data?.code||err.data?.code||err.statusCode;problem.value=tr('ດຶງບິນ COD ບໍ່ສຳເລັດ. ກວດການເຊື່ອມ Anousith ແລ້ວລອງໃໝ່.','ดึงบิล COD ไม่สำเร็จ ตรวจการเชื่อม Anousith แล้วลองใหม่','Could not load carrier statements. Check the Anousith connection and retry.')+(code?' ('+code+')':'')}}

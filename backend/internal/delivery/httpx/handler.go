@@ -217,6 +217,7 @@ func (h *Handler) App() *fiber.App {
 	auth.Post("/api/v1/orders/:id/anousith/selected-tracking", requireAccount(h.auth, "orders:update"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantRefreshSelection))
 	auth.Get("/api/v1/orders/:id/anousith/route-sync", requireAccount(h.auth, "orders:update"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantRouteSync))
 	auth.Post("/api/v1/orders/:id/anousith/route-sync", requireAccount(h.auth, "orders:update"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantRouteSync))
+	auth.Get("/api/v1/orders/:id/anousith/leg-costs", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantLegCosts))
 	auth.Get("/api/v1/orders/:id/anousith/redispatch", requireAccount(h.auth, "orders:read"), h.warehouseOperation, h.merchantHandler(h.merchantRedispatch))
 	auth.Get("/api/v1/orders/:id/anousith/redispatch-preview", requireAccount(h.auth, "orders:update"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantRedispatchPreview))
 	auth.Post("/api/v1/orders/:id/anousith/redispatch", requireAccount(h.auth, "orders:update"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantRedispatch))
