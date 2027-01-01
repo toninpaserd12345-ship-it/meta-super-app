@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { businessDateKey } from "~/utils/business-time"
+import { reportDateParam, businessDateKey } from "~/utils/business-time"
 definePageMeta({ middleware: 'auth' })
 const { can, activeAccount } = useAuth()
 if (!can('analytics:read') || !can('settings:update')) throw createError({ statusCode: 403 })
