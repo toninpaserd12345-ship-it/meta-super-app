@@ -64,8 +64,21 @@ func carrierRedispatchEvidence(o db.OrderModel, link db.AnousithShipment) bool {
 	}
 	return false
 }
+
+// A shop handoff can be acknowledged by a newly keyed carrier bill instead
+// of the original tracking. This permits evidence association only, never
+// confirms receipt or changes the old tracking, stock, or COD settlement.
+func carrierRekeyEvidence(o db.OrderModel, link db.AnousithShipment) bool {
+	return o.DispatchHandoffAt != nil && o.CarrierOriginReceivedAt == nil && o.CarrierSubmittedAt != nil && o.Origin != "carrier_import" && o.ExternalImportedAt == nil && o.DeliveryCourier == "Anousith Express" && o.CarrierSyncState == "synced" && o.CarrierParcelID != "" && numericHistoryTracking.MatchString(o.DeliveryTracking) && link.AccountID == o.AccountID && link.OrderID == o.ID && link.Tracking == o.DeliveryTracking && link.Merchant == o.CarrierMerchant && link.CarrierStatus == o.CarrierTrackingStatus && (link.CarrierStatus == "REQUESTED" || link.CarrierStatus == "LOCKED") && o.FulfillmentStatus != "cancelled" && o.FulfillmentStatus != "delivered" && o.FulfillmentStatus != "returned" && o.CODRecordedGrossLAK == 0
+}
+func associationKind(o db.OrderModel, link db.AnousithShipment) string {
+	if carrierRekeyEvidence(o, link) {
+		return "carrier_rekey"
+	}
+	return "redispatch"
+}
 func redispatchEligible(tx *gorm.DB, o db.OrderModel, link db.AnousithShipment) bool {
-	if carrierRedispatchEvidence(o, link) {
+	if carrierRedispatchEvidence(o, link) || carrierRekeyEvidence(o, link) {
 		return true
 	}
 	if o.CarrierSubmittedAt == nil || o.Origin == "carrier_import" || o.ExternalImportedAt != nil || o.DeliveryCourier != "Anousith Express" || o.CarrierSyncState != "synced" || o.CarrierParcelID == "" || !numericHistoryTracking.MatchString(o.DeliveryTracking) || link.AccountID != o.AccountID || link.OrderID != o.ID || link.Tracking != o.DeliveryTracking || link.Merchant != o.CarrierMerchant || link.CarrierStatus != "COMPLETED" || o.CarrierTrackingStatus != "COMPLETED" || o.CODRecordedGrossLAK != 0 {
@@ -154,7 +167,7 @@ func (u *Anousith) AssociateRedispatch(ctx context.Context, account, actor, orde
 			return ErrRedispatch
 		}
 		// Only immutable evidence; no order status or stock mutation on association.
-		out = db.CarrierRedispatch{ID: uuid.NewString(), AccountID: account, Merchant: session.Merchant, Tracking: in.Tracking, ParcelID: snapshot.ParcelID, OrderID: orderID, ParentTracking: order.DeliveryTracking, ReceiverName: row.ReceiverName, ReceiverPhone: row.ReceiverPhone, DestinationBranch: row.DestinationBranch.Name, DestinationAddress: row.DestinationBranch.Address, Status: row.ItemStatus, ObservedAt: snapshot.LastSeenAt, ActorID: actor, Fingerprint: fp, Items: []db.CarrierRedispatchItem{}}
+		out = db.CarrierRedispatch{AssociationKind: associationKind(order, parent), ID: uuid.NewString(), AccountID: account, Merchant: session.Merchant, Tracking: in.Tracking, ParcelID: snapshot.ParcelID, OrderID: orderID, ParentTracking: order.DeliveryTracking, ReceiverName: row.ReceiverName, ReceiverPhone: row.ReceiverPhone, DestinationBranch: row.DestinationBranch.Name, DestinationAddress: row.DestinationBranch.Address, Status: row.ItemStatus, ObservedAt: snapshot.LastSeenAt, ActorID: actor, Fingerprint: fp, Items: []db.CarrierRedispatchItem{}}
 		for _, line := range in.Items {
 			var item db.OrderItemModel
 			if e = tx.Where("order_id=? AND id=?", orderID, line.OrderItemID).Take(&item).Error; e != nil {
@@ -246,7 +259,7 @@ func (u *Anousith) PreviewRedispatch(ctx context.Context, account, orderID, trac
 	if count != 0 {
 		return out, ErrRedispatch
 	}
-	out = RedispatchPreview{CarrierRedispatch: db.CarrierRedispatch{OrderID: orderID, Tracking: tracking, ParentTracking: order.DeliveryTracking, ParcelID: parcel.ParcelID, ReceiverName: row.ReceiverName, ReceiverPhone: row.ReceiverPhone, DestinationBranch: row.DestinationBranch.Name, DestinationAddress: row.DestinationBranch.Address, Status: row.ItemStatus, ObservedAt: parcel.LastSeenAt}, Details: row, Allocatable: map[string]int64{}}
+	out = RedispatchPreview{CarrierRedispatch: db.CarrierRedispatch{AssociationKind: associationKind(order, link), OrderID: orderID, Tracking: tracking, ParentTracking: order.DeliveryTracking, ParcelID: parcel.ParcelID, ReceiverName: row.ReceiverName, ReceiverPhone: row.ReceiverPhone, DestinationBranch: row.DestinationBranch.Name, DestinationAddress: row.DestinationBranch.Address, Status: row.ItemStatus, ObservedAt: parcel.LastSeenAt}, Details: row, Allocatable: map[string]int64{}}
 	var items []db.OrderItemModel
 	if e = g.Where("order_id=?", orderID).Find(&items).Error; e != nil {
 		return RedispatchPreview{}, e

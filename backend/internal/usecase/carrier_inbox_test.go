@@ -42,6 +42,8 @@ func (f *inboxFixture) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		if req.Variables.Where["itemStatus"] == "REQUESTED" {
 			body = `{"data":{"itemsFinalCustomers":{"total":1,"data":[{"_id":"111","trackingId":"INBOX-LINK"}]}}}`
+		} else if req.Variables.Where["multipleItemStatus"] != nil {
+			body = `{"data":{"itemsFinalCustomers":{"total":0,"data":[]}}}`
 		} else {
 			body = `{"data":{"itemsFinalCustomers":{"total":2,"data":[{"_id":"111","trackingId":"INBOX-LINK","itemStatus":"REQUESTED","isCod":"1","itemValueKIP":112000,"customerId":{"id_list":"123"}},{"_id":"222","trackingId":"INBOX-EXT","itemStatus":"COMPLETED","isCod":"1","isSummary":1,"itemValueKIP":110000,"originReceiveDate":"` + time.Now().UTC().Format(time.RFC3339) + `","customerId":{"id_list":"123"}}]}}}`
 		}
@@ -59,7 +61,7 @@ func TestCarrierInboxIsolationDB(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = g.AutoMigrate(&db.OrderModel{}, &db.AnousithConnection{}, &db.AnousithDirectory{}, &db.AnousithCooldown{}, &db.AnousithInbox{}, &db.CarrierParcelSnapshot{}, &db.AnousithShipment{}); e != nil {
+	if e = g.AutoMigrate(&db.OrderModel{}, &db.AnousithConnection{}, &db.AnousithDirectory{}, &db.AnousithCooldown{}, &db.AnousithInbox{}, &db.CarrierParcelSnapshot{}, &db.AnousithShipment{}, &db.CarrierRedispatch{}, &db.CarrierRedispatchItem{}); e != nil {
 		t.Fatal(e)
 	}
 	ctx := context.Background()
@@ -92,11 +94,11 @@ func TestCarrierInboxIsolationDB(t *testing.T) {
 		t.Fatal("unexpected initial fetch", e)
 	}
 	result, e := svc.Inbox(ctx, a, day, day, true)
-	if e != nil || len(result.Rows) != 2 || f.reads != 2 || result.Rows[0].RequestedOnly || result.Rows[0].LinkedOrderID != o.ID || result.Rows[0].LinkedOrderNumber != o.OrderNumber || result.Rows[0].BillSource != "packdee_booked" || result.Rows[1].BillSource != "carrier_unlinked" || result.Rows[1].LinkedOrderID != "" || result.Rows[1].Customer.ID != "" {
+	if e != nil || len(result.Rows) != 2 || f.reads != 3 || result.Rows[0].RequestedOnly || result.Rows[0].LinkedOrderID != o.ID || result.Rows[0].LinkedOrderNumber != o.OrderNumber || result.Rows[0].BillSource != "packdee_booked" || result.Rows[1].BillSource != "carrier_unlinked" || result.Rows[1].LinkedOrderID != "" || result.Rows[1].Customer.ID != "" {
 		t.Fatalf("bad inbox %v", e)
 	}
 	result, e = svc.Inbox(ctx, a, day, day, true)
-	if e != nil || len(result.Rows) != 2 || f.reads != 2 {
+	if e != nil || len(result.Rows) != 2 || f.reads != 3 {
 		t.Fatal("repeat fetched carrier again")
 	}
 	none, e := svc.Inbox(ctx, b, day, day, false)

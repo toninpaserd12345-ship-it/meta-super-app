@@ -5,6 +5,7 @@ import "time"
 // Evidence association only. This is not a sale, payment, carrier booking,
 // cancellation, or warehouse movement. Original shipment tracking is immutable.
 type CarrierRedispatch struct {
+	AssociationKind      string                  `gorm:"size:24" json:"associationKind,omitempty"`
 	ID                   string                  `gorm:"type:uuid;primaryKey" json:"id"`
 	AccountID            string                  `gorm:"type:uuid;uniqueIndex:idx_redispatch_tracking;index" json:"-"`
 	Merchant             string                  `gorm:"size:120;uniqueIndex:idx_redispatch_tracking" json:"-"`

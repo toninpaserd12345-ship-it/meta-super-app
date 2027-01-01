@@ -290,11 +290,12 @@ func (c Client) merchantActivityPage(ctx context.Context, token string, id int64
 	vars.Where.CustomerID = id
 	return c.merchantQueryPage(ctx, token, inboxQuery, vars, skip)
 }
-func (c Client) merchantRangedPage(ctx context.Context, token string, id int64, skip int, from, through time.Time) (merchantPage, error) {
+func (c Client) merchantRangedPage(ctx context.Context, token string, id int64, skip int, from, through time.Time, statuses ...string) (merchantPage, error) {
 	vars := merchantRangeVariables{Skip: skip, Limit: merchantPageSize, OrderBy: "originReceiveDate_DESC"}
 	vars.Where.CustomerID = id
 	vars.Where.From = from.Format(time.DateOnly)
 	vars.Where.Through = through.AddDate(0, 0, 1).Format(time.DateOnly)
+	vars.Where.MultipleItemStatus = statuses
 	// No itemStatus filter for the All lane: retain all provider statuses.
 	// The captured branch-specific request verifies these date/order fields.
 	return c.merchantQueryPage(ctx, token, inboxRangeQuery, vars, skip)
@@ -329,7 +330,80 @@ func parcelReceivedInRange(raw *string, from, through time.Time) (bool, bool) {
 	return day >= from.Format(time.DateOnly) && day <= through.Format(time.DateOnly), true
 }
 
-func (c Client) MerchantParcels(ctx context.Context, merchant, token string, from, through time.Time) ([]MerchantParcel, error) {
+// Exact six-state branch-received filter supplied by the merchant from Anousith.
+// This is distinct from requested (creation date) and the all-activity query.
+var branchReceivedStates = []string{"TRANSIT_TO_DEST_BRANCH", "TRANSIT_TO_ORIGIN_BRANCH", "DEST_BRANCH_RECEIVED_FORWARD", "ORIGIN_BRANCH_RECEIVED_BACKWARD", "DEST_BRANCH_RECEIVED_BACKWARD", "ORIGIN_BRANCH_RECEIVED_FORWARD"}
+
+func isBranchReceivedState(s string) bool {
+	for _, v := range branchReceivedStates {
+		if s == v {
+			return true
+		}
+	}
+	return false
+}
+
+func (c Client) merchantBranchActivity(ctx context.Context, merchant, token string, id int64, from, through time.Time, all []MerchantParcel) ([]MerchantParcel, error) {
+	// Build a fresh authoritative filtered result; never use cached all-history
+	// counts as the source for this period's active parcels.
+	rows := []MerchantParcel{}
+	byID, byTracking := map[string]int{}, map[string]string{}
+	for _, r := range all {
+		if isBranchReceivedState(r.ItemStatus) {
+			continue
+		}
+		byID[r.ID.String()] = len(rows)
+		if r.TrackingID != "" {
+			byTracking[r.TrackingID] = r.ID.String()
+		}
+		rows = append(rows, r)
+	}
+	seen := map[string]bool{}
+	skip, total := 0, -1
+	for i := 0; i < merchantInboxPageLimit; i++ {
+		page, e := c.merchantRangedPage(ctx, token, id, skip, from, through, branchReceivedStates...)
+		if e != nil {
+			return all, e
+		}
+		if total < 0 {
+			total = *page.Total
+		} else if total != *page.Total {
+			return all, Unavailable
+		}
+		for _, r := range page.Data {
+			if r.Customer.ID.String() != merchant {
+				return nil, Unauthorized
+			}
+			rid := r.ID.String()
+			n, err := strconv.ParseInt(rid, 10, 64)
+			inRange, known := parcelReceivedInRange(r.OriginReceiveDate, from, through)
+			if err != nil || n <= 0 || r.TrackingID == "" || !isBranchReceivedState(r.ItemStatus) || !known || !inRange || seen[rid] || r.RequestedOnly || r.StatusOnly {
+				return all, Unavailable
+			}
+			seen[rid] = true
+			if other := byTracking[r.TrackingID]; other != "" && other != rid {
+				return all, Unavailable
+			}
+			byTracking[r.TrackingID] = rid
+			if pos, ok := byID[rid]; ok {
+				if rows[pos].TrackingID != "" && rows[pos].TrackingID != r.TrackingID {
+					return all, Unavailable
+				}
+				rows[pos] = r
+			} else {
+				byID[rid] = len(rows)
+				rows = append(rows, r)
+			}
+		}
+		skip += len(page.Data)
+		if skip == total {
+			return rows, nil
+		}
+	}
+	return all, Unavailable
+}
+
+func (c Client) MerchantParcels(ctx context.Context, merchant, token string, from, through time.Time, verifyBranch ...bool) ([]MerchantParcel, error) {
 	id, e := strconv.ParseInt(merchant, 10, 64)
 	if e != nil || id <= 0 || token == "" {
 		return nil, Unauthorized
@@ -469,6 +543,13 @@ func (c Client) MerchantParcels(ctx context.Context, merchant, token string, fro
 						}
 					}
 				}
+			}
+			if len(verifyBranch) > 0 && verifyBranch[0] {
+				filtered, err := c.merchantBranchActivity(scan, merchant, token, id, from, through, rows)
+				if err != nil {
+					return filtered, &InboxFailure{Stage: "accepted", Cause: err}
+				}
+				return filtered, nil
 			}
 			return rows, nil
 		}

@@ -100,3 +100,45 @@ func TestRedispatchSplitConservesQuantityAndNoAccountingSideEffects(t *testing.T
 		}
 	}
 }
+
+func TestCarrierRekeyRequiresActualHandoffAndPendingOriginal(t *testing.T) {
+	now := time.Now()
+	o := testCarrierOrder(uuid.NewString())
+	o.CarrierSubmittedAt = &now
+	o.DispatchHandoffAt = &now
+	o.Origin = "manual"
+	o.FulfillmentStatus = "shipping"
+	o.CarrierSyncState = "synced"
+	o.CarrierMerchant = "123"
+	o.CarrierParcelID = "100"
+	o.DeliveryTracking = "8260000000001"
+	o.CarrierTrackingStatus = "REQUESTED"
+	o.DeliveryCourier = "Anousith Express"
+	link := db.AnousithShipment{AccountID: o.AccountID, OrderID: o.ID, Merchant: o.CarrierMerchant, Tracking: o.DeliveryTracking, CarrierStatus: "REQUESTED"}
+	if !carrierRekeyEvidence(o, link) || associationKind(o, link) != "carrier_rekey" {
+		t.Fatal("actual handoff cannot be reconciled")
+	}
+	noHandoff := o
+	noHandoff.DispatchHandoffAt = nil
+	if carrierRekeyEvidence(noHandoff, link) {
+		t.Fatal("unhanded bill eligible")
+	}
+	confirmed := o
+	confirmed.CarrierOriginReceivedAt = &now
+	if carrierRekeyEvidence(confirmed, link) {
+		t.Fatal("already acknowledged original eligible")
+	}
+	foreign := link
+	foreign.Merchant = "other"
+	if carrierRekeyEvidence(o, foreign) {
+		t.Fatal("foreign carrier eligible")
+	}
+	settled := o
+	settled.CODRecordedGrossLAK = 100
+	if carrierRekeyEvidence(settled, link) {
+		t.Fatal("already settled original eligible")
+	}
+	if carrierRedispatchEvidence(o, link) {
+		t.Fatal("rekey must not authorize COD advance")
+	}
+}

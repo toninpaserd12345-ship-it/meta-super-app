@@ -13,8 +13,7 @@ import (
 // the local sales date window. An empty inbox cache cannot hide a verified parcel.
 type CarrierRegisterRow struct {
 	InboxParcel
-	ObservedAt     time.Time `json:"observedAt"`
-	ParentTracking string    `json:"parentTracking,omitempty"`
+	ObservedAt time.Time `json:"observedAt"`
 }
 type CarrierRegisterResult struct {
 	Rows      []CarrierRegisterRow `json:"rows"`
@@ -92,6 +91,7 @@ func (u *Anousith) CarrierRegister(ctx context.Context, a string) (CarrierRegist
 				row.LinkedOrderNumber = ref.OrderNumber
 				row.BillSource = "carrier_replacement"
 				row.ParentTracking = child.ParentTracking
+				row.AssociationKind = child.AssociationKind
 				if child.LastCheckedAt != nil && child.LastCheckedAt.After(row.ObservedAt) && child.CurrentStatus != "" {
 					row.ItemStatus = child.CurrentStatus
 					row.ObservedAt = *child.LastCheckedAt

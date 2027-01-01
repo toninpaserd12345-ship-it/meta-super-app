@@ -123,3 +123,26 @@ assert.match(register,/!props.posOnly&&can\('analytics:read'\)/)
 assert.match(source,/:pos-only="posReceiptHistory"/)
 assert.match(readFileSync(new URL('../pages/pos.vue',import.meta.url),'utf8'),/query:\{view:'bills',origin:'pos'\}/)
 console.log('PASS POS receipt history scopes POS sales, suppresses carrier and COD requests, direct receipt navigation')
+
+const {linkedCarrierOrder,carrierReceiptState,carrierHandoffRows}=billExports
+const handed={...linkedSales,dispatchHandoffAt:'2027-01-01T01:00:00Z',carrierParcelId:'same'}
+const realParcel={...parcels[0],itemStatus:'TRANSIT_TO_DEST_BRANCH',originReceiveDate:'2027-01-01T03:00:00Z'}
+assert.equal(linkedCarrierOrder(realParcel,[handed]),handed)
+assert.equal(linkedCarrierOrder({...realParcel,trackingId:'OTHER'},[handed]),undefined)
+assert.equal(linkedCarrierOrder({...realParcel,_id:'different'},[handed]),undefined)
+assert.equal(linkedCarrierOrder({...realParcel,billSource:'carrier_replacement'},[handed]),undefined)
+assert.equal(carrierReceiptState(realParcel),'confirmed')
+assert.equal(carrierReceiptState({itemStatus:'REQUESTED'}),'waiting')
+assert.equal(carrierReceiptState({itemStatus:'LOCKED'}),'unverified')
+assert.equal(carrierReceiptState(undefined),'unverified')
+assert.equal(carrierHandoffRows([handed], [realParcel], '2027-01-01',s=>s.slice(0,10))[0].state,'confirmed')
+assert.equal(carrierHandoffRows([handed], [], '2027-01-01',s=>s.slice(0,10))[0].state,'unverified')
+assert.equal(carrierHandoffRows([{...handed,dispatchHandoffAt:undefined}], [realParcel], '2027-01-01',s=>s.slice(0,10)).length,0)
+console.log('PASS handoff counts use verified branch receipt dates and exact order/parcel tracking')
+
+const rekeyed={...realParcel,trackingId:'8260000000009',billSource:'carrier_replacement',associationKind:'carrier_rekey',parentTracking:handed.deliveryTracking,allocations:[{orderItemId:'item-1',quantity:2}]}
+const twoItems={...handed,items:[{id:'item-1',quantity:2}]}
+assert.equal(carrierHandoffRows([twoItems],[rekeyed],'2027-01-01',s=>s.slice(0,10))[0].state,'confirmed')
+assert.equal(carrierHandoffRows([twoItems],[realParcel,rekeyed],'2027-01-01',s=>s.slice(0,10))[0].state,'unverified')
+assert.equal(carrierHandoffRows([twoItems],[{...rekeyed,allocations:[{orderItemId:'item-1',quantity:1}]}],'2027-01-01',s=>s.slice(0,10))[0].state,'unverified')
+console.log('PASS rekeyed carrier bills reconcile only fully acknowledged allocations; duplicate originals flagged')

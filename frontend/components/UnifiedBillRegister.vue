@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {businessDateKey,formatBusinessDateTime} from '~/utils/business-time'
 import {carrierStatusLabels} from '~/utils/carrier-status'
-import {billSearch,unifiedBills,billStage,unifiedVisibleBill,salesHistoryOrders,type BillStage,type CarrierBill,type CODBill,type BillRow} from '~/utils/unified-bills'
+import {billSearch,unifiedBills,billStage,unifiedVisibleBill,salesHistoryOrders,linkedCarrierOrder,carrierHandoffRows,type BillStage,type CarrierBill,type CODBill,type BillRow} from '~/utils/unified-bills'
 import {openParcelLabels,closeParcelLabels,uniqueLabels,eligibleCarrierLabel,validCarrierTracking,type ParcelLabel} from '~/utils/parcel-label'
 import type {Order} from '~/types/automation'
 const BillLink=resolveComponent('NuxtLink')
@@ -14,6 +14,7 @@ const allowedCOD=computed(()=>!props.posOnly&&can('analytics:read')&&can('settin
 const today=businessDateKey(),from=ref(new Date(Date.parse(today)-30*86400000).toISOString().slice(0,10)),through=ref(today)
 const appliedFrom=ref(from.value),appliedThrough=ref(through.value)
 const parcels=shallowRef<CarrierBill[]>([]),batches=shallowRef<CODBill[]>([]),carrierIssue=ref(false),codIssue=ref(false),partial=ref(false),busy=ref(false),loaded=ref(false),fetchedAt=ref('')
+const scope=ref<'activity'|'history'>('activity'),receivedDay=ref(''),handoffDay=ref(today),handoffOpen=ref(false),handoffFilter=ref('all')
 const search=ref(''),kind=ref(props.posOnly?'order':'all'),carrier=ref('all'),stage=ref<BillStage>('all'),limit=ref(50),detail=ref<CarrierBill|null>(null)
 // Preserve the user's list context, not selected parcels or payment actions.
 useListViewMemory(props.posOnly?'pos-receipts':'unified-bills',()=>({search:search.value,kind:kind.value,carrier:carrier.value,stage:stage.value,from:appliedFrom.value,through:appliedThrough.value,today}),state=>{
@@ -27,15 +28,15 @@ const dateValid=computed(()=>!!from.value&&!!through.value&&through.value<=today
 async function load(refresh=false){
  const workspace=activeAccount.value?.id;if(!workspace||!dateValid.value||busy.value)return
  const key=++revision;busy.value=true;loaded.value=false;carrierIssue.value=false;codIssue.value=false;partial.value=false;fetchedAt.value='';parcels.value=[];batches.value=[]
- const start=from.value,end=through.value;appliedFrom.value=start;appliedThrough.value=end;limit.value=50
+ const start=from.value,end=through.value,carrierScope=scope.value;appliedFrom.value=start;appliedThrough.value=end;limit.value=50
  const headers={'X-Packdee-Workspace':workspace}
  const results=await Promise.allSettled([
-  allowedCarrier.value?$fetch<{rows:CarrierBill[];partial?:boolean;fetchedAt?:string}>('/api/anousith/history',{query:{register:'1'},headers,retry:0}):Promise.resolve(null),
+  allowedCarrier.value?$fetch<{rows:CarrierBill[];partial?:boolean;fetchedAt?:string;from?:string;through?:string}>(carrierScope==='history'?'/api/anousith/history':'/api/anousith/inbox',{query:carrierScope==='history'?{register:'1'}:{from:start,through:end,refresh:'1'},headers,retry:0}):Promise.resolve(null),
   allowedCOD.value?$fetch<{items:CODBill[]}>('/api/proxy/api/v1/orders/cod-remittances',{headers,retry:0}):Promise.resolve(null)
  ])
  if(key!==revision||workspace!==activeAccount.value?.id)return
  const p=results[0]!,c=results[1]!
- if(p.status==='fulfilled'&&p.value){parcels.value=p.value.rows||[];partial.value=!!p.value.partial;fetchedAt.value=p.value.fetchedAt||''}else if(p.status==='rejected')carrierIssue.value=true
+ if(p.status==='fulfilled'&&p.value){parcels.value=p.value.rows||[];partial.value=!!p.value.partial||!p.value.fetchedAt;fetchedAt.value=p.value.fetchedAt||''}else if(p.status==='rejected')carrierIssue.value=true
  if(c.status==='fulfilled'&&c.value)batches.value=c.value.items||[];else if(c.status==='rejected')codIssue.value=true
  loaded.value=true;busy.value=false
 }
@@ -44,12 +45,18 @@ watch(()=>activeAccount.value?.id,()=>{revision++;busy.value=false;loaded.value=
 onBeforeUnmount(()=>{revision++})
 watch([kind,search,carrier,stage],()=>{limit.value=50})
 watch(kind,()=>{stage.value='all'})
+watch(scope,()=>{receivedDay.value='';stage.value='all';revision++;busy.value=false;void load()})
 const inRange=(d:string)=>{const day=businessDateKey(d);return !!day&&day>=appliedFrom.value&&day<=appliedThrough.value}
 const scopedOrders=computed(()=>salesHistoryOrders(props.orders,activeAccount.value?.id,!!props.posOnly))
 const rows=computed(()=>unifiedBills(props.orderError?[]:scopedOrders.value.filter(o=>inRange(o.createdAt)),allowedCarrier.value?parcels.value:[],allowedCOD.value?batches.value.filter(b=>inRange(b.transferredAt)):[]))
 const rowCarrier=(r:BillRow)=>r.kind==='order'?r.order.deliveryCourier||'':r.kind==='parcel'?'Anousith Express':r.batch.provider
 const carriers=computed(()=>[...new Set(rows.value.map(rowCarrier).filter(Boolean))].sort())
-const baseRows=computed(()=>rows.value.filter(r=>unifiedVisibleBill(r,kind.value,rows.value)&&(carrier.value==='all'||rowCarrier(r)===carrier.value)&&billSearch(r,search.value)))
+const localOrder=(p:CarrierBill)=>linkedCarrierOrder(p,scopedOrders.value)
+const localProducts=(p:CarrierBill)=>localOrder(p)?.items||[]
+const handoffRows=computed(()=>carrierHandoffRows(scopedOrders.value,scope.value==='activity'?parcels.value:[],handoffDay.value,businessDateKey))
+const handoffCounts=computed(()=>Object.fromEntries(['all','confirmed','waiting','unverified'].map(k=>[k,handoffRows.value.filter(r=>k==='all'||r.state===k).length])))
+const handoffVisible=computed(()=>handoffRows.value.filter(r=>handoffFilter.value==='all'||r.state===handoffFilter.value))
+const baseRows=computed(()=>rows.value.filter(r=>unifiedVisibleBill(r,kind.value,rows.value)&&(carrier.value==='all'||rowCarrier(r)===carrier.value)&&(!receivedDay.value||r.kind==='parcel'&&!!r.parcel.originReceiveDate&&businessDateKey(r.parcel.originReceiveDate)===receivedDay.value)&&(billSearch(r,search.value)||r.kind==='parcel'&&localProducts(r.parcel).some(i=>[i.productName,i.productCode,i.color,i.size].some(v=>String(v||'').toLowerCase().includes(search.value.trim().toLowerCase()))))))
 const stageCounts=computed(()=>Object.fromEntries(stageOptions.value.map(o=>[o.value,baseRows.value.filter(r=>o.value==='all'||billStage(r)===o.value).length])))
 const filtered=computed(()=>baseRows.value.filter(r=>stage.value==='all'||billStage(r)===stage.value))
 const visible=computed(()=>filtered.value.slice(0,limit.value))
@@ -98,12 +105,12 @@ const sourceLink=(p:CarrierBill)=>({path:'/orders/carrier-inbox',query:{from:app
 <template>
  <section class="bill-register" data-testid="unified-bill-register">
   <nav v-if="!posOnly" class="bill-stages" :aria-label="t('ສະຖານະບິນ','สถานะบิล','Bill status')">
-   <button v-for="option in stageOptions" :key="option.value" type="button" :aria-pressed="stage===option.value" @click="stage=option.value">{{option.label}} · {{stageCounts[option.value]||0}}</button>
+   <button v-for="option in stageOptions" :key="option.value" type="button" :aria-pressed="stage===option.value" @click="stage=option.value">{{option.label}} · {{busy||!loaded||allowedCarrier&&(carrierIssue||partial)?'—':stageCounts[option.value]||0}}</button>
   </nav>
   <div class="bill-controls" :class="{'pos-receipt-controls':posOnly}">
    <input v-model="search" type="search" :aria-label="t('ຄົ້ນຫາບິນ','ค้นหาบิล','Search bills')" :placeholder="t('ເລກບິນ, Tracking, ເບີໂທ','เลขบิล Tracking เบอร์โทร','Bill, tracking, phone')"/>
    <button type="button" class="icon-refresh" :aria-label="t('ໂຫຼດໃໝ່','รีเฟรช','Refresh')" :disabled="busy||!dateValid" @click="emit('refreshOrders');load(true)"><v-icon icon="mdi-refresh" size="20"/></button>
-   <details class="bill-period"><summary><v-icon icon="mdi-calendar-range" size="18"/> {{t('ໃບຂາຍ / COD','ใบขาย / COD','Sales / COD')}} · {{appliedFrom}} – {{appliedThrough}} <v-icon icon="mdi-chevron-down" size="18"/></summary>
+   <details class="bill-period"><summary><v-icon icon="mdi-calendar-range" size="18"/> {{t('ຊ່ວງວັນທີ','ช่วงวันที่','Date range')}} · {{appliedFrom}} – {{appliedThrough}} <v-icon icon="mdi-chevron-down" size="18"/></summary>
     <div class="bill-date-controls">
      <label>{{t('ຈາກວັນທີ','ตั้งแต่','From')}}<input v-model="from" type="date" :max="today"/></label>
      <label>{{t('ເຖິງວັນທີ','ถึง','Through')}}<input v-model="through" type="date" :min="from" :max="today"/></label>
@@ -115,7 +122,22 @@ const sourceLink=(p:CarrierBill)=>({path:'/orders/carrier-inbox',query:{from:app
    <select v-if="!posOnly" v-model="carrier" :aria-label="t('ຂົນສົ່ງ','ขนส่ง','Carrier')"><option value="all">{{t('ທຸກຂົນສົ່ງ','ทุกขนส่ง','All carriers')}}</option><option v-for="c in carriers" :key="c" :value="c">{{c}}</option></select>
   </div>
 
-  <p v-if="!posOnly&&allowedCarrier" class="bill-message">{{t('ສະຖານະພັດສະດຸຈາກ Anousith ທຸກວັນ · ບໍ່ອີງສະຖານະແພັກ','สถานะพัสดุจาก Anousith ทุกวัน ไม่อิงสถานะแพ็ก','Carrier statuses from Anousith, all dates, separate from packing')}} · <NuxtLink to="/orders/carrier-history">{{t('ດຶງປະຫວັດໃໝ່','อัปเดตประวัติขนส่ง','Refresh carrier history')}}</NuxtLink></p>
+  <div v-if="!posOnly&&allowedCarrier" class="bill-workflow">
+   <div class="bill-mode"><button type="button" :aria-pressed="scope==='activity'" @click="scope='activity'">{{t('ບິນຕາມຊ່ວງວັນ','บิลตามช่วงวันที่','Current activity')}}</button><button type="button" :aria-pressed="scope==='history'" @click="scope='history'">{{t('ປະຫວັດທັງໝົດ','ประวัติทั้งหมด','All history')}}</button></div>
+   <small v-if="scope==='history'">{{t('ປະຫວັດຕາມການ Sync ຄັ້ງຫຼ້າສຸດ','ประวัติจากการซิงค์ครั้งล่าสุด','History from last synchronization')}} · <NuxtLink to="/orders/carrier-history">{{t('ດຶງປະຫວັດ','อัปเดตประวัติ','Refresh history')}}</NuxtLink></small>
+   <template v-else>
+    <small>{{t('ສະຖານະຈາກ Anousith · ບໍ່ແມ່ນສະຖານະແພັກ','สถานะจริงจาก Anousith ไม่ใช่สถานะแพ็ก','Anousith activity, separate from packing')}} <template v-if="fetchedAt">· {{formatBusinessDateTime(fetchedAt)}}</template></small>
+    <label class="bill-receive-date">{{t('ວັນທີສາຂາຮັບ','วันที่สาขารับ','Branch receipt date')}}<input v-model="receivedDay" type="date" :min="appliedFrom" :max="appliedThrough"/><button type="button" @click="receivedDay=receivedDay?'':appliedThrough">{{receivedDay?t('ລ້າງ','ล้าง','Clear'):t('ມື້ສຸດທ້າຍ','วันสุดท้าย','Last day')}}</button></label>
+    <button class="bill-action" type="button" @click="handoffOpen=!handoffOpen">{{t('ກວດຍອດສົ່ງມອບ','กระทบยอดส่งมอบ','Handoff reconciliation')}} <v-icon :icon="handoffOpen?'mdi-chevron-up':'mdi-chevron-down'" size="18"/></button>
+    <section v-if="handoffOpen" class="handoff-panel">
+     <label class="bill-receive-date">{{t('ວັນສົ່ງມອບຈາກຮ້ານ','วันที่ร้านส่งมอบ','Shop handoff date')}}<input v-model="handoffDay" type="date" :max="today"/></label>
+     <small>{{t('ທຽບບິນທີ່ຮ້ານສົ່ງມອບຈິງ ກັບຫຼັກຖານສາຂາ. ບິນໃໝ່ທີ່ຂົນສົ່ງຂຶ້ນເອງຕ້ອງກວດເລກກ່ອນ.','เทียบเฉพาะบิลที่ร้านส่งมอบจริงกับหลักฐานรับของของสาขา บิลที่ขนส่งคีย์ใหม่ต้องตรวจเลขก่อนเชื่อม','Compare actual shop handoff to branch acknowledgment. Verify carrier-rekeyed bills before linking.')}}</small>
+     <div class="bill-mode"><button v-for="opt in [{key:'all',label:t('ສົ່ງມອບ','ส่งมอบ','Handed over')},{key:'confirmed',label:t('ຮັບຢືນຢັນ','รับยืนยัน','Acknowledged')},{key:'waiting',label:t('ລໍຢືນຢັນ','รอยืนยัน','Waiting')},{key:'unverified',label:t('ຕ້ອງກວດ','ต้องตรวจ','Review')}]" :key="opt.key" type="button" :aria-pressed="handoffFilter===opt.key" @click="handoffFilter=opt.key">{{opt.label}} · {{orderPending||orderError?'—':handoffCounts[opt.key]}}</button></div>
+     <article v-for="row in handoffVisible" :key="row.order.id" class="handoff-row"><div><strong>{{row.order.deliveryTracking}}</strong><small>{{row.order.orderNumber}} · {{row.order.items.map(i=>[i.productName,i.color,i.size].filter(Boolean).join(' / ')+' ×'+i.quantity).join(', ')}}</small><small v-if="row.parcel?.originReceiveDate">{{formatBusinessDateTime(row.parcel.originReceiveDate)}}</small><small v-for="p in row.replacements" :key="p.trackingId">{{t('ບິນໃໝ່','บิลใหม่','New bill')}}: {{p.trackingId}} · {{parcelStatus(p)}}</small><NuxtLink v-if="row.state!=='confirmed'&&can('orders:update')" :to="{path:'/orders/redispatch',query:{order:row.order.id}}">{{t('ເຊື່ອມບິນໃໝ່','เชื่อมบิลใหม่','Match rekeyed bill')}}</NuxtLink></div><button type="button" class="bill-action" @click="emit('openOrder',row.order)">{{t('ເບິ່ງ','ดู','View')}}</button></article>
+     <NuxtLink to="/orders/carrier-history" class="bill-action">{{t('ກວດບິນທີ່ຂົນສົ່ງຂຶ້ນເອງ','ตรวจบิลที่ขนส่งคีย์เอง','Review external carrier bills')}}</NuxtLink>
+    </section>
+   </template>
+  </div>
   <p v-if="carrierIssue||partial" role="alert" class="bill-warning">{{t('ຂໍ້ມູນ Anousith ຍັງບໍ່ຄົບ. ກວດການເຊື່ອມຕໍ່ ຫຼືໂຫຼດໃໝ່.','ข้อมูล Anousith ยังไม่ครบ ตรวจการเชื่อมต่อหรือโหลดใหม่','Anousith data is incomplete. Check the connection or reload.')}}</p>
   <p v-if="codIssue||orderError" role="alert" class="bill-warning">{{t('ຂໍ້ມູນ Packdee ບາງສ່ວນໂຫຼດບໍ່ໄດ້','ข้อมูล Packdee บางส่วนโหลดไม่ได้','Some Packdee records could not be loaded.')}}</p>
   <p v-if="!posOnly&&(!allowedCarrier||!allowedCOD)" class="bill-message">{{t('ສະແດງສະເພາະບິນຕາມສິດຂອງເຈົ້າ','แสดงเฉพาะบิลที่คุณมีสิทธิ์ดู','Showing bill types you have access to.')}}</p>
@@ -136,6 +158,8 @@ const sourceLink=(p:CarrierBill)=>({path:'/orders/carrier-inbox',query:{from:app
      <div class="bill-headline"><strong>{{rowTitle(r)}}</strong><span class="bill-stage" :data-stage="billStage(r)">{{posOnly&&r.kind==='order'?paymentStatus(r.order):rowStatus(r)}}</span></div>
      <small>{{typeLabel(r.kind)}} · {{r.kind==='order'?r.order.orderNumber:r.kind==='parcel'?r.parcel.trackingId||r.parcel._id:r.batch.provider}}<template v-if="r.kind==='parcel'"> · {{parcelSource(r.parcel)}}<template v-if="r.parcel.linkedOrderNumber"> · {{r.parcel.linkedOrderNumber}}</template></template></small>
      <template v-if="r.kind==='parcel'">
+      <small v-if="localProducts(r.parcel).length">{{localProducts(r.parcel).map(i=>[i.productName,i.color,i.size].filter(Boolean).join(' / ')+' ×'+i.quantity).join(', ')}}</small>
+      <small v-if="r.parcel.originReceiveDate">{{t('ສາຂາຮັບ','สาขารับ','Branch received')}} · {{formatBusinessDateTime(r.parcel.originReceiveDate)}}</small>
       <small v-if="r.parcel.parentTracking">{{t('ຈາກບິນເດີມ','จากบิลเดิม','Original parcel')}} · {{r.parcel.parentTracking}}</small>
       <small v-if="r.parcel.observedAt">{{t('ກວດລ່າສຸດ','ตรวจล่าสุด','Last verified')}} · {{formatBusinessDateTime(r.parcel.observedAt)}}</small>
       <small v-if="r.parcel.receiverName||r.parcel.receiverPhone">{{[r.parcel.receiverName,r.parcel.receiverPhone].filter(Boolean).join(' · ')}}</small>
@@ -158,6 +182,7 @@ const sourceLink=(p:CarrierBill)=>({path:'/orders/carrier-inbox',query:{from:app
      <div class="detail-section"><small>{{t('ຜູ້ຮັບ','ผู้รับ','Recipient')}}</small><strong>{{detail.receiverName||'—'}}</strong><span>{{detail.receiverPhone||'—'}}</span></div>
      <div class="detail-section detail-money"><div><span>{{t('ຄ່າບໍລິການ','ค่าบริการ','Carrier fee')}}</span><b>{{detail.statusOnly||detail.requestedOnly?'—':money(detail.packagePrice)}}</b></div><div><span>COD</span><strong>{{parcelCOD(detail)}}</strong></div></div>
      <div class="detail-section"><small>{{t('ສະຖານະ','สถานะ','Status')}}</small><strong>{{parcelStatus(detail)}}</strong><span v-if="String(detail.isCod)==='1'">{{linkedPayment(detail)}}</span></div>
+     <div v-if="localOrder(detail)" class="detail-section"><small>{{t('ສິນຄ້າ Packdee','สินค้า Packdee','Packdee items')}}</small><span v-for="i in localProducts(detail)" :key="i.id">{{[i.productName,i.productCode,i.color,i.size].filter(Boolean).join(' / ')}} ×{{i.quantity}}</span><button type="button" class="bill-action" @click="emit('openOrder',localOrder(detail)!);detail=null">{{t('ເບິ່ງອໍເດີ','ดูออเดอร์','Open order')}}</button></div>
      <div class="detail-section"><small>{{parcelSource(detail)}}</small><span v-if="detail.linkedOrderNumber">{{detail.linkedOrderNumber}}</span></div>
      <p v-if="detail.statusOnly||detail.requestedOnly" class="bill-warning">{{t('ຂໍ້ມູນຍັງບໍ່ຄົບ','ข้อมูลยังไม่ครบ','Carrier data is incomplete')}}</p>
      <a v-if="parcelURL(detail)" class="official-bill" :href="parcelURL(detail)" target="_blank" rel="noopener noreferrer">{{t('ເປີດບິນທາງການ Anousith','เปิดบิลทางการ Anousith','Open official Anousith bill')}} <v-icon icon="mdi-open-in-new" size="16"/></a>
@@ -176,4 +201,5 @@ const sourceLink=(p:CarrierBill)=>({path:'/orders/carrier-inbox',query:{from:app
 @media(min-width:651px){.bill-controls>input{grid-column:1;grid-row:1}.bill-controls>.icon-refresh{grid-column:2;grid-row:1}.bill-controls>select:first-of-type{grid-column:3;grid-row:1}.bill-controls>select:last-of-type{grid-column:4;grid-row:1}.bill-period{grid-row:2;grid-column:1/-1}}
 @media(max-width:650px){.bill-controls{grid-template-columns:repeat(2,minmax(0,1fr)) 44px}.bill-controls>input{grid-column:1/3;grid-row:1}.bill-controls>.icon-refresh{grid-column:3;grid-row:1}.bill-period{grid-column:1/-1;grid-row:2}.bill-controls>select:first-of-type{grid-column:1;grid-row:3}.bill-controls>select:last-of-type{grid-column:2/4;grid-row:3}}
 @media(min-width:651px){.bill-controls.pos-receipt-controls{grid-template-columns:minmax(0,1fr) 44px}}
+.bill-workflow,.handoff-panel{display:grid;gap:8px;min-width:0}.bill-mode{display:flex;gap:6px;overflow-x:auto}.bill-mode button{min-height:40px;padding:6px 12px;flex:0 0 auto;border:1px solid var(--color-border-subtle);border-radius:8px;font-size:13px;background:var(--color-surface);color:var(--color-text-secondary)}.bill-mode button[aria-pressed=true]{background:var(--color-primary);color:white}.bill-receive-date{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px}.bill-receive-date input{min-height:40px;border:1px solid var(--color-border-subtle);border-radius:8px;padding:6px}.bill-receive-date button{color:var(--color-primary);min-height:40px}.handoff-panel{padding:12px;border:1px solid var(--color-border-subtle);border-radius:12px;background:var(--color-surface)}.handoff-row{display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid var(--color-border-subtle);padding:8px 0}.handoff-row div{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}.handoff-row small,.handoff-panel small,.bill-workflow small{color:var(--color-text-secondary);font-size:12px}
 </style>

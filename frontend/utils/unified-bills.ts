@@ -1,5 +1,5 @@
 import type {Order} from '~/types/automation'
-export type CarrierBill={_id?:string|number;trackingId:string;itemName?:string;receiverName?:string;receiverPhone?:string;itemStatus?:string;isCod?:number|string;isBackward?:number;requestedOnly?:boolean;statusOnly?:boolean;itemValueKIP?:number|null;itemValueTHB?:number|null;itemValueUSD?:number|null;packagePrice?:number|null;charge_on_shop?:number|null;dest_delivery_price?:number|null;width?:number|null;weight?:number|null;linkedOrderId?:string;linkedOrderNumber?:string;billSource?:string;observedAt?:string;parentTracking?:string;createdDate?:string;originReceiveDate?:string;destBranchId?:{branch_name:string};originBranchId?:{branch_name:string}}
+export type CarrierBill={_id?:string|number;trackingId:string;itemName?:string;receiverName?:string;receiverPhone?:string;itemStatus?:string;isCod?:number|string;isBackward?:number;requestedOnly?:boolean;statusOnly?:boolean;itemValueKIP?:number|null;itemValueTHB?:number|null;itemValueUSD?:number|null;packagePrice?:number|null;charge_on_shop?:number|null;dest_delivery_price?:number|null;width?:number|null;weight?:number|null;linkedOrderId?:string;linkedOrderNumber?:string;billSource?:string;observedAt?:string;parentTracking?:string;associationKind?:string;allocations?:{orderItemId:string;quantity:number}[];createdDate?:string;originReceiveDate?:string;destBranchId?:{branch_name:string};originBranchId?:{branch_name:string}}
 export type CODBill={id:string;provider:string;reference:string;transferredAt:string;grossLak:number;freightLak:number;feeLak:number;netLak:number;lines?:{orderId:string}[]}
 export type BillRow = {kind:'order';key:string;date:string;order:Order}|{kind:'parcel';key:string;date:string;parcel:CarrierBill}|{kind:'cod';key:string;date:string;batch:CODBill}
 export function unifiedBills(orders:Order[],parcels:CarrierBill[],batches:CODBill[]):BillRow[]{
@@ -40,4 +40,32 @@ export function unifiedVisibleBill(row:BillRow,kind:string,rows:BillRow[]):boole
 // A POS receipt history must never include delivery or other-channel bills.
 export function salesHistoryOrders(orders:Order[],workspace:string|undefined,posOnly:boolean):Order[]{
  return workspace?orders.filter(o=>o.accountId===workspace&&(!posOnly||o.origin==='pos')):[]
+}
+
+// Carrier evidence is authoritative. Internal order data is an enrichment,
+// not a replacement for the provider recipient, status, COD or timestamps.
+export function linkedCarrierOrder(p:CarrierBill, orders:Order[]):Order|undefined {
+ if(!p.linkedOrderId||!p.trackingId||p.billSource==='carrier_replacement')return
+ return orders.find(o=>o.id===p.linkedOrderId&&o.deliveryCourier==='Anousith Express'&&o.deliveryTracking===p.trackingId&&o.carrierSyncState==='synced'&&(!p._id||!o.carrierParcelId||String(p._id)===o.carrierParcelId))
+}
+export function carrierReceiptState(p:CarrierBill|undefined):'confirmed'|'waiting'|'unverified' {
+ if(!p)return 'unverified'
+ if(p.originReceiveDate&&!p.statusOnly&&!p.requestedOnly&&Number.isFinite(Date.parse(p.originReceiveDate)))return 'confirmed'
+ // A request is not an acknowledgment by the branch.
+ if(p.itemStatus==='REQUESTED')return 'waiting'
+ return 'unverified'
+}
+export function carrierHandoffRows(orders:Order[],parcels:CarrierBill[],day:string,dateKey:(date:string)=>string) {
+ return orders.filter(o=>o.deliveryCourier==='Anousith Express'&&o.carrierSyncState==='synced'&&o.deliveryTracking&&o.dispatchHandoffAt&&dateKey(o.dispatchHandoffAt)===day).map(order=>{
+  const parcel=parcels.find(p=>linkedCarrierOrder(p,[order])===order)
+  const replacements=parcels.filter(p=>p.linkedOrderId===order.id&&p.parentTracking===order.deliveryTracking&&p.associationKind==='carrier_rekey')
+  let state=carrierReceiptState(parcel)
+  if(replacements.length){
+   // If both old and new bills were accepted, flag the potential duplicate,
+   // never report two sales or two confirmed handoffs.
+   const complete=!!order.items?.length&&order.items.every(i=>replacements.filter(p=>carrierReceiptState(p)==='confirmed').reduce((n,p)=>n+(p.allocations||[]).filter(a=>a.orderItemId===i.id).reduce((m,a)=>m+a.quantity,0),0)===i.quantity)
+   state=state==='confirmed'?'unverified':complete?'confirmed':'unverified'
+  }
+  return {order,parcel,state,replacements}
+ })
 }

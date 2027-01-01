@@ -7,7 +7,7 @@ const {can,activeAccount}=useAuth(),{l}=useLocale(),route=useRoute()
 if(!can('orders:read'))throw createError({statusCode:403})
 const canAssociate=computed(()=>can('orders:update')&&can('settings:update'))
 type CarrierDetail={itemName:string;isCod:string|number;itemValueKIP?:number|null;itemValueTHB?:number|null;itemValueUSD?:number|null;packagePrice?:number|null;originBranchId?:{branch_name:string}}
-type Child={details?:CarrierDetail;allocatable?:Record<string,number>;id:string;tracking:string;parentTracking:string;receiverName:string;receiverPhone:string;destinationBranch:string;destinationAddress?:string;currentBranch?:string;currentBranchAddress?:string;routeObservedAt?:string;status:string;currentStatus?:string;currentFulfillment?:string;lastCheckedAt?:string;observedAt:string;items?:{orderItemId:string;quantity:number}[]}
+type Child={associationKind?:string;details?:CarrierDetail;allocatable?:Record<string,number>;id:string;tracking:string;parentTracking:string;receiverName:string;receiverPhone:string;destinationBranch:string;destinationAddress?:string;currentBranch?:string;currentBranchAddress?:string;routeObservedAt?:string;status:string;currentStatus?:string;currentFulfillment?:string;lastCheckedAt?:string;observedAt:string;items?:{orderItemId:string;quantity:number}[]}
 type RouteEvidence={tracking:string;previousBranch:string;previousAddress:string;destinationBranch:string;destinationAddress:string;observedAt:string;changed:boolean;addressReported:boolean;receiverName:string;receiverPhone:string;status:string}
 const routeEvidence=shallowRef<RouteEvidence>(),routeConfirm=ref(false),routeBusy=ref(false)
 const pickedTracking=computed(()=>typeof route.query.tracking==='string'?route.query.tracking:'')
@@ -58,7 +58,7 @@ async function checkTracking(refresh=true){
  problem.value='';preview.value=undefined;confirmed.value=false;busy.value=true
  try{if(refresh)await $fetch(base.value+'/anousith/selected-tracking',{method:'POST',body:{tracking:candidate},headers:headers(),retry:0});const p=await $fetch<Child>(base.value+'/anousith/redispatch-preview',{query:{tracking:candidate},headers:headers(),retry:0})
  if(n===revision&&workspace===activeAccount.value?.id&&candidate===exactTracking.value){preview.value=p;const possible=(order.value?.items||[]).filter(i=>available(i)>0);if(possible.length===1&&possible[0]&&available(possible[0])===1)quantities.value={[possible[0].id]:1}}
- }catch{if(n===revision)problem.value=l({lo:'ບໍ່ພົບ Tracking ໃໝ່ທີ່ໃຊ້ໄດ້. ດຶງປະຫວັດ Anousith ໃໝ່ ຫຼື ກວດບິນເດີມ.',th:'ไม่พบ Tracking ใหม่ที่ใช้ได้ ดึงประวัติ Anousith ล่าสุดหรือตรวจบิลเดิม',en:'New tracking is not eligible. Refresh carrier history or check the original return.'})}
+ }catch{if(n===revision)problem.value=l({lo:'ບໍ່ພົບ Tracking ໃໝ່ທີ່ໃຊ້ໄດ້. ດຶງປະຫວັດ Anousith ໃໝ່ ຫຼື ກວດບິນເດີມ.',th:'ไม่พบ Tracking ใหม่ที่ใช้ได้ ดึงประวัติ Anousith ล่าสุดหรือตรวจบิลเดิม',en:'New tracking is not eligible. Refresh carrier history or check the original handoff.'})}
  finally{busy.value=false}
 }
 async function checkRoute(candidate:string,refresh=true){
@@ -111,7 +111,7 @@ async function save(){
    </section>
    <AppWorkflowTabs v-if="canAssociate" v-model="mode" :items="modeItems" :label="l({lo:'ເລືອກວຽກ',th:'เลือกงาน',en:'Choose action'})" :disabled="saving||busy||routeBusy"/>
    <section v-if="canAssociate&&mode==='split'" class="surface">
-    <div class="section-heading"><div><small>{{l({lo:'ຂັ້ນຕອນ 1',th:'ขั้นตอน 1',en:'Step 1'})}}</small><h2>{{l({lo:'ເລືອກບິນລູກ',th:'เลือกบิลลูก',en:'Select replacement bill'})}}</h2></div></div>
+    <div class="section-heading"><div><small>{{l({lo:'ຂັ້ນຕອນ 1',th:'ขั้นตอน 1',en:'Step 1'})}}</small><h2>{{l({lo:'ເລືອກບິນລູກ',th:'เลือกบิลลูก',en:'Select rekeyed or replacement bill'})}}</h2></div></div>
     <p v-if="unlinkedUnits===0" class="done">{{l({lo:'ເຊື່ອມຈຳນວນຄົບແລ້ວ',th:'ผูกจำนวนครบแล้ว',en:'All original units allocated'})}}</p>
     <template v-else>
      <NuxtLink :to="historyLink" class="picker-link primary-picker"><span><v-icon icon="mdi-magnify" size="20"/> {{l({lo:'ເລືອກຈາກໃບຝາກ Anousith',th:'เลือกจากใบฝาก Anousith',en:'Choose carrier bill'})}}</span><v-icon icon="mdi-chevron-right" size="20"/></NuxtLink>

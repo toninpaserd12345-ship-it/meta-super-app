@@ -177,3 +177,41 @@ func TestMerchantTrackingDirectionEvidence(t *testing.T) {
 		t.Fatal("incorrect tracking direction evidence", e)
 	}
 }
+
+func TestMerchantBranchFilterUsesCapturedContract(t *testing.T) {
+	calls := 0
+	day := time.Date(2026, 12, 31, 0, 0, 0, 0, time.FixedZone("ICT", 7*3600))
+	c := Client{Transport: loginTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		var in struct {
+			OperationName, Query string
+			Variables            struct {
+				Where       map[string]any
+				Skip, Limit int
+				OrderBy     string
+			}
+		}
+		if e := json.NewDecoder(r.Body).Decode(&in); e != nil {
+			t.Fatal(e)
+		}
+		if in.OperationName != "itemsFinalCustomers" || in.Query != inboxRangeQuery || in.Variables.OrderBy != "originReceiveDate_DESC" || in.Variables.Where["customerId"] != float64(123) || in.Variables.Where["isDeleted"] != float64(0) || in.Variables.Where["originReceiveDate_gte"] != "2026-12-31" || in.Variables.Where["originReceiveDate_lt"] != "2027-01-01" || in.Variables.Limit != 100 || in.Variables.Skip != 0 {
+			t.Fatal("wrong activity query", in.Variables)
+		}
+		states, ok := in.Variables.Where["multipleItemStatus"].([]any)
+		if !ok || len(states) != len(branchReceivedStates) {
+			t.Fatal("missing carrier filter")
+		}
+		for i, v := range states {
+			if v != branchReceivedStates[i] {
+				t.Fatal("wrong carrier status", v)
+			}
+		}
+		body := `{"data":{"itemsFinalCustomers":{"total":1,"data":[{"_id":2,"trackingId":"8260000000002","itemStatus":"TRANSIT_TO_DEST_BRANCH","originReceiveDate":"2026-12-31T03:00:00Z","customerId":{"id_list":"123"}}]}}}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+	})}
+	old := []MerchantParcel{{ID: "1", TrackingID: "8260000000001", ItemStatus: "LOCKED"}, {ID: "2", TrackingID: "8260000000002", ItemStatus: "COMPLETED"}, {ID: "3", TrackingID: "8260000000003", ItemStatus: "TRANSIT_TO_DEST_BRANCH"}}
+	rows, e := c.merchantBranchActivity(context.Background(), "123", "fixture", 123, day, day, old)
+	if e != nil || calls != 1 || len(rows) != 2 || rows[1].TrackingID != "8260000000002" || rows[1].ItemStatus != "TRANSIT_TO_DEST_BRANCH" {
+		t.Fatalf("provider filter not authoritative: %v %v", rows, e)
+	}
+}

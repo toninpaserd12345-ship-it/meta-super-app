@@ -14,9 +14,12 @@ import (
 
 type InboxParcel struct {
 	carrier.MerchantParcel
-	LinkedOrderID     string `json:"linkedOrderId,omitempty"`
-	LinkedOrderNumber string `json:"linkedOrderNumber,omitempty"`
-	BillSource        string `json:"billSource"`
+	LinkedOrderID     string                     `json:"linkedOrderId,omitempty"`
+	LinkedOrderNumber string                     `json:"linkedOrderNumber,omitempty"`
+	BillSource        string                     `json:"billSource"`
+	ParentTracking    string                     `json:"parentTracking,omitempty"`
+	AssociationKind   string                     `json:"associationKind,omitempty"`
+	Allocations       []db.CarrierRedispatchItem `json:"allocations,omitempty"`
 }
 
 // A linked order alone is not proof that Packdee created the carrier bill.
@@ -138,7 +141,7 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 				}
 				return nil, &carrier.InboxFailure{Stage: "cooldown_read", Cause: err}
 			}
-			rows, err := u.api.MerchantParcels(ctx, session.Merchant, token, from, through)
+			rows, err := u.api.MerchantParcels(ctx, session.Merchant, token, from, through, true)
 			if errors.Is(err, carrier.Unauthorized) {
 				g.Model(&db.AnousithConnection{}).Where("account_id=? AND revision=?", a, session.Revision).Update("ciphertext", nil)
 			}
@@ -238,11 +241,23 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 	for _, link := range links {
 		byTracking[link.Tracking] = link.OrderID
 	}
+	var children []db.CarrierRedispatch
+	if e = g.Preload("Items", "account_id=?", a).Where("account_id=? AND merchant=?", a, session.Merchant).Find(&children).Error; e != nil {
+		return result, &carrier.InboxFailure{Stage: "link_lookup", Cause: e}
+	}
+	childByTracking := map[string]db.CarrierRedispatch{}
+	for _, child := range children {
+		childByTracking[child.Tracking] = child
+	}
 	// Fetch only lightweight order references for bills in this result window.
 	orderIDs := []string{}
 	seenOrders := map[string]bool{}
 	for _, row := range rows {
-		if id := byTracking[row.TrackingID]; id != "" && !seenOrders[id] {
+		id := byTracking[row.TrackingID]
+		if id == "" {
+			id = childByTracking[row.TrackingID].OrderID
+		}
+		if id != "" && !seenOrders[id] {
 			seenOrders[id] = true
 			orderIDs = append(orderIDs, id)
 		}
@@ -273,11 +288,26 @@ func (u *Anousith) Inbox(ctx context.Context, a string, from, through time.Time,
 			link = byTracking[row.TrackingID]
 		}
 		ref := orderRefs[link]
+		if ref == nil || ref.DeliveryCourier != "Anousith Express" || ref.CarrierMerchant != session.Merchant || ref.CarrierParcelID != row.ID.String() || ref.DeliveryTracking != row.TrackingID {
+			ref = nil
+			link = ""
+		}
 		orderNumber := ""
 		if ref != nil {
 			orderNumber = ref.OrderNumber
 		}
-		result.Rows = append(result.Rows, InboxParcel{MerchantParcel: row, LinkedOrderID: link, LinkedOrderNumber: orderNumber, BillSource: carrierBillSource(row, ref, session.Merchant, link)})
+		entry := InboxParcel{MerchantParcel: row, LinkedOrderID: link, LinkedOrderNumber: orderNumber, BillSource: carrierBillSource(row, ref, session.Merchant, link)}
+		if child := childByTracking[row.TrackingID]; link == "" && child.ID != "" && child.ParcelID == row.ID.String() && !row.RequestedOnly {
+			if parent := orderRefs[child.OrderID]; parent != nil && parent.CarrierMerchant == session.Merchant && parent.DeliveryCourier == "Anousith Express" && parent.DeliveryTracking == child.ParentTracking {
+				entry.LinkedOrderID = parent.ID
+				entry.LinkedOrderNumber = parent.OrderNumber
+				entry.BillSource = "carrier_replacement"
+				entry.ParentTracking = child.ParentTracking
+				entry.AssociationKind = child.AssociationKind
+				entry.Allocations = child.Items
+			}
+		}
+		result.Rows = append(result.Rows, entry)
 	}
 	return result, nil
 }
