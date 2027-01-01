@@ -62,7 +62,7 @@ onMounted(()=>{restore();void load()})
 </script>
 <template>
  <section class="returns">
-  <AppPageHeader :title="l({lo:'ຮັບສິນຄ້າຕີກັບ',th:'รับสินค้าตีกลับ',en:'Return receiving'})"><v-btn variant="text" prepend-icon="mdi-arrow-left" to="/orders">{{l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})}}</v-btn></AppPageHeader>
+  <AppPageHeader :title="l({lo:'ຮັບສິນຄ້າຕີກັບ',th:'รับสินค้าตีกลับ',en:'Return receiving'})"><AppBackButton/></AppPageHeader>
   <div v-if="pendingReturn" class="sheet pending-return" role="status"><strong>{{l({lo:'ລໍຢືນຢັນການກວດຮັບ',th:'รอยืนยันผลการตรวจรับ',en:'Inspection awaiting confirmation'})}}</strong><p>{{l({lo:'ລອງ Request ເດີມເທົ່ານັ້ນ ເພື່ອບໍ່ເພີ່ມ Stock ຊ້ຳ.',th:'ลองคำขอเดิมเท่านั้นเพื่อไม่เพิ่มสต็อกซ้ำ',en:'Retry only the original request to avoid duplicate stock.'})}}</p><v-btn color="primary" :disabled="saving||!can('orders:update')" :loading="saving" @click="save">{{l({lo:'ລອງ Request ເດີມ',th:'ลองคำขอเดิม',en:'Retry original request'})}}</v-btn></div>
   <div class="sheet"><h2>{{l({lo:'Order ທີ່ຕີກັບ',th:'ออเดอร์ตีกลับ',en:'Returned orders'})}}</h2><p class="muted">{{l({lo:'ຮອດສາຂາຕົ້ນທາງບໍ່ແມ່ນຮັບເຂົ້າສາງ. ຕ້ອງກວດຂອງແທ້ກ່ອນປັບ Stock.',th:'ถึงสาขาต้นทางไม่เท่ากับรับเข้าคลัง ตรวจสินค้าจริงก่อนปรับสต็อก',en:'Carrier arrival is not warehouse receipt. Inspect actual goods before restoring available stock.'})}}</p>
    <label>{{l({lo:'ຄົ້ນຫາ Order / Tracking',th:'ค้นหาออเดอร์ / Tracking',en:'Search order / tracking'})}}<input v-model="search" type="search"></label>

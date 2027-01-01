@@ -436,7 +436,8 @@ const selectConversation = (senderId: string) => {
   activeSender.value = senderId
   readTarget.value=senderId;scrollToBottom();scheduleRead()
   if (typeof window !== 'undefined' && window.innerWidth <= 640) {
-    void router.replace({ query: { ...route.query, c: senderId } })
+    const target={query:{...route.query,c:senderId}}
+    if(route.query.c)void router.replace(target);else void router.push(target)
   }
 }
 
@@ -445,7 +446,9 @@ const goBackToList = () => {
   if (route.query.c) {
     const q = { ...route.query }
     delete q.c
-    void router.replace({ query: q })
+    const prior=router.options.history.state.back
+    if(typeof prior==='string'&&prior.split('?')[0]==='/live-chat'&&!new URL(prior,location.origin).searchParams.has('c'))router.back()
+    else void router.replace({ query: q })
   }
 }
 

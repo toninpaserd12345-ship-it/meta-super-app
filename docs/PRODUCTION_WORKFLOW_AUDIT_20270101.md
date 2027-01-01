@@ -31,3 +31,8 @@ Release observed: 13a70d5 (backend and frontend), authorized QA account; real We
 
 ## Acceptance gaps
 Production authentication and above named actual read-only/reversible actions passed. Actual final order checkout/stock mutations, staff role sessions, full finance reconciliation, other-carrier contracts, real customer messaging, automation activation and physical printing remain unverified in this audit. Verify dangerous actions using disposable data/DB and real browser, not production financial or external effects absent specific authorization. Original 48 acceptance criteria are independent; do not infer 32/32 route smoke = full QA. User requested no incremental deploy; batch all changes, run full isolated gate, actual synthetic mobile flows and recheck deployed views after exact release.
+
+## Deployed result and follow-up
+- Combined release 3fb00e3, full isolated gate 38/38, backend GH run 53076476624, Cloudflare Pages https://fd23f514.meta-super-app-frontend.pages.dev. Actual production retest after deploy: QA shirt auto-selected Black L, Stock 2 and Next enabled; H9ProMax now displays uncounted warehouse explanation and direct stock-count action. No real sale or stock modification.
+- Additional production controls checked: own customer phone history 3 orders and correct linked carrier bill; team invitation editor opened, role chooser displayed, cancelled; warehouse access page opened without modifying privileges.
+- User 09:36 new feedback: navigation must work like a mobile app. Existing hardcoded back links sent customer/finance reports to Orders incorrectly; Chat query replaced history rather than pushing conversation. Local navigation candidate fixes semantic Back and scoped tab/list memory; QA pending.

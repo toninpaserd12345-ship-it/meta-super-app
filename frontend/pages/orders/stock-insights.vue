@@ -18,7 +18,7 @@ watch(()=>activeAccount.value?.id,()=>{seq++;data.value=undefined;void load()})
 onMounted(()=>void load())
 </script>
 <template>
- <section class="insights"><AppPageHeader :title="l({lo:'ວິເຄາະ Stock',th:'วิเคราะห์สต็อก',en:'Stock insights'})"><v-btn variant="text" prepend-icon="mdi-arrow-left" to="/orders/operations">{{l({lo:'ກັບຄືນ',th:'กลับ',en:'Back'})}}</v-btn></AppPageHeader>
+ <section class="insights"><AppPageHeader :title="l({lo:'ວິເຄາະ Stock',th:'วิเคราะห์สต็อก',en:'Stock insights'})"><AppBackButton/></AppPageHeader>
   <div class="sheet"><p class="muted">{{l({lo:'ຈຳນວນພ້ອມຂາຍແມ່ນຫັກ Order ຢືນຢັນແລ້ວ. ບໍ່ຫັກຈຳນວນທີ່ຈັດສັນຊ້ຳ. ພະຍາກອນຈາກຍອດສົ່ງສຳເລັດຢ່າງໜ້ອຍ 14 ມື້; ເປັນຄາດຄະເນ.',th:'พร้อมขายหักออเดอร์ยืนยันแล้ว ไม่หักยอดจัดสรรซ้ำ คาดการณ์จากส่งสำเร็จอย่างน้อย 14 วัน',en:'Available stock already excludes confirmed allocations. Forecast is an estimate from at least 14 days of delivered orders.'})}}</p>
    <AppReportPeriod v-model:from="from" v-model:through="through" :today="today" :busy="busy" @apply="load"/>
    <details class="forecast-settings"><summary>{{l({lo:'ຕັ້ງຄ່າພະຍາກອນ Stock',th:'ตั้งค่าพยากรณ์สต็อก',en:'Forecast settings'})}}<v-icon icon="mdi-chevron-down" size="20"/></summary>

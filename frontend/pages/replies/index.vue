@@ -19,6 +19,7 @@ const noticeType = ref<'success' | 'error'>('success')
 
 const search = ref('')
 const sourceFilter = ref<'all' | 'admin' | 'user'>('all')
+useListViewMemory('reply-sets',()=>({search:search.value,filter:sourceFilter.value}),state=>{search.value=state.search;sourceFilter.value=state.filter})
 const filteredSets = computed(() => {
   const query = search.value.trim().toLowerCase()
   return sets.value.filter(set => {

@@ -65,7 +65,7 @@ onMounted(load)
 <template>
   <section class="statement">
     <AppPageHeader title="ລາຍງານຜົນປະກອບການ">
-      <v-btn to="/orders" variant="text" prepend-icon="mdi-arrow-left">ອໍເດີ</v-btn>
+      <AppBackButton/>
     </AppPageHeader>
   <AppFinanceNav :from="from" :through="through" :currency="currency"/>
     <AppReportPeriod v-model:from="from" v-model:through="through" v-model:currency="currency" :today="today" :busy="loading" @apply="load"/>

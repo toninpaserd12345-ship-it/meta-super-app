@@ -79,3 +79,34 @@ export function homeDestination(can:(claim:Permission)=>boolean,explicitSetup=fa
   if(!can('pages:read')&&can('orders:read'))return '/orders'
   return null
 }
+
+// Semantic parent for cold deep links. Browser history is preferred only for
+// a verified in-app visit in the same workspace.
+const semanticParents:Record<string,string>={
+ '/orders/operations':'/orders/owner-overview',
+ '/orders/carrier-inbox':'/orders',
+ '/orders/returns':'/orders',
+ '/orders/carrier-performance':'/orders/carrier-inbox',
+ '/orders/customers':'/orders/operations',
+ '/orders/customer-history':'/orders/customers',
+ '/orders/customer-insights':'/orders/customers',
+ '/orders/stock-insights':'/warehouses',
+ '/orders/stock-transfer':'/warehouses',
+ '/orders/procurement':'/warehouses',
+ '/orders/finance':'/orders/owner-overview',
+ '/orders/cod-remittances':'/orders/finance',
+ '/orders/profit-statement':'/orders/finance',
+ '/orders/ad-profit':'/orders/finance',
+ '/orders/staff-performance':'/orders/operations',
+ '/settings/warehouse-access':'/settings/team',
+ '/settings/anousith':'/settings/shipping',
+}
+export function navigationParent(path:string):string|null{
+ if(semanticParents[path])return semanticParents[path]!
+ if(path.startsWith('/settings/'))return '/settings'
+ if(path.startsWith('/replies/'))return '/replies'
+ return null
+}
+export function sameAppHistory(back:unknown,previous:string|null,current:string):boolean{
+ return typeof back==='string'&&back===previous&&back!==current&&back.startsWith('/')&&!back.startsWith('//')&&!/^\/(login|register|onboarding|checkout|meta-oauth-complete)(?:[/?#]|$)/.test(back)
+}

@@ -318,7 +318,7 @@ onMounted(()=>{restoreAdoption();void load()})
    <v-btn v-if="pendingAdoption" color="primary" :disabled="recoveryBusy" :loading="recoveryBusy" @click="retryAdoption">{{tr('ກວດ Order ເດີມ','ตรวจออเดอร์เดิม','Recover original order')}}</v-btn>
   </div>
   <AppPageHeader :title="l({lo:'ບິນຂົນສົ່ງ',th:'บิลขนส่ง',en:'Carrier bills'})">
-   <v-btn variant="text" prepend-icon="mdi-arrow-left" to="/orders">{{l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})}}</v-btn>
+   <AppBackButton/>
   </AppPageHeader>
   <div class="sheet carrier-tools">
    <nav class="provider-nav" :aria-label="l({lo:'ຂົນສົ່ງ',th:'ขนส่ง',en:'Shipping providers'})">

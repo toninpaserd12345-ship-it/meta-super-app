@@ -157,6 +157,7 @@ const updatingStatusId = ref<string | null>(null)
 
 // Filtering & Search
 const searchQuery = ref('')
+useListViewMemory('leads',()=>({search:searchQuery.value}),state=>{searchQuery.value=state.search})
 const selectedStatus = ref('all')
 const selectedSource = ref('all')
 const leadLimit=ref(60)

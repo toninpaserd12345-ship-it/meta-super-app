@@ -5,7 +5,8 @@ import { useNavDrawer } from '~/composables/useNavDrawer'
 const route = useRoute()
 const { can } = useAuth()
 const { t, l } = useLocale()
-const {isOpen, toggle}=useNavDrawer()
+const {isOpen, toggle,close}=useNavDrawer()
+const {tabTarget}=useAppNavigation()
 const labels = computed(()=>[
   l({lo:'ໜ້າຫຼັກ',th:'หน้าหลัก',en:'Home'}),
   l({lo:'ແຊັດ',th:'แชท',en:'Chat'}),
@@ -24,7 +25,7 @@ const moreActive = computed(()=>isOpen.value || !items.value.some(item=>isActive
 
 <template>
   <nav class="mobile-navigation" :aria-label="t('common.allMenus')">
-    <NuxtLink v-for="item in items" :key="item.to" :to="item.to" :class="{ active: isActive(item.to) }" :aria-current="isActive(item.to) ? 'page' : undefined" :aria-label="t(item.labelKey)">
+    <NuxtLink v-for="item in items" :key="item.to" :to="tabTarget(item.to,isActive(item.to))" :class="{ active: !isOpen&&isActive(item.to) }" :aria-current="!isOpen&&isActive(item.to) ? 'page' : undefined" @click="close" :aria-label="t(item.labelKey)">
       <v-icon :icon="item.icon" size="21" />
       <span>{{ labels[primaryRoutes.indexOf(item.to)] }}</span>
     </NuxtLink>

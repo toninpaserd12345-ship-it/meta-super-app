@@ -73,6 +73,12 @@ const orderOriginLabel=(o:Order)=>o.origin==='carrier_import'?l({lo:'ນຳເ�
 const orderPageOptions=computed(()=>[...new Set(orders.value.filter(o=>orderChannelFilter.value==='all'||orderChannelKey(o)===orderChannelFilter.value).map(o=>o.pageId).filter((id):id is string=>!!id))].map(id=>({id,name:getPageName(id)})))
 watch(orderChannelFilter,()=>{orderPageFilter.value='all'})
 
+useListViewMemory('orders',()=>({tab:activeTab.value,date:dispatchFilter.value,today:businessDateKey(),search:searchQuery.value,warehouse:selectedWarehouseFilter.value,payment:orderPaymentFilter.value,channel:orderChannelFilter.value,page:orderPageFilter.value,carrier:orderCarrierFilter.value,origin:orderOriginFilter.value,advanced:advancedFilters.value}),state=>{
+ activeTab.value=state.tab;dispatchFilter.value=state.date===state.today?businessDateKey():state.date
+ searchQuery.value=state.search;selectedWarehouseFilter.value=state.warehouse;orderPaymentFilter.value=state.payment
+ orderChannelFilter.value=state.channel;orderCarrierFilter.value=state.carrier;orderOriginFilter.value=state.origin;advancedFilters.value=state.advanced
+ void nextTick(()=>{orderPageFilter.value=state.page})
+})
 const notice = ref('')
 const noticeType = ref<'success' | 'error'>('success')
 

@@ -197,6 +197,7 @@ const strategyForm = reactive<ProductAdStrategy>({
 const fileInput = ref<HTMLInputElement>()
 const searchQuery = ref('')
 const productCategory=ref('all')
+useListViewMemory('products',()=>({search:searchQuery.value,category:productCategory.value}),state=>{searchQuery.value=state.search;productCategory.value=state.category})
 const categoryOptions=computed(()=>[{value:'all',label:l({lo:'ທຸກໝວດ',th:'ทุกหมวด',en:'All categories'})},...[...new Set(products.value.map(p=>p.category).filter((c):c is string=>!!c))].sort().map(c=>({value:c,label:c}))])
 const copiedCodeId = ref<string | null>(null)
 

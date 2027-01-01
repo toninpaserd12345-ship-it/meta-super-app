@@ -21,7 +21,7 @@ onMounted(()=>void load())
 </script>
 <template>
  <section class="crm">
-  <AppPageHeader :title="l({lo:'ລູກຄ້າ',th:'ลูกค้า',en:'Customers'})"><v-btn variant="text" prepend-icon="mdi-arrow-left" to="/orders">{{l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'})}}</v-btn></AppPageHeader>
+  <AppPageHeader :title="l({lo:'ລູກຄ້າ',th:'ลูกค้า',en:'Customers'})"><AppBackButton/></AppPageHeader>
   <AppCustomerNav/>
   <div class="sheet"><h2>{{l({lo:'ກຸ່ມເບີໂທຕາມປະຫວັດການຊື້',th:'กลุ่มเบอร์ตามประวัติซื้อ',en:'Contact groups by order history'})}}</h2><p class="muted">{{l({lo:'ເບີໂທດຽວກັນອາດໃຊ້ຮ່ວມກັນ. ຕົວເລກຕາມຊ່ວງ Order, ບໍ່ແມ່ນມູນຄ່າຕະຫຼອດອາຍຸລູກຄ້າ.',th:'เบอร์เดียวกันอาจใช้ร่วมกัน ตัวเลขตามช่วงออเดอร์ ไม่ใช่มูลค่าตลอดอายุลูกค้า',en:'Shared phone numbers are not verified identities. Figures are for the selected order cohort, not lifetime value.'})}}</p>
    <AppReportPeriod v-model:from="from" v-model:through="through" :today="today" :busy="busy" @apply="load"/><p v-if="data&&!data.complete" class="muted" role="alert">{{l({lo:'ຂໍ້ມູນເກີນຂອບເຂດ. ເລືອກວັນທີສັ້ນກວ່ານີ້.',th:'ข้อมูลเกินขอบเขต เลือกช่วงวันที่สั้นลง',en:'Result is capped. Choose a shorter date range.'})}}</p>

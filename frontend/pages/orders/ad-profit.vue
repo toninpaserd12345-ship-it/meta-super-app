@@ -91,7 +91,7 @@ onMounted(load)
 <template>
   <section class="attribution">
     <AppPageHeader title="ຜົນອໍເດີຈາກໂຄສະນາ">
-      <v-btn variant="text" prepend-icon="mdi-arrow-left" to="/orders">ອໍເດີ</v-btn>
+      <AppBackButton/>
     </AppPageHeader>
   <AppFinanceNav :from="from" :through="through" :currency="currency"/>
     <AppReportPeriod v-model:from="from" v-model:through="through" v-model:currency="currency" :today="today" :busy="busy" @apply="load"/>

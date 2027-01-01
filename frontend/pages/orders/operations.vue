@@ -46,7 +46,7 @@ const groups=computed<{title:string;links:Link[]}[]>(()=>[
 ].map(g=>({...g,links:g.links.filter(x=>x.allowed&&(!search.value.trim()||[g.title,x.label,x.subtitle].join(" ").toLowerCase().includes(search.value.trim().toLowerCase())))})).filter(g=>g.links.length))
 </script>
 <template>
- <section class="workbench"><AppPageHeader :title="t('ສູນຈັດການຮ້ານ','ศูนย์จัดการร้าน','Work center')"><v-btn variant="text" prepend-icon="mdi-arrow-left" to="/">{{t('ພາບລວມ','ภาพรวม','Overview')}}</v-btn></AppPageHeader>
+ <section class="workbench"><AppPageHeader :title="t('ສູນຈັດການຮ້ານ','ศูนย์จัดการร้าน','Work center')"><AppBackButton/></AppPageHeader>
  <AppListControls v-model:search="search" :search-label="t('ຄົ້ນຫາວຽກ ຫຼືໜ້າຈັດການ','ค้นหางานหรือหน้าจัดการ','Find a task or page')"/>
  <p v-if="!groups.length" role="status">{{t('ບໍ່ພົບວຽກທີ່ຄົ້ນຫາ','ไม่พบงานที่ค้นหา','No matching tasks')}} <button class="clear-task" @click="search=''">{{t('ລ້າງ','ล้าง','Clear')}}</button></p>
  <div class="groups"><section v-for="group in groups" :key="group.title" class="group"><h2>{{group.title}}</h2><NuxtLink v-for="item in group.links" :key="item.path" :to="item.path" class="item"><v-icon :icon="item.icon" size="22"/><span><strong>{{item.label}}</strong><small>{{item.subtitle}}</small></span><v-icon icon="mdi-chevron-right" size="18"/></NuxtLink></section></div>

@@ -158,7 +158,7 @@ watch(() => activeAccount.value?.id, () => {
 
 <template>
   <main class="procurement">
-    <AppPageHeader :title="l({lo:'ຈັດຊື້ & ຜູ້ສະໜອງ',th:'จัดซื้อและผู้ขาย',en:'Purchasing & suppliers'})"><v-btn to="/orders/operations" variant="text" prepend-icon="mdi-arrow-left">{{l({lo:'ວຽກທັງໝົດ',th:'งานทั้งหมด',en:'Work center'})}}</v-btn></AppPageHeader>
+    <AppPageHeader :title="l({lo:'ຈັດຊື້ & ຜູ້ສະໜອງ',th:'จัดซื้อและผู้ขาย',en:'Purchasing & suppliers'})"><AppBackButton/></AppPageHeader>
     <AppWorkflowTabs v-model="view" :items="tabs" :label="l({lo:'ຈັດຊື້',th:'จัดซื้อ',en:'Purchasing'})" :disabled="busy"/>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>

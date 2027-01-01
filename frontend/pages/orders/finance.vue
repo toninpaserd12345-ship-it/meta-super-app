@@ -63,7 +63,7 @@ onMounted(()=>void load())
 </script>
 <template>
  <section class="finance">
-  <AppPageHeader :title="l({lo:'ການເງິນ',th:'การเงิน',en:'Finance'})"><v-btn variant="text" prepend-icon="mdi-arrow-left" to="/orders/owner-overview">{{l({lo:'ພາບລວມ',th:'ภาพรวม',en:'Overview'})}}</v-btn></AppPageHeader>
+  <AppPageHeader :title="l({lo:'ການເງິນ',th:'การเงิน',en:'Finance'})"><AppBackButton/></AppPageHeader>
   <AppFinanceNav :from="from" :through="through"/>
   <AppWorkflowTabs v-model="view" :items="sections" :label="l({lo:'ການເງິນ',th:'การเงิน',en:'Finance'})" :disabled="saving||closeBusy"/>
   <p v-if="problem||done" class="sheet" role="status">{{problem||done}}</p>

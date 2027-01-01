@@ -96,7 +96,7 @@ onMounted(load)
 <template>
   <section class="warehouse-access">
     <AppPageHeader title="ສິດເຂົ້າເຖິງສາງ">
-      <v-btn to="/settings/team" variant="text" prepend-icon="mdi-arrow-left">ທີມງານ</v-btn>
+      <AppBackButton fallback="/settings/team"/>
     </AppPageHeader>
     <p>ຈຳກັດສາງໄດ້ຕາມສະມາຊິກ. ສິດຕາມບົດບາດຍັງມີຜົນ.</p>
     <p v-if="role !== 'owner' && role !== 'admin'" role="alert">ສະເພາະເຈົ້າຂອງ ຫຼື ຜູ້ດູແລທີ່ມີສິດເຂົ້າທຸກສາງ.</p>

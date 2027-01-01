@@ -88,7 +88,7 @@ function orderStatus(status: string) {
 <template>
   <section class="customer-insights">
     <AppPageHeader :title="tr('ວິເຄາະລູກຄ້າ', 'วิเคราะห์ลูกค้า', 'Customer insights')">
-      <v-btn to="/orders" variant="text" prepend-icon="mdi-arrow-left">{{ t('common.back') }}</v-btn>
+      <AppBackButton/>
     </AppPageHeader>
   <AppCustomerNav/>
 

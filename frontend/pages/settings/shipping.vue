@@ -28,7 +28,7 @@ const manualCarriers=['HAL Logistics','Houngaloun','Flash Express','Kerry Expres
 </script>
 <template>
  <main class="shipping-hub">
-  <nav><NuxtLink :to="fromOrders?'/orders':'/settings'"><v-icon icon="mdi-arrow-left" size="22"/> {{fromOrders?l({lo:'ອໍເດີ',th:'ออเดอร์',en:'Orders'}):l({lo:'ຕັ້ງຄ່າ',th:'ตั้งค่า',en:'Settings'})}}</NuxtLink></nav>
+  <nav><AppBackButton :fallback="fromOrders?'/orders':'/settings'"/></nav>
   <header><h1>{{l({lo:'ຈັດການຂົນສົ່ງ',th:'จัดการขนส่ง',en:'Shipping'})}}</h1><p>{{l({lo:'ເລືອກຂົນສົ່ງ ແລະ ເຊື່ອມບັນຊີຮ້ານ.',th:'เลือกขนส่งและเชื่อมบัญชีร้าน',en:'Connect the carriers used by your shop.'})}}</p></header>
   <section class="carriers">
    <NuxtLink class="carrier-row" :to="{path:'/settings/anousith',query:fromOrders?{from:'orders'}:{}}"><span class="brand-icon"><v-icon icon="mdi-truck-fast-outline" size="26"/></span><span class="carrier-name"><strong>Anousith Express</strong><small :class="{online:connected}">{{status}}</small></span><v-icon icon="mdi-chevron-right" size="22"/></NuxtLink>
