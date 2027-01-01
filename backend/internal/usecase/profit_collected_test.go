@@ -45,3 +45,21 @@ func TestCollectedProfitAllChannelsAndAwaitingBank(t *testing.T) {
 		t.Fatalf("overlap: %+v", duplicate)
 	}
 }
+
+func TestNonSaleReturnAndAdvanceCosts(t *testing.T) {
+	freight, fee := 8.0, 2.0
+	returned := db.OrderModel{Currency: "LAK", IsCOD: true, TotalAmount: 100, CODAmount: 100, ProductCost: 40, CostKnown: true, FulfillmentStatus: "returned", DeliveryCourier: "Anousith Express", ActualShipping: &freight, Fees: &fee, ReturnFee: 7, PackagingCost: 3, Items: []db.OrderItemModel{{ID: "item", Quantity: 1, CostPrice: 40}}}
+	inspected := map[string]statementInspection{"item": {Sellable: 1, Inspected: 1}}
+	var a CollectedProfit
+	a.add(returned, attributionCash{}, statementCOD{}, carrier.MerchantParcel{}, inspected)
+	if a.Gross != 0 || a.Shipping != 8 || a.ReturnFreight != 7 || a.Fees != 2 || a.Packaging != 3 || a.ProductCost != 0 || a.KnownOrderContribution != -20 || len(a.Missing) != 0 {
+		t.Fatalf("return: %+v", a)
+	}
+	var f ProfitForecast
+	returned.CODMerchantAdvanceLAK = 100
+	a.add(returned, attributionCash{}, statementCOD{}, carrier.MerchantParcel{}, inspected)
+	f.add(returned, inspected)
+	if a.Gross != 0 || a.KnownOrderContribution != -40 || a.Missing["non_sale_product_allocation"] != 1 || f.Gross != 0 || f.Shipping != 8 || f.ReturnFreight != 7 || f.ProductCost != 0 {
+		t.Fatalf("advance: %+v forecast: %+v", a, f)
+	}
+}

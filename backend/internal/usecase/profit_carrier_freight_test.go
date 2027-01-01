@@ -69,3 +69,20 @@ func TestProfitFreightFromCarrierNoDoubleDeduction(t *testing.T) {
 		t.Fatalf("quote isn't actual: %+v / %+v", r, f)
 	}
 }
+
+func TestRedispatchFreightIsSeparateEvidence(t *testing.T) {
+	origin := "2027-01-01"
+	one := 1
+	price := 12.0
+	o := db.OrderModel{Currency: "LAK", DeliveryCourier: "Anousith Express", DeliveryTracking: "parent"}
+	c := db.CarrierRedispatch{AssociationKind: "redispatch", Merchant: "4", Tracking: "child", ParcelID: "9"}
+	row := carrier.MerchantParcel{ID: "9", TrackingID: "child", OriginReceiveDate: &origin, ChargeOnShop: &one, PackagePrice: &price, ItemStatus: "ORIGIN_BRANCH_RECEIVED_FORWARD"}
+	row.Customer.ID = "4"
+	var f ProfitCarrierFreight
+	f.observeRedispatch(o, c, row)
+	c.AssociationKind = "carrier_rekey"
+	f.observeRedispatch(o, c, row)
+	if f.RedispatchKIP != 12 || f.RedispatchShopKIP != 12 || f.RedispatchPending != 1 || f.MerchantKIP != 0 {
+		t.Fatalf("child evidence: %+v", f)
+	}
+}

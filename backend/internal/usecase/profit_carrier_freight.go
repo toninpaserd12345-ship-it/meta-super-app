@@ -13,9 +13,15 @@ type ProfitCarrierFreight struct {
 	OriginKIP            int64 `json:"originKip"`
 	DestinationKIP       int64 `json:"destinationKip"`
 	MerchantKIP          int64 `json:"merchantKip"`
+	OriginShopKIP        int64 `json:"originShopKip"`
+	CODDeductedKIP       int64 `json:"codDeductedKip"`
 	ReceiverSeparateKIP  int64 `json:"receiverSeparateKip"`
 	PendingAllocationKIP int64 `json:"pendingAllocationKip"`
 	UnknownOrders        int   `json:"unknownOrders"`
+	RedispatchKIP        int64 `json:"redispatchKip"`
+	RedispatchShopKIP    int64 `json:"redispatchShopKip"`
+	RedispatchPending    int   `json:"redispatchPending"`
+	RedispatchKnown      int   `json:"redispatchKnown"`
 }
 
 func acceptedCarrierFee(o db.OrderModel, p carrier.MerchantParcel) (int64, bool) {
@@ -110,6 +116,11 @@ func (f *ProfitCarrierFreight) apply(o db.OrderModel, p carrier.MerchantParcel, 
 		o.ActualShipping = &n
 	}
 	f.MerchantKIP += *merchant
+	if bankKnown && bank.Freight == *merchant && *merchant > 0 {
+		f.CODDeductedKIP += *merchant
+	} else if *p.ChargeOnShop == 1 {
+		f.OriginShopKIP += *merchant
+	}
 	if *p.ChargeOnShop == 0 {
 		f.ReceiverSeparateKIP += price - *merchant
 	}
@@ -123,8 +134,8 @@ func (f *ProfitCarrierFreight) apply(o db.OrderModel, p carrier.MerchantParcel, 
 	}
 	return o
 }
-func carrierProfitChildren(tx *gorm.DB, account string, orders []db.OrderModel) (map[string]bool, error) {
-	out := map[string]bool{}
+func carrierProfitChildren(tx *gorm.DB, account string, orders []db.OrderModel) (map[string][]db.CarrierRedispatch, error) {
+	out := map[string][]db.CarrierRedispatch{}
 	ids := []string{}
 	for _, o := range orders {
 		if o.DeliveryCourier == "Anousith Express" && o.DeliveryTracking != "" {
@@ -135,11 +146,35 @@ func carrierProfitChildren(tx *gorm.DB, account string, orders []db.OrderModel) 
 		return out, nil
 	}
 	var children []db.CarrierRedispatch
-	if e := tx.Select("order_id").Where("account_id=? AND order_id IN ?", account, ids).Find(&children).Error; e != nil {
+	if e := tx.Select("order_id,tracking,parcel_id,merchant,association_kind").Where("account_id=? AND order_id IN ?", account, ids).Find(&children).Error; e != nil {
 		return nil, e
 	}
 	for _, c := range children {
-		out[c.OrderID] = true
+		out[c.OrderID] = append(out[c.OrderID], c)
 	}
 	return out, nil
+}
+
+// A replacement/rekey is not a fresh fee. For genuinely forwarded parcels,
+// display the distinct accepted charge. Do not allocate it twice against an
+// original order whose return or shipping expense may already include it.
+func (f *ProfitCarrierFreight) observeRedispatch(o db.OrderModel, child db.CarrierRedispatch, p carrier.MerchantParcel) {
+	if child.AssociationKind != "redispatch" {
+		return
+	}
+	f.RedispatchPending++
+	if child.Merchant == "" || child.Merchant != p.Customer.ID.String() {
+		return
+	}
+	o.DeliveryTracking = child.Tracking
+	o.CarrierParcelID = child.ParcelID
+	fee, ok := acceptedCarrierFee(o, p)
+	if !ok {
+		return
+	}
+	f.RedispatchKnown++
+	f.RedispatchKIP += fee
+	if *p.ChargeOnShop == 1 {
+		f.RedispatchShopKIP += fee
+	}
 }

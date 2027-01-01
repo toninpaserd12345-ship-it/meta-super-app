@@ -19,7 +19,21 @@ func (f *ProfitForecast) add(o db.OrderModel, inspected map[string]statementInsp
 	if f.Missing == nil {
 		f.Missing = map[string]int{}
 	}
-	if o.Origin == "carrier_import" || o.ExternalImportedAt != nil || o.CODMerchantAdvanceLAK > 0 || o.FulfillmentStatus == "cancelled" {
+	if o.Origin == "carrier_import" || o.ExternalImportedAt != nil {
+		return
+	}
+	if o.CODMerchantAdvanceLAK > 0 || o.FulfillmentStatus == "cancelled" && o.DeliveryTracking != "" {
+		var costs CollectedProfit
+		costs.Missing = f.Missing
+		costs.addNonSaleCosts(o, inspected)
+		f.ProductCost += costs.ProductCost
+		f.Shipping += costs.Shipping
+		f.Fees += costs.Fees
+		f.ReturnFreight += costs.ReturnFreight
+		f.Packaging += costs.Packaging
+		return
+	}
+	if o.FulfillmentStatus == "cancelled" {
 		return
 	}
 	scale := float64(monetaryScale(o.Currency))

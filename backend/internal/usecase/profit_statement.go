@@ -15,22 +15,25 @@ import (
 type ProfitStatementFilter = AttributionFilter
 
 type ProfitStatementCash struct {
-	Receipts          int64 `json:"receipts"`
-	Refunds           int64 `json:"refunds"`
-	CODGross          int64 `json:"codGross"`
-	AdvancePaid       int64 `json:"advancePaid"`
-	AdvanceRecovery   int64 `json:"advanceRecovery"`
-	AdvanceDeductions int64 `json:"advanceDeductions"`
-	ExternalCOD       int64 `json:"externalCod"`
-	BankCOD           int64 `json:"bankCod"`
-	CODNet            int64 `json:"codNet"`
-	Overhead          int64 `json:"overhead"`
-	Inventory         int64 `json:"inventory"`
-	AdsPayments       int64 `json:"adsPayments"`
-	ShippingPayments  int64 `json:"shippingPayments"`
-	Capex             int64 `json:"capex"`
-	Unclassified      int64 `json:"unclassified"`
-	Net               int64 `json:"net"`
+	Receipts              int64 `json:"receipts"`
+	Refunds               int64 `json:"refunds"`
+	CODGross              int64 `json:"codGross"`
+	AdvancePaid           int64 `json:"advancePaid"`
+	AdvanceRecovery       int64 `json:"advanceRecovery"`
+	AdvanceGrossRecovered int64 `json:"advanceGrossRecovered"`
+	AdvanceCostAllocated  int64 `json:"advanceCostAllocated"`
+	TotalMoneyIn          int64 `json:"totalMoneyIn"`
+	AdvanceDeductions     int64 `json:"advanceDeductions"`
+	ExternalCOD           int64 `json:"externalCod"`
+	BankCOD               int64 `json:"bankCod"`
+	CODNet                int64 `json:"codNet"`
+	Overhead              int64 `json:"overhead"`
+	Inventory             int64 `json:"inventory"`
+	AdsPayments           int64 `json:"adsPayments"`
+	ShippingPayments      int64 `json:"shippingPayments"`
+	Capex                 int64 `json:"capex"`
+	Unclassified          int64 `json:"unclassified"`
+	Net                   int64 `json:"net"`
 }
 
 type ProfitStatementCohort struct {
@@ -116,19 +119,23 @@ func (u *Orders) ProfitStatement(ctx context.Context, account string, f ProfitSt
 			out.Cash.AdvancePaid = mixed.AdvancePaidLAK
 			out.Cash.AdvanceRecovery = mixed.AdvanceNetLAK
 			out.Cash.AdvanceDeductions = mixed.AdvanceDeductionsLAK
+			out.Cash.AdvanceGrossRecovered = mixed.AdvanceNetLAK + mixed.AdvanceDeductionsLAK
 			out.Cash.ExternalCOD = mixed.ExternalNetLAK
 			out.Cash.BankCOD = mixed.BankNetLAK
-			if mixed.AdvanceDeductionsLAK > 0 {
-				out.Missing["advance_deduction_review"]++
-			}
 
 		}
 		for _, event := range events {
 			out.addCash(event)
 		}
+		out.Cash.TotalMoneyIn = out.Cash.Receipts + out.Cash.CODNet + out.Cash.AdvanceRecovery + out.Cash.ExternalCOD
 		out.Cash.Net = out.Cash.Receipts + out.Cash.CODNet + out.Cash.AdvanceRecovery - out.Cash.AdvancePaid - out.Cash.Refunds - out.Cash.Overhead - out.Cash.Capex - out.Cash.Inventory - out.Cash.AdsPayments - out.Cash.ShippingPayments - out.Cash.Unclassified
 		if err := loadStatementCohort(tx, account, orders, &out); err != nil {
 			return err
+		}
+		if out.Cash.AdvanceDeductions > 0 {
+			if err := allocateAdvanceCosts(tx, account, start, end, &out); err != nil {
+				return err
+			}
 		}
 		if err := loadStatementSpend(tx, account, start, end, &out); err != nil {
 			return err
@@ -147,7 +154,7 @@ func (u *Orders) ProfitStatement(ctx context.Context, account string, f ProfitSt
 		out.finalizeCollectedProfit()
 		if len(out.Missing) == 0 && out.SavedSpend != nil {
 			c := out.Cohort
-			contribution := c.Sales - c.Refunds - c.COGS + c.RecoveredCOGS - c.Shipping - c.Fees - c.ReturnFreight - c.Packaging - *out.SavedSpend - out.Cash.Overhead
+			contribution := c.Sales - c.Refunds - c.COGS + c.RecoveredCOGS - c.Shipping - c.Fees - c.ReturnFreight - c.Packaging - out.Cash.AdvanceCostAllocated - *out.SavedSpend - out.Cash.Overhead
 			out.OperatingContribution = &contribution
 		}
 		return nil
@@ -227,19 +234,32 @@ func loadStatementCohort(tx *gorm.DB, account string, orders []db.OrderModel, ou
 	for _, item := range inspections {
 		recovered[item.OrderItemID] = item
 	}
-	carrierEvidence, err := loadCollectedCarrierEvidence(tx, account, orders)
-	if err != nil {
-		return err
-	}
 	children, err := carrierProfitChildren(tx, account, orders)
 	if err != nil {
 		return err
 	}
+	tracks := append([]db.OrderModel(nil), orders...)
+	for _, links := range children {
+		for _, child := range links {
+			tracks = append(tracks, db.OrderModel{DeliveryCourier: "Anousith Express", DeliveryTracking: child.Tracking})
+		}
+	}
+	carrierEvidence, err := loadCollectedCarrierEvidence(tx, account, tracks)
+	if err != nil {
+		return err
+	}
 	for _, o := range orders {
-		o = out.CarrierFreight.apply(o, carrierEvidence[o.DeliveryTracking], cod[o.ID], children[o.ID])
+		for _, child := range children[o.ID] {
+			out.CarrierFreight.observeRedispatch(o, child, carrierEvidence[child.Tracking])
+		}
+		o = out.CarrierFreight.apply(o, carrierEvidence[o.DeliveryTracking], cod[o.ID], len(children[o.ID]) > 0)
 		out.addCohortOrder(o, cash[o.ID], cod[o.ID], recovered)
 		out.Collected.add(o, cash[o.ID], cod[o.ID], carrierEvidence[o.DeliveryTracking], recovered)
 		out.Forecast.add(o, recovered)
+	}
+	if out.CarrierFreight.RedispatchPending > 0 {
+		out.Collected.Missing["redispatch_fee_allocation"] += out.CarrierFreight.RedispatchPending
+		out.Forecast.Missing["redispatch_fee_allocation"] += out.CarrierFreight.RedispatchPending
 	}
 	return nil
 }

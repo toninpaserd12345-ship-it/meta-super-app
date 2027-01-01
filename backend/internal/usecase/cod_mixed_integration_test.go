@@ -83,6 +83,24 @@ func TestMixedCODLedgerDB(t *testing.T) {
 	if e != nil || len(view.Totals) != 1 || view.Totals[0].NetFlowMinor != 290000 || view.Totals[0].BankCODMinor != 550000 || view.Totals[0].CODNetMinor != 300000 {
 		t.Fatalf("cash %+v %v", view, e)
 	}
+	// Real ledger rows, not mocked values: recoveries enter bank cash but
+	// never customer revenue, and their verified deduction is counted once.
+	start, err := time.ParseInLocation(time.DateOnly, day, ownerZone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := start.AddDate(0, 0, 1)
+	profit := ProfitStatement{Cash: ProfitStatementCash{AdvanceDeductions: 10000}, Missing: map[string]int{}}
+	if err = allocateAdvanceCosts(g, a, start, end, &profit); err != nil || profit.Cash.AdvanceCostAllocated != 10000 || profit.Collected.KnownOrderContribution != -10000 || len(profit.Missing) != 0 {
+		t.Fatalf("advance deduction allocation: %+v %v", profit, err)
+	}
+	if err = g.Model(&db.OrderModel{}).Where("id=?", returned.ID).Update("actual_shipping", 10000).Error; err != nil {
+		t.Fatal(err)
+	}
+	profit = ProfitStatement{Cash: ProfitStatementCash{AdvanceDeductions: 10000}, Missing: map[string]int{}}
+	if err = allocateAdvanceCosts(g, a, start, end, &profit); err != nil || profit.Cash.AdvanceCostAllocated != 0 || profit.Missing["advance_deduction_review"] != 1 {
+		t.Fatalf("possible double deduction: %+v %v", profit, err)
+	}
 	in.Reference = "statement-2"
 	in.BankReference = "deposit-2"
 	if _, e = u.RecordCODRemittance(ctx, a, "owner", in); e == nil {

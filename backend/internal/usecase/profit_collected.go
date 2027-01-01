@@ -72,10 +72,17 @@ func (out *CollectedProfit) add(o db.OrderModel, cash attributionCash, bank stat
 	if out.Missing == nil {
 		out.Missing = map[string]int{}
 	}
-	if o.Origin == "carrier_import" || o.ExternalImportedAt != nil || o.CODMerchantAdvanceLAK > 0 {
+	if o.Origin == "carrier_import" || o.ExternalImportedAt != nil {
 		if cash.receipt > 0 || cash.refund > 0 || bank.Gross > 0 {
 			out.Missing["non_sale_money_review"]++
 		}
+		return
+	}
+	if o.CODMerchantAdvanceLAK > 0 {
+		if cash.receipt > 0 || cash.refund > 0 || bank.Gross > 0 {
+			out.Missing["non_sale_money_review"]++
+		}
+		out.addNonSaleCosts(o, inspected)
 		return
 	}
 	effective := bank
@@ -98,6 +105,9 @@ func (out *CollectedProfit) add(o db.OrderModel, cash attributionCash, bank stat
 		out.Missing["carrier_collection_unverified"]++
 	}
 	if cash.receipt == 0 && effective.Gross == 0 && cash.refund == 0 {
+		if o.FulfillmentStatus == "returned" || o.FulfillmentStatus == "cancelled" && o.DeliveryTracking != "" {
+			out.addNonSaleCosts(o, inspected)
+		}
 		return
 	}
 	sales, ok := attributionAmount(o.TotalAmount, float64(monetaryScale(o.Currency)))
