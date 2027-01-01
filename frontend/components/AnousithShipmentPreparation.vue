@@ -120,7 +120,7 @@ async function save(sync=false){
      <small v-if="estimatedSize || estimatedWeight">{{l({lo:"ຄ່າຈາກສິນຄ້າແມ່ນຄ່າປະມານ. ກວດຫໍ່ຈິງ ແລະແກ້ກ່ອນ Sync.",th:"ค่าจากสินค้าเป็นค่าประมาณ ตรวจกล่องจริงและปรับก่อน Sync",en:"Product defaults are estimates. Check the actual parcel and edit before sync."})}}</small>
      <label v-if="customSize">{{l({lo:'ຊື່ພັດສະດຸ',th:'ชื่อพัสดุ',en:'Contents'})}}<input v-model="draft.parcelName"></label>
      <div v-if="customSize" class="pair">
-      <label v-for="(key,i) in measurements" :key="key">{{labels[i]}}<input type="number" min="0" inputmode="decimal" step="any" v-model.number="draft[key]"></label>
+      <label v-for="(key,i) in measurements" :key="key">{{labels[i]}}<NumericInput  min="0" step="any" v-model.number="draft[key]"/></label>
      </div>
      <small v-if="customSize&&estimatedWeight">{{l({lo:'ນ້ຳໜັກຈາກສິນຄ້າ, ກວດຊັ່ງຈິງກ່ອນຝາກ',th:'น้ำหนักจากสินค้า ตรวจชั่งจริงก่อนส่ง',en:'Weight estimated from products; verify packed weight'})}}</small>
      <small v-if="customSize">{{l({lo:'ຂະໜາດລວມ',th:'ขนาดรวม',en:'Total size'})}} {{totalSize}} cm (40–350 cm, 1–80 kg)</small>

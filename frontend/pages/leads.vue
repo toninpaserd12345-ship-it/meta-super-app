@@ -174,7 +174,7 @@ const filteredLeads = computed(() => {
   }
   const q = searchQuery.value.trim().toLowerCase()
   if (q) {
-    list = list.filter(l => 
+    list = list.filter(l =>
       (l.senderId && l.senderId.toLowerCase().includes(q)) ||
       (l.name && l.name.toLowerCase().includes(q)) ||
       (l.sourceId && l.sourceId.toLowerCase().includes(q)) ||
@@ -332,9 +332,9 @@ onUnmounted(() => {
       </v-alert>
 
       <div v-else-if="filteredLeads.length" class="lead-cards-list">
-        <article 
+        <article
           v-for="lead in shownLeads"
-          :key="lead.id" 
+          :key="lead.id"
           class="lead-card"
           :class="{ unread: !lead.alertRead }"
           @click="markLeadRead(lead)"
@@ -349,9 +349,9 @@ onUnmounted(() => {
                 <strong>{{ lead.name || `${l({lo:'ລູກຄ້າ',th:'ลูกค้า',en:'Customer'})} · ${lead.senderId.slice(-4)}` }}</strong>
                 <span class="id-tag">
                   ID: …{{ lead.senderId.slice(-6) }}
-                  <button 
-                    type="button" 
-                    class="copy-id-btn" 
+                  <button
+                    type="button"
+                    class="copy-id-btn"
                     :title="l({lo:'ຄັດລອກ ID',th:'คัดลอก ID',en:'Copy ID'})"
                     @click.stop="copySenderId(lead.senderId)"
                   >
@@ -375,9 +375,9 @@ onUnmounted(() => {
             <!-- Pancake Status Dropdown -->
             <v-menu location="bottom end">
               <template #activator="{ props }">
-                <button 
-                  type="button" 
-                  v-bind="props" 
+                <button
+                  type="button"
+                  v-bind="props"
                   class="lead-status-btn"
                   :style="{
                     color: getStatusInfo(lead.status).color,
@@ -414,8 +414,8 @@ onUnmounted(() => {
             </v-menu>
 
             <!-- 1-Click Purchase Shortcut (Meta CAPI) -->
-            <button 
-              v-if="(lead.status || 'new') !== 'purchased'" 
+            <button
+              v-if="(lead.status || 'new') !== 'purchased'"
               type="button"
               class="quick-buy-btn"
               @click="requestLeadStatus(lead,'purchased')" :disabled="!can('customers:update')||!lead.pageId||!!updatingStatusId"
@@ -430,8 +430,8 @@ onUnmounted(() => {
             </span>
 
             <!-- Direct Live Chat Jump -->
-            <button 
-              type="button" 
+            <button
+              type="button"
               class="open-chat-btn"
               @click="openLiveChat(lead)" :disabled="!can('pages:read')||!lead.pageId"
               :title="l({lo:'ເປີດແຊັດສົນທະນາກັບລູກຄ້າ',th:'เปิดแชทสนทนากับลูกค้า',en:'Open Chat with Lead'})"
@@ -470,14 +470,14 @@ onUnmounted(() => {
           <span>{{ l({lo:'ຕັ້ງຄ່າ Lead Automation & Meta CAPI',th:'ตั้งค่า Lead Automation & Meta CAPI',en:'Lead Automation & Meta CAPI Settings'}) }}</span>
         </v-card-title>
         <v-card-text class="dialog-content">
-          <v-select 
-            v-model="settings.assignmentMode" 
+          <v-select
+            v-model="settings.assignmentMode"
             :items="[
               { title: l({lo:'ແບ່ງໃຫ້ທີມງານຕາມລຳດັບ (Round-Robin)',th:'แบ่งให้ทีมตามลำดับ (Round-Robin)',en:'Round-robin team assignment'}), value: 'round_robin' },
               { title: l({lo:'ບໍ່ຈັດຄົນອັດຕະໂນມັດ',th:'ไม่มอบหมายอัตโนมัติ',en:'No automatic assignment'}), value: 'none' }
-            ]" 
-            item-title="title" 
-            item-value="value" 
+            ]"
+            item-title="title"
+            item-value="value"
             :label="l({lo:'ຮູບແບບການແບ່ງ Lead',th:'รูปแบบการมอบหมาย Lead',en:'Lead Assignment Mode'})"
             variant="outlined"
             density="compact"
@@ -503,19 +503,19 @@ onUnmounted(() => {
                 <li>{{ l({lo:'ກົດປຸ່ມ "Generate access token"',th:'กดปุ่ม "Generate access token"',en:'Click "Generate access token"'}) }}</li>
               </ol>
             </v-alert>
-            <v-text-field 
-              v-model="settings.capiDatasetId" 
-              label="Dataset ID (Pixel ID)" 
-              placeholder="e.g. 100376625971155" 
-              variant="outlined" 
+            <v-text-field
+              v-model="settings.capiDatasetId"
+              label="Dataset ID (Pixel ID)"
+              placeholder="e.g. 100376625971155"
+              variant="outlined"
               density="compact"
               class="mb-2"
             />
-            <v-text-field 
-              v-model="settings.capiToken" 
-              label="Meta Access Token (EAAB...)" 
-              placeholder="Paste CAPI Access Token here" 
-              type="password" 
+            <v-text-field
+              v-model="settings.capiToken"
+              label="Meta Access Token (EAAB...)"
+              placeholder="Paste CAPI Access Token here"
+              type="password"
               variant="outlined"
               density="compact"
             />
@@ -536,24 +536,23 @@ onUnmounted(() => {
             <div v-for="(step, i) in steps" :key="i" class="step-card mb-2">
               <div class="d-flex align-center gap-2 mb-2">
                 <span class="step-badge">Step {{ i + 1 }}</span>
-                <v-text-field 
-                  v-model.number="step.delayMinutes" 
-                  type="number" 
-                  min="1" 
-                  :label="l({lo:'ລໍຖ້າ (ນາທີ)',th:'รอ (นาที)',en:'Wait (mins)'})" 
-                  density="compact" 
-                  variant="outlined" 
+                <NumericField suffix="min"
+                  v-model.number="step.delayMinutes"
+                  min="1"
+                  :label="l({lo:'ລໍຖ້າ (ນາທີ)',th:'รอ (นาที)',en:'Wait (mins)'})"
+                  density="compact"
+                  variant="outlined"
                   hide-details
                   style="max-width: 140px;"
                 />
                 <v-btn icon="mdi-delete-outline" color="error" variant="text" size="small" aria-label="Remove follow-up step" @click="steps.splice(i, 1)"/>
               </div>
-              <v-textarea 
-                v-model="step.message" 
-                rows="2" 
-                :label="l({lo:'ຂໍ້ຄວາມຕິດຕາມ',th:'ข้อความติดตาม',en:'Follow-up message'})" 
-                density="compact" 
-                variant="outlined" 
+              <v-textarea
+                v-model="step.message"
+                rows="2"
+                :label="l({lo:'ຂໍ້ຄວາມຕິດຕາມ',th:'ข้อความติดตาม',en:'Follow-up message'})"
+                density="compact"
+                variant="outlined"
                 hide-details
               />
             </div>

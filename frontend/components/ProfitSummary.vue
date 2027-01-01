@@ -61,7 +61,7 @@ watch(()=>activeAccount.value?.id,()=>{revision++;rows.value=[];current.value=un
     <button type="button" @click="current=undefined;load()">All time · manual</button>
     <label v-if="mayEdit">Ad account ID<input required v-model.trim="period.adAccount"></label>
     <label v-if="mayEdit">Account currency<input required pattern="[A-Z]{3}" v-model.trim="period.currency"></label>
-    <label v-if="mayEdit">LAK per unit<input required type="number" min="0" step="any" v-model="period.fx"></label>
+    <label v-if="mayEdit">LAK per unit<NumericInput required  min="0" step="any" v-model="period.fx"/></label>
     <button v-if="mayEdit" :disabled="importing">Read Meta Insights and save</button>
    </form>
   </details>
@@ -75,8 +75,8 @@ watch(()=>activeAccount.value?.id,()=>{revision++;rows.value=[];current.value=un
   <details v-if="mayEdit"><summary>Replace lifetime Ad spend from a verified report</summary>
    <form class="grid" @submit.prevent="save">
     <label v-for="k in (['adAccount','campaign','adSet','adId','currency'] as const)" :key="k">{{ k }}<input v-model.trim="spend[k]" :required="!['campaign','adSet'].includes(k)" /></label>
-    <label>Spend<input required type="number" step="any" min="0" v-model="spend.spend" /></label>
-    <label v-if="mayEdit">LAK per unit<input required type="number" step="any" min="0" v-model.number="spend.fx" /></label>
+    <label>Spend · {{spend.currency}}<NumericInput required  step="any" min="0" v-model="spend.spend" /></label>
+    <label v-if="mayEdit">LAK per unit<NumericInput required  step="any" min="0" v-model.number="spend.fx" /></label>
     <button>Save snapshot</button>
    </form>
   </details>

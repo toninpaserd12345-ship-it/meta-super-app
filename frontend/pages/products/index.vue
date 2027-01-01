@@ -771,12 +771,12 @@ function goToProductAds(productId: string) {
           </div>
 
           <div class="money-grid mb-2">
-            <v-text-field v-model.number="form.salePrice" type="number" min="0" :label="l({ lo: 'ລາຄາຂາຍ', th: 'ราคาขาย', en: 'Sale price' })" hide-details/>
+            <NumericField :suffix="form.currency" :step="form.currency==='LAK'?1:0.01" v-model.number="form.salePrice"  min="0" :label="l({ lo: 'ລາຄາຂາຍ', th: 'ราคาขาย', en: 'Sale price' })" hide-details/>
             <v-text-field v-model="form.currency" :label="l({ lo: 'ສະກຸນເງິນ', th: 'สกุลเงิน', en: 'Currency' })" maxlength="8" hide-details/>
           </div>
 
           <div class="money-grid mb-2">
-            <v-text-field v-model.number="form.cost" type="number" min="0" :label="l({ lo: 'ຕົ້ນທຶນຕໍ່ໜ່ວຍ', th: 'ต้นทุนต่อหน่วย', en: 'Cost per unit' })" hide-details/>
+            <NumericField :suffix="form.currency" :step="form.currency==='LAK'?1:0.01" v-model.number="form.cost"  min="0" :label="l({ lo: 'ຕົ້ນທຶນຕໍ່ໜ່ວຍ', th: 'ต้นทุนต่อหน่วย', en: 'Cost per unit' })" hide-details/>
             <div class="text-caption">{{l({lo:'Stock ລວມ',th:'สต็อกรวม',en:'Total stock'})}}: {{form.quantity??0}} · {{l({lo:'ປັບຢູ່ໜ້າ Stock',th:'ปรับในหน้า Stock',en:'Managed in Stock'})}}</div>
           </div>
 
@@ -832,14 +832,14 @@ function goToProductAds(productId: string) {
               <div class="variant-table-header">
                 <span>{{ l({ lo: 'ສີ', th: 'สี', en: 'Color' }) }}</span>
                 <span>{{ l({ lo: 'ເບີ/ໄຊສ໌', th: 'เบอร์/ไซส์', en: 'Size' }) }}</span>
-                <span>{{ l({ lo: 'ລາຄາ SKU', th: 'ราคา SKU', en: 'SKU price' }) }}</span>
+                <span>{{ l({ lo: 'ລາຄາ SKU', th: 'ราคา SKU', en: 'SKU price' }) }} · {{form.currency}}</span>
                 <span>SKU</span>
                 <span></span>
               </div>
               <div v-for="(v, idx) in variantsList" :key="idx" class="variant-table-row">
                 <input v-model="v.color" :disabled="variantStructureLocked" type="text" class="variant-input" :aria-label="l({ lo: 'ສີ', th: 'สี', en: 'Color' })" :placeholder="l({ lo: 'ສີ', th: 'สี', en: 'Color' })" @input="syncVariants"/>
                 <input v-model="v.size" :disabled="variantStructureLocked" type="text" class="variant-input" :aria-label="l({ lo: 'ເບີ', th: 'เบอร์', en: 'Size' })" :placeholder="l({ lo: 'ເບີ', th: 'เบอร์', en: 'Size' })" @input="syncVariants"/>
-                <input placeholder="Price" v-model.number="v.price" type="number" min="0" class="variant-input qty-box" :aria-label="l({lo:'ລາຄາ SKU',th:'ราคา SKU',en:'SKU price'})" @input="syncVariants"/>
+                <NumericInput :step="form.currency==='LAK'?1:0.01" placeholder="Price" v-model.number="v.price"  min="0" class="variant-input qty-box" :aria-label="l({lo:'ລາຄາ SKU',th:'ราคา SKU',en:'SKU price'})" @input="syncVariants"/>
                 <input v-model="v.sku" type="text" class="variant-input" aria-label="SKU" placeholder="SKU" @input="syncVariants"/>
                 <button v-if="!variantStructureLocked" type="button" class="btn-del-variant" @click="removeVariant(idx)" :title="l({ lo: 'ລຶບແຖວ', th: 'ลบแถว', en: 'Remove' })">
                   <v-icon icon="mdi-trash-can-outline" size="14"/>
@@ -898,29 +898,29 @@ function goToProductAds(productId: string) {
           </details>
           <details class="editor-section"><summary>{{l({lo:'ຕົ້ນທຶນເພີ່ມ',th:'ต้นทุนเพิ่มเติม',en:'Additional costs'})}}</summary>
           <div class="fields-3col mb-2">
-            <v-text-field v-model.number="form.packagingCost" type="number" min="0" :label="l({ lo: 'ຄ່າແພັກ/ໜ່ວຍ', th: 'ค่าแพ็ค/หน่วย', en: 'Packaging cost' })" :suffix="form.currency" hide-details/>
-            <v-text-field v-model.number="form.shippingCostStore" type="number" min="0" :label="l({ lo: 'ຄ່າສົ່ງຮ້ານອອກ/ໜ່ວຍ', th: 'ค่าส่งร้านออก', en: 'Store shipping subsidy' })" :suffix="form.currency" hide-details/>
-            <v-text-field v-model.number="form.targetProfit" type="number" min="0" :label="l({ lo: 'ເປົ້າກຳໄລ/ໜ່ວຍ', th: 'เป้ากำไร/หน่วย', en: 'Target profit' })" :suffix="form.currency" hide-details/>
+            <NumericField :step="form.currency==='LAK'?1:0.01" v-model.number="form.packagingCost"  min="0" :label="l({ lo: 'ຄ່າແພັກ/ໜ່ວຍ', th: 'ค่าแพ็ค/หน่วย', en: 'Packaging cost' })" :suffix="form.currency" hide-details/>
+            <NumericField :step="form.currency==='LAK'?1:0.01" v-model.number="form.shippingCostStore"  min="0" :label="l({ lo: 'ຄ່າສົ່ງຮ້ານອອກ/ໜ່ວຍ', th: 'ค่าส่งร้านออก', en: 'Store shipping subsidy' })" :suffix="form.currency" hide-details/>
+            <NumericField :step="form.currency==='LAK'?1:0.01" v-model.number="form.targetProfit"  min="0" :label="l({ lo: 'ເປົ້າກຳໄລ/ໜ່ວຍ', th: 'เป้ากำไร/หน่วย', en: 'Target profit' })" :suffix="form.currency" hide-details/>
           </div>
 
           </details>
           <details class="editor-section">
             <summary>{{l({lo:'ຂະໜາດຫໍ່ສຳລັບຂົນສົ່ງ',th:'ขนาดแพ็กสำหรับขนส่ง',en:'Shipping presets'})}}</summary>
           <div class="fields-2col mb-2">
-            <v-text-field v-model.number="form.weight" type="number" min="0" step="0.01" :label="l({ lo: 'ນ້ຳໜັກ (kg)', th: 'น้ำหนัก (kg)', en: 'Weight (kg)' })" hide-details/>
+            <NumericField v-model.number="form.weight"  min="0" step="0.01" :label="l({ lo: 'ນ້ຳໜັກ (kg)', th: 'น้ำหนัก (kg)', en: 'Weight (kg)' })" hide-details/>
 
           </div>
 
           <p class="text-caption">{{l({lo:'ຂະໜາດຫໍ່ສິນຄ້າ 1 ອັນ (cm) · ແກ້ໄດ້ຕອນຝາກ',th:'ขนาดแพ็คสินค้า 1 ชิ้น (cm) · ปรับตอนฝากได้',en:'Default packed size per item (cm) · editable at shipping'})}}</p>
           <div class="fields-3col mb-2">
-            <v-text-field v-model.number="form.packageLengthCm" type="number" min="0.01" step="0.1" :label="l({lo:'ຍາວ',th:'ยาว',en:'Length'})" hide-details/>
-            <v-text-field v-model.number="form.packageWidthCm" type="number" min="0.01" step="0.1" :label="l({lo:'ກວ້າງ',th:'กว้าง',en:'Width'})" hide-details/>
-            <v-text-field v-model.number="form.packageHeightCm" type="number" min="0.01" step="0.1" :label="l({lo:'ສູງ',th:'สูง',en:'Height'})" hide-details/>
+            <NumericField suffix="cm" v-model.number="form.packageLengthCm"  min="0.01" step="0.01" :label="l({lo:'ຍາວ',th:'ยาว',en:'Length'})" hide-details/>
+            <NumericField suffix="cm" v-model.number="form.packageWidthCm"  min="0.01" step="0.01" :label="l({lo:'ກວ້າງ',th:'กว้าง',en:'Width'})" hide-details/>
+            <NumericField suffix="cm" v-model.number="form.packageHeightCm"  min="0.01" step="0.01" :label="l({lo:'ສູງ',th:'สูง',en:'Height'})" hide-details/>
           </div>
           </details>
           <details class="editor-section">
             <summary>{{l({lo:'ຄ່າແຈ້ງເຕືອນ Stock',th:'แจ้งเตือนสต็อก',en:'Stock alert'})}}</summary>
-            <v-text-field v-model.number="form.minStock" type="number" min="0" step="1" :label="l({ lo: 'ແຈ້ງເຕືອນສະຕ໋ອກຂັ້ນຕ່ຳ', th: 'แจ้งเตือนสต็อกขั้นต่ำ', en: 'Min Stock Alert' })" hide-details/>
+            <NumericField v-model.number="form.minStock"  min="0" step="1" :label="l({ lo: 'ແຈ້ງເຕືອນສະຕ໋ອກຂັ້ນຕ່ຳ', th: 'แจ้งเตือนสต็อกขั้นต่ำ', en: 'Min Stock Alert' })" hide-details/>
           </details>
           <details class="editor-section">
             <summary>{{l({lo:'ລາຄາສະແດງໃນແຊັດ',th:'ราคาแสดงในแชท',en:'Chat display price'})}}</summary>
@@ -1010,11 +1010,11 @@ function goToProductAds(productId: string) {
               <div v-for="v in stockVariants" :key="skuKey(v)" class="sku-stock-row">
                <div><strong>{{[v.color,v.size].filter(x=>x&&x!=='-').join(' · ')||'Standard'}}</strong><small>{{v.sku}}</small></div>
                <span>{{currentLocation?(allocation[skuKey(v)]??(currentLocation.quantity?'—':0)):'—'}}</span>
-               <input v-model.number="stockCounts[skuKey(v)]" type="number" inputmode="numeric" min="0" max="1000000" step="1" :disabled="adjustmentLocked" :aria-label="[v.sku,v.color,v.size].filter(Boolean).join(' · ')" :placeholder="stockReason==='count'?'—':'0'"/>
+               <NumericInput v-model.number="stockCounts[skuKey(v)]" min="0" max="1000000" step="1" :disabled="adjustmentLocked" :aria-label="[v.sku,v.color,v.size].filter(Boolean).join(' · ')" :placeholder="stockReason==='count'?'—':'0'"/>
               </div>
               <div class="text-end text-caption mt-2">{{l({lo:'ລວມ',th:'รวม',en:'Total'})}}: {{movementTotal.toLocaleString()}}</div>
             </div>
-            <v-text-field v-else v-model.number="stockForm.quantity" type="number" inputmode="numeric" min="0" max="1000000" step="1" :disabled="adjustmentLocked" :label="stockReason==='count'?l({lo:'ຈຳນວນທີ່ນັບໄດ້',th:'จำนวนที่นับได้',en:'Physical count'}):stockReason==='received'?l({lo:'ຈຳນວນຮັບເຂົ້າ',th:'จำนวนรับเข้า',en:'Quantity received'}):l({lo:'ຈຳນວນເຄື່ອງເສຍ',th:'จำนวนสินค้าเสีย',en:'Damaged quantity'})" density="compact" variant="outlined"/>
+            <NumericField v-else v-model.number="stockForm.quantity" min="0" max="1000000" step="1" :disabled="adjustmentLocked" :label="stockReason==='count'?l({lo:'ຈຳນວນທີ່ນັບໄດ້',th:'จำนวนที่นับได้',en:'Physical count'}):stockReason==='received'?l({lo:'ຈຳນວນຮັບເຂົ້າ',th:'จำนวนรับเข้า',en:'Quantity received'}):l({lo:'ຈຳນວນເຄື່ອງເສຍ',th:'จำนวนสินค้าเสีย',en:'Damaged quantity'})" density="compact" variant="outlined"/>
             <v-text-field v-model="stockNote" :disabled="adjustmentLocked" :label="l({lo:'ໝາຍເຫດ / ສາເຫດ',th:'หมายเหตุ / สาเหตุ',en:'Note / reason'})+(stockReason==='received'?'':' *')" :required="stockReason!=='received'" density="compact" variant="outlined"/>
             <v-btn color="primary" block :loading="stockSaving" :disabled="!canAdjust" @click="saveWarehouseStock">{{pendingAdjustment?l({lo:'ລອງລາຍການເດີມ',th:'ลองรายการเดิม',en:'Retry same movement'}):l({lo:'ບັນທຶກ Stock',th:'บันทึกสต็อก',en:'Save stock movement'})}}</v-btn>
             <v-btn v-if="pendingAdjustment" block variant="text" @click="resolveStockAdjustment">{{l({lo:'ກວດປະຫວັດກ່ອນ',th:'ตรวจประวัติก่อน',en:'Check movement history'})}}</v-btn>
@@ -1364,9 +1364,8 @@ function goToProductAds(productId: string) {
                 <v-icon icon="mdi-bullseye-arrow" size="14" class="mr-1 text-primary" />
                 {{ l({ lo: 'Target CPA (ຕົ້ນທຶນຕໍ່ອໍເດີທີ່ຕ້ອງການ)', th: 'Target CPA (ต้นทุนต่อออเดอร์ที่ต้องการ)', en: 'Target CPA (Cost/Purchase)' }) }}
               </label>
-              <v-text-field
+              <NumericField
                 v-model.number="strategyForm.targetCost"
-                type="number"
                 variant="outlined"
                 density="compact"
                 hide-details
@@ -1384,9 +1383,8 @@ function goToProductAds(productId: string) {
                 <v-icon icon="mdi-percent" size="14" class="mr-1 text-teal" />
                 {{ l({ lo: 'Gross Profit Margin % (ອັດຕາກຳໄລຂັ້ນຕົ້ນ)', th: 'Gross Profit Margin % (อัตรากำไรขั้นต้น)', en: 'Gross Profit Margin %' }) }}
               </label>
-              <v-text-field
+              <NumericField
                 v-model.number="strategyForm.grossMargin"
-                type="number"
                 variant="outlined"
                 density="compact"
                 hide-details
@@ -1404,9 +1402,8 @@ function goToProductAds(productId: string) {
                 <v-icon icon="mdi-cart-check" size="14" class="mr-1 text-success" />
                 {{ l({ lo: 'Scale Min Purchases (ອໍເດີຂັ້ນຕ່ຳເພື່ອ Scale)', th: 'Scale Min Purchases (ออเดอร์ขั้นต่ำเพื่อ Scale)', en: 'Scale Min Purchases' }) }}
               </label>
-              <v-text-field
+              <NumericField
                 v-model.number="strategyForm.scaleMinPurchases"
-                type="number"
                 variant="outlined"
                 density="compact"
                 hide-details
@@ -1424,9 +1421,8 @@ function goToProductAds(productId: string) {
                 <v-icon icon="mdi-currency-usd" size="14" class="mr-1 text-warning" />
                 {{ l({ lo: 'Scale Max CPA (CPA ສູງສຸດທີ່ອະນຸຍາດ Scale)', th: 'Scale Max CPA (CPA สูงสุดที่อนุญาต Scale)', en: 'Scale Max CPA' }) }}
               </label>
-              <v-text-field
+              <NumericField
                 v-model.number="strategyForm.scaleMaxCPA"
-                type="number"
                 variant="outlined"
                 density="compact"
                 hide-details
@@ -1444,9 +1440,8 @@ function goToProductAds(productId: string) {
                 <v-icon icon="mdi-shield-lock-outline" size="14" class="mr-1 text-info" />
                 {{ l({ lo: 'Max Daily Budget Cap (ເພດານງົບສູງສຸດຕໍ່ມື້)', th: 'Max Daily Budget Cap (เพดานงบสูงสุดต่อวัน)', en: 'Max Daily Budget Cap' }) }}
               </label>
-              <v-text-field
+              <NumericField
                 v-model.number="strategyForm.scaleMaxDailyBudgetCap"
-                type="number"
                 variant="outlined"
                 density="compact"
                 hide-details
@@ -1464,9 +1459,8 @@ function goToProductAds(productId: string) {
                 <v-icon icon="mdi-hand-back-left" size="14" class="mr-1 text-error" />
                 {{ l({ lo: 'Stop-Loss Spend (ງົບຮອດນີ້ແລ້ວບໍ່ມີອໍເດີໃຫ້ຢຸດ)', th: 'Stop-Loss Spend (งบถึงนี้แล้วไม่มีออเดอร์ให้หยุด)', en: 'Stop-Loss Spend (Pause threshold)' }) }}
               </label>
-              <v-text-field
+              <NumericField
                 v-model.number="strategyForm.stopMinSpend"
-                type="number"
                 variant="outlined"
                 density="compact"
                 hide-details

@@ -2863,9 +2863,8 @@ onMounted(async () => {
                   </div>
 
                   <div class="settings-grid primary-settings mb-3">
-                    <v-text-field
+                    <NumericField
                       v-model.number="currentProductStrategy.targetCost"
-                      type="number"
                       min="0"
                       step="0.01"
                       :label="l({ lo: 'CPA ສູງສຸດ / ຈຸດຄຸ້ມທຶນ (Target CPA)', th: 'CPA สูงสุด / จุดคุ้มทุน (Target CPA)', en: 'Max Target CPA' })"
@@ -2875,9 +2874,8 @@ onMounted(async () => {
                       :hint="l({ lo: 'ຕົ້ນທຶນ/ຜົນລັບ ບໍ່ຄວນເກີນຄ່ານີ້ສຳລັບສິນຄ້ານີ້', th: 'ต้นทุน/ผลลัพธ์ ไม่ควรเกินค่านี้สำหรับสินค้านี้', en: 'Max allowed cost/result for this product' })"
                       persistent-hint
                     />
-                    <v-text-field
+                    <NumericField
                       v-model.number="currentProductStrategy.grossMargin"
-                      type="number"
                       min="0"
                       max="100"
                       step="1"
@@ -2891,9 +2889,8 @@ onMounted(async () => {
                   </div>
 
                   <div class="settings-grid mb-3">
-                    <v-text-field
+                    <NumericField
                       v-model.number="currentProductStrategy.scaleMaxCPA"
-                      type="number"
                       min="0"
                       step="0.01"
                       :label="l({ lo: 'CPA ສູງສຸດທີ່ອະນຸຍາດໃຫ້ Scale', th: 'CPA สูงสุดที่อนุญาตให้ Scale', en: 'Scale Max CPA' })"
@@ -2901,18 +2898,16 @@ onMounted(async () => {
                       variant="outlined"
                       density="comfortable"
                     />
-                    <v-text-field
+                    <NumericField
                       v-model.number="currentProductStrategy.scaleMinPurchases"
-                      type="number"
                       min="1"
                       step="1"
                       :label="l({ lo: 'ອໍເດີຂັ້ນຕ່ຳເພື່ອ Scale', th: 'ออเดอร์ขั้นต่ำเพื่อ Scale', en: 'Scale Min Purchases' })"
                       variant="outlined"
                       density="comfortable"
                     />
-                    <v-text-field
+                    <NumericField
                       v-model.number="currentProductStrategy.scaleMaxDailyBudgetCap"
-                      type="number"
                       min="0"
                       step="1"
                       :label="l({ lo: 'ເພດານງົບສູງສຸດຕໍ່ມື້ (Max Cap)', th: 'เพดานงบสูงสุดต่อวัน (Max Cap)', en: 'Max Daily Budget Cap' })"
@@ -2922,9 +2917,8 @@ onMounted(async () => {
                       :hint="l({ lo: 'ຫາກຮອດເພດານນີ້ ບັອດຈະບໍ່ເພີ່ມງົບອີກ', th: 'หากถึงเพดานนี้ บอทจะไม่เพิ่มงบอีก', en: 'Stop scaling if budget reaches cap' })"
                       persistent-hint
                     />
-                    <v-text-field
+                    <NumericField
                       v-model.number="currentProductStrategy.stopMinSpend"
-                      type="number"
                       min="0"
                       step="0.01"
                       :label="l({ lo: 'ເກນ Stop-Loss (Spend >=)', th: 'เกณฑ์ Stop-Loss (Spend >=)', en: 'Stop-Loss Spend (>=' })"
@@ -2974,15 +2968,15 @@ onMounted(async () => {
                 </p>
               </div>
               <div class="settings-grid primary-settings mb-3">
-                <v-text-field v-model.number="targetCost" type="number" min="0" step="0.01" :label="l({lo:'ຕົ້ນທຶນ/ຜົນລັບສູງສຸດ (Default CPA)',th:'ต้นทุน/ผลลัพธ์สูงสุด (Default CPA)',en:'Default maximum cost per result'})" :suffix="currency" variant="outlined" density="comfortable" />
-                <v-text-field v-model.number="grossMargin" type="number" min="0" max="100" step="1" :label="l({lo:'Gross margin ຂອງຮ້ານ (Default %)',th:'Gross margin ของร้าน (Default %)',en:'Default product gross margin'})" suffix="%" variant="outlined" density="comfortable" :hint="breakEvenROAS?`Break-even ROAS ${fmt(breakEvenROAS,2)}×`:''" persistent-hint />
+                <NumericField v-model.number="targetCost"  min="0" step="0.01" :label="l({lo:'ຕົ້ນທຶນ/ຜົນລັບສູງສຸດ (Default CPA)',th:'ต้นทุน/ผลลัพธ์สูงสุด (Default CPA)',en:'Default maximum cost per result'})" :suffix="currency" variant="outlined" density="comfortable" />
+                <NumericField v-model.number="grossMargin"  min="0" max="100" step="1" :label="l({lo:'Gross margin ຂອງຮ້ານ (Default %)',th:'Gross margin ของร้าน (Default %)',en:'Default product gross margin'})" suffix="%" variant="outlined" density="comfortable" :hint="breakEvenROAS?`Break-even ROAS ${fmt(breakEvenROAS,2)}×`:''" persistent-hint />
               </div>
               <div class="settings-grid">
-                <v-text-field v-model.number="weakCTR" type="number" min="0" step="0.1" label="Weak CTR below" suffix="%" variant="outlined" density="comfortable" />
-                <v-text-field v-model.number="goodCTR" type="number" min="0" step="0.1" label="Good CTR from" suffix="%" variant="outlined" density="comfortable" />
-                <v-text-field v-model.number="maxFrequency" type="number" min="1" step="0.1" label="Frequency warning from" variant="outlined" density="comfortable" />
-                <v-text-field v-model.number="minimumPlanImpressions" type="number" min="0" step="100" :label="l({lo:'Impressions ຕ່ຳສຸດສຳລັບແຜນ',th:'Impressions ขั้นต่ำสำหรับแผน',en:'Minimum plan impressions'})" variant="outlined" density="comfortable" />
-                <v-text-field v-model.number="minimumPlanSpend" type="number" min="0" step="0.01" :label="l({lo:'Spend ຕ່ຳສຸດສຳລັບແຜນ',th:'Spend ขั้นต่ำสำหรับแผน',en:'Minimum plan spend'})" :suffix="currency" variant="outlined" density="comfortable" />
+                <NumericField v-model.number="weakCTR"  min="0" step="0.1" label="Weak CTR below" suffix="%" variant="outlined" density="comfortable" />
+                <NumericField v-model.number="goodCTR"  min="0" step="0.1" label="Good CTR from" suffix="%" variant="outlined" density="comfortable" />
+                <NumericField v-model.number="maxFrequency"  min="1" step="0.1" label="Frequency warning from" variant="outlined" density="comfortable" />
+                <NumericField v-model.number="minimumPlanImpressions"  min="0" step="100" :label="l({lo:'Impressions ຕ່ຳສຸດສຳລັບແຜນ',th:'Impressions ขั้นต่ำสำหรับแผน',en:'Minimum plan impressions'})" variant="outlined" density="comfortable" />
+                <NumericField v-model.number="minimumPlanSpend"  min="0" step="0.01" :label="l({lo:'Spend ຕ່ຳສຸດສຳລັບແຜນ',th:'Spend ขั้นต่ำสำหรับแผน',en:'Minimum plan spend'})" :suffix="currency" variant="outlined" density="comfortable" />
               </div>
             </div>
           </v-window-item>
@@ -3153,9 +3147,8 @@ onMounted(async () => {
         </div>
 
         <!-- Custom Input Field -->
-        <v-text-field
+        <NumericField
           v-model.number="newDailyBudget"
-          type="number"
           :label="l({ lo: 'ກຳນົດງົບປະມານຕໍ່ມື້ (Daily Budget)', th: 'ระบุงบประมาณต่อวัน', en: 'Daily Budget' })"
           :suffix="currency"
           variant="outlined"
@@ -3348,9 +3341,8 @@ onMounted(async () => {
                 </div>
 
                 <div class="rule-inputs-grid" :class="{ 'opacity-50 pointer-events-none': !autoPilotConfig.autoScaleEnabled }">
-                  <v-text-field
+                  <NumericField
                     v-model.number="autoPilotConfig.scaleMinPurchases"
-                    type="number"
                     min="1"
                     step="1"
                     :label="l({ lo: 'ຈຳນວນການຊື້ຢ່າງໜ້ອຍ (Purchases >=)', th: 'จำนวนการซื้อขั้นต่ำ (Purchases >=)', en: 'Min Purchases (>=' })"
@@ -3358,9 +3350,8 @@ onMounted(async () => {
                     density="compact"
                     suffix="ອໍເດີ"
                   />
-                  <v-text-field
+                  <NumericField
                     v-model.number="autoPilotConfig.scaleMaxCPA"
-                    type="number"
                     min="0"
                     step="0.01"
                     :label="l({ lo: 'ຕົ້ນທຶນ/ຜົນລັບສູງສຸດ (CPA <=)', th: 'ต้นทุน/ผลลัพธ์สูงสุด (CPA <=)', en: 'Max CPA (<=' })"
@@ -3371,18 +3362,16 @@ onMounted(async () => {
                     :hint="l({ lo: 'ຖ້າປະວ່າງ ຈະໃຊ້ຄ່າເປົ້າໝາຍຮ້ານ', th: 'หากเว้นว่าง จะใช้เป้าหมายของร้าน', en: 'Leave empty to use store target CPA' })"
                     persistent-hint
                   />
-                  <v-text-field
+                  <NumericField
                     v-model.number="autoPilotConfig.scaleMaxFrequency"
-                    type="number"
                     min="1"
                     step="0.1"
                     :label="l({ lo: 'Frequency ສູງສຸດ (<=)', th: 'Frequency สูงสุด (<=)', en: 'Max Frequency (<=' })"
                     variant="outlined"
                     density="compact"
                   />
-                  <v-text-field
+                  <NumericField
                     v-model.number="autoPilotConfig.scalePercent"
-                    type="number"
                     min="5"
                     max="50"
                     step="5"
@@ -3391,9 +3380,8 @@ onMounted(async () => {
                     variant="outlined"
                     density="compact"
                   />
-                  <v-text-field
+                  <NumericField
                     v-model.number="autoPilotConfig.scaleCooldownHours"
-                    type="number"
                     min="1"
                     max="72"
                     step="1"
@@ -3404,9 +3392,8 @@ onMounted(async () => {
                     :hint="l({ lo: 'ແນະນຳ 24h ເພື່ອບໍ່ໃຫ້ຫຼຸດ Meta Learning Phase', th: 'แนะนำ 24h เพื่อไม่ให้หลุด Learning Phase', en: 'Recommended 24h to protect learning phase' })"
                     persistent-hint
                   />
-                  <v-text-field
+                  <NumericField
                     v-model.number="autoPilotConfig.maxDailyBudgetCap"
-                    type="number"
                     min="0"
                     step="1"
                     :label="l({ lo: 'ເພດານງົບສູງສຸດຕໍ່ມື້ (Budget Cap)', th: 'เพดานงบสูงสุดต่อวัน (Budget Cap)', en: 'Max Daily Budget Cap' })"
@@ -3434,9 +3421,8 @@ onMounted(async () => {
                 </div>
 
                 <div class="rule-inputs-grid" :class="{ 'opacity-50 pointer-events-none': !autoPilotConfig.autoStopEnabled }">
-                  <v-text-field
+                  <NumericField
                     v-model.number="autoPilotConfig.stopMinSpend"
-                    type="number"
                     min="0"
                     step="1"
                     :label="l({ lo: 'ໃຊ້ງົບໄປແລ້ວຢ່າງໜ້ອຍ (Spend >=)', th: 'ใช้งบไปแล้วอย่างน้อย (Spend >=)', en: 'Spend Threshold (>=' })"
@@ -3456,9 +3442,8 @@ onMounted(async () => {
                     :hint="l({ lo: 'ຕ້ອງບໍ່ມີການຊື້ເລີຍ ຈຶ່ງເຂົ້າເກນຢຸດ', th: 'ต้องไม่มีการซื้อเลย จึงเข้าเกณฑ์หยุด', en: 'Must have 0 purchases to trigger' })"
                     persistent-hint
                   />
-                  <v-text-field
+                  <NumericField
                     v-model.number="autoPilotConfig.stopMaxCTR"
-                    type="number"
                     min="0.1"
                     max="5"
                     step="0.1"

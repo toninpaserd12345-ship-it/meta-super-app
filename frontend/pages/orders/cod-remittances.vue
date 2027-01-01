@@ -122,9 +122,9 @@ onMounted(()=>void load())
     <label>Tracking<input v-model.trim="x.tracking" :readonly="x.source==='merchant_advance'" inputmode="numeric"></label>
     <label>{{l({lo:'ເລກອ້າງອີງລາຍການ',th:'เลขอ้างอิงรายการจริง',en:'Statement line reference'})}}<input v-model.trim="x.reference" maxlength="120"></label>
     <label>{{l({lo:'ຫຼັກຖານແຫຼ່ງເງິນ',th:'หลักฐานที่มาของเงิน',en:'Funding evidence'})}}<input v-model.trim="x.evidenceNote" maxlength="500"></label>
-    <label>{{l({lo:'ຍອດເຕັມ',th:'ยอดเต็ม',en:'Gross'})}}<input v-model="x.grossLak" type="number" min="1" step="1"></label>
-    <label>{{l({lo:'ຄ່າສົ່ງຫັກ',th:'ค่าส่งหัก',en:'Freight'})}}<input v-model="x.freightLak" type="number" min="0" step="1"></label>
-    <label>{{l({lo:'ຄ່າທຳນຽມຫັກ',th:'ค่าธรรมเนียมหัก',en:'Fee'})}}<input v-model="x.feeLak" type="number" min="0" step="1"></label>
+    <label>{{l({lo:'ຍອດເຕັມ',th:'ยอดเต็ม',en:'Gross'})}} · LAK<NumericInput v-model="x.grossLak"  min="1" step="1"/></label>
+    <label>{{l({lo:'ຄ່າສົ່ງຫັກ',th:'ค่าส่งหัก',en:'Freight'})}} · LAK<NumericInput v-model="x.freightLak"  min="0" step="1"/></label>
+    <label>{{l({lo:'ຄ່າທຳນຽມຫັກ',th:'ค่าธรรมเนียมหัก',en:'Fee'})}} · LAK<NumericInput v-model="x.feeLak"  min="0" step="1"/></label>
     </div>
     <strong>{{money(supplementNet(x))}}</strong><v-btn variant="text" @click="supplemental=supplemental.filter(y=>y.key!==x.key)">{{l({lo:'ເອົາອອກ',th:'นำออก',en:'Remove'})}}</v-btn>
    </div><v-btn variant="outlined" @click="addSupplement">{{l({lo:'ເພີ່ມລາຍການ',th:'เพิ่มรายการ',en:'Add component'})}}</v-btn>
@@ -136,7 +136,7 @@ onMounted(()=>void load())
     <label>{{l({lo:'ບິນເດີມ',th:'บิลเดิม',en:'Original parcel'})}}<select v-model="advanceOrder" required><option value="">—</option><option v-for="o in returnOrders" :key="o.id" :value="o.id">{{o.deliveryTracking}} · {{o.orderNumber}}</option></select></label>
     <label>{{l({lo:'ເລກອ້າງອີງຈ່າຍ',th:'เลขอ้างอิงจ่ายเงิน',en:'Payment reference'})}}<input v-model.trim="advanceRef" maxlength="120" required></label>
     <label>{{l({lo:'ວັນຈ່າຍ',th:'วันที่จ่าย',en:'Payment date'})}}<input v-model="advanceDate" type="date" required></label>
-    <label>{{l({lo:'ຈຳນວນ LAK',th:'ยอดเงิน LAK',en:'Amount LAK'})}}<input v-model="advanceGross" type="number" min="1" step="1" required></label>
+    <label>{{l({lo:'ຈຳນວນ LAK',th:'ยอดเงิน LAK',en:'Amount LAK'})}}<NumericInput v-model="advanceGross"  min="1" step="1" required/></label>
     <label>{{l({lo:'ຫຼັກຖານຈ່າຍຈິງ',th:'หลักฐานจ่ายเงินจริง',en:'Payment evidence'})}}<input v-model.trim="advanceNote" maxlength="500" required></label>
    </div><label class="confirm"><input v-model="advanceConfirm" type="checkbox">{{l({lo:'ຢືນຢັນຈ່າຍຈິງແລ້ວ',th:'ยืนยันว่าจ่ายเงินจริงแล้ว',en:'I verified the actual outflow'})}}</label><v-btn type="submit" color="primary" :disabled="!returnOrders.length||!validAdvance||saving">{{l({lo:'ບັນທຶກ',th:'บันทึก',en:'Record'})}}</v-btn></form>
    <div v-for="a in advances" :key="a.id" class="batch"><div><strong>{{a.tracking}}</strong><small>{{a.reference}} · {{formatBusinessDate(a.occurredAt)}}</small><small>{{l({lo:'ຈ່າຍ',th:'จ่าย',en:'Paid'})}} {{money(a.grossLak)}} · {{l({lo:'ໄດ້ຄືນ',th:'ได้คืน',en:'Recovered'})}} {{money(a.recoveredLak)}}</small></div><strong>{{money(a.grossLak-a.recoveredLak)}}</strong></div>
@@ -146,11 +146,11 @@ onMounted(()=>void load())
    <form @submit.prevent="save">
     <div class="fields"><label>{{l({lo:'ເລກບິນສະຫຼຸບ COD',th:'เลขบิลสรุป COD',en:'Carrier statement reference'})}}<input v-model.trim="reference" maxlength="120" required></label><label>{{l({lo:'ເລກອ້າງອີງເງິນໂອນ (ບໍ່ແມ່ນເລກບັນຊີ)',th:'เลขอ้างอิงการโอน (ไม่ใช่เลขบัญชี)',en:'Bank transfer reference (not account number)'})}}<input v-model.trim="bankReference" maxlength="120" required></label><label>{{l({lo:'ວັນທີເງິນເຂົ້າ',th:'วันที่เงินเข้า',en:'Date received'})}}<input v-model="transferDate" type="date" required></label></div>
     <div v-for="line in selected" :key="line.orderId" class="line"><strong>{{lineOrder(line.orderId)?.orderNumber}}</strong>
-     <div class="fields"><label>{{l({lo:'COD ທີ່ເກັບໄດ້',th:'COD ที่เก็บได้',en:'Gross collected'})}}<input v-model="line.grossLak" type="number" min="1" :max="outstanding(lineOrder(line.orderId)!)" step="1" required></label><label>{{l({lo:'ຄ່າສົ່ງທີ່ຫັກຈາກຍອດ',th:'ค่าส่งที่หักจากยอด',en:'Freight deducted'})}}<input v-model="line.freightLak" type="number" min="0" step="1" required></label><label>{{l({lo:'ຄ່າທຳນຽມທີ່ຫັກ',th:'ค่าธรรมเนียมที่หัก',en:'Fees deducted'})}}<input v-model="line.feeLak" type="number" min="0" step="1" required></label></div>
+     <div class="fields"><label>{{l({lo:'COD ທີ່ເກັບໄດ້',th:'COD ที่เก็บได้',en:'Gross collected'})}} · LAK<NumericInput v-model="line.grossLak"  min="1" :max="outstanding(lineOrder(line.orderId)!)" step="1" required/></label><label>{{l({lo:'ຄ່າສົ່ງທີ່ຫັກຈາກຍອດ',th:'ค่าส่งที่หักจากยอด',en:'Freight deducted'})}} · LAK<NumericInput v-model="line.freightLak"  min="0" step="1" required/></label><label>{{l({lo:'ຄ່າທຳນຽມທີ່ຫັກ',th:'ค่าธรรมเนียมที่หัก',en:'Fees deducted'})}} · LAK<NumericInput v-model="line.feeLak"  min="0" step="1" required/></label></div>
      <v-btn variant="text" size="small" @click="selected=selected.filter(x=>x.orderId!==line.orderId)">{{l({lo:'ເອົາອອກ',th:'นำออก',en:'Remove'})}}</v-btn>
     </div>
     <div class="totals"><span>{{l({lo:'COD ລວມ',th:'COD รวม',en:'Gross'})}}</span><strong>{{money(totals.gross)}}</strong><span>{{l({lo:'ຫັກຄ່າສົ່ງ + ທຳນຽມ',th:'หักค่าส่ง + ค่าธรรมเนียม',en:'Deductions'})}}</span><strong>{{money(totals.freight+totals.fee)}}</strong><span>{{l({lo:'ຄຳນວນຍອດສຸດທິ',th:'ยอดสุทธิที่คำนวณ',en:'Expected net'})}}</span><strong>{{money(expected)}}</strong><span v-if="supplemental.length">{{l({lo:'ເງິນອື່ນ (ບໍ່ແມ່ນຍອດຂາຍ)',th:'เงินอื่น (ไม่ใช่ยอดขาย)',en:'Other funds (not revenue)'})}}</span><strong v-if="supplemental.length">{{money(supplementTotal)}}</strong></div>
-    <label>{{l({lo:'ຍອດເງິນທີ່ເຂົ້າທະນາຄານແທ້',th:'ยอดเงินที่เข้าธนาคารจริง',en:'Actual bank receipt'})}}<input v-model="net" type="number" min="1" step="1" required></label>
+    <label>{{l({lo:'ຍອດເງິນທີ່ເຂົ້າທະນາຄານແທ້',th:'ยอดเงินที่เข้าธนาคารจริง',en:'Actual bank receipt'})}} · LAK<NumericInput v-model="net"  min="1" step="1" required/></label>
     <p v-if="net!==''&&Number(net)!==expected" role="alert" class="muted">{{l({lo:'ຍອດບໍ່ກົງ, ກວດລາຍການກ່ອນບັນທຶກ.',th:'ยอดไม่ตรง ตรวจสอบก่อนบันทึก',en:'Net differs from the listed amount. Reconcile before saving.'})}}</p>
     <label class="confirm"><input v-model="confirm" type="checkbox">{{l({lo:'ຢືນຢັນວ່າກວດເງິນເຂົ້າແທ້ ແລະຍອດກົງກັບບິນ.',th:'ยืนยันว่าเงินเข้าจริงและยอดตรงบิล',en:'I verified the received funds and matching statement.'})}}</label>
     <v-btn type="submit" color="primary" :disabled="!valid||saving" :loading="saving">{{l({lo:'ບັນທຶກການຮັບເງິນ',th:'บันทึกรับเงิน',en:'Record receipt'})}}</v-btn>

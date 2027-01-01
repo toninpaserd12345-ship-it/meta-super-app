@@ -66,7 +66,8 @@ function selectSku(item: DraftItem, value: string) {
   item.color = variant?.color || ''
   item.size = variant?.size || ''
 }
-const money = (amount: number, currency: string) => amount.toLocaleString('lo-LA') + ' ' + currency
+const minorScale = (currency: string) => ['THB','USD'].includes(currency.toUpperCase()) ? 100 : 1
+const money = (amount: number, currency: string) => (amount/minorScale(currency)).toLocaleString('en-US',{minimumFractionDigits:minorScale(currency)===100?2:0,maximumFractionDigits:2}) + ' ' + currency
 const productName = (id: string) => products.value.find(item => item.id === id)?.name || id
 const supplierName = (id: string) => suppliers.value.find(item => item.id === id)?.name || id
 const statuses: Record<string, string> = { ordered: 'ລໍຖ້າຮັບ', partial: 'ຮັບບາງສ່ວນ', received: 'ຮັບຄົບ' }
@@ -189,18 +190,18 @@ watch(() => activeAccount.value?.id, () => {
         </div>
         <label>ເລກອ້າງອີງ<input v-model="form.reference" maxlength="250"></label>
         <label>ລະຫັດ ຫຼື ລາຍລະອຽດເອກະສານ<input v-model="form.document" maxlength="1000"></label>
-        <p>ໃສ່ຈຳນວນເງິນເປັນຫົວໜ່ວຍນ້ອຍສຸດຂອງສະກຸນເງິນ</p>
+        <p>ໃສ່ຈຳນວນເງິນຕາມສະກຸນເງິນທີ່ເລືອກ</p>
         <div class="grid">
-          <label>ຄ່າຂົນສົ່ງ<input v-model.number="form.freight" type="number" min="0" required></label>
-          <label>ພາສີ<input v-model.number="form.duty" type="number" min="0" required></label>
-          <label>ສ່ວນຫຼຸດ<input v-model.number="form.discount" type="number" min="0" required></label>
+          <label>ຄ່າຂົນສົ່ງ · {{form.currency}}{{!['LAK','THB','USD'].includes(form.currency.toUpperCase())?' (minor units)':''}}<NumericInput :scale="minorScale(form.currency)" :step="minorScale(form.currency)===100?0.01:1" v-model.number="form.freight"  min="0" required/></label>
+          <label>ພາສີ · {{form.currency}}{{!['LAK','THB','USD'].includes(form.currency.toUpperCase())?' (minor units)':''}}<NumericInput :scale="minorScale(form.currency)" :step="minorScale(form.currency)===100?0.01:1" v-model.number="form.duty"  min="0" required/></label>
+          <label>ສ່ວນຫຼຸດ · {{form.currency}}{{!['LAK','THB','USD'].includes(form.currency.toUpperCase())?' (minor units)':''}}<NumericInput :scale="minorScale(form.currency)" :step="minorScale(form.currency)===100?0.01:1" v-model.number="form.discount"  min="0" required/></label>
         </div>
         <fieldset v-for="(item, index) in form.items" :key="index">
           <label>ສິນຄ້າ<select v-model="item.productId" required @change="selectSku(item, '0')"><option value="">ເລືອກ</option><option v-for="p in products" :key="p.id" :value="p.id">{{ p.name }}</option></select></label>
           <label v-if="variants(item.productId).length">SKU<select :value="variants(item.productId).findIndex(v => (v.color || '') === item.color && (v.size || '') === item.size)" @change="selectSku(item, ($event.target as HTMLSelectElement).value)"><option v-for="(v, i) in variants(item.productId)" :key="i" :value="i">{{ v.color }} / {{ v.size }}</option></select></label>
           <div class="grid">
-            <label>ຈຳນວນ<input v-model.number="item.quantity" type="number" min="1" max="10000" required></label>
-            <label>ຕົ້ນທຶນຕໍ່ໜ່ວຍ<input v-model.number="item.unitCost" type="number" min="0" required></label>
+            <label>ຈຳນວນ<NumericInput v-model.number="item.quantity"  min="1" max="10000" required/></label>
+            <label>ຕົ້ນທຶນຕໍ່ໜ່ວຍ · {{form.currency}}{{!['LAK','THB','USD'].includes(form.currency.toUpperCase())?' (minor units)':''}}<NumericInput :scale="minorScale(form.currency)" :step="minorScale(form.currency)===100?0.01:1" v-model.number="item.unitCost"  min="0" required/></label>
           </div>
           <button v-if="form.items.length > 1" type="button" @click="form.items.splice(index, 1)">ລຶບລາຍການ</button>
         </fieldset>
@@ -219,12 +220,12 @@ watch(() => activeAccount.value?.id, () => {
 
       <form v-if="selected.status !== 'received' " @submit.prevent="record('receipts')">
         <label>ລາຍການທີ່ຮັບ<select v-model="receipt.itemId" required><option value="">ເລືອກ</option><option v-for="item in selected.items.filter(i => i.received < i.quantity)" :key="item.id" :value="item.id">{{ productName(item.productId) }} {{ item.color }} {{ item.size }} · {{ item.quantity - item.received }}</option></select></label>
-        <label>ຈຳນວນທີ່ຮັບ<input v-model.number="receipt.quantity" type="number" min="1" required></label>
+        <label>ຈຳນວນທີ່ຮັບ<NumericInput v-model.number="receipt.quantity"  min="1" required/></label>
         <label>ເລກອ້າງອີງ<input v-model="receipt.reference"></label>
         <button :disabled="busy">ບັນທຶກຮັບສິນຄ້າ</button>
       </form>
       <form v-if="can('analytics:read') && selected.total - selected.paid - (selected.supplierCredit || 0) > 0" @submit.prevent="record('payments')">
-        <label>ຈຳນວນທີ່ຈ່າຍແລ້ວ<input v-model.number="payment.amountMinor" type="number" min="1" :max="selected.total - selected.paid - (selected.supplierCredit || 0)" required></label>
+        <label>ຈຳນວນທີ່ຈ່າຍແລ້ວ · {{selected.currency}}{{!['LAK','THB','USD'].includes(selected.currency.toUpperCase())?' (minor units)':''}}<NumericInput :scale="minorScale(selected.currency)" :step="minorScale(selected.currency)===100?0.01:1" v-model.number="payment.amountMinor"  min="1" :max="selected.total - selected.paid - (selected.supplierCredit || 0)" required/></label>
         <label>ວິທີຈ່າຍ<select v-model="payment.method" required><option value="">ເລືອກ</option><option value="cash">ເງິນສົດ</option><option value="transfer">ໂອນເງິນ</option></select></label>
         <label>ວັນທີຈ່າຍຈິງ<input v-model="payment.date" type="date" required></label>
         <label>ເລກໃບຮັບເງິນ ຫຼື ເລກໂອນ<input v-model.trim="payment.reference" maxlength="120" required></label>
@@ -236,8 +237,8 @@ watch(() => activeAccount.value?.id, () => {
         <summary>ສົ່ງຄືນຜູ້ສະໜອງ</summary>
         <form @submit.prevent="record('returns')">
           <label>ລາຍການ<select v-model="supplierReturn.itemId" required><option value="">ເລືອກ</option><option v-for="item in selected.items.filter(i => i.received > (i.returned || 0))" :key="item.id" :value="item.id">{{ productName(item.productId) }} {{ item.color }} {{ item.size }}</option></select></label>
-          <label>ຈຳນວນສົ່ງຄືນ<input v-model.number="supplierReturn.quantity" type="number" min="1" required></label>
-          <label>ຍອດຫັກຄ້າງຈ່າຍ<input v-model.number="supplierReturn.amount" type="number" min="0" required></label>
+          <label>ຈຳນວນສົ່ງຄືນ<NumericInput v-model.number="supplierReturn.quantity"  min="1" required/></label>
+          <label>ຍອດຫັກຄ້າງຈ່າຍ · {{selected.currency}}{{!['LAK','THB','USD'].includes(selected.currency.toUpperCase())?' (minor units)':''}}<NumericInput :scale="minorScale(selected.currency)" :step="minorScale(selected.currency)===100?0.01:1" v-model.number="supplierReturn.amount"  min="0" required/></label>
           <label>ເລກອ້າງອີງ<input v-model="supplierReturn.reference" required></label>
           <button :disabled="busy">ບັນທຶກສົ່ງຄືນ</button>
         </form>

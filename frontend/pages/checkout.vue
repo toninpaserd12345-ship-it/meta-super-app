@@ -38,7 +38,7 @@ async function confirm(){
   <a v-if="statusLink" :href="statusLink">Track order</a>
   <form v-else-if="offer && selected" @submit.prevent="confirm">
    <label>Option<select v-model="index"><option v-for="(o,i) in offer.options" :key="i" :value="i">{{ [o.Color,o.Size].filter(x=>x && x!=='-').join(' · ') || 'Standard' }}</option></select></label>
-   <label>Quantity<input required type="number" min="1" :max="Math.min(100,selected.Quantity)" v-model.number="form.quantity"></label>
+   <label>Quantity<NumericInput required  min="1" :max="Math.min(100,selected.Quantity)" v-model.number="form.quantity"/></label>
    <label>Recipient<input required maxlength="255" autocomplete="name" v-model.trim="form.name"></label>
    <label>Phone<input required type="tel" maxlength="50" autocomplete="tel" v-model.trim="form.phone"></label>
    <label>Delivery address<textarea required maxlength="1000" autocomplete="street-address" v-model.trim="form.address"></textarea></label>

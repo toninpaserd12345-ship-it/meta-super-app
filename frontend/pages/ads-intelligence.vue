@@ -1165,18 +1165,16 @@ onMounted(async () => {
         </v-alert>
 
         <div class="settings-grid primary-settings mb-3">
-          <v-text-field
+          <NumericField
             v-model.number="strategyForm.targetProfitPerOrder"
-            type="number"
             label="1. ກຳໄລທີ່ຕ້ອງການຕໍ່ອໍເດີ (Target Profit)"
             suffix="₭"
             hint="ເຊັ່ນ: 30,000 ກີບ/ອໍເດີ"
             persistent-hint
             variant="outlined"
           />
-          <v-text-field
+          <NumericField
             v-model.number="strategyForm.maxTestLossBudget"
-            type="number"
             label="2. ງົບທົດລອງ / ງົບຂາດທຶນສູງສຸດຕໍ່ມື້"
             suffix="₭"
             hint="ເຊັ່ນ: 200,000 ກີບ/ມື້ (ຖ້າ Spend ຮອດແລ້ວບໍ່ມີອໍເດີ ຈະສະເໜີພັກ)"
@@ -1186,23 +1184,20 @@ onMounted(async () => {
         </div>
 
         <div class="settings-grid mb-3">
-          <v-text-field
+          <NumericField
             v-model.number="strategyForm.avgPackagingCost"
-            type="number"
             label="3.1 ຄ່າແພັກສະເລ່ຍ/ອໍເດີ"
             suffix="₭"
             variant="outlined"
           />
-          <v-text-field
+          <NumericField
             v-model.number="strategyForm.avgShippingCostStore"
-            type="number"
             label="3.2 ຄ່າສົ່ງທີ່ຮ້ານຊ່ວຍອອກ/ອໍເດີ"
             suffix="₭"
             variant="outlined"
           />
-          <v-text-field
+          <NumericField
             v-model.number="strategyForm.codReturnRatePercent"
-            type="number"
             label="4. ອັດຕາຕີກັບ COD ປະມານການ"
             suffix="%"
             hint="ເຊັ່ນ: 8%"
@@ -1212,16 +1207,14 @@ onMounted(async () => {
         </div>
 
         <div class="settings-grid mb-3">
-          <v-text-field
+          <NumericField
             v-model.number="strategyForm.returnFeePerOrder"
-            type="number"
             label="ຄ່າສົ່ງຕີກັບຕໍ່ອໍເດີ (Return Fee)"
             suffix="₭"
             variant="outlined"
           />
-          <v-text-field
+          <NumericField
             v-model.number="strategyForm.dailyBudgetCap"
-            type="number"
             label="ເພດານງົບຕໍ່ມື້ສູງສຸດ (Cap)"
             suffix="₭"
             variant="outlined"
@@ -1309,9 +1302,8 @@ onMounted(async () => {
           <small class="text-medium-emphasis">ຄ່າໃຊ້ຈ່າຍສະເລ່ຍໃນຊ່ວງນີ້: {{ money(targetBudgetItem?.spend) }}</small>
         </div>
 
-        <v-text-field
+        <NumericField
           v-model.number="newDailyBudget"
-          type="number"
           label="ງົບປະມານຕໍ່ມື້ໃໝ່ (Daily Budget)"
           suffix="₭"
           variant="outlined"

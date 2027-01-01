@@ -440,7 +440,7 @@ function confirmAction() {
             <p v-if="!validSet(selectedSet)" class="help">{{ tr('ເລືອກຊຸດທີ່ມີຂໍ້ຄວາມໃຊ້ງານໄດ້', 'เลือกชุดที่มีข้อความพร้อมใช้งาน', 'Choose a reply set with valid enabled messages.') }} <NuxtLink to="/replies">{{ t('nav.replies') }}</NuxtLink></p>
             <h3>{{ tr('ຕອບຄອມເມັນສາທາລະນະ', 'ตอบคอมเมนต์สาธารณะ', 'Public comment reply') }}</h3>
             <v-textarea v-model="draft.commentReplyText" :label="tr('ຂໍ້ຄວາມຕອບ', 'ข้อความตอบกลับ', 'Comment text')" :hint="tr('ປະວ່າງເພື່ອໃຊ້ຂໍ້ຄວາມມາດຕະຖານ', 'เว้นว่างเพื่อใช้ข้อความมาตรฐาน', 'Blank uses the default reply.')" persistent-hint variant="outlined" rows="3"/>
-            <details class="advanced"><summary>{{ tr('ຕັ້ງຄ່າຂັ້ນສູງ', 'ตั้งค่าขั้นสูง', 'Advanced settings') }}</summary><v-switch v-model="draft.firstMessageOnly" color="primary" :label="t('auto.firstLabel')" hide-details/><v-text-field v-model.number="draft.cooldownSeconds" type="number" min="0" max="86400" :label="t('auto.cooldown')" :hint="t('auto.cooldownHelp')" persistent-hint variant="outlined"/></details>
+            <details class="advanced"><summary>{{ tr('ຕັ້ງຄ່າຂັ້ນສູງ', 'ตั้งค่าขั้นสูง', 'Advanced settings') }}</summary><v-switch v-model="draft.firstMessageOnly" color="primary" :label="t('auto.firstLabel')" hide-details/><NumericField suffix="s" v-model.number="draft.cooldownSeconds"  min="0" max="86400" :label="t('auto.cooldown')" :hint="t('auto.cooldownHelp')" persistent-hint variant="outlined"/></details>
         </div>
         <section class="surface preview-surface">
           <div class="section-head"><h2>{{ tr('Comment → Inbox', 'Comment → Inbox', 'Comment → Inbox') }}</h2></div>

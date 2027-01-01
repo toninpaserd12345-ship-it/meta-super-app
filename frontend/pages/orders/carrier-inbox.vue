@@ -397,16 +397,16 @@ onMounted(()=>{restoreAdoption();void load()})
           </option>
          </select>
         </label>
-        <label>{{tr('ຈຳນວນ', 'จำนวน', 'Quantity')}}<input v-model.number="line.quantity" type="number" min="1" max="1000000" step="1" inputmode="numeric"></label>
-        <label>{{tr('ລາຄາຂາຍຈິງ / ໜ່ວຍ', 'ราคาขายจริง / หน่วย', 'Actual unit price')}}<input v-model.number="line.unitPrice" type="number" min="1" step="1" inputmode="numeric"></label>
+        <label>{{tr('ຈຳນວນ', 'จำนวน', 'Quantity')}}<NumericInput v-model.number="line.quantity"  min="1" max="1000000" step="1"/></label>
+        <label>{{tr('ລາຄາຂາຍຈິງ / ໜ່ວຍ', 'ราคาขายจริง / หน่วย', 'Actual unit price')}} · LAK<NumericInput v-model.number="line.unitPrice"  min="1" step="1"/></label>
        </div>
       </div>
       <v-btn type="button" variant="text" prepend-icon="mdi-plus" :disabled="adoptLines.length >= 30 || adoptBusy" @click="adoptLines.push(newLine())">
        {{tr('ເພີ່ມສິນຄ້າ', 'เพิ่มสินค้า', 'Add item')}}
       </v-btn>
       <div class="adopt-grid">
-       <label>{{tr('ຄ່າສົ່ງທີ່ເກັບຈາກລູກຄ້າ', 'ค่าส่งที่เก็บจากลูกค้า', 'Shipping charged to customer')}}<input v-model.number="shipFee" type="number" min="0" step="1" inputmode="numeric"></label>
-       <label>{{tr('ສ່ວນຫຼຸດ', 'ส่วนลด', 'Discount')}}<input v-model.number="discount" type="number" min="0" step="1" inputmode="numeric"></label>
+       <label>{{tr('ຄ່າສົ່ງທີ່ເກັບຈາກລູກຄ້າ', 'ค่าส่งที่เก็บจากลูกค้า', 'Shipping charged to customer')}} · LAK<NumericInput v-model.number="shipFee"  min="0" step="1"/></label>
+       <label>{{tr('ສ່ວນຫຼຸດ', 'ส่วนลด', 'Discount')}} · LAK<NumericInput v-model.number="discount"  min="0" step="1"/></label>
       </div>
       <label>{{tr('ການຈັດການສະຕັອກ', 'การจัดการสต็อก', 'Stock handling')}}
        <select v-model="adoptMode">

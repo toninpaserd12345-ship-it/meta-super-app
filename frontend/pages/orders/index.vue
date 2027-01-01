@@ -1195,11 +1195,11 @@ async function saveStatusUpdate() {
               </div>
               <div class="item-qty-input">
                 <button type="button" class="qty-btn" :aria-label="l({ lo: 'ຫຼຸດຈຳນວນ', th: 'ลดจำนวน', en: 'Decrease' })" @click="it.quantity > 1 ? it.quantity-- : removeFormItem(idx)">-</button>
-                <input v-model.number="it.quantity" type="number" min="1" :max="manualStock.available(it)" :aria-label="l({ lo: 'ຈຳນວນ', th: 'จำนวน', en: 'Quantity' })" class="qty-num"/>
+                <NumericInput v-model.number="it.quantity"  min="1" :max="manualStock.available(it)" :aria-label="l({ lo: 'ຈຳນວນ', th: 'จำนวน', en: 'Quantity' })" class="qty-num"/>
                 <button type="button" class="qty-btn" :aria-label="l({ lo: 'ເພີ່ມຈຳນວນ', th: 'เพิ่มจำนวน', en: 'Increase' })" :disabled="it.quantity>=(manualStock.available(it)??0)" @click="it.quantity++">+</button>
               </div>
               <div class="item-unit-price">
-                <input v-model.number="it.unitPrice" readonly type="number" :aria-label="l({ lo: 'ລາຄາຕໍ່ໜ່ວຍ', th: 'ราคาต่อหน่วย', en: 'Unit Price' })" class="price-input" min="0"/>
+                <NumericInput :step="orderForm.currency==='LAK'?1:0.01" v-model.number="it.unitPrice" readonly  :aria-label="l({ lo: 'ລາຄາຕໍ່ໜ່ວຍ', th: 'ราคาต่อหน่วย', en: 'Unit Price' })" class="price-input" min="0"/>
                 <small>{{ orderForm.currency }} · Stock {{manualStock.available(it)??"—"}}</small>
               </div>
               <div class="item-total">
@@ -1266,17 +1266,15 @@ async function saveStatusUpdate() {
           </div>
 
           <div class="fields-row-3 mb-2">
-            <v-text-field v-if="orderForm.deliveryCourier!=='Store Pickup'"
+            <NumericField :suffix="orderForm.currency" :step="orderForm.currency==='LAK'?1:0.01" v-if="orderForm.deliveryCourier!=='Store Pickup'"
               v-model.number="orderForm.shippingFee"
-              type="number"
               min="0"
               :label="l({ lo: 'ຄ່າສົ່ງທີ່ເກັບຈາກລູກຄ້າ', th: 'ค่าส่งที่เก็บจากลูกค้า', en: 'Shipping charged to customer' })"
               density="compact"
               variant="outlined"
             />
-            <v-text-field
+            <NumericField :suffix="orderForm.currency" :step="orderForm.currency==='LAK'?1:0.01"
               v-model.number="orderForm.discount"
-              type="number"
               min="0"
               :label="l({ lo: 'ສ່ວນຫຼຸດ', th: 'ส่วนลด', en: 'Discount' })"
               density="compact"
@@ -1615,9 +1613,9 @@ async function saveStatusUpdate() {
             variant="outlined"
           />
 
-          <v-text-field v-model="shipment.actualShipping" type="number" min="0" :label="l({lo:'ຄ່າຂົນສົ່ງຈິງ ບໍ່ລວມຄ່າທຳນຽມ',th:'ค่าส่งจริงไม่รวมค่าธรรมเนียม',en:'Actual freight excluding fees'})" />
-          <v-text-field v-model="shipment.fees" type="number" min="0" :label="l({lo:'ຄ່າທຳນຽມລວມ COD ບໍ່ລວມຕີກັບ',th:'ค่าธรรมเนียมรวม COD ไม่รวมตีกลับ',en:'All fees including COD, excluding returns'})" />
-          <v-text-field v-model="shipment.returnFee" type="number" min="0" :label="l({lo:'ຄ່າຕີກັບ',th:'ค่าตีกลับ',en:'Return fee'})" />
+          <NumericField :suffix="shipmentOrder?.currency || 'LAK'" :step="shipmentOrder?.currency==='LAK'?1:0.01" as-string v-model="shipment.actualShipping"  min="0" :label="l({lo:'ຄ່າຂົນສົ່ງຈິງ ບໍ່ລວມຄ່າທຳນຽມ',th:'ค่าส่งจริงไม่รวมค่าธรรมเนียม',en:'Actual freight excluding fees'})" />
+          <NumericField :suffix="shipmentOrder?.currency || 'LAK'" :step="shipmentOrder?.currency==='LAK'?1:0.01" as-string v-model="shipment.fees"  min="0" :label="l({lo:'ຄ່າທຳນຽມລວມ COD ບໍ່ລວມຕີກັບ',th:'ค่าธรรมเนียมรวม COD ไม่รวมตีกลับ',en:'All fees including COD, excluding returns'})" />
+          <NumericField :suffix="shipmentOrder?.currency || 'LAK'" :step="shipmentOrder?.currency==='LAK'?1:0.01" as-string v-model="shipment.returnFee"  min="0" :label="l({lo:'ຄ່າຕີກັບ',th:'ค่าตีกลับ',en:'Return fee'})" />
           <div v-if="shipmentOrder?.isCod && shipment.actualShipping!=='' && shipment.fees!=='' && Number.isFinite(Number(shipment.actualShipping)) && Number.isFinite(Number(shipment.fees)) && Number(shipment.actualShipping)>=0 && Number(shipment.fees)>=0" class="order-summary-box mb-3" aria-live="polite">
             <div class="summary-line"><span>{{l({lo:'ຍອດ COD ທີ່ຕ້ອງເກັບ',th:'ยอด COD ที่ต้องเก็บ',en:'COD to collect'})}}</span><strong>{{formatMoney(shipmentOrder.codAmount||0,shipmentOrder.currency)}}</strong></div>
             <div class="summary-line"><span>{{l({lo:'ຫັກຄ່າສົ່ງ ແລະ ທຳນຽມ',th:'หักค่าส่งและค่าธรรมเนียม',en:'Less freight and fees'})}}</span><strong>− {{formatMoney(Number(shipment.actualShipping)+Number(shipment.fees),shipmentOrder.currency)}}</strong></div>

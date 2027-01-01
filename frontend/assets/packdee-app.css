@@ -204,3 +204,9 @@ button.packdee-record-copy { appearance:none; border:0; background:transparent; 
 .packdee-vector-icon{line-height:1;flex-shrink:0;font-style:normal}
 .packdee-vector-icon>svg{display:block;flex:none;overflow:visible;pointer-events:none}
 .packdee-vector-icon.v-icon--size-default>svg{width:1em;height:1em}
+
+/* Numeric amounts keep their existing input geometry, with stable digit widths. */
+.packdee-number-entry, .packdee-number-field input { font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) {
+  .packdee-number-entry, .packdee-number-field input { font-size: 16px !important; }
+}
