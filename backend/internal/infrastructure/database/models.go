@@ -307,17 +307,20 @@ type WarehouseStockModel struct {
 
 // StockMovement is an immutable physical inventory audit event.
 type StockMovement struct {
-	ID          string    `gorm:"type:uuid;primaryKey" json:"id"`
-	AccountID   string    `gorm:"type:uuid;index;not null" json:"-"`
-	ProductID   string    `gorm:"type:uuid;index;not null" json:"productId"`
-	WarehouseID string    `gorm:"type:uuid;index;not null" json:"warehouseId"`
-	ActorID     string    `gorm:"size:100" json:"actorId"`
-	Reason      string    `gorm:"size:30" json:"reason"`
-	Note        string    `gorm:"type:text" json:"note"`
-	SKU         string    `gorm:"type:text" json:"sku,omitempty"`
-	Delta       int64     `json:"delta"`
-	Balance     int64     `json:"balance"`
-	CreatedAt   time.Time `json:"createdAt"`
+	ID             string    `gorm:"type:uuid;primaryKey" json:"id"`
+	AccountID      string    `gorm:"type:uuid;index;not null" json:"-"`
+	ProductID      string    `gorm:"type:uuid;index;not null" json:"productId"`
+	WarehouseID    string    `gorm:"type:uuid;index;not null" json:"warehouseId"`
+	ActorID        string    `gorm:"size:100" json:"actorId"`
+	Reason         string    `gorm:"size:30" json:"reason"`
+	Note           string    `gorm:"type:text" json:"note"`
+	SKU            string    `gorm:"type:text" json:"sku,omitempty"`
+	Delta          int64     `json:"delta"`
+	Balance        int64     `json:"balance"`
+	LossMinor      *int64    `json:"-"` // immutable verified manual damage cost, not cash
+	LossCurrency   string    `gorm:"size:8" json:"-"`
+	LossUnverified bool      `json:"-"`
+	CreatedAt      time.Time `json:"createdAt"`
 }
 
 // AdEvidence is independent of spend periods and does not imply zero spend.

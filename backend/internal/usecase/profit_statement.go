@@ -61,6 +61,7 @@ type ProfitStatementCohort struct {
 
 type ProfitStatement struct {
 	CarrierFreight        ProfitCarrierFreight  `json:"carrierFreight"`
+	InventoryLoss         InventoryLossReport   `json:"inventoryLoss"`
 	Filter                ProfitStatementFilter `json:"filter"`
 	Zone                  string                `json:"zone"`
 	Cash                  ProfitStatementCash   `json:"cash"`
@@ -130,8 +131,22 @@ func (u *Orders) ProfitStatement(ctx context.Context, account string, f ProfitSt
 		}
 		out.Cash.TotalMoneyIn = out.Cash.Receipts + out.Cash.CODNet + out.Cash.AdvanceRecovery + out.Cash.ExternalCOD
 		out.Cash.Net = out.Cash.Receipts + out.Cash.CODNet + out.Cash.AdvanceRecovery - out.Cash.AdvancePaid - out.Cash.Refunds - out.Cash.Overhead - out.Cash.Capex - out.Cash.Inventory - out.Cash.AdsPayments - out.Cash.ShippingPayments - out.Cash.Unclassified
+		loss, e := loadInventoryLoss(tx, account, f.Currency, start, end)
+		if e != nil {
+			return e
+		}
+		out.InventoryLoss = loss
+		if loss.Unknown > 0 {
+			out.Missing["stock_damage_cost_missing"] += int(loss.Unknown)
+		}
 		if err := loadStatementCohort(tx, account, orders, &out); err != nil {
 			return err
+		}
+		if loss.Unknown > 0 {
+			if out.Forecast.Missing == nil {
+				out.Forecast.Missing = map[string]int{}
+			}
+			out.Forecast.Missing["stock_damage_cost_missing"] += int(loss.Unknown)
 		}
 		if out.Cash.AdvanceDeductions > 0 {
 			if err := allocateAdvanceCosts(tx, account, start, end, &out); err != nil {
@@ -155,7 +170,7 @@ func (u *Orders) ProfitStatement(ctx context.Context, account string, f ProfitSt
 		out.finalizeCollectedProfit()
 		if len(out.Missing) == 0 && out.SavedSpend != nil {
 			c := out.Cohort
-			contribution := c.Sales - c.Refunds - c.COGS + c.RecoveredCOGS - c.Shipping - c.Fees - c.ReturnFreight - c.RedispatchFreight - c.Packaging - out.Cash.AdvanceCostAllocated - *out.SavedSpend - out.Cash.Overhead
+			contribution := c.Sales - c.Refunds - c.COGS + c.RecoveredCOGS - c.Shipping - c.Fees - c.ReturnFreight - c.RedispatchFreight - c.Packaging - out.Cash.AdvanceCostAllocated - out.InventoryLoss.Cost - *out.SavedSpend - out.Cash.Overhead
 			out.OperatingContribution = &contribution
 		}
 		return nil

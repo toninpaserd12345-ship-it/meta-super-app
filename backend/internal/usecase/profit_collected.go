@@ -153,7 +153,7 @@ func (out *ProfitStatement) finalizeCollectedProfit() {
 		out.Collected.Missing = map[string]int{}
 	}
 	// Shared business costs must be complete and must not be double deducted.
-	for _, k := range []string{"unclassified_expense", "advance_deduction_review", "shared_spend_currency", "saved_spend_coverage", "ads_vat_fx_review"} {
+	for _, k := range []string{"unclassified_expense", "advance_deduction_review", "shared_spend_currency", "saved_spend_coverage", "ads_vat_fx_review", "stock_damage_cost_missing"} {
 		if n := out.Missing[k]; n > 0 {
 			out.Collected.Missing[k] += n
 		}
@@ -167,7 +167,7 @@ func (out *ProfitStatement) finalizeCollectedProfit() {
 		out.Collected.Missing["ads_vat_fx_review"]++
 	}
 	if len(out.Collected.Missing) == 0 && out.SavedSpend != nil {
-		v := out.Collected.KnownOrderContribution - *out.SavedSpend - out.Cash.Overhead
+		v := out.Collected.KnownOrderContribution - *out.SavedSpend - out.Cash.Overhead - out.InventoryLoss.Cost
 		out.Collected.NetProfit = &v
 	}
 }

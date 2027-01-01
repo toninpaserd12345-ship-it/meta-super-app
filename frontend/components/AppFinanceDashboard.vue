@@ -6,7 +6,7 @@ const currency=ref(['LAK','THB','USD'].includes(String(route.query.currency))?St
 type ActualProfit={gross:number;refunds:number;directReceipts:number;bankCodGross:number;carrierCollectedAwaitingBank:number;productCost:number;shipping:number;fees:number;returnFreight:number;redispatchFreight?:number;packaging:number;knownOrderContribution:number;completedOrders:number;collectedOrders:number;missing:Record<string,number>;sources?:Record<string,number>;netProfit:number|null}
 type Forecast={orders:number;gross:number;productCost:number;shipping:number;fees:number;returnFreight:number;redispatchFreight?:number;packaging:number;missing:Record<string,number>}
 type CarrierFreight={knownParcels:number;originKip:number;destinationKip:number;merchantKip:number;originShopKip?:number;codDeductedKip?:number;receiverSeparateKip:number;pendingAllocationKip:number;unknownOrders:number;redispatchKip?:number;redispatchShopKip?:number;redispatchPending?:number;redispatchKnown?:number;redispatchAllocatedKip?:number}
-type Profit={carrierFreight?:CarrierFreight;collected?:ActualProfit;forecast?:Forecast;filter:{from:string;through:string;currency:string};operatingContribution:number|null;savedSpend:number|null;cohort:Record<string,number>;cash:Record<string,number>;missing:Record<string,number>}
+type Profit={inventoryLoss?:{cost:number;units:number;movements:number;unknown:number};carrierFreight?:CarrierFreight;collected?:ActualProfit;forecast?:Forecast;filter:{from:string;through:string;currency:string};operatingContribution:number|null;savedSpend:number|null;cohort:Record<string,number>;cash:Record<string,number>;missing:Record<string,number>}
 type Source={source:string;deliveredGrossMinor:number;shippedEstimateMinor:number;returnedGrossMinor:number;receiptMinor:number;codNetLak:number;refundMinor:number}
 type Revenue={sources:Source[];deliveredGrossMinor:number;shippedEstimateMinor:number;returnedGrossMinor:number;deliveredOrders:number;shippedOrders:number;returnedOrders:number}
 type Owner={financeRevenue?:Revenue;filter:{from:string;through:string;currency:string};cod:{remainingLak:number;legacyOrders:number;legacyGrossLak?:number;expectedOpenLak:number;expectedOpenOrders:number};capital:{codOutstandingLak:number;advanceOutstandingLak:number};queues:Record<string,{count:number}>;carrierFollowups?:{days3:number;days5:number;days7:number;returning:number}}
@@ -67,14 +67,14 @@ const forecast=computed(()=>profit.value?.forecast)
 const actualTotal=computed(()=>actual.value?actual.value.gross-actual.value.refunds:null)
 const actualMissing=computed(()=>Object.values(actual.value?.missing||{}).reduce((sum,n)=>sum+n,0))
 const forecastMissing=computed(()=>Object.values(forecast.value?.missing||{}).reduce((sum,n)=>sum+n,0))
-const forecastBeforeAds=computed(()=>forecast.value&&profit.value&&valid(profit.value.cash.overhead)?forecast.value.gross-forecast.value.productCost-forecast.value.shipping-forecast.value.fees-forecast.value.returnFreight-(forecast.value.redispatchFreight||0)-forecast.value.packaging-profit.value.cash.overhead-(profit.value.cash.advanceCostAllocated||0):null)
+const forecastBeforeAds=computed(()=>forecast.value&&profit.value&&valid(profit.value.cash.overhead)?forecast.value.gross-forecast.value.productCost-forecast.value.shipping-forecast.value.fees-forecast.value.returnFreight-(forecast.value.redispatchFreight||0)-forecast.value.packaging-profit.value.cash.overhead-(profit.value.cash.advanceCostAllocated||0)-(profit.value.inventoryLoss?.cost||0):null)
 const forecastNet=computed(()=>forecastBeforeAds.value!==null&&currency.value==='LAK'&&adEstimate.value!==null?forecastBeforeAds.value-adEstimate.value:null)
 const actualNetReference=computed(()=>{
  const a=actual.value
  if(!a||!profit.value||!valid(profit.value.cash.overhead)||currency.value!=='LAK'||adEstimate.value===null||a.completedOrders!==a.collectedOrders)return null
  const adsOnly=['saved_spend_coverage','ads_vat_fx_review','ads_cost_unverified']
  if(Object.keys(a.missing||{}).some(k=>!adsOnly.includes(k)))return null
- return a.knownOrderContribution-profit.value.cash.overhead-adEstimate.value
+ return a.knownOrderContribution-profit.value.cash.overhead-adEstimate.value-(profit.value.inventoryLoss?.cost||0)
 })
 const actualShownProfit=computed(()=>actual.value?.netProfit??actualNetReference.value)
 const profitTone=computed(()=>actualShownProfit.value==null?'unknown':actualShownProfit.value<0?'loss':actualShownProfit.value===0?'break-even':'gain')
@@ -88,6 +88,7 @@ const actualCosts=computed(()=>[
  ...(actual.value?.redispatchFreight?[{name:tr('ຄ່າຝາກຕໍ່','ค่าฝากส่งต่อ','Redispatch freight'),value:actual.value.redispatchFreight}]:[]),
  ...(profit.value?.cash?.advanceCostAllocated?[{name:tr('ຄ່າຫັກ COD ເງິນຮ້ານ','ค่าหัก COD เงินร้าน','Merchant advance deductions'),value:profit.value.cash.advanceCostAllocated}]:[]),
  {name:tr('ຄ່າຫຸ້ມຫໍ່','ค่าบรรจุภัณฑ์','Packaging'),value:actual.value?.packaging},
+ ...(profit.value?.inventoryLoss?.movements?[{name:tr('ສິນຄ້າເສຍ','สินค้าเสีย','Damaged inventory'),value:profit.value.inventoryLoss.unknown&&profit.value.inventoryLoss.cost===0?null:profit.value.inventoryLoss.cost}]:[]),
  {name:tr('ຄ່າ Ads + VAT','ค่า Ads + VAT','Ads + VAT'),value:adEstimate.value},
  {name:tr('ຄ່າດຳເນີນງານ','ค่าดำเนินงาน','Operating costs'),value:profit.value?.cash?.overhead},
 ])
@@ -99,6 +100,7 @@ const forecastCosts=computed(()=>[
  ...(forecast.value?.redispatchFreight?[{name:tr('ຄ່າຝາກຕໍ່','ค่าฝากส่งต่อ','Redispatch freight'),value:forecast.value.redispatchFreight}]:[]),
  ...(profit.value?.cash?.advanceCostAllocated?[{name:tr('ຄ່າຫັກ COD ເງິນຮ້ານ','ค่าหัก COD เงินร้าน','Merchant advance deductions'),value:profit.value.cash.advanceCostAllocated}]:[]),
  {name:tr('ຄ່າຫຸ້ມຫໍ່','ค่าบรรจุภัณฑ์','Packaging'),value:forecast.value?.packaging},
+ ...(profit.value?.inventoryLoss?.movements?[{name:tr('ສິນຄ້າເສຍ','สินค้าเสีย','Damaged inventory'),value:profit.value.inventoryLoss.unknown&&profit.value.inventoryLoss.cost===0?null:profit.value.inventoryLoss.cost}]:[]),
  {name:tr('ຄ່າ Ads + VAT','ค่า Ads + VAT','Ads + VAT'),value:adEstimate.value},
  {name:tr('ຄ່າດຳເນີນງານ','ค่าดำเนินงาน','Operating costs'),value:profit.value?.cash?.overhead},
 ])

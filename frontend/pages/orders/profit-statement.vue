@@ -5,6 +5,7 @@ const { can, activeAccount } = useAuth()
 if (!can('analytics:read') || !can('settings:update')) throw createError({ statusCode: 403 })
 interface Statement {
   filter: { from: string; through: string; currency: string }
+  inventoryLoss?:{cost:number;units:number;unknown:number;movements:number}
   zone: string
   cash: Record<string, number>
   cohort: Record<string, number>
@@ -26,7 +27,7 @@ const cashLabels = { totalMoneyIn: "ຍອດເງິນເຂົ້າລວ�
 const cohortLabels = { sales: 'ຍອດຂາຍກ່ອນຄືນເງິນ', ...common, cogs: 'ຕົ້ນທຶນສິນຄ້າທີ່ຮູ້', recoveredCogs: 'ຕົ້ນທຶນສິນຄ້າຕີກັບທີ່ຂາຍຄືນໄດ້', shipping: 'ຄ່າຂົນສົ່ງ', fees: 'ຄ່າທຳນຽມ', returnFreight: 'ຄ່າສົ່ງຕີກັບ', redispatchFreight: 'ຄ່າຝາກສົ່ງຕໍ່', packaging: 'ຄ່າຫຸ້ມຫໍ່ຕາມອໍເດີ' }
 const expenseLabels: Record<string, string> = { rent: 'ຄ່າເຊົ່າ', salary: 'ເງິນເດືອນ', utilities: 'ຄ່ານ້ຳ ແລະ ໄຟ', office_supplies: 'ວັດສະດຸໃຊ້ສອຍ', maintenance: 'ຄ່າສ້ອມແປງ', general_operating: 'ລາຍຈ່າຍດຳເນີນງານທົ່ວໄປ' }
 const reasons: Record<string, string> = {
-  delivered_payment_unverified: 'ສົ່ງມອບແລ້ວ ແຕ່ຍັງຂາດຫຼັກຖານຮັບເງິນ', redispatch_fee_allocation: 'ຄ່າຝາກຕໍ່ລໍກວດຜູ້ຈ່າຍ ຫຼືການຫັກຊ້ຳ', merchant_advance_pending_sale: 'ຮ້ານຈ່າຍ COD ເອງ · ລໍກວດການຂາຍໃໝ່', advance_deduction_review: 'ກວດຄ່າຫັກເງິນສຳຮອງກັບຄ່າຂົນສົ່ງ (ບໍ່ນັບຊ້ຳ)', invalid_amount: 'ພົບຈຳນວນເງິນຜິດປົກກະຕິ', cogs_missing: 'ຂາດຕົ້ນທຶນສິນຄ້າ',
+  stock_damage_cost_missing: 'ຂາດຕົ້ນທຶນຂອງເສຍຕາມວັນທີເກີດຈິງ', delivered_payment_unverified: 'ສົ່ງມອບແລ້ວ ແຕ່ຍັງຂາດຫຼັກຖານຮັບເງິນ', redispatch_fee_allocation: 'ຄ່າຝາກຕໍ່ລໍກວດຜູ້ຈ່າຍ ຫຼືການຫັກຊ້ຳ', merchant_advance_pending_sale: 'ຮ້ານຈ່າຍ COD ເອງ · ລໍກວດການຂາຍໃໝ່', advance_deduction_review: 'ກວດຄ່າຫັກເງິນສຳຮອງກັບຄ່າຂົນສົ່ງ (ບໍ່ນັບຊ້ຳ)', invalid_amount: 'ພົບຈຳນວນເງິນຜິດປົກກະຕິ', cogs_missing: 'ຂາດຕົ້ນທຶນສິນຄ້າ',
   cancelled_with_activity: 'ອໍເດີຍົກເລີກທີ່ມີເງິນ ຫຼື ການຈັດສົ່ງ', fulfillment_open: 'ອໍເດີຍັງຄ້າງ',
   return_inspection_missing: 'ກວດສິນຄ້າຕີກັບບໍ່ຄົບ', return_cost_conflict: 'ຕົ້ນທຶນຕີກັບບໍ່ກົງ', return_freight_unconfirmed: 'ຍັງບໍ່ຢືນຢັນຄ່າຕີກັບ',
   return_freight_overlap: 'ຕ້ອງກວດຄ່າຕີກັບກັບຄ່າສົ່ງທີ່ຫັກຈາກ COD', actual_shipping_or_fee_missing: 'ຂາດຄ່າສົ່ງ ຫຼື ຄ່າທຳນຽມຈິງ',
@@ -87,7 +88,7 @@ onMounted(load)
         <p>{{ statement.cohort.orders }} ອໍເດີ · ຫຼັກຖານຄົບ {{ statement.cohort.finalized }}</p>
         <dl>
           <template v-for="(label, key) in cohortLabels" :key="key"><dt>{{ label }}</dt><dd>{{ format(statement.cohort[key]) }}</dd></template>
-          <dt>ຄ່າໂຄສະນາທີ່ມີຫຼັກຖານ</dt><dd>{{ format(statement.savedSpend) }}</dd>
+          <template v-if="statement.inventoryLoss?.movements"><dt>ຕົ້ນທຶນສິນຄ້າເສຍ · {{statement.inventoryLoss.units}} ອັນ</dt><dd>{{statement.inventoryLoss.unknown&&statement.inventoryLoss.cost===0?'—':format(statement.inventoryLoss.cost)}}</dd></template><dt>ຄ່າໂຄສະນາທີ່ມີຫຼັກຖານ</dt><dd>{{ format(statement.savedSpend) }}</dd>
           <template v-for="(value, key) in statement.overheadByCategory" :key="key"><dt>{{ expenseLabels[key] || key }}</dt><dd>{{ format(value) }}</dd></template>
         </dl>
       </section>

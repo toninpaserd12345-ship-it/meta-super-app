@@ -170,8 +170,14 @@ func moveLocationSKU(tx *gorm.DB, p db.ProductModel, row db.WarehouseStockModel,
 	}
 	return string(b), nil
 }
-func movement(tx *gorm.DB, a, p, w, actor, key, reason, note, sku string, delta, balance int64) error {
-	return tx.Create(&db.StockMovement{ID: key, AccountID: a, ProductID: p, WarehouseID: w, ActorID: actor, Reason: reason, Note: note, SKU: sku, Delta: delta, Balance: balance, CreatedAt: time.Now()}).Error
+func movement(tx *gorm.DB, a, p, w, actor, key, reason, note, sku string, delta, balance int64, losses ...stockDamageSnapshot) error {
+	m := db.StockMovement{ID: key, AccountID: a, ProductID: p, WarehouseID: w, ActorID: actor, Reason: reason, Note: note, SKU: sku, Delta: delta, Balance: balance, CreatedAt: time.Now()}
+	if len(losses) > 0 {
+		m.LossMinor = losses[0].amount
+		m.LossCurrency = losses[0].currency
+		m.LossUnverified = losses[0].unknown
+	}
+	return tx.Create(&m).Error
 }
 func (u *Inventory) StockHistory(ctx context.Context, a, p string) ([]db.StockMovement, error) {
 	var rows []db.StockMovement
@@ -230,6 +236,7 @@ func (u *Inventory) AdjustStock(ctx context.Context, a, p, actor string, in Stoc
 			return e
 		}
 		old := row.Quantity
+		beforeStock := row
 		catalog, entries, e := catalogCounts(prod)
 		if e != nil {
 			return e
@@ -353,6 +360,14 @@ func (u *Inventory) AdjustStock(ctx context.Context, a, p, actor string, in Stoc
 		if e := assertReservedBalance(tx, row); e != nil {
 			return e
 		}
+		var losses []stockDamageSnapshot
+		if in.Reason == "damaged" {
+			loss, e := snapshotStockDamage(tx, prod, beforeStock, audit.Lines)
+			if e != nil {
+				return e
+			}
+			losses = append(losses, loss)
+		}
 		if e := tx.Model(&row).Updates(map[string]any{"quantity": row.Quantity, "sku_stock": row.SKUStock, "updated_at": time.Now()}).Error; e != nil {
 			return e
 		}
@@ -396,11 +411,11 @@ func (u *Inventory) AdjustStock(ctx context.Context, a, p, actor string, in Stoc
 		if e != nil {
 			return e
 		}
-		if in.Reason == "count" || row.Quantity != old {
+		if in.Reason != "damaged" && (in.Reason == "count" || row.Quantity != old) {
 			if e := InvalidatePurchaseSKUCosts(tx, a, wh.ID, p); e != nil {
 				return e
 			}
 		}
-		return movement(tx, a, p, wh.ID, actor, key.String(), in.Reason, in.Note, string(auditJSON), row.Quantity-old, row.Quantity)
+		return movement(tx, a, p, wh.ID, actor, key.String(), in.Reason, in.Note, string(auditJSON), row.Quantity-old, row.Quantity, losses...)
 	})
 }
