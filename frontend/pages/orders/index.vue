@@ -6,7 +6,7 @@ import {manualRecoveryKey,restoreManualOrder,clearRejectedManual,type PendingMan
 import { validOrderPhone } from "~/utils/order-phone"
 import { compactAddress, addressAfterRoute, openParcelLabels, closeParcelLabels, validCarrierTracking, type ParcelLabel } from '~/utils/parcel-label'
 import { customerNotice, officialNoticeBill } from '~/utils/customer-notice'
-import { orderReceiptEvidence, packingPaymentEvidence } from "~/utils/order-receipt-evidence"
+import { orderReceiptEvidence } from "~/utils/order-receipt-evidence"
 import { platformLabel } from "~/utils/chat-channel"
 import { supportsAutomaticShipping, shippingChoices } from "~/utils/shipping-providers"
 import {carrierStatusKey,carrierStatusLabels} from "~/utils/carrier-status"
@@ -483,11 +483,8 @@ async function savedDraft(result?:{state:string;parcelId?:string;trackingId?:str
 }
 watch(()=>activeAccount.value?.id,()=>{preparing.value=undefined;statusDialog.value=false;receiptDialog.value=false;createDialog.value=false})
 // Filtered Orders
-const packingFacts=computed(()=>Object.fromEntries(orders.value.map(order=>[order.id,packingPaymentEvidence(order,supportsAutomaticShipping(order.deliveryCourier))])))
 const productImageById=computed(()=>new Map(products.value.map(p=>[p.id,p.imageUrl])))
 const packingItemImage=(item:OrderItem)=>item.productImage||productImageById.value.get(item.productId)||''
-const packingPaymentLabel=(state:string)=>state==='paid'?l({lo:'ຈ່າຍສິນຄ້າແລ້ວ',th:'ชำระค่าสินค้าแล้ว',en:'Items paid'}):state==='cod'?l({lo:'COD ເກັບປາຍທາງ',th:'COD เก็บปลายทาง',en:'COD due'}):state==='cod_review'?l({lo:'ກວດສະຖານະ COD',th:'ตรวจสถานะ COD',en:'Verify COD status'}):state==='refunded'?l({lo:'ຄືນເງິນ',th:'คืนเงิน',en:'Refunded'}):l({lo:'ລໍຊຳລະ',th:'รอชำระ',en:'Payment due'})
-const packingFeeLabel=(mode:string)=>mode==='shop'?l({lo:'ຮ້ານຮັບຄ່າຝາກ',th:'ร้านรับผิดชอบค่าส่ง',en:'Shop covers freight'}):mode==='recipient'?l({lo:'ລູກຄ້າເສຍຄ່າຝາກປາຍທາງ',th:'ลูกค้าจ่ายค่าส่งปลายทาง',en:'Recipient pays freight'}):mode==='pickup'?l({lo:'ຮັບເອງ · ບໍ່ມີຄ່າຝາກ',th:'รับเอง · ไม่มีค่าฝาก',en:'Pickup · no carrier fee'}):l({lo:'ກວດຜູ້ຈ່າຍຄ່າຝາກ',th:'ตรวจผู้จ่ายค่าส่ง',en:'Verify freight payer'})
 const packingPrintableOrder=(o:Order)=>!!o.orderNumber&&packingLane(o)!==null&&o.origin!=='pos'
 const printEligible=computed(()=>filteredOrders.value.filter(packingPrintableOrder))
 const selectedPrintOrders=computed(()=>printEligible.value.filter(o=>labelSelection.value.includes(o.id)))
@@ -1007,15 +1004,7 @@ async function saveStatusUpdate() {
           <span v-if="!Object.hasOwn(packingLabels,activeTab)&&order.carrierBillNoticeState" class="bill-notice-status" :data-tone="customerNotice(order.carrierBillNoticeState).tone" data-testid="bill-notice-status">{{l({lo:'ໃບຝາກ',th:'ใบฝาก',en:'Bill'})}}: {{l(customerNotice(order.carrierBillNoticeState).label)}}</span></div>
         </div>
         <div class="queue-customer"><strong>{{order.customerName || order.orderNumber}}</strong><small>{{order.customerPhone}}</small><small class="queue-order-id" :title="order.orderNumber">{{order.orderNumber}}</small><small v-if="order.pageId" class="source-line" :title="order.pageId">{{platformLabel(order.customerPlatform)}} · {{getPageName(order.pageId)}}</small><small v-else class="source-line">{{orderOriginLabel(order)}}</small></div>
-        <template v-for="facts in [packingFacts[order.id]]" :key="order.id"><div class="queue-total packing-payment" v-if="facts">
-          <div class="packing-payment-top"><span class="packing-payment-badge" :data-state="facts.payment"><v-icon :icon="facts.payment==='paid'?'mdi-check-circle-outline':facts.payment==='cod'?'mdi-cash-multiple':facts.payment==='refunded'?'mdi-cash-refund':'mdi-clock-outline'" size="16"/>{{packingPaymentLabel(facts.payment)}}</span><strong>{{order.isCod?(facts.cod!==null?formatMoney(facts.cod!,order.currency):'—'):formatMoney(order.totalAmount,order.currency)}}</strong></div>
-          <div v-if="order.isCod&&facts.cod===null" class="packing-fee-row" data-tone="unknown"><v-icon icon="mdi-alert-circle-outline" size="16"/>{{l({lo:'ກວດຍອດ COD',th:'ตรวจยอด COD',en:'Verify COD amount'})}}</div>
-          <div class="packing-fee-row" :data-tone="facts.freightMode"><v-icon :icon="facts.freightMode==='unknown'?'mdi-alert-circle-outline':facts.freightMode==='pickup'?'mdi-storefront-outline':facts.freightMode==='shop'?'mdi-store-outline':'mdi-truck-outline'" size="16"/><span>{{packingFeeLabel(facts.freightMode)}}</span><b v-if="facts.freightMode==='recipient'&&facts.carrierQuote!==null">{{formatMoney(facts.carrierQuote!,'LAK')}}</b></div>
-          <div v-if="order.isCod&&(facts.prepaid??0)>0" class="packing-fee-row"><span>{{l({lo:'ຈ່າຍລ່ວງໜ້າ',th:'จ่ายล่วงหน้า',en:'Prepaid'})}}</span><b>{{formatMoney(facts.prepaid!,order.currency)}}</b></div>
-          <div v-if="facts.includesOrderShipping" class="packing-fee-row"><span>{{l({lo:'ຄ່າສົ່ງຮວມໃນ COD',th:'ค่าส่งรวมใน COD',en:'Order freight in COD'})}}</span><b>{{formatMoney(facts.orderFreight!,order.currency)}}</b></div>
-          <div v-if="order.isCod&&facts.freightMode==='shop'" class="packing-fee-row"><span>{{facts.actualDeductions===null?l({lo:'ຍອດຫັກ COD ລໍກວດ',th:'รอตรวจยอดหัก COD',en:'COD deductions pending verification'}):l({lo:'ຫັກ COD ລວມ',th:'หัก COD รวม',en:'Total COD deductions'})}}</span><b v-if="facts.actualDeductions!==null">{{formatMoney(facts.actualDeductions!,'LAK')}}</b></div>
-          <div v-if="facts.amountAtDestinationEstimate!==null" class="packing-due-row"><span>{{l({lo:'ຈ່າຍປາຍທາງ (ປະມານ)',th:'จ่ายปลายทาง (ประมาณ)',en:'Est. due at destination'})}}</span><strong>{{formatMoney(facts.amountAtDestinationEstimate!,'LAK')}}</strong></div>
-        </div></template>
+        <div class="queue-total packing-payment-slot"><OrderPackingPayment :order="order"/></div>
         <label v-if="printSelecting" class="queue-print-choice"><input v-model="labelSelection" type="checkbox" :value="order.id" :disabled="labelSelection.length>=100&&!labelSelection.includes(order.id)" :aria-label="'Select label '+order.orderNumber"/><span>{{l({lo:'ເລືອກພິມບິນ',th:'เลือกพิมพ์บิล',en:'Select label'})}}</span></label>
         <div v-else class="queue-actions" data-testid="packing-status-actions">
           <button v-if="can('orders:update')&&packingLane(order)==='packing'" type="button" :disabled="!!packingBusy" @click="updatePacking(order,'pack')">{{l({lo:'ແພັກແລ້ວ',th:'แพ็กแล้ว',en:'Mark packed'})}}</button>
@@ -1340,29 +1329,21 @@ async function saveStatusUpdate() {
 
         <v-card-text class="receipt-body">
           <div class="receipt-paper-head"><small>{{l({lo:'ວັນທີ',th:'วันที่',en:'Date'})}}</small><span>{{formatDate(selectedOrder.createdAt)}}</span></div>
+          <section class="receipt-items-list receipt-packing-items"><h4><v-icon icon="mdi-package-variant-closed" size="19"/> {{l({lo:'ສິນຄ້າທີ່ຕ້ອງແພັກ',th:'สินค้าที่ต้องแพ็ก',en:'Items to pack'})}} <small>{{selectedOrder.items.reduce((n,item)=>n+Number(item.quantity||0),0)}} {{l({lo:'ອັນ',th:'ชิ้น',en:'items'})}}</small></h4>
+            <ul class="queue-product-list"><li v-for="item in selectedOrder.items" :key="item.id"><div class="queue-product-image"><v-img v-if="packingItemImage(item)" :src="packingItemImage(item)" :alt="item.productName" cover width="44" height="44"><template #error><v-icon icon="mdi-package-variant-closed" size="23"/></template></v-img><v-icon v-else icon="mdi-package-variant-closed" size="23"/></div><div class="queue-product-info"><strong>{{item.productName}}</strong><div class="queue-variants"><span v-if="item.color">{{item.color}}</span><span v-if="item.size">{{item.size}}</span><small v-if="item.productCode">{{item.productCode}}</small></div><small>{{formatMoney(item.totalPrice,selectedOrder.currency)}}</small></div><b class="queue-product-qty">×{{item.quantity}}</b></li></ul>
+          </section>
+          <div class="receipt-carrier-heading"><v-icon icon="mdi-truck-outline" size="22"/><div><strong>{{selectedOrder.deliveryCourier==='Store Pickup'?l({lo:'ຮັບເອງທີ່ຮ້ານ',th:'รับเองที่ร้าน',en:'Store pickup'}):selectedOrder.deliveryCourier||l({lo:'ຍັງບໍ່ເລືອກຂົນສົ່ງ',th:'ยังไม่เลือกขนส่ง',en:'No carrier selected'})}}</strong><small>{{visibleFulfillment(selectedOrder)}}</small></div></div>
           <div class="receipt-paper-route" v-if="selectedOrder.deliveryCourier&&selectedOrder.deliveryCourier!=='Store Pickup'">
            <div><small>{{l({lo:'ຕົ້ນທາງ',th:'ต้นทาง',en:'Origin'})}}</small><strong>{{selectedOrder.shipmentDraft?.originBranchName||selectedOrder.shippingOriginBranchName||senderShopAddress||'—'}}</strong></div>
            <v-icon icon="mdi-arrow-right" size="20"/>
            <div><small>{{l({lo:'ປາຍທາງ',th:'ปลายทาง',en:'Destination'})}}</small><strong>{{selectedOrder.branchName||'—'}}</strong></div>
           </div>
+          <section class="receipt-payment-summary"><h4>{{l({lo:'ການຊຳລະ ແລະຄ່າຝາກ',th:'การชำระและค่าฝาก',en:'Payment and freight'})}}</h4><OrderPackingPayment :order="selectedOrder"/></section>
           <div class="receipt-paper-people">
            <div><small>{{l({lo:'ຈາກ',th:'จาก',en:'From'})}}</small><strong>{{senderShopName||'—'}}</strong><span>{{senderShopPhone}}</span></div>
            <div><small>{{l({lo:'ເຖິງ',th:'ถึง',en:'To'})}}</small><strong>{{selectedOrder.customerName||'—'}}</strong><span>{{selectedOrder.customerPhone}}</span></div>
           </div>
           <p v-if="addressAfterRoute(selectedOrder.branchName,selectedOrder.customerAddress)" class="receipt-paper-address">{{addressAfterRoute(selectedOrder.branchName,selectedOrder.customerAddress)}}</p>
-          <div class="receipt-items-list">
-            <div v-for="item in selectedOrder.items" :key="item.id" class="receipt-item-row">
-              <span class="ri-name">
-                {{ item.productName }}
-                <small v-if="item.color || item.size" class="text-primary font-weight-bold">
-                  ({{ [item.color ? `ສີ: ${item.color}` : '', item.size ? `ເບີ: ${item.size}` : ''].filter(Boolean).join(', ') }})
-                </small>
-                <small class="text-muted">x{{ item.quantity }}</small>
-              </span>
-              <span class="ri-price">{{ formatMoney(item.totalPrice, selectedOrder.currency) }}</span>
-            </div>
-          </div>
-
           <div class="receipt-calculations">
             <div class="rc-line">
               <span>{{ l({ lo: 'ລວມສິນຄ້າ:', th: 'รวมสินค้า:', en: 'Subtotal:' }) }}</span>
@@ -1383,15 +1364,7 @@ async function saveStatusUpdate() {
             <template v-if="selectedOrder.cashReceived != null"><div class="rc-line"><span>{{l({lo:'ຮັບເງິນສົດ',th:'รับเงินสด',en:'Cash received'})}}</span><span>{{formatMoney(selectedOrder.cashReceived,selectedOrder.currency)}}</span></div><div class="rc-line"><span>{{l({lo:'ເງິນທອນ',th:'เงินทอน',en:'Change'})}}</span><span>{{formatMoney(selectedOrder.changeAmount,selectedOrder.currency)}}</span></div></template>
           </div>
 
-          <section v-if="receiptEvidence && (selectedOrder.isCod || receiptEvidence.carrierPayer || receiptEvidence.carrierQuote!==null || (can('analytics:read') && can('settings:update') && (receiptEvidence.actualFreight!==null || receiptEvidence.fees!==null || receiptEvidence.returnFee!==null)) || (receiptEvidence.prepaid!==null && receiptEvidence.prepaid>0))" class="receipt-evidence">
-            <h4>{{l({lo:'ການຊຳລະ ແລະຄ່າຂົນສົ່ງ',th:'การชำระเงินและค่าขนส่ง',en:'Payment and carrier charges'})}}</h4>
-            <dl>
-              <div v-if="receiptEvidence.prepaid!==null && receiptEvidence.prepaid>0"><dt>{{l({lo:'ຈ່າຍລ່ວງໜ້າ',th:'จ่ายล่วงหน้า',en:'Prepaid'})}}</dt><dd>{{formatMoney(receiptEvidence.prepaid,selectedOrder.currency)}}</dd></div>
-              <div v-if="selectedOrder.isCod"><dt>{{l({lo:'ຍອດ COD',th:'ยอด COD',en:'COD amount'})}}</dt><dd>{{receiptEvidence.cod===null?'—':formatMoney(receiptEvidence.cod,selectedOrder.currency)}}</dd></div>
-              <div v-if="receiptEvidence.carrierPayer"><dt>{{l({lo:'ຜູ້ຈ່າຍຄ່າຂົນສົ່ງ',th:'ผู้จ่ายค่าขนส่ง',en:'Carrier fee payer'})}}</dt><dd>{{receiptEvidence.carrierPayer==='shop'?l({lo:'ຮ້ານ',th:'ร้านค้า',en:'Shop'}):l({lo:'ຜູ້ຮັບ',th:'ผู้รับ',en:'Recipient'})}}</dd></div>
-              <div v-if="receiptEvidence.carrierQuote!==null"><dt>{{l({lo:'ຄ່າຂົນສົ່ງອ້າງອີງ',th:'ค่าขนส่งอ้างอิง',en:'Carrier quote (estimate)'})}}</dt><dd>{{formatMoney(receiptEvidence.carrierQuote,'LAK')}}</dd></div>
-              <div v-if="receiptEvidence.amountAtDestinationEstimate!==null" class="destination-estimate"><dt>{{l({lo:'ຍອດຄາດຄະເນປາຍທາງ',th:'ยอดประมาณการปลายทาง',en:'Estimated at destination'})}}</dt><dd>{{formatMoney(receiptEvidence.amountAtDestinationEstimate,'LAK')}}</dd></div>
-            </dl>
+          <section v-if="receiptEvidence && can('analytics:read') && can('settings:update')" class="receipt-evidence">
             <details v-if="can('analytics:read') && can('settings:update')" class="receipt-costs"><summary>{{l({lo:'ຕົ້ນທຶນຂົນສົ່ງ ແລະ COD ຂອງຮ້ານ',th:'ต้นทุนขนส่งและ COD ของร้าน',en:'Shop carrier costs and COD records'})}}</summary>
               <dl>
                 <div><dt>{{l({lo:'ຄ່າຂົນສົ່ງຈິງ',th:'ค่าขนส่งจริง',en:'Actual freight recorded'})}}</dt><dd>{{receiptEvidence.actualFreight===null?'—':formatMoney(receiptEvidence.actualFreight,selectedOrder.currency)}}</dd></div>
@@ -2770,12 +2743,15 @@ async function saveStatusUpdate() {
 .queue-variants span{font-size:12px;padding:2px 6px;background:var(--color-surface-soft);color:var(--color-text);font-weight:600;border-radius:5px;white-space:nowrap}
 .queue-variants small{margin:0;color:var(--color-text-secondary);font-size:11px;white-space:nowrap}
 .queue-product-qty{background:var(--color-primary-softer);color:var(--color-primary);min-width:40px;min-height:34px;border-radius:7px;display:grid;place-items:center;padding:4px 6px;font-variant-numeric:tabular-nums}
-.orders-page .packing-card .packing-payment{display:grid;gap:5px;text-align:left;border:1px solid var(--color-border-subtle);border-radius:8px;padding:8px;min-width:0}
-.packing-payment-top,.packing-fee-row,.packing-due-row{display:flex;align-items:center;gap:6px;justify-content:space-between;flex-wrap:wrap;min-width:0}
-.packing-payment-top>strong,.packing-due-row>strong{font-size:14px;line-height:1.4;white-space:nowrap;font-variant-numeric:tabular-nums}
-.packing-payment-badge{display:inline-flex;align-items:center;gap:4px;min-width:0;padding:3px 6px;border-radius:6px;font-size:12px;font-weight:700;background:var(--color-surface-soft);color:var(--color-text-secondary)}
-.packing-payment-badge[data-state=paid]{background:#e6f6ed;color:#16643c}.packing-payment-badge[data-state=cod]{background:#fff1df;color:#93500c}.packing-payment-badge[data-state=refunded]{background:var(--color-error-soft);color:var(--color-error)}.packing-payment-badge:is([data-state=unpaid],[data-state=cod_review]){background:#f5f0db;color:#765600}
-.packing-fee-row{font-size:12px;line-height:1.5;font-weight:500;color:var(--color-text-secondary)}.packing-fee-row>span{flex:1 1 auto;min-width:0}.packing-fee-row>.v-icon{flex:none}.packing-fee-row[data-tone=unknown]{color:#8a600b;background:#fff8e0;padding:4px 6px;border-radius:6px}.packing-fee-row[data-tone=recipient]{color:#824b13}.packing-fee-row[data-tone=shop],.packing-fee-row[data-tone=pickup]{color:#17663b}.packing-fee-row>b{font-weight:650;white-space:nowrap}
-.packing-due-row{padding-top:5px;border-top:1px solid var(--color-border-subtle);font-size:12px;color:var(--color-text)}
-@media(max-width:900px){.orders-page .packing-card .packing-payment{grid-column:1/-1;grid-row:3;gap:5px;padding:8px 10px}.orders-page .packing-card .queue-customer{grid-column:1/-1;grid-row:4;display:flex;align-items:baseline;gap:3px 8px;flex-wrap:wrap}.orders-page .packing-card .queue-customer .source-line{max-width:100%;margin:0;white-space:normal}.orders-page .packing-card .queue-actions,.orders-page .packing-card .queue-print-choice{grid-row:5}.packing-payment-top{flex-wrap:nowrap}.queue-product-list strong{line-height:1.4}.queue-product-info{min-width:0}}
+@media(max-width:900px){.orders-page .packing-card .packing-payment-slot{grid-column:1/-1;grid-row:3}.orders-page .packing-card .queue-customer{grid-column:1/-1;grid-row:4;display:flex;align-items:baseline;gap:3px 8px;flex-wrap:wrap}.orders-page .packing-card .queue-customer .source-line{max-width:100%;margin:0;white-space:normal}.orders-page .packing-card .queue-actions,.orders-page .packing-card .queue-print-choice{grid-row:5}.queue-product-list strong{line-height:1.4}.queue-product-info{min-width:0}}
+</style>
+
+<style scoped>
+.receipt-body .receipt-packing-items{border:0;border-radius:10px;padding:12px;margin:8px 0 12px;background:var(--color-surface-soft)}
+.receipt-packing-items h4,.receipt-payment-summary h4{display:flex;align-items:center;gap:6px;justify-content:flex-start;font-size:15px;font-weight:700;margin:0 0 8px;color:var(--color-text)}
+.receipt-packing-items h4 small{margin-left:auto;color:var(--color-text-secondary);font-size:12px;font-weight:600}
+.receipt-carrier-heading{display:flex;align-items:center;gap:8px;color:var(--color-primary);padding:8px 0 0}
+.receipt-carrier-heading>div{min-width:0;display:grid;gap:2px}.receipt-carrier-heading strong{color:var(--color-text);font-size:16px;overflow-wrap:anywhere}.receipt-carrier-heading small{font-size:12px;color:var(--color-text-secondary)}
+.receipt-payment-summary{padding:12px 0;border-bottom:1px solid var(--color-border-subtle)}
+.receipt-paper-people>div{overflow-wrap:anywhere}
 </style>
