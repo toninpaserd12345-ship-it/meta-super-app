@@ -14,6 +14,7 @@ onMounted(()=>{platform.value=keyboardPlatform(navigator.userAgent);try{const sa
 function setLanguage(value:KeyboardLanguage){language.value=value;shift.value=false;caps.value=false;mode.value='letters';languageMenu.value=false;try{localStorage.setItem('packdee.chat.keyboard.lang',value)}catch{}}
 function stopGlobe(){if(globeTimer)clearTimeout(globeTimer);globeTimer=undefined}
 function startGlobe(event:PointerEvent){stopGlobe();globeHeld=false;try{(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)}catch{};globeTimer=setTimeout(()=>{globeHeld=true;languageMenu.value=true},420)}
+function revealLanguageMenu(){stopGlobe();languageMenu.value=true;globeHeld=true}
 function globeClick(){stopGlobe();if(globeHeld){globeHeld=false;return}if(languageMenu.value){languageMenu.value=false;return}setLanguage(nextKeyboardLanguage(language.value))}
 function toggleShift(){if(mode.value!=='letters'){mode.value='letters';return}if(language.value==='en'){const now=Date.now();if(now-shiftTime<350&&!caps.value){caps.value=true;shift.value=false}else if(caps.value){caps.value=false;shift.value=false}else shift.value=!shift.value;shiftTime=now}else shift.value=!shift.value}
 function type(value:string){emit('key',value);if(shift.value&&language.value==='en'&&mode.value==='letters')shift.value=false}
@@ -40,7 +41,7 @@ onBeforeUnmount(()=>{stopRepeat();stopGlobe()})
   </div>
   <div class="web-key-row bottom-row">
    <button type="button" class="web-key modifier numbers" :aria-label="mode==='letters'?'Numbers':'Letters'" @click="mode=mode==='letters'?'symbols':'letters'">{{mode==='letters'?'123':'ABC'}}</button>
-   <button type="button" class="web-key modifier globe" :aria-label="l({lo:'ປ່ຽນພາສາ',th:'เปลี่ยนภาษา',en:'Change language'})+' '+languageName" :aria-expanded="languageMenu" @pointerdown="startGlobe" @pointerup="stopGlobe" @pointercancel="stopGlobe" @lostpointercapture="stopGlobe" @contextmenu.prevent="languageMenu=true;globeHeld=true" @keydown.down.prevent="languageMenu=!languageMenu" @click="globeClick"><v-icon icon="mdi-web" size="22"/></button>
+   <button type="button" class="web-key modifier globe" :aria-label="l({lo:'ປ່ຽນພາສາ',th:'เปลี่ยนภาษา',en:'Change language'})+' '+languageName" :aria-expanded="languageMenu" @pointerdown="startGlobe" @pointerup="stopGlobe" @pointercancel="stopGlobe" @lostpointercapture="stopGlobe" @contextmenu.prevent="revealLanguageMenu" @keydown.down.prevent="languageMenu=!languageMenu" @click="globeClick"><v-icon icon="mdi-web" size="22"/></button>
    <button type="button" class="web-key modifier emoji" aria-label="Emoji" :aria-pressed="mode==='emoji'" @click="mode=mode==='emoji'?'letters':'emoji'"><v-icon icon="mdi-emoticon-happy-outline" size="22"/></button>
    <button type="button" class="web-key space" aria-label="Space" @pointerdown="startSpace" @pointermove="moveSpace" @pointerup="endSpace" @pointercancel="endSpace" @lostpointercapture="endSpace" @click="insertSpace">{{languageName}}</button>
    <button type="button" class="web-key return" :disabled="!props.canSend" :aria-label="l({lo:'ສົ່ງຂໍ້ຄວາມ',th:'ส่งข้อความ',en:'Send message'})" @click="emit('submit')"><v-icon icon="mdi-arrow-up" size="23"/></button>
