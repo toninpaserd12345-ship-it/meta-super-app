@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {carrierStatusLabels} from '~/utils/carrier-status'
+import {nextHistoryStep} from '~/utils/carrier-history'
 definePageMeta({middleware:'auth'})
 const {can,activeAccount}=useAuth()
 if(!can('orders:read')||!can('settings:update'))throw createError({statusCode:403})
@@ -17,10 +18,10 @@ const labels:Record<Match,string>={
  unverified:tr('Tracking ບໍ່ຄົບ','เลขพัสดุไม่ครบ','Unverified tracking')
 }
 const filters=computed(()=>[{value:'all',label:tr('ທຸກບິນ','ทุกบิล','All bills')},...Object.entries(labels).map(([value,label])=>({value,label}))])
-const endpoint='/api/proxy/api/v1/anousith/history'
+const endpoint='/api/anousith/history'
 let generation=0
 const options=(workspace:string)=>({headers:{'X-Packdee-Workspace':workspace},retry:0 as const})
-function describe(e:any){return e?.statusCode===429||e?.response?.status===429?tr('Anousith ຈຳກັດການດຶງ. ຢຸດໄວ້ກ່ອນ ແລ້ວກົດສືບຕໍ່ເມື່ອໃຊ້ໄດ້.','Anousith จำกัดคำขอ หยุดไว้และกดทำต่อภายหลัง','Carrier rate limit. Progress saved; resume later.'):tr('ດຶງບໍ່ສຳເລັດ. ຈຸດທີ່ດຶງໄດ້ຖືກເກັບໄວ້.','ดึงไม่สำเร็จ เก็บจุดที่ดึงแล้วไว้','Sync stopped. Saved progress is preserved.')}
+function describe(e:any){const status=e?.statusCode||e?.response?.status;const code=e?.data?.code;const diagnostic=typeof code==='string'&&/^(?:inbox_[a-z_]+|carrier_limit|packdee_[a-z_]+|reconnect)$/.test(code)?' ('+code+')':status?' (HTTP '+status+')':'';return (status===429?tr('Anousith ຈຳກັດການດຶງ. ຢຸດໄວ້ກ່ອນ ແລ້ວກົດສືບຕໍ່ເມື່ອໃຊ້ໄດ້.','Anousith จำกัดคำขอ หยุดไว้และกดทำต่อภายหลัง','Carrier rate limit. Progress saved; resume later.'):tr('ດຶງບໍ່ສຳເລັດ. ຈຸດທີ່ດຶງໄດ້ຖືກເກັບໄວ້.','ดึงไม่สำเร็จ เก็บจุดที่ดึงแล้วไว้','Sync stopped. Saved progress is preserved.'))+diagnostic}
 async function load(){
  const w=activeAccount.value?.id,seq=++generation;if(!w)return
  loading.value=true
@@ -39,8 +40,7 @@ async function run(){
    if(seq!==generation||w!==activeAccount.value?.id)break
    result.value={...r,rows:[],filtered:0,linked:0,candidate:0,unlinked:0,unverified:0}
    if(r.state!=='running')break
-   if(next.scanId===r.scanId&&next.offset===r.offset)throw Error('No scan progress')
-   next={scanId:r.scanId,offset:r.offset,restart:false}
+   next=nextHistoryStep(next,r)
    // Pace the provider; no retries on throttled or failed requests.
    await new Promise(resolve=>setTimeout(resolve,1000))
   }

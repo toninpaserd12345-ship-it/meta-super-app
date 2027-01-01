@@ -9,19 +9,21 @@ export default defineEventHandler(async event => {
   const method=event.method
   const session=action==='session'
   const tracking=/^tracking\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(action)
-  const lookup=['branches','requested','verification','inbox'].includes(action)
+  const history=action==='history'
+  const lookup=['branches','requested','verification','inbox','history'].includes(action)
   if(!session && !tracking && !lookup) throw createError({statusCode:404})
-  if(!(session?['GET','POST','DELETE'].includes(method):tracking?method==='POST':method==='GET'))
+  if(!(session?['GET','POST','DELETE'].includes(method):tracking?method==='POST':history?['GET','POST'].includes(method):method==='GET'))
     throw createError({statusCode:405})
   const auth=await getAuthContext(event)
   const workspace=auth.activeAccount.id
   if(getHeader(event,'x-packdee-workspace')!==workspace) throw createError({statusCode:403})
-  requireClaim(auth,tracking?'orders:update':method!=='GET'||['verification','inbox'].includes(action)?'settings:update':'orders:read')
-  if(action==='inbox')requireClaim(auth,'orders:read')
+  requireClaim(auth,tracking?'orders:update':method!=='GET'||['verification','inbox','history'].includes(action)?'settings:update':'orders:read')
+  if(action==='inbox'||history)requireClaim(auth,'orders:read')
   const path=tracking?'api/v1/orders/'+action.slice(9)+'/anousith':'api/v1/anousith'+(session?'':'/'+action)
   const url=new URL(getUpstreamUrl(event,path))
   const query=getQuery(event)
   if(action==='inbox')for(const k of ['from','through','refresh'])url.searchParams.set(k,String(query[k]??''))
+  if(history&&method==='GET')for(const k of ['page','search','filter'])if(query[k]!==undefined)url.searchParams.set(k,String(query[k]))
   if(action==='requested')url.searchParams.set('date',String(query.date??''))
   if(action==='branches' && query.refresh!==undefined)url.searchParams.set('refresh',String(query.refresh))
   let body:string|undefined
@@ -30,7 +32,8 @@ export default defineEventHandler(async event => {
     const input=await readBody(event)
     if(!input || input.workspace!==workspace)throw createError({statusCode:403})
     if(session && (typeof input.username!=='string'||typeof input.password!=='string')) throw createError({statusCode:400})
-    body=JSON.stringify(session?{workspace,username:input.username,password:input.password}:
+    if(history&&(typeof input.scanId!=='string'||input.scanId.length>64||!Number.isInteger(input.offset)||input.offset<0||input.offset>20000||typeof input.restart!=='boolean'))throw createError({statusCode:400})
+    body=JSON.stringify(session?{workspace,username:input.username,password:input.password}:history?{workspace,scanId:input.scanId,offset:input.offset,restart:input.restart}:
       {workspace,tracking:input.tracking,branchId:input.branchId,carrierCategoryId:input.carrierCategoryId})
     if(new TextEncoder().encode(body).length>4096)throw createError({statusCode:400})
   }
@@ -59,8 +62,8 @@ export default defineEventHandler(async event => {
       if(status>=300 && status<400)return fail(503,'packdee_redirect')
       const safe=['login_session','login_transport','login_http','login_graphql','login_response','login_unavailable']
       const code=data?.error?.code
-      if(action==="inbox" && typeof code==="string" && /^inbox_(?:requested|accepted|session|cooldown_read|cooldown_write|cache_read|cache_encode|cache_write|cache_decode|link_lookup)_(?:validation|transport|http|graphql|decode|timeout)$/.test(code))return fail(424,code)
-      if(action==='inbox'){
+      if((action==="inbox"||history) && typeof code==="string" && /^inbox_(?:requested|accepted|session|cooldown_read|cooldown_write|cache_read|cache_encode|cache_write|cache_decode|link_lookup)_(?:validation|transport|http|graphql|decode|timeout)$/.test(code))return fail(424,code)
+      if(action==='inbox'||history){
         if(status===429)return fail(429,'carrier_limit')
         if(status===422&&code==='reconnect')return fail(422,'reconnect')
         if(status===502||status===503||status===504)return fail(status,data?'packdee_carrier_dependency':'packdee_gateway_response')
