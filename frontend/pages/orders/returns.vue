@@ -80,7 +80,7 @@ onMounted(()=>{restore();void load()})
    </form>
   </div>
   <div v-if="error||success" class="sheet" role="status">{{error||success}}</div>
-  <div class="sheet"><h2>{{l({lo:'ປະຫວັດຮັບຄືນ',th:'ประวัติรับคืน',en:'Inspection history'})}}</h2><div v-for="i in inspections" :key="i.id" class="line"><strong>{{orders.find(o=>o.id===i.orderId)?.orderNumber||i.orderId}}</strong><p class="muted">{{formatBusinessDateTime(i.createdAt)}} · {{i.note}}</p><span>{{l({lo:'ຂາຍໄດ້ / ເສຍ / ຫາຍ',th:'ขายได้ / เสีย / หาย',en:'Sellable / damaged / lost'})}}: {{i.items.reduce((n,x)=>n+x.sellable,0)}} / {{i.items.reduce((n,x)=>n+x.damaged,0)}} / {{i.items.reduce((n,x)=>n+x.lost,0)}}</span></div></div>
+  <div class="sheet"><h2>{{l({lo:'ປະຫວັດຮັບຄືນ',th:'ประวัติรับคืน',en:'Inspection history'})}}</h2><p v-if="ready&&!busy&&!inspections.length" class="muted">{{l({lo:'ຍັງບໍ່ມີປະຫວັດກວດຮັບຄືນ',th:'ยังไม่มีประวัติรับคืน',en:'No return inspections yet.'})}}</p><div v-for="i in inspections" :key="i.id" class="line"><strong>{{orders.find(o=>o.id===i.orderId)?.orderNumber||i.orderId}}</strong><p class="muted">{{formatBusinessDateTime(i.createdAt)}} · {{i.note}}</p><span>{{l({lo:'ຂາຍໄດ້ / ເສຍ / ຫາຍ',th:'ขายได้ / เสีย / หาย',en:'Sellable / damaged / lost'})}}: {{i.items.reduce((n,x)=>n+x.sellable,0)}} / {{i.items.reduce((n,x)=>n+x.damaged,0)}} / {{i.items.reduce((n,x)=>n+x.lost,0)}}</span></div></div>
  </section>
 </template>
 <style scoped>

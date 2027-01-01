@@ -732,7 +732,7 @@ function goToProductAds(productId: string) {
         <template #facts>
           <AppRecordFacts :items="[
             { label: l({lo:'ລາຄາຂາຍ',th:'ราคาขาย',en:'Price'}), value: product.salePrice != null ? formatAmount(product.salePrice, product.currency) : product.price },
-            { label: l({lo:'ຄົງເຫຼືອ',th:'คงเหลือ',en:'Stock'}), value: setupRequested ? '—' : product.quantity ?? '—' },
+            { label: l({lo:'Stock ລວມ',th:'สต็อกรวม',en:'Total stock'}), value: setupRequested || product.quantity==null ? l({lo:'ຍັງບໍ່ນັບ',th:'ยังไม่นับ',en:'Not counted'}) : product.quantity },
           ]"/>
         </template>
       </AppRecordRow>

@@ -401,7 +401,7 @@ const paymentKeys=['all','cod','awaitingCOD','prepaid','paid','unpaid','refunded
 const paymentOptions=computed(()=>paymentKeys.map(value=>({value,title:value==='all'?l({lo:'ທຸກການຊຳລະ',th:'การชำระทั้งหมด',en:'All payments'}):statusNames.value[value]||value})))
 const statusOptions=computed(()=>[...statuses.filter(value=>value==='all'||!paymentKeys.includes(value)),...Object.keys(workflowLabels),...Object.keys(carrierStatusLabels).map(key=>'carrier:'+key)].map(value=>({value,title:statusNames.value[value] || value})))
 const locations=computed(()=>[{value:'all',title:l({lo:'ທຸກສາງ',th:'ทุกคลัง',en:'All locations'})},...warehouses.value.map(w=>({value:w.id,title:w.name}))])
-const filtered=computed(()=>!!searchQuery.value || activeTab.value!=='all' || selectedWarehouseFilter.value!=='all'||orderPaymentFilter.value!=='all' || orderChannelFilter.value!=='all'||orderPageFilter.value!=='all'||orderCarrierFilter.value!=='all'||orderOriginFilter.value!=='all')
+const filtered=computed(()=>!!searchQuery.value || (!lanes.includes(activeTab.value as typeof lanes[number])&&activeTab.value!=='all') || selectedWarehouseFilter.value!=='all'||orderPaymentFilter.value!=='all' || orderChannelFilter.value!=='all'||orderPageFilter.value!=='all'||orderCarrierFilter.value!=='all'||orderOriginFilter.value!=='all')
 function settled(o:Order){return o.codTransferStatus==='settled'||o.codTransferStatus==='transferred'}
 function payment(o:Order){
   if(o.paymentStatus==='refunded')return statusNames.value.refunded
@@ -426,6 +426,12 @@ function orderWorkflow(o:Order){
  return 'toProcess'
 }
 
+function packingDisplay(o:Order){
+ const lane=packingLane(o)
+ if(lane==='handedOff'&&o.deliveryCourier==='Store Pickup')return l({lo:'ຮັບເອງແລ້ວ',th:'รับเองแล้ว',en:'Picked up'})
+ if(lane==='handedOff'&&o.deliveryCourier==='Own Delivery')return l({lo:'ຮ້ານສົ່ງມອບແລ້ວ',th:'ร้านส่งมอบแล้ว',en:'Shop handed over'})
+ return lane?l(packingLabels[lane]):visibleFulfillment(o)
+}
 function visibleFulfillment(o:Order){
  if(o.fulfillmentStatus==='cancelled')return statusNames.value.cancelled
  const code=carrierStatusKey(o)
@@ -589,7 +595,7 @@ function removeFormItem(index: number) {
 
 const manualStock=useCartStock()
 const manualIds=computed(()=>[...new Set(orderForm.items.map(i=>i.productId))].sort())
-watch([manualIds,()=>orderForm.warehouseId,createDialog],()=>{if(createDialog.value)void manualStock.refresh(manualIds.value,orderForm.warehouseId)})
+watch([()=>manualIds.value.join(','),()=>orderForm.warehouseId,createDialog],()=>{if(createDialog.value)void manualStock.refresh(manualIds.value,orderForm.warehouseId)})
 async function submitCreateOrder() {
   if(creating.value||!manualRecoveryReady.value||!can('orders:create'))return
   const {workspace,actor}=manualScope.value
@@ -970,7 +976,7 @@ async function saveStatusUpdate() {
       <article v-for="order in filteredOrders" :key="order.id" class="queue-line">
         <button type="button" class="queue-customer" @click="openReceipt(order)">
           <strong>{{order.customerName || order.orderNumber}}</strong>
-          <span class="queue-mobile-stage queue-stage" :data-state="order.fulfillmentStatus">{{packingLane(order)?l(packingLabels[packingLane(order)!]):visibleFulfillment(order)}}</span>
+          <span class="queue-mobile-stage queue-stage" :data-state="order.fulfillmentStatus">{{packingDisplay(order)}}</span>
           <small>{{order.customerPhone}}</small>
           <small class="queue-order-id" :title="order.orderNumber">{{order.orderNumber}}</small>
           <small v-if="order.pageId" class="source-line" :title="order.pageId">{{platformLabel(order.customerPlatform)}} · {{getPageName(order.pageId)}}</small>
@@ -981,7 +987,7 @@ async function saveStatusUpdate() {
           <small>{{payment(order)}}</small>
         </div>
         <div>
-          <span class="queue-desktop-stage queue-stage" :data-state="order.fulfillmentStatus">{{packingLane(order)?l(packingLabels[packingLane(order)!]):visibleFulfillment(order)}}</span>
+          <span class="queue-desktop-stage queue-stage" :data-state="order.fulfillmentStatus">{{packingDisplay(order)}}</span>
           <small v-if="!Object.hasOwn(packingLabels,activeTab)&&supportsAutomaticShipping(order.deliveryCourier)&&order.deliveryTracking&&order.carrierSyncState!=='synced'">{{l({lo:'Tracking ຍັງບໍ່ໄດ້ກວດ',th:'เลขพัสดุยังไม่ยืนยัน',en:'Unverified tracking'})}}</small><small class="source-line">{{orderBillDescription(order)}}</small><small v-if="!Object.hasOwn(packingLabels,activeTab)&&order.deliveryTracking">Tracking: {{order.deliveryTracking}}</small>
           <small v-if="order.branchName">{{order.branchName}}</small>
           <span v-if="!Object.hasOwn(packingLabels,activeTab)&&order.carrierBillNoticeState" class="bill-notice-status" :data-tone="customerNotice(order.carrierBillNoticeState).tone" data-testid="bill-notice-status">{{l({lo:'ໃບຝາກ',th:'ใบฝาก',en:'Bill'})}}: {{l(customerNotice(order.carrierBillNoticeState).label)}}</span>
@@ -2644,4 +2650,8 @@ async function saveStatusUpdate() {
 
 <style scoped>
 .dispatch-filter{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}.dispatch-filter label{display:flex;align-items:center;gap:8px;font-size:13px}.dispatch-filter input,.dispatch-filter button{min-height:44px;border:1px solid var(--color-border);border-radius:8px;padding:6px 9px;background:white;color:var(--color-text)}
+</style>
+
+<style scoped>
+@media(max-width:600px){.orders-page .order-links a.connected{display:none}.orders-page .order-links{margin:0 0 4px;gap:6px}.orders-page .queue-count{min-height:40px}.orders-page .work-lanes{margin-block:8px 4px}.orders-page .dispatch-filter{margin:4px 0}}
 </style>

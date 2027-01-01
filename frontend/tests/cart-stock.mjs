@@ -13,6 +13,7 @@ const stock=exports.useCartStock()
 await stock.refresh(['qa'],'main')
 const line={productId:'qa',color:'white',size:'L',quantity:5}
 assert.equal(stock.available(line),5)
+assert.deepEqual(stock.configured.value,['qa'])
 assert.equal(stock.available({...line,color:'black',size:'M'}),2)
 assert.equal(stock.available({...line,size:'XL'}),0)
 assert.equal(stock.check([line]),true)
@@ -24,3 +25,5 @@ assert.equal(stock.available(line),undefined)
 assert.equal(stock.check([line]),false)
 assert.equal(stock.available({productId:'qa'}),14)
 console.log('PASS: selected SKU stock, duplicate quantities, missing SKU maps and workspace header')
+
+rows=[];await stock.refresh(['qa'],'main');assert.deepEqual(stock.configured.value,[]);assert.equal(stock.available({productId:'qa'}),0);console.log('PASS uncounted not treated as configured')

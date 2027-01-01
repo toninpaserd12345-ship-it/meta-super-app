@@ -400,7 +400,7 @@ function confirmAction() {
           <div class="trigger-info"><v-icon icon="mdi-comment-processing-outline"/><div><strong>{{ tr('ເມື່ອລູກຄ້າຄອມເມັນ ຫຼືເລີ່ມແຊັດຈາກເປົ້າໝາຍ', 'เมื่อลูกค้าคอมเมนต์หรือเริ่มแชตจากเป้าหมาย', 'When customers comment or start a chat from a target') }}</strong><small>{{ tr('ການຈັບຄູ່ຕາມໂພສ ແລະໂຄສະນາ', 'จับคู่ตามโพสต์และโฆษณา', 'Matches posts and ad referrals') }}</small></div></div>
         </div>
         <section class="surface targets-panel">
-          <div class="section-head"><h2>{{ t('common.targets') }}</h2><button class="count-button" :class="{ chosen: selectedOnly }" :aria-pressed="selectedOnly" @click="selectedOnly = !selectedOnly">{{ draft.targets.length }} {{ tr('ເລືອກແລ້ວ', 'เลือกแล้ว', 'selected') }} <v-icon :icon="selectedOnly ? 'mdi-close' : 'mdi-chevron-down'" size="17"/></button></div>
+          <div class="section-head"><h2>{{ t('common.targets') }}</h2><button class="count-button" :class="{ chosen: selectedOnly }" :aria-pressed="selectedOnly" :disabled="!selectedOnly&&!draft.targets.length" :title="tr('ສະແດງລາຍການທີ່ເລືອກ','แสดงรายการที่เลือก','Show selected targets')" @click="selectedOnly = !selectedOnly">{{ draft.targets.length }} {{ tr('ເລືອກແລ້ວ', 'เลือกแล้ว', 'selected') }} <v-icon :icon="selectedOnly ? 'mdi-close' : 'mdi-chevron-down'" size="17"/></button></div>
           <p v-if="!selectedPage && !selectedOnly" class="help">{{tr('ເລືອກ Facebook Page ກ່ອນ ເພື່ອເບິ່ງໂພສແລະໂຄສະນາ','เลือก Facebook Page ก่อนเพื่อดูโพสต์และโฆษณา','Choose a Facebook Page to view its posts and ads.')}}</p>
           <template v-else>
           <div v-if="!selectedOnly" class="segments targets-tabs">

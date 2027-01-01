@@ -106,7 +106,7 @@ async function deleteSet() {
 
   <section v-else-if="filteredSets.length" class="packdee-record-list">
     <AppRecordRow v-for="set in filteredSets" :key="set.id" :title="set.name" icon="mdi-message-text-outline"
-      :to="`/replies/${set.id}`" :subtitle="`${set.items?.length || 0} ${locale === 'lo' ? 'ຂໍ້ຄວາມ' : 'messages'}`">
+      :to="`/replies/${set.id}`" :subtitle="`${set.items?.filter(item=>item.isEnabled).length || 0}/${set.items?.length || 0} ${l({lo:'ເປີດໃຊ້',th:'เปิดใช้',en:'enabled'})}`">
       <v-menu>
         <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-vertical" variant="text" :aria-label="locale === 'lo' ? 'ເມນູ' : 'More'"/></template>
         <v-list>
@@ -115,12 +115,7 @@ async function deleteSet() {
           <v-list-item prepend-icon="mdi-delete-outline" :title="locale === 'lo' ? 'ລຶບ' : 'Delete'" :disabled="!can('pages:connect')" @click="requestDelete(set)"/>
         </v-list>
       </v-menu>
-      <template #facts>
-        <AppRecordFacts :items="[
-          { label: locale === 'lo' ? 'ເປີດໃຊ້' : 'Enabled', value: set.items?.filter(item => item.isEnabled).length || 0 },
-          { label: locale === 'lo' ? 'ທັງໝົດ' : 'Total messages', value: set.items?.length || 0 },
-        ]"/>
-      </template>
+
     </AppRecordRow>
   </section>
 

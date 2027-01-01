@@ -3,6 +3,7 @@ import {isInbound,isOutgoing,normalizeChatTime,mergeChatSeq,unreadCount,latestIn
 import {splitChatLinks,singleNativeChatLink} from '~/utils/chat-links'
 import {canSubmitComposer,shouldClearComposerDraft} from '~/utils/chat-composer'
 import {businessDateKey,formatBusinessTime} from '~/utils/business-time'
+import {initialCheckoutVariant} from '~/utils/checkout-variant'
 import {checkoutErrorCode} from '~/utils/pos-recovery'
 import {clearRejectedManual} from '~/utils/manual-order-recovery'
 import {chatOrderRejectionReason,chatOrderRejectionLabels,chatOrderKey,restoreChatOrder,type PendingChatOrder} from '~/utils/chat-order-recovery'
@@ -280,14 +281,20 @@ const quickOrderForm = reactive({
 })
 type CartLine={key:string;productId:string;color:string;size:string;quantity:number}
 const extraItems=ref<CartLine[]>([])
+const userVariantKeys=new Set<string>()
+function useInitialVariant(line:{productId:string;color:string;size:string;quantity:number},key:string,warehouse=false){
+ const p=products.value.find(p=>p.id===line.productId)
+ if(userVariantKeys.has(key)||!p)return
+ const result=initialCheckoutVariant(p,line.quantity,warehouse?(v)=>quickStock.available({...v,productId:line.productId}):undefined)
+ line.color=result.color;line.size=result.size
+}
 function addCartLine(){
  if(extraItems.value.length>=29)return
  extraItems.value.push({key:crypto.randomUUID(),productId:'',color:'',size:'',quantity:1})
 }
 function setCartProduct(line:CartLine){
- const p=products.value.find(p=>p.id===line.productId)
- line.color=(p?.colors||'').split(',').map(s=>s.trim()).filter(Boolean)[0]||''
- line.size=(p?.sizes||'').split(',').map(s=>s.trim()).filter(Boolean)[0]||''
+ userVariantKeys.delete(line.key)
+ useInitialVariant(line,line.key,true)
 }
 const cartColors=(id:string)=>(products.value.find(p=>p.id===id)?.colors||'').split(',').map(s=>s.trim()).filter(Boolean)
 const cartSizes=(id:string)=>(products.value.find(p=>p.id===id)?.sizes||'').split(',').map(s=>s.trim()).filter(Boolean)
@@ -805,7 +812,7 @@ watch(quickOrderDialog, async (open, _, cleanup) => {
   invitation.value=''
   requestKey = crypto.randomUUID()
   boundId.value = ''
-  extraItems.value=[]
+  extraItems.value=[];userVariantKeys.clear()
   loadError.value = ''
   rememberDestination.value=true
   preferredDestinationName.value=lead?.defaultAnousithBranchName||''
@@ -825,7 +832,7 @@ function cartUnitPrice(p:Product|undefined,line:{quantity:number;color:string;si
  try {
   const variants=JSON.parse(p.variants||'[]')||[]
   const variant=variants.find((v:{color:string,size:string})=>v.color===(line.color||'-')&&v.size===(line.size||'-'))
-  if(variants.length&&(!variant||variant.quantity<line.quantity))return 0
+  if(variants.length&&!variant)return 0
   return Number(variant?.price??p.salePrice??0)
  }catch{return 0}
 }
@@ -851,6 +858,8 @@ const quickCartIssue=computed(()=>{
   if(!quickOrderForm.productId)return l({lo:'ເລືອກສິນຄ້າກ່ອນ',th:'เลือกสินค้าก่อน',en:'Choose a product.'})
   if(cartItems.value.some(i=>!i.product||!Number.isFinite(i.price)||i.price<=0||!Number.isInteger(i.line.quantity)||i.line.quantity<1))return l({lo:'ກວດສິນຄ້າ, ລາຄາ ແລະ ຈຳນວນທຸກລາຍການ',th:'ตรวจสินค้า ราคา และจำนวนทุกรายการ',en:'Check each product, price and quantity.'})
   if(cartItems.value.some(i=>(i.product?.currency||'LAK')!==(selectedOrderProduct.value?.currency||'LAK')))return l({lo:'ສິນຄ້າຕ້ອງໃຊ້ສະກຸນເງິນດຽວກັນ',th:'สินค้าต้องใช้สกุลเงินเดียวกัน',en:'All items must use the same currency.'})
+  if(!quickOrderForm.reservationId&&!quickStock.loading.value&&!quickStock.failed.value&&quickWarehouse.value&&cartItems.value.some(i=>i.line.productId&&!quickStock.configured.value.includes(i.line.productId)))return l({lo:'ສິນຄ້ານີ້ຍັງບໍ່ນັບ Stock ໃນສາງ. ກວດນັບກ່ອນຂາຍ.',th:'สินค้านี้ยังไม่ได้นับสต็อกในคลัง ตรวจนับก่อนขาย',en:'Stock not counted in this warehouse. Count before selling.'})
+  if(!quickOrderForm.reservationId&&cartItems.value.some(i=>quickStock.available(i.line)===0))return l({lo:'ສີ/ຂະໜາດນີ້ໝົດ Stock. ເລືອກລາຍການອື່ນ.',th:'สี/ขนาดนี้หมดสต็อก เลือกตัวเลือกอื่น',en:'This variant is out of stock. Choose another.'})
   if(!quickWarehouse.value||(!quickOrderForm.reservationId&&!quickStock.check(cartItems.value.map(i=>i.line))))return l({lo:'ກວດ Stock ຂອງສາງທີ່ເລືອກ',th:'ตรวจสอบสต็อกคลังที่เลือก',en:'Check available stock in the selected warehouse.'})
   return ''
 })
@@ -870,7 +879,13 @@ const quickWarehouse=computed(()=>quickOrderForm.warehouseId||warehouses.value.f
 const quickOriginName=computed(()=>warehouses.value.find((w:Warehouse)=>w.id===quickWarehouse.value)?.defaultAnousithOriginName||'')
 watch([quickWarehouse,quickOrderDialog],()=>{if(quickOrderDialog.value&&!resumeRejectedQuick.value){quickOrderForm.shippingOriginBranchId=warehouses.value.find((w:Warehouse)=>w.id===quickWarehouse.value)?.defaultAnousithOriginId||'';quickOrderForm.rememberOrigin=true}})
 const quickIds=computed(()=>[...new Set(cartItems.value.map(i=>i.line.productId).filter(Boolean))].sort())
-watch([quickIds,quickWarehouse,quickOrderDialog],()=>{if(quickOrderDialog.value)void quickStock.refresh(quickIds.value,quickWarehouse.value)})
+watch([()=>quickIds.value.join(','),quickWarehouse,quickOrderDialog],()=>{if(quickOrderDialog.value)void quickStock.refresh(quickIds.value,quickWarehouse.value)})
+watch(quickStockLoading,loading=>{
+ if(loading||quickStockFailed.value||!quickOrderDialog.value||quickStep.value!==1)return
+ for(const [index,line] of [quickOrderForm,...extraItems.value].entries()){
+  if((quickStock.available(line)??0)<line.quantity)useInitialVariant(line,index===0?'primary':extraItems.value[index-1]!.key,true)
+ }
+})
 
 const availableColorsForQuickOrder = computed(() => {
   if (!selectedOrderProduct.value?.colors) return []
@@ -882,17 +897,10 @@ const availableSizesForQuickOrder = computed(() => {
   return selectedOrderProduct.value.sizes.split(',').map((s) => s.trim()).filter(Boolean)
 })
 
-watch(() => quickOrderForm.productId, (pId) => {
-  const p = products.value.find((prod) => prod.id === pId)
-  if (p) {
-    const cList = (p.colors || '').split(',').map((s) => s.trim()).filter(Boolean)
-    const sList = (p.sizes || '').split(',').map((s) => s.trim()).filter(Boolean)
-    quickOrderForm.color = cList[0] || ''
-    quickOrderForm.size = sList[0] || ''
-  } else {
-    quickOrderForm.color = ''
-    quickOrderForm.size = ''
-  }
+watch(() => quickOrderForm.productId, () => {
+ userVariantKeys.delete('primary')
+ quickOrderForm.color='';quickOrderForm.size=''
+ useInitialVariant(quickOrderForm,'primary')
 })
 
 
@@ -2225,8 +2233,8 @@ const formatTime = (ts: string) => {
           </label>
           <small>{{ boundId && boundId===quickOrderForm.productId ? l({lo:'ຈາກໂຄສະນາ',th:'จากโฆษณา',en:'Saved Ad binding'}) : l({lo:'ບໍ່ລະບຸໂຄສະນາ',th:'ไม่ระบุโฆษณา',en:'Unattributed'}) }}</small>
           <div class="sale-pair">
-            <label v-if="availableColorsForQuickOrder.length">{{l({lo:'ສີ',th:'สี',en:'Color'})}}<select v-model="quickOrderForm.color"><option v-for="c in availableColorsForQuickOrder" :key="c">{{c}}</option></select></label>
-            <label v-if="availableSizesForQuickOrder.length">{{l({lo:'ຂະໜາດ',th:'ขนาด',en:'Size'})}}<select v-model="quickOrderForm.size"><option v-for="size in availableSizesForQuickOrder" :key="size">{{size}}</option></select></label>
+            <label v-if="availableColorsForQuickOrder.length">{{l({lo:'ສີ',th:'สี',en:'Color'})}}<select v-model="quickOrderForm.color" @change="userVariantKeys.add('primary')"><option v-for="c in availableColorsForQuickOrder" :key="c">{{c}}</option></select></label>
+            <label v-if="availableSizesForQuickOrder.length">{{l({lo:'ຂະໜາດ',th:'ขนาด',en:'Size'})}}<select v-model="quickOrderForm.size" @change="userVariantKeys.add('primary')"><option v-for="size in availableSizesForQuickOrder" :key="size">{{size}}</option></select></label>
             </div>
           <div class="qty"><label for="quick-qty">{{l({lo:'ຈຳນວນ',th:'จำนวน',en:'Quantity'})}}</label>
            <button type="button" aria-label="−1" :disabled="quickOrderForm.quantity<=1" @click="quickOrderForm.quantity--">−</button>
@@ -2234,11 +2242,12 @@ const formatTime = (ts: string) => {
            <button type="button" aria-label="+1" :disabled="quickOrderForm.quantity>=(quickStock.available(quickOrderForm)??0)" @click="quickOrderForm.quantity++">+</button>
           </div>
           <small v-if="quickOrderForm.productId">Stock: {{quickStockLoading?'…':quickStock.available(quickOrderForm)??'—'}} · {{(quotedPrice*quickOrderForm.quantity).toLocaleString()}} {{selectedOrderProduct?.currency||'LAK'}}</small>
+          <NuxtLink v-if="selectedOrderProduct&&quickWarehouse&&!quickStockLoading&&!quickStockFailed&&!quickStock.configured.value.includes(quickOrderForm.productId)&&can('pages:connect')" :to="{path:'/products',query:{stock:'uncounted',stockLocation:quickWarehouse}}" class="text-primary text-caption">{{l({lo:'ໄປກວດນັບ Stock ໃນສາງ',th:'ไปตรวจนับสต็อกในคลัง',en:'Count warehouse stock'})}}</NuxtLink>
           <small v-if="selectedOrderProduct && !quotedPrice">{{l({lo:'ກວດລາຄາ ແລະ ສິນຄ້າໃນສາງ',th:'ตรวจสอบราคาและสต็อก',en:'Check price and stock for this option.'})}}</small>
           <div v-for="(line,index) in extraItems" :key="line.key" class="cart-line">
             <div class="cart-line-head"><strong>{{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Item'})}} {{index+2}}</strong><button type="button" :aria-label="l({lo:'ລຶບລາຍການ',th:'ลบรายการ',en:'Remove item'})" @click="extraItems.splice(index,1)"><v-icon icon="mdi-close" size="20"/></button></div>
             <label>{{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Product'})}}<select v-model="line.productId" @change="setCartProduct(line)"><option value="">{{l({lo:'ເລືອກສິນຄ້າ',th:'เลือกสินค้า',en:'Choose product'})}}</option><option v-for="p in products" :key="p.id" :value="p.id">{{p.name}} · {{p.code}}</option></select></label>
-            <div class="sale-pair"><label v-if="cartColors(line.productId).length">{{l({lo:'ສີ',th:'สี',en:'Color'})}}<select v-model="line.color"><option v-for="c in cartColors(line.productId)" :key="c">{{c}}</option></select></label><label v-if="cartSizes(line.productId).length">{{l({lo:'ຂະໜາດ',th:'ขนาด',en:'Size'})}}<select v-model="line.size"><option v-for="size in cartSizes(line.productId)" :key="size">{{size}}</option></select></label></div>
+            <div class="sale-pair"><label v-if="cartColors(line.productId).length">{{l({lo:'ສີ',th:'สี',en:'Color'})}}<select v-model="line.color" @change="userVariantKeys.add(line.key)"><option v-for="c in cartColors(line.productId)" :key="c">{{c}}</option></select></label><label v-if="cartSizes(line.productId).length">{{l({lo:'ຂະໜາດ',th:'ขนาด',en:'Size'})}}<select v-model="line.size" @change="userVariantKeys.add(line.key)"><option v-for="size in cartSizes(line.productId)" :key="size">{{size}}</option></select></label></div>
             <div class="qty"><label :for="'qty-'+line.key">{{l({lo:'ຈຳນວນ',th:'จำนวน',en:'Quantity'})}}</label><button type="button" :disabled="line.quantity<=1" @click="line.quantity--">−</button><input :id="'qty-'+line.key" type="number" inputmode="numeric" min="1" :max="quickStock.available(line)" v-model.number="line.quantity"><button type="button"  :disabled="line.quantity>=(quickStock.available(line)??0)" @click="line.quantity++">+</button></div>
             <small v-if="line.productId">Stock: {{quickStockLoading?'…':quickStock.available(line)??'—'}} · {{extraQuote(line)?(extraQuote(line)*line.quantity).toLocaleString():l({lo:'ກວດລາຄາ ແລະ Stock',th:'ตรวจราคาและสต็อก',en:'Check price and stock'})}} {{products.find(p=>p.id===line.productId)?.currency||'LAK'}}</small>
           </div>
