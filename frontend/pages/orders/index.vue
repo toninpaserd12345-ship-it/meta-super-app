@@ -247,6 +247,35 @@ watch(selectedProductToAdd, (p) => {
 // Order Detail / Receipt Modal
 const receiptDialog = ref(false)
 const selectedOrder = ref<Order | null>(null)
+const recipientEditing=ref(false),recipientBusy=ref(false),recipientError=ref('')
+const recipientForm=reactive({customerName:'',customerPhone:'',customerAddress:'',updatedAt:''})
+const canEditRecipient=computed(()=>{
+ const o=selectedOrder.value
+ return !!o&&can('orders:update')&&['pending','confirmed'].includes(o.fulfillmentStatus)&&!['pos','carrier_import'].includes(o.origin||'')&&!o.dispatchHandoffAt&&!o.carrierOriginReceivedAt&&!o.carrierSyncState&&!o.carrierSubmittedAt&&!o.carrierParcelId&&!o.deliveryTracking&&!o.labelUrl
+})
+watch(()=>[selectedOrder.value?.id,activeAccount.value?.id,receiptDialog.value],()=>{recipientEditing.value=false;recipientError.value=''})
+function editRecipient(){
+ const o=selectedOrder.value
+ if(!o||!canEditRecipient.value)return
+ Object.assign(recipientForm,{customerName:o.customerName,customerPhone:o.customerPhone,customerAddress:o.customerAddress,updatedAt:o.updatedAt})
+ recipientError.value='';recipientEditing.value=true
+}
+async function saveRecipient(){
+ const o=selectedOrder.value,workspace=activeAccount.value?.id
+ if(!o||!workspace||recipientBusy.value||!canEditRecipient.value||!recipientForm.customerName.trim()||!recipientForm.customerPhone.trim())return
+ recipientBusy.value=true;recipientError.value=''
+ try{
+  const saved=await $fetch<Order>('/api/proxy/api/v1/orders/'+encodeURIComponent(o.id)+'/recipient',{method:'PUT',retry:0,headers:{'X-Packdee-Workspace':workspace},body:{...recipientForm}})
+  if(activeAccount.value?.id!==workspace||selectedOrder.value?.id!==o.id)return
+  selectedOrder.value=saved;recipientEditing.value=false;clearReceiptPDF()
+  noticeType.value='success';notice.value=l({lo:'ບັນທຶກຜູ້ຮັບແລ້ວ',th:'บันทึกผู้รับแล้ว',en:'Recipient updated'})
+  await refresh()
+ }catch{
+  if(activeAccount.value?.id===workspace&&selectedOrder.value?.id===o.id){
+   recipientError.value=l({lo:'ບັນທຶກບໍ່ໄດ້. ກວດເບີໂທ ແລະໂຫຼດອໍເດີໃໝ່ກ່ອນລອງອີກ.',th:'บันทึกไม่ได้ ตรวจเบอร์และโหลดออเดอร์ใหม่ก่อนลองอีกครั้ง',en:'Could not save. Check phone and reload the order before retrying.'})
+  }
+ }finally{recipientBusy.value=false}
+}
 const receiptEvidence = computed(()=> selectedOrder.value ? orderReceiptEvidence(selectedOrder.value,supportsAutomaticShipping(selectedOrder.value.deliveryCourier)) : null)
 const copiedReceipt = ref(false)
 const printingReceipt=ref(false)
@@ -1450,6 +1479,17 @@ async function saveStatusUpdate() {
            <div><small>{{l({lo:'ເຖິງ',th:'ถึง',en:'To'})}}</small><strong>{{selectedOrder.customerName||'—'}}</strong><span>{{selectedOrder.customerPhone}}</span></div>
           </div>
           <p v-if="selectedOrder.carrierCurrentBranchAddress||addressAfterRoute(selectedOrder.branchName,selectedOrder.customerAddress)" class="receipt-paper-address">{{selectedOrder.carrierCurrentBranch?selectedOrder.carrierCurrentBranchAddress:addressAfterRoute(selectedOrder.branchName,selectedOrder.customerAddress)}}</p>
+          <div v-if="canEditRecipient" class="recipient-edit">
+            <v-btn v-if="!recipientEditing" variant="text" color="primary" prepend-icon="mdi-pencil-outline" @click="editRecipient">{{l({lo:'ແກ້ໄຂຜູ້ຮັບ',th:'แก้ไขผู้รับ',en:'Edit recipient'})}}</v-btn>
+            <form v-else class="recipient-edit-form" @submit.prevent="saveRecipient">
+              <v-text-field v-model="recipientForm.customerName" :label="l({lo:'ຊື່ຜູ້ຮັບ',th:'ชื่อผู้รับ',en:'Recipient name'})" maxlength="255" :disabled="recipientBusy" required/>
+              <v-text-field v-model="recipientForm.customerPhone" :label="l({lo:'ເບີໂທ',th:'เบอร์โทร',en:'Phone'})" type="tel" inputmode="tel" :disabled="recipientBusy" required/>
+              <v-textarea v-model="recipientForm.customerAddress" :label="l({lo:'ທີ່ຢູ່',th:'ที่อยู่',en:'Address'})" rows="2" maxlength="2000" :disabled="recipientBusy"/>
+              <small>{{l({lo:'ບິນຮ່າງຈະຖືກລ້າງ ແລະຕ້ອງກວດການແພັກໃໝ່. ບໍ່ປ່ຽນສາຂາ ຫຼືຍອດເງິນ.',th:'ล้างบิลร่างและให้ตรวจแพ็กใหม่ ไม่เปลี่ยนสาขาหรือยอดเงิน',en:'Resets the shipment draft and packing check. Branch and money stay unchanged.'})}}</small>
+              <v-alert v-if="recipientError" type="error" density="compact">{{recipientError}}</v-alert>
+              <div class="d-flex justify-end ga-2"><v-btn variant="text" :disabled="recipientBusy" @click="recipientEditing=false">{{l({lo:'ຍົກເລີກ',th:'ยกเลิก',en:'Cancel'})}}</v-btn><v-btn type="submit" color="primary" :loading="recipientBusy" :disabled="!recipientForm.customerName.trim()||!recipientForm.customerPhone.trim()">{{l({lo:'ບັນທຶກ',th:'บันทึก',en:'Save'})}}</v-btn></div>
+            </form>
+          </div>
           <div class="receipt-calculations">
             <div class="rc-line">
               <span>{{ l({ lo: 'ລວມສິນຄ້າ:', th: 'รวมสินค้า:', en: 'Subtotal:' }) }}</span>
@@ -2871,4 +2911,9 @@ async function saveStatusUpdate() {
 .receipt-carrier-heading>div{min-width:0;display:grid;gap:2px}.receipt-carrier-heading strong{color:var(--color-text);font-size:16px;overflow-wrap:anywhere}.receipt-carrier-heading small{font-size:12px;color:var(--color-text-secondary)}
 .receipt-payment-summary{padding:12px 0;border-bottom:1px solid var(--color-border-subtle)}
 .receipt-paper-people>div{overflow-wrap:anywhere}
+</style>
+
+<style scoped>
+.recipient-edit { margin: 8px 0 16px; }
+.recipient-edit-form {display:grid;gap:8px;padding:12px;border:1px solid rgba(var(--v-border-color),.18);border-radius:12px;}
 </style>

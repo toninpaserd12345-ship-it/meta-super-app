@@ -16,6 +16,7 @@ const mock=createServer(async(req,res)=>{
     if(req.url==='/api/v1/anousith/requested?date=2030-12-31')return send([])
     if(req.url==='/api/v1/anousith/verification')return send({verified:true})
     if(req.url==='/api/v1/anousith/branches?refresh=1')return send({branches:[]})
+    if(req.url==='/api/v1/orders/'+token+'/recipient'&&req.method==='PUT')return send({id:token,customerName:'Updated'})
     if(req.url==='/api/v1/orders/'+token+'/cancel' && req.method==='PUT')return send({id:token,fulfillmentStatus:'cancelled'})
     if(req.url==='/api/v1/orders/'+token+'/status' && req.method==='PUT'){
       let raw=''
@@ -78,6 +79,10 @@ try{
   assert.equal((await cancellation('test-session','foreign')).status,403)
   assert.equal((await cancellation('test-session','')).status,403)
   assert.deepEqual(await (await cancellation('test-session','local')).json(),{id:token,fulfillmentStatus:'cancelled'})
+  const recipient=(session,workspace)=>fetch(origin+'/api/proxy/api/v1/orders/'+token+'/recipient',{method:'PUT',headers:{cookie:'app_session='+session+'; active_account=local','content-type':'application/json',...(workspace?{'x-packdee-workspace':workspace}:{})},body:'{}'})
+  assert.equal((await recipient('staff-session','foreign')).status,403)
+  assert.equal((await recipient('test-session','')).status,403)
+  assert.deepEqual(await (await recipient('staff-session','local')).json(),{id:token,customerName:'Updated'})
   const login={workspace:'local',username:'02000000000',password:'synthetic-password'}
   assert.equal((await call('/api/anousith/session',login,'foreign')).status,403)
   assert.deepEqual(await (await call('/api/anousith/session',login)).json(),{state:'connected'})

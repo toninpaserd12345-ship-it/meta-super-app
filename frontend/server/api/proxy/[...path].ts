@@ -21,7 +21,7 @@ export default defineEventHandler(async (event) => {
       requireClaim(context, ['api/v1/anousith/verification','api/v1/anousith/inbox'].includes(path) ? 'settings:update' : path.startsWith('api/v1/orders/') ? 'orders:update' : event.method === 'GET' ? 'orders:read' : 'settings:update')
     }
     if(/^api\/v1\/warehouses\/[^/]+\/anousith-origin$/.test(path)){requireClaim(context,'settings:update');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
-    if(/^api\/v1\/orders\/[^/]+\/packing$/.test(path)){requireClaim(context,'orders:update');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
+    if(/^api\/v1\/orders\/[^/]+\/(packing|recipient)$/.test(path)){requireClaim(context,'orders:update');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
     if(/^api\/v1\/orders\/[^/]+\/cancel$/.test(path)){requireClaim(context,'orders:delete');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
     if(/^api\/v1\/orders\/[^/]+\/anousith\/(selected-tracking|route-sync)$/.test(path)){requireClaim(context,'orders:update');requireClaim(context,'settings:update');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
     if(path==='api/v1/chat/read')requireClaim(context,'pages:read')

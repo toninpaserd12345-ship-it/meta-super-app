@@ -127,6 +127,31 @@ func (h *Handler) updateOrderStatus(c fiber.Ctx) error {
 	return c.JSON(orderForRole(c, order))
 }
 
+func (h *Handler) updateOrderRecipient(c fiber.Ctx) error {
+	var in usecase.UpdateOrderRecipientInput
+	if c.Bind().JSON(&in) != nil {
+		return fail(c, 400, "recipient_invalid", "Invalid request.")
+	}
+	in.ActorID = userID(c)
+	if in.ActorID == "" {
+		return c.SendStatus(401)
+	}
+	order, err := h.Orders.UpdateOrderRecipient(c.Context(), c.Locals("accountID").(string), c.Params("id"), in)
+	switch {
+	case errors.Is(err, usecase.ErrWarehouseScopeDenied):
+		return warehouseScopeError(c, err)
+	case errors.Is(err, usecase.ErrRecipientInvalid):
+		return fail(c, 400, "recipient_invalid", err.Error())
+	case errors.Is(err, usecase.ErrRecipientLocked):
+		return fail(c, 409, "recipient_locked", err.Error())
+	case errors.Is(err, usecase.ErrOrderRevision):
+		return fail(c, 409, "order_revision", err.Error())
+	case err != nil:
+		return fail(c, 409, "recipient_unavailable", "Unable to amend recipient; refresh order.")
+	}
+	return c.JSON(orderForRole(c, order))
+}
+
 func (h *Handler) cancelOrder(c fiber.Ctx) error {
 	accountID := c.Locals("accountID").(string)
 	cancelled := "cancelled"
