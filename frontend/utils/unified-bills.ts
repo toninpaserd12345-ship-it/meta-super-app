@@ -17,6 +17,24 @@ export function billSearch(row:BillRow,query:string):boolean{
  return fields.some(x=>String(x||'').toLowerCase().includes(q))
 }
 
+// This is the exact multipleItemStatus filter captured from Anousith's
+// branch-received tab. It includes return movement; LOCKED is not in it.
+export const branchReceivedStates=['TRANSIT_TO_DEST_BRANCH','TRANSIT_TO_ORIGIN_BRANCH','DEST_BRANCH_RECEIVED_FORWARD','ORIGIN_BRANCH_RECEIVED_BACKWARD','DEST_BRANCH_RECEIVED_BACKWARD','ORIGIN_BRANCH_RECEIVED_FORWARD'] as const
+export function isBranchReceivedStatus(status:string|undefined):boolean {
+ return branchReceivedStates.some(value=>value===status)
+}
+export function isBranchWaitingStatus(status:string|undefined):boolean {
+ return status==='REQUESTED'
+}
+export function isCurrentCarrierBill(p:Pick<CarrierBill,'itemStatus'|'requestedOnly'>):boolean {
+ return isBranchWaitingStatus(p.itemStatus)||isBranchReceivedStatus(p.itemStatus)||p.itemStatus==='COMPLETED'
+}
+export function billStageMatches(row:BillRow,stage:BillStage):boolean {
+ if(stage==='all')return true
+ if(stage==='accepted')return row.kind==='parcel'&&isBranchReceivedStatus(row.parcel.itemStatus)
+ if(stage==='waiting')return row.kind==='parcel'&&isBranchWaitingStatus(row.parcel.itemStatus)
+ return billStage(row)===stage
+}
 export type BillStage='all'|'waiting'|'preparing'|'accepted'|'transit'|'destination'|'completed'|'returned'|'other'
 export function billStage(row:BillRow):BillStage{
  // Only provider-derived parcel rows enter carrier status lanes.
@@ -51,7 +69,7 @@ export function linkedCarrierOrder(p:CarrierBill, orders:Order[]):Order|undefine
 export function carrierReceiptState(p:CarrierBill|undefined):'confirmed'|'waiting'|'unverified' {
  if(!p)return 'unverified'
  if(p.itemStatus==='LOCKED')return 'unverified'
- if(p.originReceiveDate&&!p.statusOnly&&!p.requestedOnly&&Number.isFinite(Date.parse(p.originReceiveDate))){return p.itemStatus==='REQUESTED'?'unverified':'confirmed'}
+ if(p.originReceiveDate&&!p.statusOnly&&!p.requestedOnly&&Number.isFinite(Date.parse(p.originReceiveDate))){return isBranchReceivedStatus(p.itemStatus)||p.itemStatus==='COMPLETED'?'confirmed':'unverified'}
  // A request is not an acknowledgment by the branch.
  if(p.itemStatus==='REQUESTED')return 'waiting'
  return 'unverified'

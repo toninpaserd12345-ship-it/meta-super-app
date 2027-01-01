@@ -56,7 +56,7 @@ assert.match(source,/data-testid="bill-notice-status"/)
 console.log('PASS customer notice status localization, no false success, official carrier link only')
 const billExports={}
 new Function('exports',ts.transpile(readFileSync(new URL('../utils/unified-bills.ts',import.meta.url),'utf8'),{module:ts.ModuleKind.CommonJS}))(billExports)
-const {unifiedBills,billSearch,billStage,unifiedVisibleBill}=billExports
+const {unifiedBills,billSearch,billStage,billStageMatches,isCurrentCarrierBill,unifiedVisibleBill}=billExports
 const orders=[{id:'same',orderNumber:'SALE-1',customerPhone:'02012345678',deliveryTracking:'1234567890123',createdAt:'2026-12-30T10:00:00Z',totalAmount:110000,items:[{productName:'Shirt'}]}]
 const parcels=[{_id:'same',trackingId:'1234567890123',linkedOrderId:'same',linkedOrderNumber:'SALE-1',itemValueKIP:112000,originReceiveDate:'2026-12-31T10:00:00Z'},{_id:'same',trackingId:'1234567890123'},{_id:'unlinked',trackingId:'1234567890124',itemStatus:'REQUESTED'}]
 const batches=[{id:'same',provider:'Anousith Express',reference:'COD-1',netLak:104000,transferredAt:'2026-12-31T12:00:00Z',lines:[{orderId:'same'}]}]
@@ -154,3 +154,13 @@ assert.equal(carrierReceiptState({...realParcel,itemStatus:'REQUESTED'}),'unveri
 console.log('PASS issue-day and physical handoff-day cohorts are separate')
 
 assert.equal(carrierReceiptState({...realParcel,itemStatus:'LOCKED'}),'unverified')
+
+// The current receipt lanes use the exact carrier filters, not local packing.
+const providerStages=['TRANSIT_TO_DEST_BRANCH','TRANSIT_TO_ORIGIN_BRANCH','DEST_BRANCH_RECEIVED_FORWARD','ORIGIN_BRANCH_RECEIVED_BACKWARD','DEST_BRANCH_RECEIVED_BACKWARD','ORIGIN_BRANCH_RECEIVED_FORWARD']
+for(const itemStatus of providerStages)assert.equal(billStageMatches({kind:'parcel',parcel:{itemStatus}},'accepted'),true)
+for(const itemStatus of ['REQUESTED','LOCKED','COMPLETED','UNKNOWN'])assert.equal(billStageMatches({kind:'parcel',parcel:{itemStatus}},'accepted'),false)
+assert.equal(billStageMatches({kind:'parcel',parcel:{itemStatus:'REQUESTED'}},'waiting'),true)
+assert.equal(isCurrentCarrierBill({itemStatus:'LOCKED'}),false)
+assert.equal(isCurrentCarrierBill({itemStatus:'COMPLETED'}),true)
+assert.equal(carrierReceiptState({...realParcel,itemStatus:'UNKNOWN'}),'unverified')
+console.log('PASS exact Anousith waiting/received filters; no LOCKED active lane; unknown not confirmed')

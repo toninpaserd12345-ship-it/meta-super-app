@@ -4,6 +4,7 @@ import { businessDateKey, formatBusinessDateTime } from "~/utils/business-time"
 import {describeAnousithError} from "~/utils/anousith-error"
 import {carrierAdoptionKey,restoreCarrierAdoption,freshAdoptionRejected,type PendingCarrierAdoption} from '~/utils/carrier-adoption-recovery'
 import {checkoutErrorCode} from '~/utils/pos-recovery'
+import {isBranchReceivedStatus,isBranchWaitingStatus,isCurrentCarrierBill,branchReceivedStates} from '~/utils/unified-bills'
 import {carrierStatusLabels} from "~/utils/carrier-status"
 import type {Order,ItemsResponse,Product,ProductVariant,Warehouse,ExternalOrderAdoption,ExternalOrderStockMode} from "~/types/automation"
 definePageMeta({middleware:'auth'})
@@ -54,7 +55,7 @@ const status=(p:Parcel)=>{
  return carrierStatusLabels[key]?l(carrierStatusLabels[key]):key
 }
 const isReturn=(p:Parcel)=>p.isBackward===1||p.itemStatus.includes('BACKWARD')||p.itemStatus==='TRANSIT_TO_ORIGIN_BRANCH'
-const rows=computed(()=>inbox.value?.rows||[])
+const rows=computed(()=>(inbox.value?.rows||[]).filter(isCurrentCarrierBill))
 const workflowLanes=[
  {value:'all',label:{lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'}},
  {value:'requested',label:{lo:'ລໍສາຂາກົດຮັບ',th:'รอสาขารับ',en:'Awaiting branch'}},
@@ -62,10 +63,10 @@ const workflowLanes=[
  {value:'delivered',label:{lo:'ບິນສົ່ງສຳເລັດ',th:'ส่งสำเร็จ',en:'Delivered'}},
  {value:'returned',label:{lo:'ພັດສະດຸຕີກັບ',th:'พัสดุตีกลับ',en:'Returns'}},
 ] as const
-const acceptedStates=['LOCKED','ORIGIN_BRANCH_RECEIVED_FORWARD','TRANSIT_TO_DEST_BRANCH','DEST_BRANCH_RECEIVED_FORWARD']
-const laneMatches=(p:Parcel,key:string)=>key==='all'||key==='requested'&&p.itemStatus==='REQUESTED'&&!isReturn(p)||key==='accepted'&&acceptedStates.includes(p.itemStatus)&&!isReturn(p)||key==='delivered'&&p.itemStatus==='COMPLETED'&&!isReturn(p)||key==='returned'&&isReturn(p)
+const acceptedStates:readonly string[]=branchReceivedStates
+const laneMatches=(p:Parcel,key:string)=>key==='all'||key==='requested'&&isBranchWaitingStatus(p.itemStatus)||key==='accepted'&&isBranchReceivedStatus(p.itemStatus)||key==='delivered'&&p.itemStatus==='COMPLETED'&&!isReturn(p)||key==='returned'&&isReturn(p)
 const laneCounts=computed(()=>Object.fromEntries(workflowLanes.map(tab=>[tab.value,rows.value.filter(p=>laneMatches(p,tab.value)).length])))
-const stateOptions=computed(()=>Object.entries(carrierStatusLabels).filter(([key])=>lane.value==='all'||lane.value==='requested'&&key==='REQUESTED'||lane.value==='accepted'&&acceptedStates.includes(key)||lane.value==='delivered'&&key==='COMPLETED'||lane.value==='returned'&&(key.includes('BACKWARD')||key==='TRANSIT_TO_ORIGIN_BRANCH'||key==='RETURN_COMPLETED')))
+const stateOptions=computed(()=>Object.entries(carrierStatusLabels).filter(([key])=>lane.value==='all'&&key!=='LOCKED'||lane.value==='requested'&&key==='REQUESTED'||lane.value==='accepted'&&acceptedStates.includes(key)||lane.value==='delivered'&&key==='COMPLETED'||lane.value==='returned'&&(key.includes('BACKWARD')||key==='TRANSIT_TO_ORIGIN_BRANCH'||key==='RETURN_COMPLETED')))
 function selectLane(value:string){lane.value=value;parcelState.value='all';page.value=1}
 function stateTone(p:Parcel){return isReturn(p)?'return':p.itemStatus==='COMPLETED'?'success':p.itemStatus==='REQUESTED'||p.itemStatus==='LOCKED'?'pending':acceptedStates.includes(p.itemStatus)?'transit':'neutral'}
 function carrierBillLink(p:Parcel){return p.trackingId&&/^\d{8,30}$/.test(p.trackingId)?'https://app.anousith.express/landing/search_tracking/bill_share?tacking_number='+encodeURIComponent(p.trackingId):''}
@@ -444,7 +445,7 @@ onMounted(()=>{restoreAdoption();void load()})
    </div>
   <div v-if="inbox?.fetchedAt" class="sheet bill-list">
    <nav class="bill-lanes" :aria-label="l({lo:'ຂັ້ນຕອນພັດສະດຸ',th:'ขั้นตอนพัสดุ',en:'Parcel workflow'})">
-    <button v-for="tab in workflowLanes" :key="tab.value" type="button" :aria-pressed="lane===tab.value" @click="selectLane(tab.value)"><span>{{l(tab.label)}}</span><strong>{{laneCounts[tab.value]??0}}</strong></button>
+    <button v-for="tab in workflowLanes" :key="tab.value" type="button" :aria-pressed="lane===tab.value" @click="selectLane(tab.value)"><span>{{l(tab.label)}}</span><strong>{{busy||inbox?.partial?'—':laneCounts[tab.value]??0}}</strong></button>
    </nav>
    <div class="carrier-search"><label>{{l({lo:'ຄົ້ນຫາ Tracking / ເບີໂທ',th:'ค้นหา Tracking / เบอร์โทร',en:'Search tracking / phone'})}}<input v-model="search" type="search" autocomplete="off"></label></div>
    <details class="carrier-advanced"><summary><v-icon icon="mdi-filter-variant" size="18"/> {{l({lo:'ຕົວກອງເພີ່ມ',th:'ตัวกรองเพิ่ม',en:'More filters'})}}</summary>

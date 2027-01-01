@@ -2,7 +2,7 @@ import type {Order} from '~/types/automation'
 type Label={lo:string;th:string;en:string}
 export const carrierStatusLabels:Record<string,Label>={
  REQUESTED:{lo:'ລໍຖ້າສາຂາກົດຮັບ',th:'รอสาขากดรับ',en:'Awaiting branch acceptance'},
- LOCKED:{lo:'ກຽມຂົນສົ່ງ',th:'เตรียมขนส่ง',en:'Preparing shipment'},
+ LOCKED:{lo:'LOCKED',th:'LOCKED',en:'LOCKED'},
  ORIGIN_BRANCH_RECEIVED_FORWARD:{lo:'ສາຂາຕົ້ນທາງຮັບແລ້ວ',th:'สาขาต้นทางรับแล้ว',en:'Accepted at origin'},
  TRANSIT_TO_DEST_BRANCH:{lo:'ກຳລັງຂົນສົ່ງ',th:'กำลังขนส่ง',en:'In transit to destination'},
  DEST_BRANCH_RECEIVED_FORWARD:{lo:'ຮອດສາຂາປາຍທາງ',th:'ถึงสาขาปลายทาง',en:'At destination branch'},
