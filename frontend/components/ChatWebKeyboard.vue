@@ -18,6 +18,11 @@ function revealLanguageMenu(){stopGlobe();languageMenu.value=true;globeHeld=true
 function globeClick(){stopGlobe();if(globeHeld){globeHeld=false;return}if(languageMenu.value){languageMenu.value=false;return}setLanguage(nextKeyboardLanguage(language.value))}
 function toggleShift(){if(mode.value!=='letters'){mode.value='letters';return}if(language.value==='en'){const now=Date.now();if(now-shiftTime<350&&!caps.value){caps.value=true;shift.value=false}else if(caps.value){caps.value=false;shift.value=false}else shift.value=!shift.value;shiftTime=now}else shift.value=!shift.value}
 function type(value:string){emit('key',value);if(shift.value&&language.value==='en'&&mode.value==='letters')shift.value=false}
+let lastTouchKey='',lastTouchTime=0,touchStart:{x:number;y:number}|null=null
+function startLetter(event:PointerEvent){if(event.pointerType==='touch')touchStart={x:event.clientX,y:event.clientY}}
+function endLetter(event:PointerEvent,value:string){if(event.pointerType!=='touch'||!touchStart)return;const moved=Math.hypot(event.clientX-touchStart.x,event.clientY-touchStart.y)>12;touchStart=null;if(moved)return;lastTouchKey=value;lastTouchTime=performance.now();type(value)}
+function clickLetter(event:MouseEvent,value:string){if(event.detail>0&&lastTouchKey===value&&performance.now()-lastTouchTime<650){lastTouchKey='';return}type(value)}
+function cancelLetter(){touchStart=null}
 function stopRepeat(){if(repeatTimeout)clearTimeout(repeatTimeout);if(repeatTimer)clearInterval(repeatTimer);repeatTimeout=undefined;repeatTimer=undefined}
 function startRepeat(event:PointerEvent){stopRepeat();repeated=false;try{(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)}catch{};repeatTimeout=setTimeout(()=>{repeated=true;emit('key','Backspace');repeatTimer=setInterval(()=>emit('key','Backspace'),85)},420)}
 function deleteKey(){if(!repeated)emit('key','Backspace');repeated=false;stopRepeat()}
@@ -36,7 +41,7 @@ onBeforeUnmount(()=>{stopRepeat();stopGlobe()})
   </div>
   <div v-for="(row,index) in rows" :key="index" class="web-key-row" :class="{'last-letter-row':index===rows.length-1}">
    <button v-if="index===rows.length-1&&mode==='letters'" type="button" class="web-key modifier shift" aria-label="Shift" :aria-pressed="shift||caps" @click="toggleShift"><v-icon :icon="caps?'mdi-caps-lock':(shift?'mdi-arrow-up-bold':'mdi-arrow-up-bold-outline')" size="22"/></button>
-   <button v-for="(char,i) in row" :key="i" class="web-key letter" type="button" :aria-label="char" :data-preview="label(char)" @click="type(char)">{{label(char)}}</button>
+   <button v-for="(char,i) in row" :key="i" class="web-key letter" type="button" :aria-label="char" :data-preview="label(char)" @pointerdown="startLetter" @pointerup="endLetter($event,char)" @pointercancel="cancelLetter" @click="clickLetter($event,char)">{{label(char)}}</button>
    <button v-if="index===rows.length-1" type="button" class="web-key modifier delete" aria-label="Backspace" @pointerdown="startRepeat" @pointerup="stopRepeat" @pointercancel="stopRepeat" @lostpointercapture="stopRepeat" @click="deleteKey"><v-icon icon="mdi-backspace-outline" size="22"/></button>
   </div>
   <div class="web-key-row bottom-row">

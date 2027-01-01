@@ -64,6 +64,8 @@ const activeSender = ref<string | null>(null)
 const inboxTab = ref<'messages'|'comments'>('messages')
 const inputMessage = ref('')
 const composerInput = ref<HTMLInputElement|null>(null)
+const conversationList=ref<HTMLElement|null>(null)
+let savedConversationScroll=0
 const webKeyboardMode=ref(false),webKeyboardOpen=ref(false)
 function rememberKeyboard(mode:'web'|'native'){try{localStorage.setItem('packdee.chat.keyboard.mode',mode)}catch{}}
 function openWebKeyboard(){if(webKeyboardMode.value&&mobileInbox.value)webKeyboardOpen.value=true}
@@ -72,11 +74,12 @@ function chooseWebKeyboard(){composerInput.value?.blur();webKeyboardMode.value=t
 function chooseNativeKeyboard(){webKeyboardOpen.value=false;webKeyboardMode.value=false;rememberKeyboard('native');const el=composerInput.value;if(el){el.readOnly=false;el.inputMode='text';try{el.focus({preventScroll:true})}catch{el.focus()}}}
 function editWebKeyboard(key:string,literal=false){
  const el=composerInput.value;if(!el||!webKeyboardMode.value)return
- const old=inputMessage.value,a=el.selectionStart??old.length,b=el.selectionEnd??a
- const result=applyKeyboardEdit(old,a,b,key,literal);inputMessage.value=result.value
- // Synchronize the native field immediately, so rapid touch events preserve the cursor.
+ const old=el.value,a=el.selectionStart??old.length,b=el.selectionEnd??a
+ const result=applyKeyboardEdit(old,a,b,key,literal)
+ // Paint the live field first, then synchronize application state.
  if(el.value!==result.value)el.value=result.value
  el.setSelectionRange(result.cursor,result.cursor)
+ inputMessage.value=result.value
 }
 async function pasteWebKeyboard(){
  const workspace=activeAccount.value?.id,conversation=activeSender.value
@@ -455,6 +458,7 @@ const router = useRouter()
 const isMounted = ref(false)
 
 const selectConversation = (senderId: string) => {
+  if(mobileInbox.value&&conversationList.value)savedConversationScroll=conversationList.value.scrollTop
   activeSender.value = senderId
   readTarget.value=senderId;scrollToBottom();scheduleRead()
   if (typeof window !== 'undefined' && window.innerWidth <= 640) {
@@ -504,6 +508,7 @@ const scrollToBottom = () => {
 }
 
 watch(activeSender, () => {
+  if(!activeSender.value&&mobileInbox.value)void nextTick(()=>{if(conversationList.value)conversationList.value.scrollTop=savedConversationScroll})
   closeWebKeyboard()
   webKeyboardOpen.value=shouldOpenWebKeyboardOnConversation(activeSender.value,mobileInbox.value,webKeyboardMode.value)
   scrollToBottom()
@@ -1498,7 +1503,7 @@ const formatTime = (ts: string) => {
     </div>
   <CommentInbox v-if="inboxTab==='comments'" :key="activeAccount?.id" :reply-sets="replySets" @messages="inboxTab='messages'"/>
   <div v-else class="chat-layout" :class="{ 'mobile-in-chat': activeSender }">
-    <div class="chat-sidebar" :class="{ 'mobile-hidden': activeSender }">
+    <div v-if="!mobileInbox||!activeSender" class="chat-sidebar" :class="{ 'mobile-hidden': activeSender }">
       <div class="sidebar-header" :class="{'filters-expanded':chatFiltersOpen,'search-expanded':mobileSearchOpen||!!searchQuery}">
         <AppHeader v-if="mobileInbox" inbox class="mobile-inbox-top">
           <template #status><span class="mobile-connection-state" role="status" :aria-label="liveConnected?'Real-time':l({lo:'ກຳລັງເຊື່ອມຕໍ່',th:'กำลังเชื่อมต่อ',en:'Connecting'})" :title="liveConnected?'Real-time':'Connecting'" :class="{online:liveConnected}"/></template>
@@ -1585,7 +1590,7 @@ const formatTime = (ts: string) => {
         </select>
       </div>
       <button v-if="chatFiltersOpen&&chatFilterCount" class="inbox-clear" type="button" @click="selectedStaffFilter='all';selectedChannelFilter='all';selectedPageFilter='all'">{{l({lo:'ລ້າງຕົວກອງ',th:'ล้างตัวกรอง',en:'Clear filters'})}}</button>
-      <div class="conversation-list">
+      <div class="conversation-list" ref="conversationList">
         <ClientOnly>
           <v-skeleton-loader v-if="inboxPhase==='loading'&&!filteredConversations.length" type="list-item-avatar-three-line, list-item-avatar-three-line, list-item-avatar-three-line" aria-busy="true"/>
           <div v-if="inboxProblem" class="inbox-history-warning" role="status"><span>{{l({lo:'ໂຫຼດແຊັດບາງສ່ວນບໍ່ສຳເລັດ',th:'โหลดแชทบางส่วนไม่สำเร็จ',en:'Some conversations could not be loaded'})}}</span><button type="button" @click="fetchHistoryAndLeads()">{{l({lo:'ລອງໃໝ່',th:'ลองใหม่',en:'Retry'})}}</button></div>
@@ -1750,6 +1755,7 @@ const formatTime = (ts: string) => {
           <div
             v-for="{msg,joinsPrevious,joinsNext} in messageGroups"
             :key="msg.id"
+            v-memo="[msg,joinsPrevious,joinsNext,activeSenderSummary?.senderPic,locale,isMounted]"
             class="message-bubble"
             :class="[isOutgoing(msg)?'outgoing':'incoming',{'joins-previous':joinsPrevious,'joins-next':joinsNext}]"
           >
