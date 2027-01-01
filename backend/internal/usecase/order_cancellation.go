@@ -35,35 +35,8 @@ func cancelOrderWithEvidence(tx *gorm.DB, accountID string, order database.Order
 		return ErrRemittanceConflict
 	}
 	if order.ExternalStockMode != "already_accounted" {
-		// Never manufacture stock for a legacy/imported order with no exact
-		// original warehouse/SKU deduction. Aggregate repeated SKU lines.
-		type key struct{ product, sku string }
-		expected := map[key]int64{}
-		for _, item := range order.Items {
-			if item.Quantity <= 0 {
-				return ErrCancellationStockEvidence
-			}
-			expected[key{item.ProductID, skuKey(item.Color, item.Size)}] += int64(item.Quantity)
-		}
-		if len(expected) == 0 {
-			return ErrCancellationStockEvidence
-		}
-		var original []database.StockMovement
-		if err := tx.Where("account_id=? AND note=? AND reason IN ?", accountID, order.ID, []string{"order_created", "order_cancelled"}).Find(&original).Error; err != nil {
+		if err := verifyOrderStockEvidence(tx, accountID, order); err != nil {
 			return err
-		}
-		deducted := map[key]int64{}
-		for _, row := range original {
-			k := key{row.ProductID, row.SKU}
-			if row.WarehouseID != order.WarehouseID || row.Reason != "order_created" || row.Delta >= 0 || expected[k] == 0 {
-				return ErrCancellationStockEvidence
-			}
-			deducted[k] -= row.Delta
-		}
-		for k, n := range expected {
-			if deducted[k] != n {
-				return ErrCancellationStockEvidence
-			}
 		}
 
 		for _, item := range order.Items {
@@ -107,6 +80,44 @@ func cancelOrderWithEvidence(tx *gorm.DB, accountID string, order database.Order
 	}
 	if actor != "" {
 		return tx.Create(&database.WorkspaceAuditEvent{ID: uuid.NewString(), AccountID: accountID, ActorID: actor, Action: "order_cancelled", TargetID: order.ID, Detail: "local cancellation; payment and carrier untouched"}).Error
+	}
+	return nil
+}
+
+// Verify the net historical deduction against the current sale lines, including
+// zero-net removed SKUs and all immutable amendments. Never restore unsupported stock.
+func verifyOrderStockEvidence(tx *gorm.DB, accountID string, order database.OrderModel) error {
+	type key struct{ product, sku string }
+	expected := map[key]int64{}
+	for _, item := range order.Items {
+		if item.Quantity <= 0 {
+			return ErrCancellationStockEvidence
+		}
+		expected[key{item.ProductID, skuKey(item.Color, item.Size)}] += int64(item.Quantity)
+	}
+	if len(expected) == 0 {
+		return ErrCancellationStockEvidence
+	}
+	var original []database.StockMovement
+	if err := tx.Where("account_id=? AND note=? AND reason IN ?", accountID, order.ID, []string{"order_created", "order_amended", "order_cancelled"}).Find(&original).Error; err != nil {
+		return err
+	}
+	deducted := map[key]int64{}
+	for _, row := range original {
+		if row.WarehouseID != order.WarehouseID || row.Reason == "order_cancelled" || row.Delta == 0 || row.Reason == "order_created" && row.Delta >= 0 {
+			return ErrCancellationStockEvidence
+		}
+		deducted[key{row.ProductID, row.SKU}] -= row.Delta
+	}
+	for k, n := range expected {
+		if deducted[k] != n {
+			return ErrCancellationStockEvidence
+		}
+	}
+	for k, n := range deducted {
+		if expected[k] != n {
+			return ErrCancellationStockEvidence
+		}
 	}
 	return nil
 }

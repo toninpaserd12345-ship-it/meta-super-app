@@ -9,6 +9,7 @@ const mock=createServer(async(req,res)=>{
   res.setHeader('Content-Type','application/json')
   const send=data=>res.end(JSON.stringify(data))
   if(req.url==='/auth/me' && req.headers.authorization==='Bearer test-session') return send({accounts:[{account:{id:'local'},claims:['*']}]})
+  if(req.url==='/auth/me' && req.headers.authorization==='Bearer read-session') return send({accounts:[{account:{id:'local'},claims:['orders:read']}]})
   if(req.url==='/auth/me' && req.headers.authorization==='Bearer staff-session') return send({accounts:[{account:{id:'local'},claims:['orders:read','orders:update']}]})
   if(req.url==='/checkout/'+token && !req.headers.authorization) return send(req.method==='POST'?{status:token}:{name:'Synthetic'})
   if(req.url==='/status/'+token && !req.headers.authorization){res.setHeader('Content-Type','text/plain');return res.end('shipping')}
@@ -16,6 +17,7 @@ const mock=createServer(async(req,res)=>{
     if(req.url==='/api/v1/anousith/requested?date=2030-12-31')return send([])
     if(req.url==='/api/v1/anousith/verification')return send({verified:true})
     if(req.url==='/api/v1/anousith/branches?refresh=1')return send({branches:[]})
+    if(req.url==='/api/v1/orders/'+token+'/items'&&req.method==='PUT')return send({id:token,totalAmount:200000})
     if(req.url==='/api/v1/orders/'+token+'/recipient'&&req.method==='PUT')return send({id:token,customerName:'Updated'})
     if(req.url==='/api/v1/orders/'+token+'/cancel' && req.method==='PUT')return send({id:token,fulfillmentStatus:'cancelled'})
     if(req.url==='/api/v1/orders/'+token+'/status' && req.method==='PUT'){
@@ -83,6 +85,11 @@ try{
   assert.equal((await recipient('staff-session','foreign')).status,403)
   assert.equal((await recipient('test-session','')).status,403)
   assert.deepEqual(await (await recipient('staff-session','local')).json(),{id:token,customerName:'Updated'})
+  const amend=(session,workspace)=>fetch(origin+'/api/proxy/api/v1/orders/'+token+'/items',{method:'PUT',headers:{cookie:'app_session='+session+'; active_account=local','content-type':'application/json',...(workspace?{'x-packdee-workspace':workspace}:{})},body:'{}'})
+  assert.equal((await amend('staff-session','foreign')).status,403)
+  assert.equal((await amend('test-session','')).status,403)
+  assert.equal((await amend('read-session','local')).status,403)
+  assert.deepEqual(await (await amend('staff-session','local')).json(),{id:token,totalAmount:200000})
   const login={workspace:'local',username:'02000000000',password:'synthetic-password'}
   assert.equal((await call('/api/anousith/session',login,'foreign')).status,403)
   assert.deepEqual(await (await call('/api/anousith/session',login)).json(),{state:'connected'})

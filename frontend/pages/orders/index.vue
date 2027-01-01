@@ -258,7 +258,7 @@ function editRecipient(){
  const o=selectedOrder.value
  if(!o||!canEditRecipient.value)return
  Object.assign(recipientForm,{customerName:o.customerName,customerPhone:o.customerPhone,customerAddress:o.customerAddress,updatedAt:o.updatedAt})
- recipientError.value='';recipientEditing.value=true
+ itemEditing.value=false;recipientError.value='';recipientEditing.value=true
 }
 async function saveRecipient(){
  const o=selectedOrder.value,workspace=activeAccount.value?.id
@@ -275,6 +275,70 @@ async function saveRecipient(){
    recipientError.value=l({lo:'ບັນທຶກບໍ່ໄດ້. ກວດເບີໂທ ແລະໂຫຼດອໍເດີໃໝ່ກ່ອນລອງອີກ.',th:'บันทึกไม่ได้ ตรวจเบอร์และโหลดออเดอร์ใหม่ก่อนลองอีกครั้ง',en:'Could not save. Check phone and reload the order before retrying.'})
   }
  }finally{recipientBusy.value=false}
+}
+type AmendLine={itemId?:string;productId:string;productName:string;color:string;size:string;quantity:number;unitPrice:number}
+const itemEditing=ref(false),itemBusy=ref(false),itemError=ref(''),itemRevision=ref('')
+const amendLines=ref<AmendLine[]>([])
+const amendProduct=ref<Product|null>(null),amendVariant=ref('')
+const amendStock=useCartStock()
+const canEditItems=computed(()=>{const o=selectedOrder.value;return canEditRecipient.value&&!!o&&o.paymentStatus==='unpaid'&&!o.prepaidAmount&&o.cashReceived==null&&!o.codMerchantAdvanceLak&&!o.codRecordedGrossLak&&!o.codRecordedNetLak&&o.codTransferStatus!=='transferred'&&o.orderNoticeState!=='attempted'})
+const amendProducts=computed(()=>products.value.filter(p=>p.status==='active'&&(p.currency||'LAK')===selectedOrder.value?.currency))
+const amendVariants=computed<{value:string;title:string;price:number}[]>(()=>{
+ const p=amendProduct.value
+ if(!p)return []
+ try{
+  const rows=JSON.parse(p.variants||'[]')
+  if(rows.length)return rows.map((v:any)=>({value:JSON.stringify([v.color==='-'?'':v.color||'',v.size==='-'?'':v.size||'']),title:[v.color,v.size].filter(x=>x&&x!=='-').join(' · ')||p.name,price:Number(v.price??p.salePrice)})).filter((v:any)=>v.price>0)
+ }catch{return []}
+ const colors=p.colors?.split(',').map(x=>x.trim()).filter(Boolean)||[],sizes=p.sizes?.split(',').map(x=>x.trim()).filter(Boolean)||[]
+ return (colors.length?colors:['']).flatMap(color=>(sizes.length?sizes:['']).map(size=>({value:JSON.stringify([color,size]),title:[color,size].filter(Boolean).join(' · ')||p.name,price:Number(p.salePrice)}))).filter(v=>v.price>0)
+})
+watch(amendProduct,()=>{amendVariant.value=amendVariants.value.length===1?amendVariants.value[0]!.value:''})
+watch(()=>[selectedOrder.value?.id,activeAccount.value?.id,receiptDialog.value],()=>{itemEditing.value=false;itemError.value='';amendProduct.value=null;amendLines.value=[]})
+function openItemAmendment(){
+ const o=selectedOrder.value;if(!o||!canEditItems.value)return
+ recipientEditing.value=false
+ amendLines.value=o.items.map(x=>({itemId:x.id,productId:x.productId,productName:x.productName,color:x.color||'',size:x.size||'',quantity:x.quantity,unitPrice:x.unitPrice}))
+ itemRevision.value=o.updatedAt;itemEditing.value=true;itemError.value='';void amendStock.refreshLocation(o.warehouseId)
+}
+function addAmendLine(){
+ const p=amendProduct.value,v=amendVariants.value.find(x=>x.value===amendVariant.value)
+ if(!p||!v)return
+ const [color,size]=JSON.parse(v.value)
+ const same=amendLines.value.find(x=>x.productId===p.id&&x.color===color&&x.size===size&&x.unitPrice===v.price)
+ if(same)same.quantity++
+ else amendLines.value.push({productId:p.id,productName:p.name,color,size,quantity:1,unitPrice:v.price})
+ amendProduct.value=null
+}
+function amendAvailable(line:AmendLine){
+ const available=amendStock.available(line)
+ if(available===undefined)return undefined
+ return available+(selectedOrder.value?.items||[]).filter(x=>x.productId===line.productId&&amendStock.skuKey(x.color,x.size)===amendStock.skuKey(line.color,line.size)).reduce((n,x)=>n+x.quantity,0)
+}
+const amendStockOK=computed(()=>{
+ if(!amendLines.value.length||amendStock.loading.value||amendStock.failed.value)return false
+ const productCounts=new Map<string,number>(),skuCounts=new Map<string,number>()
+ for(const x of amendLines.value){
+  if(!Number.isInteger(x.quantity)||x.quantity<=0||amendAvailable(x)===undefined)return false
+  const k=x.productId+amendStock.skuKey(x.color,x.size)
+  const n=(skuCounts.get(k)||0)+x.quantity
+  if(n>(amendAvailable(x)??0))return false
+  skuCounts.set(k,n);productCounts.set(x.productId,(productCounts.get(x.productId)||0)+x.quantity)
+ }
+ return [...productCounts].every(([id,n])=>n<=(amendStock.balances.value[id]??-1)+(selectedOrder.value?.items||[]).filter(x=>x.productId===id).reduce((t,x)=>t+x.quantity,0))
+})
+const amendTotal=computed(()=>amendLines.value.reduce((n,x)=>n+x.quantity*x.unitPrice,0)+(selectedOrder.value?.shippingFee||0)-(selectedOrder.value?.discount||0))
+async function saveItemAmendment(){
+ const o=selectedOrder.value,workspace=activeAccount.value?.id
+ if(!o||!workspace||!canEditItems.value||!amendStockOK.value||amendTotal.value<0||itemBusy.value)return
+ itemBusy.value=true;itemError.value=''
+ try{
+  const saved=await $fetch<Order>('/api/proxy/api/v1/orders/'+encodeURIComponent(o.id)+'/items',{method:'PUT',retry:0,headers:{'X-Packdee-Workspace':workspace},body:{updatedAt:itemRevision.value,items:amendLines.value.map(({productName,...line})=>line)}})
+  if(activeAccount.value?.id!==workspace||selectedOrder.value?.id!==o.id)return
+  selectedOrder.value=saved;itemEditing.value=false;clearReceiptPDF();noticeType.value='success';notice.value=l({lo:'ແກ້ສິນຄ້າແລະ Stock ແລ້ວ',th:'แก้สินค้าและสต็อกแล้ว',en:'Items and stock updated'})
+  try{await refresh()}catch{}
+ }catch{if(activeAccount.value?.id===workspace&&selectedOrder.value?.id===o.id)itemError.value=l({lo:'ບັນທຶກບໍ່ໄດ້. ກວດ Stock, ລາຄາ ຫຼືເປີດບິນໃໝ່.',th:'บันทึกไม่ได้ ตรวจสต็อก ราคา หรือเปิดบิลใหม่',en:'Unable to save. Check stock, pricing or reopen the order.'})}
+ finally{itemBusy.value=false}
 }
 const receiptEvidence = computed(()=> selectedOrder.value ? orderReceiptEvidence(selectedOrder.value,supportsAutomaticShipping(selectedOrder.value.deliveryCourier)) : null)
 const copiedReceipt = ref(false)
@@ -1467,6 +1531,24 @@ async function saveStatusUpdate() {
           <section class="receipt-items-list receipt-packing-items"><h4><v-icon icon="mdi-package-variant-closed" size="19"/> {{l({lo:'ສິນຄ້າທີ່ຕ້ອງແພັກ',th:'สินค้าที่ต้องแพ็ก',en:'Items to pack'})}} <small>{{(selectedOrder.items||[]).reduce((n,item)=>n+Number(item.quantity||0),0)}} {{l({lo:'ອັນ',th:'ชิ้น',en:'items'})}}</small></h4>
             <ul class="queue-product-list"><li v-for="item in selectedOrder.items" :key="item.id"><div class="queue-product-image"><v-img v-if="packingItemImage(item)" :src="packingItemImage(item)" :alt="item.productName" cover width="44" height="44"><template #error><v-icon icon="mdi-package-variant-closed" size="23"/></template></v-img><v-icon v-else icon="mdi-package-variant-closed" size="23"/></div><div class="queue-product-info"><strong>{{item.productName}}</strong><div class="queue-variants"><span v-if="item.color">{{item.color}}</span><span v-if="item.size">{{item.size}}</span><small v-if="item.productCode">{{item.productCode}}</small></div><small>{{formatMoney(item.totalPrice,selectedOrder.currency)}}</small></div><b class="queue-product-qty">×{{item.quantity}}</b></li></ul>
           </section>
+          <div v-if="canEditItems" class="recipient-edit">
+            <v-btn v-if="!itemEditing" variant="text" color="primary" prepend-icon="mdi-pencil-outline" @click="openItemAmendment">{{l({lo:'ແກ້ລາຍການສິນຄ້າ',th:'แก้รายการสินค้า',en:'Edit items'})}}</v-btn>
+            <form v-else class="recipient-edit-form" @submit.prevent="saveItemAmendment">
+              <div v-for="(line,index) in amendLines" :key="line.itemId||index" class="amend-item-line">
+                <div><strong>{{line.productName}}</strong><small>{{[line.color,line.size].filter(Boolean).join(' · ')}} · {{formatMoney(line.unitPrice,selectedOrder.currency)}}</small><small>Stock {{amendAvailable(line)??'—'}}</small></div>
+                <NumericInput v-model.number="line.quantity" min="1" :max="amendAvailable(line)" :aria-label="l({lo:'ຈຳນວນ',th:'จำนวน',en:'Quantity'})" class="amend-qty" :disabled="itemBusy"/>
+                <v-btn icon="mdi-close" variant="text" size="small" :aria-label="l({lo:'ເອົາອອກ',th:'เอาออก',en:'Remove'})" :disabled="itemBusy" @click="amendLines.splice(index,1)"/>
+              </div>
+              <v-autocomplete v-model="amendProduct" :items="amendProducts" return-object item-title="name" :label="l({lo:'ເພີ່ມສິນຄ້າ',th:'เพิ่มสินค้า',en:'Add product'})" :disabled="itemBusy" hide-details density="compact"/>
+              <v-select v-if="amendProduct" v-model="amendVariant" :items="amendVariants" item-title="title" item-value="value" :label="l({lo:'ສີ / ຂະໜາດ',th:'สี / ไซซ์',en:'Color / size'})" :disabled="itemBusy" hide-details density="compact"/>
+              <v-btn v-if="amendProduct" variant="tonal" color="primary" prepend-icon="mdi-plus" :disabled="!amendVariant||itemBusy" @click="addAmendLine">{{l({lo:'ເພີ່ມ',th:'เพิ่ม',en:'Add'})}}</v-btn>
+              <div class="d-flex justify-space-between"><strong>{{l({lo:'ຍອດໃໝ່',th:'ยอดใหม่',en:'New total'})}}</strong><strong>{{formatMoney(amendTotal,selectedOrder.currency)}}</strong></div>
+              <small>{{l({lo:'ກວດ Stock ກ່ອນບັນທຶກ. ຄ່າສົ່ງເກົ່າບໍ່ປ່ຽນ; ກວດຄືນແລະພິມບິນໃໝ່.',th:'ตรวจสต็อกก่อนบันทึก ค่าส่งเดิมไม่เปลี่ยน ตรวจแพ็กและพิมพ์บิลใหม่',en:'Stock is checked before saving. Agreed freight stays unchanged. Recheck packing and print an updated bill.'})}}</small>
+              <v-alert v-if="itemError" type="error" density="compact">{{itemError}}</v-alert>
+              <v-alert v-else-if="!amendStockOK&&!amendStock.loading.value" type="warning" density="compact">{{l({lo:'ກວດສິນຄ້າໃນສາງ',th:'ตรวจสินค้าในคลัง',en:'Check warehouse availability'})}}</v-alert>
+              <div class="d-flex justify-end ga-2"><v-btn variant="text" :disabled="itemBusy" @click="itemEditing=false">{{l({lo:'ຍົກເລີກ',th:'ยกเลิก',en:'Cancel'})}}</v-btn><v-btn type="submit" color="primary" :loading="itemBusy" :disabled="!amendStockOK||amendTotal<0">{{l({lo:'ບັນທຶກ',th:'บันทึก',en:'Save'})}}</v-btn></div>
+            </form>
+          </div>
           <div class="receipt-carrier-heading"><v-icon icon="mdi-truck-outline" size="22"/><div><strong>{{selectedOrder.deliveryCourier==='Store Pickup'?l({lo:'ຮັບເອງທີ່ຮ້ານ',th:'รับเองที่ร้าน',en:'Store pickup'}):selectedOrder.deliveryCourier||l({lo:'ຍັງບໍ່ເລືອກຂົນສົ່ງ',th:'ยังไม่เลือกขนส่ง',en:'No carrier selected'})}}</strong><small>{{visibleFulfillment(selectedOrder)}}</small></div></div>
           <div class="receipt-paper-route" v-if="selectedOrder.deliveryCourier&&selectedOrder.deliveryCourier!=='Store Pickup'">
            <div><small>{{l({lo:'ຕົ້ນທາງ',th:'ต้นทาง',en:'Origin'})}}</small><strong>{{selectedOrder.shipmentDraft?.originBranchName||selectedOrder.shippingOriginBranchName||senderShopAddress||'—'}}</strong></div>
@@ -2914,6 +2996,8 @@ async function saveStatusUpdate() {
 </style>
 
 <style scoped>
+.amend-item-line {display:grid;grid-template-columns:minmax(0,1fr) 64px 36px;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid rgba(var(--v-border-color),.16)}
+.amend-item-line small{display:block}.amend-qty{width:100%;min-height:42px;text-align:center;border:1px solid rgba(var(--v-border-color),.25);border-radius:8px}
 .recipient-edit { margin: 8px 0 16px; }
 .recipient-edit-form {display:grid;gap:8px;padding:12px;border:1px solid rgba(var(--v-border-color),.18);border-radius:12px;}
 </style>

@@ -127,6 +127,31 @@ func (h *Handler) updateOrderStatus(c fiber.Ctx) error {
 	return c.JSON(orderForRole(c, order))
 }
 
+func (h *Handler) amendOrderItems(c fiber.Ctx) error {
+	var in usecase.AmendOrderItemsInput
+	if c.Bind().JSON(&in) != nil {
+		return fail(c, 400, "items_invalid", "Invalid items.")
+	}
+	in.ActorID = userID(c)
+	if in.ActorID == "" {
+		return c.SendStatus(401)
+	}
+	order, err := h.Orders.AmendOrderItems(c.Context(), c.Locals("accountID").(string), c.Params("id"), in)
+	switch {
+	case errors.Is(err, usecase.ErrWarehouseScopeDenied):
+		return warehouseScopeError(c, err)
+	case errors.Is(err, usecase.ErrOrderRevision):
+		return fail(c, 409, "order_revision", err.Error())
+	case errors.Is(err, usecase.ErrItemsLocked):
+		return fail(c, 409, "items_locked", err.Error())
+	case errors.Is(err, usecase.ErrCancellationStockEvidence):
+		return fail(c, 409, "stock_evidence", err.Error())
+	case err != nil:
+		return fail(c, 409, "items_invalid", "Unable to amend items. Check available stock and price.")
+	}
+	return c.JSON(orderForRole(c, order))
+}
+
 func (h *Handler) updateOrderRecipient(c fiber.Ctx) error {
 	var in usecase.UpdateOrderRecipientInput
 	if c.Bind().JSON(&in) != nil {
