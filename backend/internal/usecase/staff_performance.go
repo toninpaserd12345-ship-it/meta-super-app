@@ -48,6 +48,7 @@ type StaffPerformanceRow struct {
 	RecordedEarnedCommission float64 `json:"recordedEarnedCommission"`
 	MissingRate              int     `json:"missingRate"`
 	PaymentReview            int     `json:"paymentReview"`
+	DeliveryReview           int     `json:"deliveryReview"`
 }
 type StaffPerformanceResult struct {
 	From     string                   `json:"from"`
@@ -93,6 +94,9 @@ func (u *Orders) StaffPerformance(ctx context.Context, a, from, through string) 
 		out.Complete = false
 		return out, nil
 	}
+	if e = attachCarrierFollowups(g, a, orders, time.Now()); e != nil {
+		return out, e
+	}
 	ids := make([]string, 0, len(orders))
 	for _, o := range orders {
 		ids = append(ids, o.ID)
@@ -137,6 +141,10 @@ func (u *Orders) StaffPerformance(ctx context.Context, a, from, through string) 
 		}
 		r := rows[key]
 		r.Orders++
+		if carrierReportFulfillment(o) == "review" {
+			r.DeliveryReview++
+			continue
+		}
 		if o.FulfillmentStatus == "returned" {
 			r.Returns++
 		}
@@ -185,7 +193,7 @@ func staffCommissionEvidence(o db.OrderModel, cash attributionCash, bank stateme
 	// Integer quotient/remainder avoids float rounding and intermediate overflow.
 	minor = base/10000*bps + (base%10000*bps+5000)/10000
 	total, ok := attributionAmount(o.TotalAmount, float64(scale))
-	if !ok || total <= 0 || cash.receipt < 0 || cash.refund != 0 || o.FulfillmentStatus != "delivered" || o.PaymentStatus == "refunded" {
+	if !ok || total <= 0 || cash.receipt < 0 || cash.refund != 0 || carrierReportFulfillment(o) != "delivered" || o.PaymentStatus == "refunded" {
 		return minor, false, true
 	}
 	if !o.IsCOD {

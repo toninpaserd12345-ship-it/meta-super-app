@@ -294,7 +294,7 @@ func carrierReportFulfillment(o db.OrderModel) string {
 				return "review"
 			}
 		case "returned":
-			if o.CarrierRegistryState != "returning" {
+			if o.CarrierRegistryState != "returning" || (o.CarrierTrackingStatus != "COMPLETED" && o.CarrierTrackingStatus != "RETURN_COMPLETED" && o.CarrierTrackingStatus != "ORIGIN_BRANCH_RECEIVED_BACKWARD") {
 				return "review"
 			}
 		}
@@ -309,6 +309,10 @@ func verifiedDeliveredSQL(alias string) string {
 	return "(COALESCE(" + prefix + "delivery_courier,'')<>'Anousith Express' OR (" + prefix + "carrier_sync_state='synced' AND " + prefix + "carrier_tracking_status='COMPLETED' AND " + prefix + "delivery_tracking ~ '^[0-9]{8,30}$' AND COALESCE(" + prefix + "carrier_merchant,'')<>'' AND COALESCE(" + prefix + "carrier_parcel_id,'')<>'' AND EXISTS (SELECT 1 FROM anousith_shipments s WHERE s.account_id=" + prefix + "account_id AND s.order_id=" + prefix + "id AND s.merchant=" + prefix + "carrier_merchant AND s.tracking=" + prefix + "delivery_tracking AND s.carrier_status='COMPLETED' AND s.completion_direction=0)))"
 }
 
+func verifiedReturnedSQL(alias string) string {
+	p := alias + "."
+	return "(COALESCE(" + p + "delivery_courier,'')<>'Anousith Express' OR (" + p + "carrier_sync_state='synced' AND " + p + "delivery_tracking ~ '^[0-9]{8,30}$' AND COALESCE(" + p + "carrier_merchant,'')<>'' AND COALESCE(" + p + "carrier_parcel_id,'')<>'' AND EXISTS (SELECT 1 FROM anousith_shipments s WHERE s.account_id=" + p + "account_id AND s.order_id=" + p + "id AND s.merchant=" + p + "carrier_merchant AND s.tracking=" + p + "delivery_tracking AND s.carrier_status=" + p + "carrier_tracking_status AND (s.carrier_status IN ('RETURN_COMPLETED','ORIGIN_BRANCH_RECEIVED_BACKWARD') OR (s.carrier_status='COMPLETED' AND s.completion_direction=1)))))"
+}
 func summarizeOwnerCohort(out *OwnerOverview, orders []db.OrderModel, cod map[string]ownerRemittance, returned map[string]bool) map[string]bool {
 	verifiedAds := map[string]bool{}
 	scale := float64(monetaryScale(out.Filter.Currency))

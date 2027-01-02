@@ -58,6 +58,7 @@ type CustomerInsight struct {
 	Pairs            []CustomerBasketPair  `json:"pairs"`
 	PendingCount     int                   `json:"pendingCount"`
 	ReturnsCount     int                   `json:"returnsCount"`
+	ReviewCount      int                   `json:"reviewCount"`
 	FollowUp         []CustomerFollowUp    `json:"followUp"`
 	Alerts           CustomerInsightAlerts `json:"alerts"`
 }
@@ -94,7 +95,7 @@ func (u *Orders) CustomerInsight(ctx context.Context, account, from, through str
 
 	err = u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var orders []db.OrderModel
-		if err := tx.Select("id, order_number, customer_phone, customer_platform, origin, external_imported_at, cod_merchant_advance_lak, page_id, sender_id, fulfillment_status, payment_status, created_at").
+		if err := tx.Select("id, account_id, order_number, customer_phone, customer_platform, origin, external_imported_at, cod_merchant_advance_lak, page_id, sender_id, fulfillment_status, payment_status, created_at, delivery_courier, delivery_tracking, carrier_sync_state, carrier_merchant, carrier_parcel_id, carrier_tracking_status").
 			Where("account_id = ? AND created_at >= ? AND created_at < ?", account, start, end).Where(customerInsightOwnedSQL).
 			Order("created_at DESC, id DESC").Limit(customerInsightOrderLimit + 1).Find(&orders).Error; err != nil {
 			return err
@@ -103,6 +104,9 @@ func (u *Orders) CustomerInsight(ctx context.Context, account, from, through str
 			return ErrCustomerInsightRange
 		}
 
+		if err := attachCarrierFollowups(tx, account, orders, now); err != nil {
+			return err
+		}
 		var deliveredIDs []string
 		for _, order := range orders {
 			if isInsightPurchase(order) {
@@ -149,8 +153,8 @@ func loadCustomerPrior(tx *gorm.DB, account string, start, end time.Time) (map[c
 			AND page_id <> '' AND sender_id <> ''
 		)
 		SELECT o.customer_platform, o.page_id, o.sender_id,
-			BOOL_OR(o.fulfillment_status = 'delivered' AND o.payment_status <> 'refunded') AS purchased,
-			BOOL_OR(o.fulfillment_status = 'returned') AS returned
+			BOOL_OR(o.fulfillment_status = 'delivered' AND o.payment_status <> 'refunded' AND `+verifiedDeliveredSQL("o")+`) AS purchased,
+			BOOL_OR(o.fulfillment_status = 'returned' AND `+verifiedReturnedSQL("o")+`) AS returned
 		FROM order_models o JOIN current_identities i
 			ON i.customer_platform = o.customer_platform AND i.page_id = o.page_id AND i.sender_id = o.sender_id
 		WHERE o.account_id = ? AND o.created_at < ?
@@ -166,7 +170,7 @@ func loadCustomerPrior(tx *gorm.DB, account string, start, end time.Time) (map[c
 }
 
 func isInsightPurchase(o db.OrderModel) bool {
-	return ownCustomerInsightOrder(o) && o.FulfillmentStatus == "delivered" && o.PaymentStatus != "refunded"
+	return ownCustomerInsightOrder(o) && carrierReportFulfillment(o) == "delivered" && o.PaymentStatus != "refunded"
 }
 
 type customerBasketItem struct{ OrderID, ProductID, ProductName string }
@@ -189,9 +193,12 @@ func summarizeCustomerInsight(out *CustomerInsight, orders []db.OrderModel, item
 			continue
 		}
 		key, identified := orderCustomerIdentity(order)
-		switch order.FulfillmentStatus {
-		case "pending", "confirmed", "shipping", "returned":
-			if order.FulfillmentStatus == "returned" {
+		status := carrierReportFulfillment(order)
+		switch status {
+		case "pending", "confirmed", "shipping", "returned", "review":
+			if status == "review" {
+				out.ReviewCount++
+			} else if status == "returned" {
 				out.ReturnsCount++
 			} else {
 				out.PendingCount++
@@ -203,7 +210,7 @@ func summarizeCustomerInsight(out *CustomerInsight, orders []db.OrderModel, item
 				}
 				out.FollowUp = append(out.FollowUp, CustomerFollowUp{
 					OrderID: order.ID, Number: order.OrderNumber, Phone: phone,
-					Status: order.FulfillmentStatus, PriorReturn: identified && prior[key].Returned, CreatedAt: order.CreatedAt,
+					Status: status, PriorReturn: identified && prior[key].Returned, CreatedAt: order.CreatedAt,
 				})
 			}
 		}

@@ -34,6 +34,7 @@ func TestFinanceRevenueSourceReconciliationDB(t *testing.T) {
 	pickup := create(a, "manual", "Store Pickup", "delivered", 80000)
 	ret := create(a, "manual", "Anousith Express", "returned", 110000)
 	ret.CarrierRegistryState = "returning"
+	ret.CarrierTrackingStatus = "COMPLETED"
 	review := create(a, "manual", "Anousith Express", "delivered", 120000)
 	review.CarrierRegistryState = "review"
 	stale := create(a, "manual", "HAL Logistics", "delivered", 50000)

@@ -38,15 +38,15 @@ func loadCustomerInsightAlerts(tx *gorm.DB, account string, start, end time.Time
 	}
 	if err := tx.Model(&db.OrderModel{}).
 		Where("account_id = ? AND created_at >= ? AND created_at < ? AND fulfillment_status = 'delivered' AND payment_status <> 'refunded' AND is_cod AND currency = 'LAK' AND cod_amount > 0", account, start, end).
-		Where(customerInsightOwnedSQL).Where("COALESCE(cod_recorded_gross_lak,0)<cod_amount").
+		Where(customerInsightOwnedSQL).Where(verifiedDeliveredSQL("order_models")).Where("COALESCE(cod_recorded_gross_lak,0)<cod_amount").
 		Count(&out.CODWithoutRemittance).Error; err != nil {
 		return err
 	}
 
-	if err := tx.Model(&db.OrderModel{}).Where("account_id=? AND created_at>=? AND created_at<? AND fulfillment_status='delivered' AND is_cod=false AND payment_status='paid' AND total_amount>0", account, start, end).Where(customerInsightOwnedSQL).Where("COALESCE((SELECT SUM(amount_minor) FROM money_events e WHERE e.account_id=order_models.account_id AND e.order_id=order_models.id AND e.kind='receipt'),0) < ROUND(total_amount * CASE WHEN currency='LAK' THEN 1 ELSE 100 END)").Count(&out.MissingDirectReceipts).Error; err != nil {
+	if err := tx.Model(&db.OrderModel{}).Where("account_id=? AND created_at>=? AND created_at<? AND fulfillment_status='delivered' AND is_cod=false AND payment_status='paid' AND total_amount>0", account, start, end).Where(customerInsightOwnedSQL).Where(verifiedDeliveredSQL("order_models")).Where("COALESCE((SELECT SUM(amount_minor) FROM money_events e WHERE e.account_id=order_models.account_id AND e.order_id=order_models.id AND e.kind='receipt'),0) < ROUND(total_amount * CASE WHEN currency='LAK' THEN 1 ELSE 100 END)").Count(&out.MissingDirectReceipts).Error; err != nil {
 		return err
 	}
-	if err := tx.Model(&db.OrderModel{}).Where("account_id=? AND created_at>=? AND created_at<? AND fulfillment_status='delivered' AND cost_known=true AND actual_shipping IS NOT NULL AND fees IS NOT NULL AND net_profit_before_ads<0", account, start, end).Where(customerInsightOwnedSQL).Count(&out.EstimatedNegativeBeforeAds).Error; err != nil {
+	if err := tx.Model(&db.OrderModel{}).Where("account_id=? AND created_at>=? AND created_at<? AND fulfillment_status='delivered' AND cost_known=true AND actual_shipping IS NOT NULL AND fees IS NOT NULL AND net_profit_before_ads<0", account, start, end).Where(customerInsightOwnedSQL).Where(verifiedDeliveredSQL("order_models")).Count(&out.EstimatedNegativeBeforeAds).Error; err != nil {
 		return err
 	}
 	period := start.In(ownerZone).Format(time.DateOnly) + "/" + end.In(ownerZone).AddDate(0, 0, -1).Format(time.DateOnly)

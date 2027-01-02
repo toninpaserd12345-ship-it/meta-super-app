@@ -52,6 +52,7 @@ func TestStaffPerformanceExactReceiptDB(t *testing.T) {
 	bps := 1000
 	makeOrder := func(amount int64) db.OrderModel {
 		o := testCarrierOrder(a)
+		o.DeliveryCourier = "Store Pickup"
 		o.OrderNumber = uuid.NewString()
 		o.CreatorID = staff
 		o.Currency = "LAK"
@@ -65,6 +66,11 @@ func TestStaffPerformanceExactReceiptDB(t *testing.T) {
 	}
 	makeOrder(100)
 	makeOrder(101)
+	legacy := makeOrder(100)
+	if e := g.Model(&legacy).Updates(map[string]any{"delivery_courier": "Anousith Express", "carrier_sync_state": "synced", "carrier_tracking_status": "COMPLETED", "carrier_merchant": "123", "carrier_parcel_id": "legacy", "delivery_tracking": "8260000000771"}).Error; e != nil {
+		t.Fatal(e)
+	}
+	insertOwnerFixtures(t, g, &db.AnousithShipment{AccountID: a, OrderID: legacy.ID, Tracking: "8260000000771", Merchant: "123", CarrierStatus: "COMPLETED"})
 	day := time.Now().In(ownerZone).Format(time.DateOnly)
 	u := &Orders{db: g}
 	out, e := u.StaffPerformance(t.Context(), a, day, day)
@@ -72,7 +78,7 @@ func TestStaffPerformanceExactReceiptDB(t *testing.T) {
 		t.Fatalf("report %+v %v", out, e)
 	}
 	r := out.Rows[0]
-	if r.Sales != 200 || r.EstimatedCommission != 20 || r.RecordedEarnedCommission != 10 || r.PaymentReview != 1 {
+	if r.Sales != 200 || r.EstimatedCommission != 20 || r.RecordedEarnedCommission != 10 || r.PaymentReview != 1 || r.DeliveryReview != 1 || r.Delivered != 2 || r.Orders != 3 {
 		t.Fatalf("report row %+v", r)
 	}
 }

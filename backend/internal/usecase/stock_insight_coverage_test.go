@@ -64,6 +64,7 @@ func TestStockInsightDraftHoldsAndInactiveForecast(t *testing.T) {
 		quantity           int64
 	}{{w.ID, "manual", "paid", 31}, {w.ID, "manual", "refunded", 12}, {w.ID, "carrier_import", "paid", 99}, {paused.ID, "manual", "paid", 31}} {
 		o := testCarrierOrder(a)
+		o.DeliveryCourier = "Store Pickup"
 		o.WarehouseID = tc.w
 		o.Origin = tc.origin
 		o.PaymentStatus = tc.payment
@@ -72,6 +73,17 @@ func TestStockInsightDraftHoldsAndInactiveForecast(t *testing.T) {
 		o.OrderNumber = uuid.NewString()
 		insertOwnerFixtures(t, g, &o, &db.OrderItemModel{ID: uuid.NewString(), OrderID: o.ID, ProductID: p.ID, ProductName: p.Name, Quantity: int(tc.quantity)})
 	}
+	legacy := testCarrierOrder(a)
+	legacy.WarehouseID = w.ID
+	legacy.FulfillmentStatus = "delivered"
+	legacy.PaymentStatus = "paid"
+	legacy.CreatedAt = time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	legacy.CarrierSyncState = "synced"
+	legacy.CarrierTrackingStatus = "COMPLETED"
+	legacy.CarrierMerchant = "123"
+	legacy.CarrierParcelID = "legacy"
+	legacy.DeliveryTracking = "8260000000774"
+	insertOwnerFixtures(t, g, &legacy, &db.OrderItemModel{ID: uuid.NewString(), OrderID: legacy.ID, ProductID: p.ID, ProductName: p.Name, Quantity: 50}, &db.AnousithShipment{AccountID: a, OrderID: legacy.ID, Merchant: "123", Tracking: legacy.DeliveryTracking, CarrierStatus: "COMPLETED"})
 	u := &Orders{db: g}
 	got, e := u.StockInsights(context.Background(), a, from, through, 14)
 	if e != nil || len(got.Rows) != 2 {

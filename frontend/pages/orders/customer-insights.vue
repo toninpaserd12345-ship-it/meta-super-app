@@ -26,6 +26,7 @@ type Insight = {
   pairs: { firstId: string; firstName: string; secondId: string; secondName: string; orders: number }[]
   pendingCount: number
   returnsCount: number
+  reviewCount?:number
   followUp: { orderId: string; number: string; phone?: string; status: string; priorReturn: boolean; createdAt: string }[]
   alerts: {
     potentialDuplicateTracking: number
@@ -79,6 +80,7 @@ onMounted(load)
 onUnmounted(() => controller?.abort())
 
 function orderStatus(status: string) {
+ if(status==='review')return tr('ລໍກວດສະຖານະຂົນສົ່ງ','รอตรวจสถานะขนส่ง','Carrier status review')
   return {
     pending: tr('ລໍຖ້າ', 'รอ', 'Pending'),
     confirmed: tr('ຢືນຢັນແລ້ວ', 'ยืนยันแล้ว', 'Confirmed'),
@@ -129,6 +131,7 @@ function orderStatus(status: string) {
         <AppRecordFacts :items="[
           { label:tr('ກຳລັງດຳເນີນການ', 'กำลังดำเนินการ', 'In progress'), value:report.pendingCount },
           { label:tr('ຕີກັບ', 'ตีกลับ', 'Returned'), value:report.returnsCount },
+          { label:tr('ລໍກວດ','รอตรวจ','Review'),value:report.reviewCount??0},
         ]"/>
         <div v-for="order in report.followUp" :key="order.orderId" class="insight-row">
           <div>
@@ -137,7 +140,7 @@ function orderStatus(status: string) {
           </div>
           <NuxtLink v-if="order.phone" :to="{path:'/orders/customer-history',query:{phone:order.phone}}">{{ tr('ກວດປະຫວັດ', 'ดูประวัติ', 'Phone history') }}</NuxtLink>
         </div>
-        <p v-if="report.pendingCount + report.returnsCount > report.followUp.length" class="insight-note">{{ tr('ສະແດງ 20 ອໍເດີຫຼ້າສຸດ', 'แสดง 20 ออเดอร์ล่าสุด', 'Showing the latest 20 orders.') }}</p>
+        <p v-if="report.pendingCount + report.returnsCount + (report.reviewCount??0) > report.followUp.length" class="insight-note">{{ tr('ສະແດງ 20 ອໍເດີຫຼ້າສຸດ', 'แสดง 20 ออเดอร์ล่าสุด', 'Showing the latest 20 orders.') }}</p>
       </section>
 
       <section class="insight-panel">

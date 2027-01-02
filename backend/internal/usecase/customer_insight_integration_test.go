@@ -19,11 +19,13 @@ func TestCustomerInsightProductionSchemaDB(t *testing.T) {
 	day := now.Format(time.DateOnly)
 	period := day + "/" + day
 	o := testCarrierOrder(a)
+	o.DeliveryCourier = "Store Pickup"
 	o.CreatedAt = now
 	o.FulfillmentStatus = "delivered"
 	o.PaymentStatus = "paid"
 	o.TotalAmount = 100000
 	other := testCarrierOrder(b)
+	other.DeliveryCourier = "Store Pickup"
 	other.CreatedAt = now
 	other.FulfillmentStatus = "delivered"
 	insertOwnerFixtures(t, g, &o, &other, &db.AdAccountObservation{AccountID: a, AdAccount: "act_covered"}, &db.AdAccountObservation{AccountID: a, AdAccount: "act_missing"}, &db.AdAccountObservation{AccountID: b, AdAccount: "act_foreign"}, &db.InsightSnapshot{AccountID: a, AdAccount: "act_covered", Period: period}, &db.InsightSnapshot{AccountID: b, AdAccount: "act_missing", Period: period})
@@ -48,6 +50,7 @@ func TestCustomerInsightExcludesExternalAndMerchantFunded(t *testing.T) {
 	p1, p2 := uuid.NewString(), uuid.NewString()
 	makeOrder := func(account, origin, status, payment string, external bool, advance int64, at time.Time) {
 		o := testCarrierOrder(account)
+		o.DeliveryCourier = "Store Pickup"
 		o.CreatedAt = at
 		o.FulfillmentStatus = status
 		o.PaymentStatus = payment
@@ -72,9 +75,26 @@ func TestCustomerInsightExcludesExternalAndMerchantFunded(t *testing.T) {
 	makeOrder(a, "live_chat", "confirmed", "refunded", false, 0, now)
 	makeOrder(a, "live_chat", "confirmed", "unpaid", false, 0, now)
 	makeOrder(b, "live_chat", "delivered", "paid", false, 0, now)
+	for i, at := range []time.Time{now, now.AddDate(0, 0, -1)} {
+		o := testCarrierOrder(a)
+		o.CreatedAt = at
+		o.Origin = "live_chat"
+		o.CustomerPlatform = "facebook"
+		o.PageID = "qa-page"
+		o.SenderID = "qa-sender"
+		o.IsCOD = true
+		o.CODAmount = 100000
+		o.FulfillmentStatus = "delivered"
+		o.CarrierSyncState = "synced"
+		o.CarrierTrackingStatus = "COMPLETED"
+		o.CarrierMerchant = "123"
+		o.CarrierParcelID = "legacy"
+		o.DeliveryTracking = []string{"8260000000772", "8260000000773"}[i]
+		insertOwnerFixtures(t, g, &o, &db.AnousithShipment{AccountID: a, OrderID: o.ID, Merchant: "123", Tracking: o.DeliveryTracking, CarrierStatus: "COMPLETED"})
+	}
 	u := &Orders{db: g}
 	r, e := u.CustomerInsight(context.Background(), a, day, day)
-	if e != nil || r.DeliveredOrders != 2 || r.Segments.FirstObservedRepeat != 1 || r.Segments.Returning != 0 || r.BasketsEvaluated != 2 || len(r.Pairs) != 1 || r.Pairs[0].Orders != 2 || r.PendingCount != 1 || len(r.FollowUp) != 1 || r.Alerts.CODWithoutRemittance != 2 {
+	if e != nil || r.DeliveredOrders != 2 || r.Segments.FirstObservedRepeat != 1 || r.Segments.Returning != 0 || r.BasketsEvaluated != 2 || len(r.Pairs) != 1 || r.Pairs[0].Orders != 2 || r.PendingCount != 1 || len(r.FollowUp) != 2 || r.ReviewCount != 1 || r.Alerts.CODWithoutRemittance != 2 {
 		t.Fatalf("%+v %v", r, e)
 	}
 }
