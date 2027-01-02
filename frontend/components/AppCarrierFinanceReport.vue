@@ -8,7 +8,8 @@ type CODGroup={count:number;kip:number|null;thb:number|null;usd:number|null}
 type CODSummary={total:number;covered:number;complete:boolean;unconfirmed:CODGroup;awaitingTransfer:CODGroup;transferred:CODGroup;unknown:number}
 type ReturnReference={count:number;knownFeeCount:number;unknownFeeCount:number;packageFeeKip:number;shopPayerFeeKip:number;receiverPayerFeeKip:number;unknownPayerFeeKip:number;partial:boolean;fetchedAt?:string}
 type DestinationFees={completedCodCount:number;knownDestinationCount:number;noCodReductionCount:number;noCodReductionKip:number;matchingReductionCount:number;matchingReductionKip:number;otherReductionCount:number;otherReductionFeeKip:number;unknownCount:number;partial:boolean;fetchedAt?:string}
-type Evidence={destinationFees?:DestinationFees;returnedParcels?:ReturnReference;report:Report;cod?:CODSummary;codUnavailable?:boolean;from:string;through:string;checkedAt:string}
+type NonCODFees={codCount:number;codKnownFeeCount:number;codPackageFeeKip:number;count:number;knownFeeCount:number;unknownFeeCount:number;packageFeeKip:number;originFeeKip:number;destinationFeeKip:number;unknownPayerFeeKip:number;partial:boolean;fetchedAt?:string}
+type Evidence={nonCodFees?:NonCODFees;destinationFees?:DestinationFees;returnedParcels?:ReturnReference;report:Report;cod?:CODSummary;codUnavailable?:boolean;from:string;through:string;checkedAt:string}
 const data=shallowRef<Evidence>(),busy=ref(false),error=ref('')
 let epoch=0
 type Cached={at:number;value:Evidence}
@@ -39,7 +40,7 @@ const stages=computed(()=>data.value?[{label:tr('ຕົ້ນທາງ','ต้�
 </script>
 <template>
  <section class="carrier-report" aria-label="Anousith" data-testid="carrier-finance-report">
-  <div class="report-head"><div><h3>{{tr('ບັນຊີຂົນສົ່ງ Anousith','บัญชีขนส่ง Anousith','Anousith account report')}}</h3><small>{{tr('ລາຍງານຝາກພັດສະດຸ COD','รายงานฝากพัสดุ COD','Carrier COD parcel report')}}</small></div><v-btn color="primary" variant="tonal" prepend-icon="mdi-sync" :disabled="!rangeValid" :loading="busy" @click="load(true)">{{tr('ດຶງຍອດ','ดึงยอด','Load report')}}</v-btn></div>
+  <div class="report-head"><div><h3>{{tr('ບັນຊີຂົນສົ່ງ Anousith','บัญชีขนส่ง Anousith','Anousith account report')}}</h3><small>{{tr('ລາຍງານຝາກພັດສະດຸ ແລະ COD','รายงานฝากพัสดุและ COD','Parcel service and COD report')}}</small></div><v-btn color="primary" variant="tonal" prepend-icon="mdi-sync" :disabled="!rangeValid" :loading="busy" @click="load(true)">{{tr('ດຶງຍອດ','ดึงยอด','Load report')}}</v-btn></div>
   <p class="report-note">{{tr('ລວມບິນນອກ Packdee · ບໍ່ແມ່ນຍອດທະນາຄານ','รวมบิลนอก Packdee · ไม่ใช่ยอดธนาคาร','Includes external bills · Not bank receipts')}}</p>
   <small v-if="!rangeValid">{{tr('ເລືອກຊ່ວງບໍ່ເກີນ 31 ມື້','เลือกช่วงไม่เกิน 31 วัน','Select a period of up to 31 days.')}}</small>
   <v-alert v-if="error" type="warning" density="compact">{{tr('ດຶງລາຍງານບໍ່ໄດ້. ກວດການເຊື່ອມ Anousith.','ดึงรายงานไม่ได้ ตรวจการเชื่อม Anousith','Carrier report unavailable. Check the Anousith connection.')}} ({{error}})</v-alert>
@@ -47,6 +48,19 @@ const stages=computed(()=>data.value?[{label:tr('ຕົ້ນທາງ','ต้�
   <template v-if="data">
    <div class="report-fee-total" data-testid="carrier-freight-total"><small>{{tr('ຄ່າຂົນສົ່ງລວມຈາກ Anousith','ค่าขนส่งรวมจาก Anousith','Total carrier freight')}}</small><strong>{{money(data.report.originFeeKip==null||data.report.destinationFeeKip==null?null:data.report.originFeeKip+data.report.destinationFeeKip)}}</strong><small>{{tr('ຕາມລາຍງານ Anousith · ບໍ່ແມ່ນລາຍຈ່າຍຮ້ານທັງໝົດ','ตามรายงาน Anousith · ไม่ใช่ต้นทุนร้านทั้งหมด','From the carrier report · not all shop expense')}}</small></div>
    <dl class="report-fees"><dt>{{tr('ຄ່າບໍລິການຕົ້ນທາງ','ค่าบริการต้นทาง','Origin service fee')}}</dt><dd>{{money(data.report.originFeeKip)}}</dd><dt>{{tr('ຄ່າບໍລິການປາຍທາງ','ค่าบริการปลายทาง','Destination service fee')}}</dt><dd>{{money(data.report.destinationFeeKip)}}</dd></dl>
+   <details v-if="data.nonCodFees" class="report-stages-details" data-testid="non-cod-freight-evidence">
+    <summary>{{tr('ແຍກຄ່າຝາກ COD / ບໍ່ COD','แยกค่าฝาก COD / ไม่ใช่ COD','COD / non-COD fee breakdown')}}</summary>
+    <dl class="report-fees">
+     <dt>COD · {{count(data.nonCodFees.codCount)}}</dt><dd>{{money(data.nonCodFees.codKnownFeeCount?data.nonCodFees.codPackageFeeKip:null)}}</dd>
+     <dt>{{tr('ບໍ່ແມ່ນ COD','ไม่ใช่ COD','Non-COD')}} · {{count(data.nonCodFees.count)}}</dt><dd>{{money(data.nonCodFees.knownFeeCount?data.nonCodFees.packageFeeKip:null)}}</dd>
+     <dt>{{tr('ບໍ່ COD · ຈ່າຍຕົ້ນທາງ','ไม่ใช่ COD · จ่ายต้นทาง','Non-COD · origin fee')}}</dt><dd>{{money(data.nonCodFees.knownFeeCount?data.nonCodFees.originFeeKip:null)}}</dd>
+     <dt>{{tr('ບໍ່ COD · ຈ່າຍປາຍທາງ','ไม่ใช่ COD · จ่ายปลายทาง','Non-COD · destination fee')}}</dt><dd>{{money(data.nonCodFees.knownFeeCount?data.nonCodFees.destinationFeeKip:null)}}</dd>
+     <dt v-if="data.nonCodFees.unknownPayerFeeKip">{{tr('ລໍກວດຜູ້ຈ່າຍ','รอตรวจผู้จ่าย','Payer unverified')}}</dt><dd v-if="data.nonCodFees.unknownPayerFeeKip">{{money(data.nonCodFees.unknownPayerFeeKip)}}</dd>
+    </dl>
+    <small>{{tr('ອ້າງອີງບິນ Sync ຕາມວັນຝາກ','อ้างอิงบิลซิงค์ตามวันฝาก','Synced bill reference by acceptance date')}} · {{data.nonCodFees.knownFeeCount+data.nonCodFees.codKnownFeeCount}}/{{data.nonCodFees.count+data.nonCodFees.codCount}} · {{tr('ບໍ່ບວກໃສ່ຍອດລວມຊ້ຳ','ไม่บวกซ้ำในยอดรวม','Do not add to total again')}}</small>
+    <small v-if="!data.nonCodFees.partial&&!data.nonCodFees.unknownFeeCount&&data.nonCodFees.codKnownFeeCount===data.nonCodFees.codCount&&data.report.originFeeKip!==null&&data.report.destinationFeeKip!==null&&data.nonCodFees.packageFeeKip+data.nonCodFees.codPackageFeeKip===data.report.originFeeKip+data.report.destinationFeeKip">{{tr('ຍອດລວມກົງກັບ Anousith','ยอดรวมตรงกับ Anousith','Total agrees with Anousith')}}</small>
+    <small v-if="data.nonCodFees.partial||data.nonCodFees.unknownFeeCount||data.nonCodFees.codKnownFeeCount!==data.nonCodFees.codCount">{{tr('ຂໍ້ມູນຍັງບໍ່ຄົບ','ข้อมูลยังไม่ครบ','Incomplete evidence')}}</small>
+   </details>
    <details v-if="data.destinationFees" class="report-stages-details" data-testid="destination-fee-evidence" open>
     <summary>{{tr('ຄ່າປາຍທາງແລະຍອດຫັກ COD','ค่าปลายทางและยอดหัก COD','Destination fees and COD reductions')}}</summary>
     <dl class="report-fees">

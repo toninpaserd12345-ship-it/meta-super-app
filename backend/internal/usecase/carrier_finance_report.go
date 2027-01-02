@@ -16,6 +16,7 @@ type CarrierFinanceReport struct {
 	Report          carrier.FinanceReport      `json:"report"`
 	COD             *CarrierCODSummary         `json:"cod,omitempty"`
 	CODUnavailable  bool                       `json:"codUnavailable,omitempty"`
+	NonCODFees      *NonCODFeeReference        `json:"nonCodFees,omitempty"`
 	DestinationFees *DestinationFeeEvidence    `json:"destinationFees,omitempty"`
 	ReturnedParcels *CarrierReturnFeeReference `json:"returnedParcels,omitempty"`
 	From            string                     `json:"from"`
@@ -72,19 +73,22 @@ func (u *Anousith) FinanceReport(ctx context.Context, a string, from, through ti
 		// Cached verified carrier bills are reference evidence, not an additional expense.
 		var returns *CarrierReturnFeeReference
 		var destinationFees *DestinationFeeEvidence
+		var nonCODFees *NonCODFeeReference
 		registerCtx, cancelRegister := financeOptionalContext(ctx, 2*time.Second, time.Second)
 		if register, err := u.CarrierRegister(registerCtx, a); err == nil {
 			v := summarizeCarrierReturnFees(register, from, through)
 			returns = &v
 			fees := summarizeDestinationFees(register, from, through)
 			destinationFees = &fees
+			nonCOD := summarizeNonCODFees(register, from, through)
+			nonCODFees = &nonCOD
 		}
 		cancelRegister()
 		var current db.AnousithConnection
 		if e := g.Where("account_id=? AND revision=? AND merchant=? AND ciphertext IS NOT NULL", a, c.Revision, c.Merchant).Take(&current).Error; e != nil {
 			return nil, carrier.Unauthorized
 		}
-		return CarrierFinanceReport{Report: report, COD: cod, CODUnavailable: codErr != nil, ReturnedParcels: returns, DestinationFees: destinationFees, From: from.Format(time.DateOnly), Through: through.Format(time.DateOnly), CheckedAt: time.Now()}, nil
+		return CarrierFinanceReport{Report: report, COD: cod, CODUnavailable: codErr != nil, ReturnedParcels: returns, DestinationFees: destinationFees, NonCODFees: nonCODFees, From: from.Format(time.DateOnly), Through: through.Format(time.DateOnly), CheckedAt: time.Now()}, nil
 	})
 	if e != nil {
 		return CarrierFinanceReport{}, e
