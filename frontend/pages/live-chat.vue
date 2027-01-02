@@ -4,7 +4,7 @@ import {splitChatLinks,singleNativeChatLink} from '~/utils/chat-links'
 import {formatPlainProductPrice} from '~/utils/product-price-text'
 import {displayOrderNotice} from '~/utils/chat-order-notice'
 import {canSubmitComposer,createConversationSendQueue} from '~/utils/chat-composer'
-import {verifiedChatCatalog,explicitChatCode} from '~/utils/chat-catalog'
+import {verifiedChatCatalog,explicitChatCode,chatTeamUserId} from '~/utils/chat-catalog'
 import {businessDateKey,formatBusinessTime} from '~/utils/business-time'
 import {suggestChatOrder} from '~/utils/chat-order-suggestion'
 import {extractChatCart,type CartDraft} from '~/utils/chat-cart-draft'
@@ -332,7 +332,7 @@ const savedPlatform=(id:string)=>{
 }
 const canInviteCustomer=computed(()=>canReply.value&&can('orders:create')&&verifiedProducts.value!==null&&productCatalog.data.value?.warehouseRestricted===false)
 const teamMembers=computed(()=>(verifiedTeam.value||[]).map((m:any)=>({
- id:m.userId||m.id,name:m.user?.name||m.name||m.user?.email||m.email||'Staff',email:m.user?.email||m.email||'',role:m.role||'member'
+ id:chatTeamUserId(m),name:m.user?.name||m.name||m.user?.email||m.email||'Staff',email:m.user?.email||m.email||'',role:m.role||'member'
 })))
 
 const replySetsDialog = ref(false)
@@ -1881,12 +1881,13 @@ const formatTime = (ts: string) => {
           <!-- Quick Order Button -->
           <button
             type="button"
-            v-if="canOrder" class="action-btn-order" :disabled="!quickRecoveryReady||!!pendingQuickOrder||submittingOrder"
+            v-if="canOrder" class="action-btn-order" :class="{'has-chat-draft':!!chatOrderSuggestion}" :disabled="!quickRecoveryReady||!!pendingQuickOrder||submittingOrder"
             @click="quickOrderDialog = true"
-            :title="l({lo:'ສ້າງອໍເດີດ່ວນ (Order)',th:'สร้างออเดอร์ด่วน (Order)',en:'Quick Order'})"
+            :title="chatOrderSuggestion?l({lo:'ຮ່າງອໍເດີຈາກແຊັດ',th:'ร่างออเดอร์จากแชต',en:'Order draft from chat'}):l({lo:'ສ້າງອໍເດີດ່ວນ (Order)',th:'สร้างออเดอร์ด่วน (Order)',en:'Quick Order'})"
+            :aria-label="chatOrderSuggestion?l({lo:'ກວດຮ່າງອໍເດີຈາກແຊັດ',th:'ตรวจร่างออเดอร์จากแชต',en:'Review chat order draft'}):l({lo:'ສ້າງອໍເດີ',th:'สร้างออเดอร์',en:'Create order'})"
           >
-            <v-icon icon="mdi-cart-plus" size="14" class="mr-1"/>
-            <span>{{ l({lo:'ສ້າງອໍເດີ',th:'สร้างออเดอร์',en:'Order'}) }}</span>
+            <v-icon :icon="chatOrderSuggestion?'mdi-clipboard-text-outline':'mdi-cart-plus'" size="14" class="mr-1"/>
+            <span>{{ chatOrderSuggestion?l({lo:'ຮ່າງອໍເດີ',th:'ร่างออเดอร์',en:'Draft'}):l({lo:'ສ້າງອໍເດີ',th:'สร้างออเดอร์',en:'Order'}) }}</span>
           </button>
 
           <div class="mobile-chat-more">
@@ -1917,7 +1918,7 @@ const formatTime = (ts: string) => {
         <span class="bill-link-label">{{l({lo:'ເບິ່ງບິນ',th:'ดูบิล',en:'View bill'})}}</span><v-icon icon="mdi-chevron-right" size="17"/>
       </NuxtLink>
       <button v-if="canOrder&&chatOrderSuggestion&&!pendingQuickOrder&&quickRecoveryReady&&!submittingOrder" type="button" data-testid="chat-order-suggestion" class="linked-order chat-order-suggestion" @click="quickOrderDialog=true">
-        <v-icon icon="mdi-clipboard-text-outline" size="20"/><span><strong>{{l({lo:'ຮ່າງອໍເດີຈາກແຊັດ',th:'ร่างออเดอร์จากแชต',en:'Order draft from chat'})}}</strong><small>{{chatCartSuggestion?.reason==='review'?chatCartSuggestion.items.length+' '+l({lo:'ລາຍການ',th:'รายการ',en:'items'})+' · '+chatCartSuggestion.items.reduce((n,item)=>n+item.quantity,0)+' '+l({lo:'ຊິ້ນ',th:'ชิ้น',en:'pieces'}):chatCartSuggestion?.reason==='ambiguous'?l({lo:'ກວດລາຍການຈາກແຊັດ',th:'ตรวจรายการจากแชต',en:'Review chat items'}):[chatOrderSuggestion.productName,chatOrderSuggestion.color,chatOrderSuggestion.size,chatOrderSuggestion.quantity?'× '+chatOrderSuggestion.quantity:''].filter(Boolean).join(' · ')||l({lo:'ຂໍ້ມູນຜູ້ຮັບ',th:'ข้อมูลผู้รับ',en:'Recipient details'})}}</small></span><span class="bill-link-label">{{l({lo:'ກວດ',th:'ตรวจสอบ',en:'Review'})}}</span><v-icon icon="mdi-chevron-right" size="18"/>
+        <v-icon icon="mdi-clipboard-text-outline" size="20"/><span><strong>{{l({lo:'ຮ່າງອໍເດີຈາກແຊັດ',th:'ร่างออเดอร์จากแชต',en:'Order draft from chat'})}}</strong><small>{{chatCartSuggestion?.reason==='review'?chatCartSuggestion.items.length+' '+l({lo:'ລາຍການ',th:'รายการ',en:'items'})+' · '+chatCartSuggestion.items.reduce((n,item)=>n+item.quantity,0)+' '+l({lo:'ຊິ້ນ',th:'ชิ้น',en:'pieces'}):chatCartSuggestion?.reason==='ambiguous'?l({lo:'ກວດລາຍການຈາກແຊັດ',th:'ตรวจรายการจากแชต',en:'Review chat items'}):[chatOrderSuggestion.productName,chatOrderSuggestion.color,chatOrderSuggestion.size,chatOrderSuggestion.quantity?'× '+chatOrderSuggestion.quantity:''].filter(Boolean).join(' · ')||(chatOrderSuggestion.phoneUncertain?l({lo:'ກວດເບີໂທ ແລະສິນຄ້າ',th:'ตรวจเบอร์โทรและสินค้า',en:'Review phone and items'}):l({lo:'ຂໍ້ມູນຍັງບໍ່ຄົບ',th:'ข้อมูลยังไม่ครบ',en:'Missing details'}))}}</small></span><span class="bill-link-label">{{l({lo:'ກວດ',th:'ตรวจสอบ',en:'Review'})}}</span><v-icon icon="mdi-chevron-right" size="18"/>
       </button>
       <div v-if="chatIntent&&canReply&&!(chatIntent.kind==='purchase'&&chatOrderSuggestion)" class="linked-order chat-intent" data-testid="chat-intent" :data-intent="chatIntent.kind">
         <v-icon icon="mdi-message-text-outline" size="19"/><span class="intent-description"><strong>{{l(intentLabels[chatIntent.kind])}}</strong><small v-if="intentQuote">{{intentQuote}}</small><small v-else-if="chatIntent.productName">{{chatIntent.productName}}</small></span>
@@ -2493,6 +2494,7 @@ const formatTime = (ts: string) => {
           <h3>{{l({lo:'ການຈັດສົ່ງ',th:'การจัดส่ง',en:'Delivery'})}}</h3>
           <label>{{l({lo:'ຜູ້ຮັບ',th:'ผู้รับ',en:'Recipient'})}}<input v-model.trim="recipient.name" maxlength="255"></label>
           <label>{{l({lo:'ເບີໂທ',th:'เบอร์โทร',en:'Phone'})}}<input v-model.trim="recipient.phone" type="tel" maxlength="50"></label>
+          <small v-if="appliedChatSuggestion?.phoneUncertain&&!recipient.phone" role="status" data-testid="chat-phone-review">{{l({lo:'ເບີໂທໃນແຊັດບໍ່ຊັດ · ກວດຄືນກ່ອນຢືນຢັນ',th:'เบอร์ในแชตไม่ถูกต้องหรือไม่ชัดเจน · โปรดตรวจสอบ',en:'Phone in chat is invalid or ambiguous · please check'})}}</small>
             <label>{{l({lo:'ວິທີຮັບສິນຄ້າ',th:'ขนส่ง',en:'Delivery method'})}}<select v-model="quickOrderForm.deliveryCourier" :aria-label="l({lo:'ບໍລິສັດຂົນສົ່ງ',th:'บริษัทขนส่ง',en:'Delivery method'})" class="order-select">
                 <option disabled value="">{{l({lo:'ເລືອກຂົນສົ່ງ',th:'เลือกขนส่ง',en:'Choose delivery method'})}}</option><option v-for="carrier in shippingChoices" :key="carrier.value" :value="carrier.value">{{carrier.label}}</option>
               </select></label>
@@ -4439,6 +4441,7 @@ const formatTime = (ts: string) => {
 .chat-main .message-bubble.system-event{align-self:center;align-items:center;max-width:94%;margin:8px 0;padding:0}.chat-main .message-bubble.system-event .bubble-content{color:var(--color-text-secondary);background:var(--color-surface-soft,#f2f4f7);border:1px solid var(--color-border-subtle,#dce2ea);font-size:12px;line-height:1.5;text-align:center;padding:5px 10px;border-radius:10px}.chat-main .message-bubble.system-event .bubble-time{display:none}
 .draft-inbound-review{border:1px solid #e3c687;background:#fff9eb;border-radius:12px;padding:12px;margin:8px 0;color:#7b4910}.draft-inbound-review strong{display:flex;align-items:center;gap:4px}.draft-inbound-list{max-height:135px;overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere}.draft-inbound-list p{margin:8px 0}.draft-inbound-review button{min-height:44px;font-weight:700;color:#174e98}
 .chat-intent{flex:none;gap:8px}.intent-description{flex:1;min-width:0}.intent-description strong,.intent-description small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.intent-description small{font-weight:400}.intent-quote{min-height:36px;white-space:nowrap;font-weight:700}.intent-quote:disabled{opacity:.45}
+.action-btn-order.has-chat-draft{position:relative;background:#ecfdf5;color:#087c55;border-color:#a7f3d0}.action-btn-order.has-chat-draft::after{content:"";position:absolute;right:4px;top:4px;width:8px;height:8px;border:1px solid white;border-radius:50%;background:#0c9b64}
 .chat-order-suggestion{min-height:44px;flex:none;display:flex;align-items:center;text-align:left;gap:8px}.chat-order-suggestion>span:nth-child(2){flex:1;min-width:0}.chat-order-suggestion strong,.chat-order-suggestion small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chat-order-suggestion small{font-weight:400}
 </style>
 

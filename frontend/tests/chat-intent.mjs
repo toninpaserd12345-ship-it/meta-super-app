@@ -27,3 +27,5 @@ assert.equal(classifyChatIntent([m('โอนแล้ว',{timestamp:String(now
 assert.equal(classifyChatIntent([m('P002 ราคา'),m('answered',{inbound:false,timestamp:String(now)})],p,'',now),null)
 assert.equal(classifyChatIntent([m('P002 ราคา',{timestamp:String(now-3600000)})],p,'',now),null)
 console.log('PASS intent classification, verified variant price, explicit/referral product, unanswered-only, no image payment assertion')
+assert.equal(classifyChatIntent([m('ສະບາຍດີ',{timestamp:String(now-3000)}),m('ສັ່ງສິນຄ້າແນ່',{timestamp:String(now-2000)}),m('123456789')],p,'',now).kind,'purchase')
+console.log('PASS greeting and trailing phone do not hide purchase intent')

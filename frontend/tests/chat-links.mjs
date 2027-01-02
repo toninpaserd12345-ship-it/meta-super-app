@@ -115,3 +115,13 @@ assert.match(liveChat,/codeCatalogUnavailable\.value&&explicitChatCode\(text\)/)
 assert.doesNotMatch(liveChat,/160-xx-xxxxxx|xxx-x-xxxxx-x|META STORE/)
 assert.doesNotMatch(liveChat,/The item is currently in stock|Your order is confirmed and being prepared/)
 console.log('PASS malformed optional chat catalogs fail visibly without crashing, quick-code safety, no fabricated payment or stock/order claims')
+
+const nestedTeam=[{account:{id:'shop'},role:'owner',user:{id:'user-a',name:'QA'}}]
+assert.deepEqual(catalog.verifiedChatCatalog(nestedTeam,'team'),nestedTeam)
+assert.equal(catalog.chatTeamUserId(nestedTeam[0]),'user-a')
+assert.equal(catalog.verifiedChatCatalog([...nestedTeam,{role:'admin',user:{id:'user-a'}}],'team'),null)
+assert.equal(catalog.verifiedChatCatalog([{role:'owner',user:null}],'team'),null)
+console.log('PASS actual nested team API contract uses user identity, rejects duplicate or malformed users')
+assert.match(liveChat,/has-chat-draft.*chatOrderSuggestion/)
+assert.match(liveChat,/Review chat order draft/)
+console.log('PASS draft attention indicator stays within header order control while keyboard open')

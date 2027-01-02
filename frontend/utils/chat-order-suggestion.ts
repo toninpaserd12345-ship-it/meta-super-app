@@ -86,14 +86,18 @@ export function suggestChatOrder(messages:DraftMessage[],products:CatalogProduct
  // Questions, negative/correction wording and multiple conflicting facts are
  // not a confirmed selection. Keep manual entry available.
  if(!lines.length||/[?？]|ບໍ່ເອົາ|ຍົກເລີກ|ປ່ຽນ|ไม่เอา|ยกเลิก|เปลี่ยน|\bcancel\b|\bchange\b/iu.test(text))return null
+ const purchaseRequested=lines.some(line=>/^(?:ຂໍສັ່ງ|ສັ່ງ|ເອົາ|ขอสั่ง|สั่ง|เอา|ซื้อ|i want\b|order\b|take\b)/iu.test(line)&&!/ແນວໃດ|ເທົ່າໃດ|ທໍ່ໃດ|ລາຄາ|วิธี|อย่างไร|เท่าไหร่|ราคา|how\b/iu.test(line))
  const requested=labelled(lines,'ສິນຄ້າ|สินค้า|product|sku')
  const found=products.filter(p=>requested.length?requested.some(x=>normalize(x)===normalize(p.name)||normalize(x)===normalize(p.code||'')):matches(text,p.name)||!!p.code&&matches(text,p.code))
  const name=labelled(lines,'ຊື່(?:ຜູ້ຮັບ)?|ชื่อ(?:ผู้รับ)?|receiver|recipient|name',true)
- const phones=unique(lines.flatMap(line=>{
+ const phoneCandidates=unique(lines.flatMap(line=>{
   const value=line.match(/^(?:ເບີ(?:ໂທ)?|ໂທ|เบอร์(?:โทร)?|โทร|phone|tel)\s*[:：=]?\s*(.+)$/iu)?.[1]||line
   const compact=value.replace(/[\s()-]/g,'')
-  return /^(?:\+856|00856|856|0)?(?:20\d{8}|30\d{7})$/.test(compact)||/^\d{8}$/.test(compact)&&(value!==line||name.length===1)?[compact]:[]
+  return /^(?:\+856|00856|856|0)?(?:20\d{8}|30\d{7})$/.test(compact)||/^\d{8}$/.test(compact)&&(value!==line||name.length===1||purchaseRequested)||/^\+?\d{7,15}$/.test(compact)&&(value!==line||purchaseRequested)?[compact]:[]
  }))
+ const phones=phoneCandidates.filter(value=>/^(?:\+856|00856|856|0)?(?:20\d{8}|30\d{7})$/.test(value)||/^\d{8}$/.test(value))
+ const phoneUncertain=phoneCandidates.length>1||phoneCandidates.length>phones.length
+
  const branch=unique([...labelled(lines,'ສາຂາ(?:ປາຍທາງ)?|สาขา(?:ปลายทาง)?|branch',true),...lines.filter(x=>/^FCS-[A-Z]+-\d+$/i.test(x))])
  const address=labelled(lines,'ທີ່ຢູ່|ที่อยู่|address',true)
  const districts=labelled(lines,"ເມືອງ|เมือง|อำเภอ|district",true)
@@ -109,7 +113,7 @@ export function suggestChatOrder(messages:DraftMessage[],products:CatalogProduct
  const color=product?pick(options(product.colors),colors):''
  const size=product?pick(options(product.sizes),sizes):''
  const quantity=qty.length===1&&/^\d{1,3}$/.test(qty[0]!)&&Number(qty[0])>0?Number(qty[0]):0
- const hasEvidence=!!(product&&(found.length||color||size||quantity))||found.length>1||branch.length>0||address.length>0||phones.length===1
+ const hasEvidence=!!(product&&(found.length||color||size||quantity))||found.length>1||branch.length>0||address.length>0||phones.length===1||phoneUncertain||purchaseRequested
  if(!hasEvidence)return null
- return {productId:product?.id||'',productName:product?.name||'',color,size,quantity,name:name.length===1?name[0]!:'',phone:phones.length===1?phones[0]!:'',branch:branch.length===1?branch[0]!:'',district:districts.length===1?districts[0]!:'',province:provinces.length===1?provinces[0]!:'',regionUncertain:districts.length>1||provinces.length>1,address:address.length===1?address[0]!:'',branchUncertain:branch.length>1,phoneUncertain:phones.length>1,nameUncertain:name.length>1,productUncertain:found.length>1||requested.length>1,sourceId:recent.at(-1)?.id||'',sourceTime:recent.length?time(recent.at(-1)!.timestamp):0}
+ return {productId:product?.id||'',productName:product?.name||'',color,size,quantity,name:name.length===1?name[0]!:'',phone:phones.length===1&&!phoneUncertain?phones[0]!:'',branch:branch.length===1?branch[0]!:'',district:districts.length===1?districts[0]!:'',province:provinces.length===1?provinces[0]!:'',regionUncertain:districts.length>1||provinces.length>1,address:address.length===1?address[0]!:'',branchUncertain:branch.length>1,phoneUncertain,nameUncertain:name.length>1,productUncertain:found.length>1||requested.length>1,sourceId:recent.at(-1)?.id||'',sourceTime:recent.length?time(recent.at(-1)!.timestamp):0}
 }

@@ -57,7 +57,7 @@ export function classifyChatIntent(messages:IntentMessage[],products:IntentProdu
   kind=payment.test(text+' '+caption)?'payment':'attachment'
  }else{
   const classify=(s:string):ChatIntentKind|undefined=>cancel.test(s)?'cancel':change.test(s)?'change':complaint.test(s)?'complaint':tracking.test(s)?'tracking':shipping.test(s)?'shipping_fee':payment.test(s)?'payment':price.test(s)?'price':stock.test(s)?'stock':purchase.test(s)&&!/[?？]/u.test(s)?'purchase':undefined
-  kind=classify(last)||classify(text)
+  kind=classify(last)||unanswered.slice().reverse().filter(m=>m.type==='text').map(m=>classify(normalize(m.message))).find(Boolean)||classify(text)
  }
  if(!kind)return null
  const result:ChatIntent={kind,sourceId:latest.id}
