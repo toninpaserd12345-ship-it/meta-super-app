@@ -426,19 +426,12 @@ func (h *Handler) staffCommission(c fiber.Ctx) error {
 
 func (h *Handler) customerOverview(c fiber.Ctx) error {
 	c.Set("Cache-Control", "private, no-store")
-	result, e := h.Orders.CustomerOverview(c.Context(), c.Locals("accountID").(string), c.Query("from"), c.Query("through"))
+	result, e := h.Orders.CustomerOverview(c.Context(), c.Locals("accountID").(string), c.Query("from"), c.Query("through"), accountCan(c, "analytics:read"))
 	if errors.Is(e, usecase.ErrHistoryPhone) {
 		return c.SendStatus(400)
 	}
 	if e != nil {
 		return fail(c, 500, "customers_unavailable", "Customer summary unavailable.")
-	}
-	// Cash detail is sensitive; operational staff can see counts without money evidence.
-	if !accountCan(c, "analytics:read") {
-		for i := range result.Rows {
-			result.Rows[i].RecordedReceiptsMinor = 0
-			result.Rows[i].RecordedCODNetLAK = 0
-		}
 	}
 	return c.JSON(result)
 }

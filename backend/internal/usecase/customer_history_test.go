@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 	"os"
 	"testing"
+	"time"
 )
 
 func TestHistoryPhoneAliases(t *testing.T) {
@@ -17,7 +18,7 @@ func TestHistoryPhoneAliases(t *testing.T) {
 			t.Fatalf("aliases %q %+v", p, a)
 		}
 	}
-	if len(historyPhoneAliases("12")) != 0 || len(historyPhoneAliases("00000000")) != 0 {
+	if len(historyPhoneAliases("12")) != 0 || len(historyPhoneAliases("00000000")) != 0 || len(historyPhoneAliases("02000000000")) != 0 || len(historyPhoneAliases("+8562000000000")) != 0 {
 		t.Fatal("invalid phone accepted")
 	}
 }
@@ -63,5 +64,24 @@ func TestCustomerHistoryDB(t *testing.T) {
 	result, e = u.CustomerHistory(context.Background(), uuid.NewString(), "12345678", 0)
 	if e != nil || result.Total != 0 {
 		t.Fatal("tenant isolation", e)
+	}
+	day := time.Now().In(ownerZone).Format(time.DateOnly)
+	contacts, e := u.CustomerOverview(context.Background(), a, day, day, false)
+	if e != nil || len(contacts.Rows) != 2 {
+		t.Fatalf("contacts %+v %v", contacts, e)
+	}
+	for _, r := range contacts.Rows {
+		if r.RecordedReceiptsMinor != nil || r.RecordedCODNetLAK != nil {
+			t.Fatal("unauthorized cash disclosed")
+		}
+	}
+	contacts, e = u.CustomerOverview(context.Background(), a, day, day, true)
+	if e != nil || len(contacts.Rows) != 2 {
+		t.Fatalf("owner contacts %+v %v", contacts, e)
+	}
+	for _, r := range contacts.Rows {
+		if r.Phone == "12345678" && (r.RecordedCODNetLAK == nil || *r.RecordedCODNetLAK != 200 || r.RecordedReceiptsMinor == nil || *r.RecordedReceiptsMinor != 0) {
+			t.Fatalf("owner finance: %+v", r)
+		}
 	}
 }

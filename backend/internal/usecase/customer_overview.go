@@ -16,8 +16,8 @@ type CustomerContactSummary struct {
 	Returned              int       `json:"returned"`
 	Pending               int       `json:"pending"`
 	OrderedTotal          float64   `json:"orderedTotal"`
-	RecordedReceiptsMinor int64     `json:"recordedReceiptsMinor"`
-	RecordedCODNetLAK     int64     `json:"recordedCodNetLak"`
+	RecordedReceiptsMinor *int64    `json:"recordedReceiptsMinor,omitempty"`
+	RecordedCODNetLAK     *int64    `json:"recordedCodNetLak,omitempty"`
 	LastOrderAt           time.Time `json:"lastOrderAt"`
 	Channels              []string  `json:"channels"`
 }
@@ -30,7 +30,7 @@ type CustomerOverview struct {
 
 // Contact groups by exact normalized phone and currency, not an identity merge.
 // The date range is an order cohort, not actual payment dates.
-func (u *Orders) CustomerOverview(ctx context.Context, a, from, through string) (CustomerOverview, error) {
+func (u *Orders) CustomerOverview(ctx context.Context, a, from, through string, includeFinance ...bool) (CustomerOverview, error) {
 	result := CustomerOverview{Rows: []CustomerContactSummary{}, From: from, Through: through, Complete: true}
 	zone := time.FixedZone("ICT", 7*3600)
 	st, e := time.ParseInLocation(time.DateOnly, from, zone)
@@ -42,9 +42,14 @@ func (u *Orders) CustomerOverview(ctx context.Context, a, from, through string) 
 		return result, ErrHistoryPhone
 	}
 	end = end.AddDate(0, 0, 1)
+	scope, e := requestWarehouseScope(ctx, u.db, a, false)
+	if e != nil {
+		return result, e
+	}
+	finance := len(includeFinance) > 0 && includeFinance[0] && !scope.Restricted
 	g := u.db.WithContext(ctx)
 	var orders []db.OrderModel
-	if e = g.Select("id,customer_name,customer_phone,customer_platform,origin,currency,total_amount,fulfillment_status,payment_status,cod_recorded_net_lak,created_at").Where("account_id=? AND created_at>=? AND created_at<?", a, st, end).Order("created_at DESC,id DESC").Limit(10001).Find(&orders).Error; e != nil {
+	if e = scope.Apply(g.Model(&db.OrderModel{}), "", "warehouse_id").Select("id,customer_name,customer_phone,customer_platform,origin,currency,total_amount,fulfillment_status,payment_status,cod_recorded_net_lak,created_at").Where("account_id=? AND created_at>=? AND created_at<?", a, st, end).Order("created_at DESC,id DESC").Limit(10001).Find(&orders).Error; e != nil {
 		return result, e
 	}
 	if len(orders) > 10000 {
@@ -56,7 +61,7 @@ func (u *Orders) CustomerOverview(ctx context.Context, a, from, through string) 
 		ids = append(ids, o.ID)
 	}
 	paid := map[string]int64{}
-	if len(ids) > 0 {
+	if finance && len(ids) > 0 {
 		var money []struct {
 			OrderID string
 			Kind    string
@@ -97,8 +102,20 @@ func (u *Orders) CustomerOverview(ctx context.Context, a, from, through string) 
 		if o.FulfillmentStatus != "cancelled" && o.FulfillmentStatus != "returned" && o.PaymentStatus != "refunded" {
 			r.OrderedTotal += o.TotalAmount
 		}
-		r.RecordedReceiptsMinor += paid[o.ID]
-		r.RecordedCODNetLAK += o.CODRecordedNetLAK
+		if finance {
+			if r.RecordedReceiptsMinor == nil {
+				v := int64(0)
+				r.RecordedReceiptsMinor = &v
+			}
+			*r.RecordedReceiptsMinor += paid[o.ID]
+			if o.Currency == "LAK" {
+				if r.RecordedCODNetLAK == nil {
+					v := int64(0)
+					r.RecordedCODNetLAK = &v
+				}
+				*r.RecordedCODNetLAK += o.CODRecordedNetLAK
+			}
+		}
 		channel := o.CustomerPlatform
 		if channel == "" {
 			channel = o.Origin

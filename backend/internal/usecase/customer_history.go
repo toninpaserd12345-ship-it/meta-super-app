@@ -44,6 +44,9 @@ func historyPhoneAliases(phone string) []string {
 		typ, number = "30", n
 	}
 	if typ != "" && subscriberPhone.MatchString(number) {
+		if !hasNonZero.MatchString(number) {
+			return nil
+		}
 		return []string{number, typ + number, "0" + typ + number, "856" + typ + number, "00856" + typ + number}
 	}
 	return []string{strings.TrimPrefix(n, "+")}
