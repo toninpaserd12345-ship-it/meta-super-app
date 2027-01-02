@@ -8,6 +8,8 @@ import {verifiedChatCatalog,explicitChatCode} from '~/utils/chat-catalog'
 import {businessDateKey,formatBusinessTime} from '~/utils/business-time'
 import {suggestChatOrder} from '~/utils/chat-order-suggestion'
 import {extractChatCart,type CartDraft} from '~/utils/chat-cart-draft'
+import {classifyChatIntent,type ChatIntentKind} from '~/utils/chat-intent'
+import {createScopedComposerDrafts} from '~/utils/chat-draft-scope'
 import {initialCheckoutVariant} from '~/utils/checkout-variant'
 import {checkoutErrorCode} from '~/utils/pos-recovery'
 import {clearRejectedManual} from '~/utils/manual-order-recovery'
@@ -199,6 +201,11 @@ const { locale, l } = useLocale()
 const {mobile:mobileInbox}=useDisplay({mobileBreakpoint:641})
 const { user, can, activeAccount } = useAuth()
 const canReply=computed(()=>can('pages:connect')||can('chat:send'))
+const composerDrafts=createScopedComposerDrafts()
+watch(()=>[activeAccount.value?.id||'',String(user.value?.id||''),activeSender.value||''] as const,([workspace,actor,conversation])=>{
+  inputMessage.value=composerDrafts.switchConversation({workspace,actor,conversation},inputMessage.value)
+},{immediate:true,flush:'sync'})
+onBeforeUnmount(()=>composerDrafts.clear())
 if(!can('pages:read')&&!can('chat:read'))throw createError({statusCode:403})
 watch(()=>[activeAccount.value?.id,user.value?.id],()=>{if(import.meta.client)resetWaMedia()})
 const liveConnected = ref(false)
@@ -594,6 +601,28 @@ const joinsMessage = (a?:ChatMessage,b?:ChatMessage) => {
 const draftConsumed=ref<Record<string,number>>({})
 const chatOrderSuggestion=computed(()=>activeSender.value&&verifiedProducts.value?suggestChatOrder(activeChatMessages.value,verifiedProducts.value,Date.now(),draftConsumed.value[activeSender.value]||0,leads.value[activeSender.value]?.sourceType==="ad"?leads.value[activeSender.value]?.productId||"":""):null)
 const chatCartSuggestion=computed(()=>activeSender.value&&verifiedProducts.value&&chatOrderSuggestion.value?extractChatCart(activeChatMessages.value,verifiedProducts.value,Date.now(),draftConsumed.value[activeSender.value]||0):null)
+const chatIntent=computed(()=>activeSender.value?classifyChatIntent(activeChatMessages.value,verifiedProducts.value||[],leads.value[activeSender.value]?.sourceType==='ad'?leads.value[activeSender.value]?.productId||'':''):null)
+const intentLabels:Record<ChatIntentKind,{lo:string;th:string;en:string}>={
+ price:{lo:'ຖາມລາຄາ',th:'ถามราคา',en:'Price inquiry'},
+ stock:{lo:'ກວດ Stock',th:'ตรวจสต็อก',en:'Stock inquiry'},
+ purchase:{lo:'ສົນໃຈສັ່ງ',th:'สนใจสั่งซื้อ',en:'Purchase intent'},
+ change:{lo:'ຂໍແກ້ໄຂອໍເດີ',th:'ขอแก้ไขออเดอร์',en:'Order change'},
+ cancel:{lo:'ຂໍຍົກເລີກ',th:'ขอยกเลิก',en:'Cancellation request'},
+ tracking:{lo:'ກວດ Tracking',th:'ตรวจ Tracking',en:'Tracking inquiry'},
+ shipping_fee:{lo:'ຖາມຄ່າສົ່ງ',th:'ถามค่าส่ง',en:'Shipping fee inquiry'},
+ payment:{lo:'ກວດຫຼັກຖານເງິນກ່ອນ',th:'ตรวจหลักฐานการชำระเงิน',en:'Verify payment evidence'},
+ complaint:{lo:'ລູກຄ້າແຈ້ງບັນຫາ',th:'ลูกค้าแจ้งปัญหา',en:'Customer issue'},
+ attachment:{lo:'ກວດຮູບ ຫຼື ໄຟລ໌',th:'ตรวจรูปหรือไฟล์',en:'Review attachment'}
+}
+const intentQuote=computed(()=>{
+ const info=chatIntent.value
+ if(info?.kind!=='price'||info.price===undefined||!info.currency||!info.productName)return ''
+ return info.productName+' · '+l({lo:'ລາຄາ',th:'ราคา',en:'Price'})+' '+info.price.toLocaleString('en-US',{maximumFractionDigits:2})+' '+info.currency
+})
+function insertIntentQuote(){
+ if(!canReply.value||!activeSender.value||inputMessage.value.trim()||!intentQuote.value)return
+ inputMessage.value=intentQuote.value;focusComposer()
+}
 const appliedChatCart=ref<CartDraft|null>(null)
 const appliedChatSuggestion=ref<ReturnType<typeof suggestChatOrder>>(null)
 const chatDraftBranch=ref('')
@@ -881,7 +910,10 @@ async function changeQuickStep(step:1|2){
    await quickStock.refresh(quickIds.value,quickWarehouse.value)
   }
   quickStep.value=step;nextTick(()=>quickStepTitle.value?.focus())
- }catch(e:any){orderError.value=e?.data?.error||e?.message||"Stock unavailable"}
+ }catch(e:any){
+  const status=Number(e?.statusCode||e?.response?.status||0)
+  orderError.value=status===409?l({lo:'Stock ປ່ຽນແປງ · ກວດຈຳນວນໃໝ່',th:'สต็อกเปลี่ยนแปลง · ตรวจจำนวนใหม่',en:'Stock changed · check quantities again'}):l({lo:'ຈອງ Stock ບໍ່ສຳເລັດ · ລອງໃໝ່',th:'จองสต็อกไม่สำเร็จ · ลองใหม่',en:'Stock reservation failed · retry'})
+ }
 }
 watch(quickOrderDialog,open=>{if(!open&&!pendingQuickOrder.value){void quickDraft.release();quickOrderForm.reservationId="";quickOrderForm.reservationExpiresAt=""}})
 
@@ -1867,6 +1899,10 @@ const formatTime = (ts: string) => {
       <button v-if="canOrder&&chatOrderSuggestion&&!pendingQuickOrder&&quickRecoveryReady&&!submittingOrder" type="button" data-testid="chat-order-suggestion" class="linked-order chat-order-suggestion" @click="quickOrderDialog=true">
         <v-icon icon="mdi-clipboard-text-outline" size="20"/><span><strong>{{l({lo:'ຮ່າງອໍເດີຈາກແຊັດ',th:'ร่างออเดอร์จากแชต',en:'Order draft from chat'})}}</strong><small>{{chatCartSuggestion?.reason==='review'?chatCartSuggestion.items.length+' '+l({lo:'ລາຍການ',th:'รายการ',en:'items'})+' · '+chatCartSuggestion.items.reduce((n,item)=>n+item.quantity,0)+' '+l({lo:'ຊິ້ນ',th:'ชิ้น',en:'pieces'}):chatCartSuggestion?.reason==='ambiguous'?l({lo:'ກວດລາຍການຈາກແຊັດ',th:'ตรวจรายการจากแชต',en:'Review chat items'}):[chatOrderSuggestion.productName,chatOrderSuggestion.color,chatOrderSuggestion.size,chatOrderSuggestion.quantity?'× '+chatOrderSuggestion.quantity:''].filter(Boolean).join(' · ')||l({lo:'ຂໍ້ມູນຜູ້ຮັບ',th:'ข้อมูลผู้รับ',en:'Recipient details'})}}</small></span><span class="bill-link-label">{{l({lo:'ກວດ',th:'ตรวจสอบ',en:'Review'})}}</span><v-icon icon="mdi-chevron-right" size="18"/>
       </button>
+      <div v-if="chatIntent&&canReply&&!(chatIntent.kind==='purchase'&&chatOrderSuggestion)" class="linked-order chat-intent" data-testid="chat-intent" :data-intent="chatIntent.kind">
+        <v-icon icon="mdi-message-text-outline" size="19"/><span class="intent-description"><strong>{{l(intentLabels[chatIntent.kind])}}</strong><small v-if="intentQuote">{{intentQuote}}</small><small v-else-if="chatIntent.productName">{{chatIntent.productName}}</small></span>
+        <button v-if="intentQuote" type="button" class="intent-quote" data-testid="insert-intent-quote" :disabled="!!inputMessage.trim()" @click="insertIntentQuote">{{l({lo:'ເຕີມຄຳຕອບ',th:'เติมคำตอบ',en:'Use draft'})}}</button>
+      </div>
       <div v-if="statusNotice" class="status-notice-bar">
         <v-icon icon="mdi-check-circle" size="15"/>
         <span>{{ statusNotice }}</span>
@@ -4376,6 +4412,7 @@ const formatTime = (ts: string) => {
 }
 .chat-main .message-bubble .bubble-content.bubble-media{padding:0;background:transparent;border:0}.chat-media-wrapper .message-image{max-width:min(280px,65vw);max-height:260px;width:auto;height:auto;object-fit:contain}.chat-media-wrapper .media-view-btn{width:44px;height:44px;display:grid;place-items:center}.quick-tap-chip{min-height:44px}.quick-tap-chip .chip-text{max-width:180px;overflow:hidden;text-overflow:ellipsis}
 .chat-main .message-bubble.system-event{align-self:center;align-items:center;max-width:94%;margin:8px 0;padding:0}.chat-main .message-bubble.system-event .bubble-content{color:var(--color-text-secondary);background:var(--color-surface-soft,#f2f4f7);border:1px solid var(--color-border-subtle,#dce2ea);font-size:12px;line-height:1.5;text-align:center;padding:5px 10px;border-radius:10px}.chat-main .message-bubble.system-event .bubble-time{display:none}
+.chat-intent{flex:none;gap:8px}.intent-description{flex:1;min-width:0}.intent-description strong,.intent-description small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.intent-description small{font-weight:400}.intent-quote{min-height:36px;white-space:nowrap;font-weight:700}.intent-quote:disabled{opacity:.45}
 .chat-order-suggestion{min-height:44px;flex:none;display:flex;align-items:center;text-align:left;gap:8px}.chat-order-suggestion>span:nth-child(2){flex:1;min-width:0}.chat-order-suggestion strong,.chat-order-suggestion small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chat-order-suggestion small{font-weight:400}
 </style>
 
