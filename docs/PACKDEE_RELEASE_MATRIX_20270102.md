@@ -1,13 +1,13 @@
-# Packdee release readiness — 2027-01-02 13:48 ICT
+# Packdee release readiness — 2027-01-02 13:51 ICT
 
-**Current candidate:** app candidate through Stage62, procurement commit 264d17c and encrypted restore/backup guard d665ef7; local branch, not deployed. Exact full app gate 52/52 (Stage62), separate Stage 54 shell/isolated CMS recovery passed. Production remains FE 20753d8 / BE a4cb46c. **10 of 48 original production acceptance checks were previously verified; 38 remain open.** The gate is not the acceptance count. This matrix consolidates actual evidence and remaining scope rather than treating repeated bug fixes as new acceptance checkpoints. Source: OWNER_RELEASE_CHECKLIST.md, OWNER_LOCAL_QA.md, PACKDEE_SYSTEM_REVIEW_20270102.md stages 1–62. No new production acceptance is asserted.
+**Current candidate:** app candidate through Stage63, procurement commit 264d17c and encrypted restore/backup guard d665ef7; local branch, not deployed. Exact full app gate 52/52 (Stage63), separate Stage 54 shell/isolated CMS recovery passed. Production remains FE 20753d8 / BE a4cb46c. **10 of 48 original production acceptance checks were previously verified; 38 remain open.** The gate is not the acceptance count. This matrix consolidates actual evidence and remaining scope rather than treating repeated bug fixes as new acceptance checkpoints. Source: OWNER_RELEASE_CHECKLIST.md, OWNER_LOCAL_QA.md, PACKDEE_SYSTEM_REVIEW_20270102.md stages 1–63. No new production acceptance is asserted.
 
 Legend: P = previous verified Production checkpoint; D = substantial local Dev or read-only provider evidence, final actual workflow acceptance pending; B = material provider/device/access dependency remains. D does not imply all subcriteria have passed.
 
 | Check | State | Verified evidence and next acceptance |
 |---|---|---|
 | 1.1 Owner overview | D | Stages 1–2,15,17,39–42: actual local revenue/cash/forecast/cost and incomplete evidence. Verify current live real period/date/currency/account/warehouse data after release. |
-| 1.2 Work priorities | D | Stages 1–2,15,24–26: owner priorities, drilldowns, packing and chat navigation tested. Verify all real exception queues with source timestamps. |
+| 1.2 Work priorities | D | Stages 1–2,15,24–26: owner priorities, drilldowns, packing and chat navigation tested. Verify all real exception queues with source timestamps. Stage63 actual verified registry status counts and missing/LOCKED review; overall owner forecast external exclusion discrepancy queued for Stage64. |
 | 1.3 Capital/cash/payables | D | Local procurement and cash reconciliation, working capital projection. Real bank, outstanding COD and complete payables reconciliation remain. |
 | 1.4 Responsive overview | P | Previously verified actual desktop/mobile browser; latest candidate same workflow recheck after release, physical device separate. |
 | 2.1 Multi-account spend | B | Actual selected account verified zero only for specific period; account coverage, native currency and VAT/FX state explicit (14,35–39). Need positive real provider spend/invoice account reconciliation. |

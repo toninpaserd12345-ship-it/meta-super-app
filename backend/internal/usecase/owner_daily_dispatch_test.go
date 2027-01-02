@@ -9,6 +9,9 @@ import (
 
 func TestOwnerDailyDispatchEventsAndCarrierSnapshot(t *testing.T) {
 	g := openOwnerLedgerFixture(t)
+	if e := g.AutoMigrate(&db.AnousithShipment{}); e != nil {
+		t.Fatal(e)
+	}
 	a, foreign := uuid.NewString(), uuid.NewString()
 	today := time.Date(2027, 1, 1, 8, 0, 0, 0, ownerZone)
 	yesterday := today.Add(-24 * time.Hour)
@@ -36,7 +39,13 @@ func TestOwnerDailyDispatchEventsAndCarrierSnapshot(t *testing.T) {
 	four.PaymentStatus = "unpaid"
 	five.CreatedAt = today
 	five.DispatchHandoffAt = &today
-	insertOwnerFixtures(t, g, &one, &two, &three, &four, &five)
+	link := func(o *db.OrderModel) *db.AnousithShipment {
+		o.CarrierMerchant = "123"
+		o.CarrierParcelID = uuid.NewString()
+		return &db.AnousithShipment{AccountID: o.AccountID, OrderID: o.ID, Tracking: o.DeliveryTracking, Merchant: o.CarrierMerchant, CarrierStatus: o.CarrierTrackingStatus}
+	}
+	l2, l4 := link(&two), link(&four)
+	insertOwnerFixtures(t, g, &one, &two, &three, &four, &five, l2, l4)
 	var out OwnerDailyDispatch
 	if e := loadOwnerDailyDispatch(g, a, today, &out); e != nil {
 		t.Fatal(e)
@@ -52,8 +61,20 @@ func TestOwnerDailyDispatchEventsAndCarrierSnapshot(t *testing.T) {
 	returning.CreatedAt = yesterday
 	returning.CarrierSyncState, returning.CarrierTrackingStatus, returning.DeliveryTracking = "synced", "TRANSIT_TO_ORIGIN_BRANCH", "8260000000020"
 	returning.FulfillmentStatus = "shipping"
-	insertOwnerFixtures(t, g, &locked, &returning)
-	if e := loadOwnerDailyDispatch(g, a, today, &out); e != nil || out.CarrierAwaiting != 1 || out.CarrierBranchReceived != 2 || out.CarrierReturning != 1 {
+	lLocked, lReturning := link(&locked), link(&returning)
+	orphan := testCarrierOrder(a)
+	orphan.CreatedAt = yesterday
+	orphan.CarrierSyncState, orphan.CarrierTrackingStatus, orphan.DeliveryTracking = "synced", "COMPLETED", "8260000000021"
+	orphan.FulfillmentStatus = "delivered"
+	orphan.CarrierMerchant = "123"
+	orphan.CarrierParcelID = "missing"
+	history := testCarrierOrder(a)
+	history.CreatedAt = today
+	history.Origin = "carrier_import"
+	history.ExternalImportedAt = &today
+	history.FulfillmentStatus = "delivered"
+	insertOwnerFixtures(t, g, &locked, &returning, lLocked, lReturning, &orphan, &history)
+	if e := loadOwnerDailyDispatch(g, a, today, &out); e != nil || out.CarrierAwaiting != 1 || out.CarrierBranchReceived != 2 || out.CarrierReturning != 1 || out.CarrierReview != 2 || out.CarrierDelivered != 0 || out.NewOrders != 2 {
 		t.Fatalf("exact provider status counts: %+v %v", out, e)
 	}
 	var row db.OrderModel

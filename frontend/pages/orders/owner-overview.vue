@@ -54,7 +54,7 @@ let requestVersion = 0
 type Link = { id: string; number: string }
 type Overview = {
  carrierFollowups?:{days3:number;days5:number;days7:number;returning:number;awaitingBranch?:number;needsReview?:number}
- dailyDispatch?:{date:string;newOrders:number;packedToday:number;sentToday:number;pickupToday:number;awaitPacking:number;packedAwaitingHandoff:number;carrierAwaiting:number;carrierBranchReceived?:number;carrierOrigin:number;carrierTransit:number;carrierDestination:number;carrierDelivered:number;carrierReturning:number}
+ dailyDispatch?:{date:string;newOrders:number;packedToday:number;sentToday:number;pickupToday:number;awaitPacking:number;packedAwaitingHandoff:number;carrierAwaiting:number;carrierBranchReceived?:number;carrierOrigin:number;carrierTransit:number;carrierDestination:number;carrierDelivered:number;carrierReturning:number;carrierReview?:number}
   capital: {stockMinor:number;knownStockUnits:number;unknownStockUnits:number;supplierOutstandingMinor:number;supplierOverdueMinor:number;nextDueDate?:string;codOutstandingLak:number;advanceOutstandingLak?:number;unreadLeadAlerts:number;openOlderThan3Days:number;openOlderCutoff:string}
   funnel?: {rows:{channel:string;conversations:number;convertedConversations:number;orders:number;delivered:number;settled:number}[];unanswered30Days?:number}
   filter: typeof filters
@@ -177,7 +177,7 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
       </section>
       <section v-if="snapshot.dailyDispatch" class="owner-panel" data-testid="carrier-current">
         <header class="owner-section-head"><h2>Anousith · {{tr('ສະຖານະຈິງ','สถานะจริง','Actual carrier status')}}</h2></header>
-        <p class="owner-note">{{tr('ສະຖານະປັດຈຸບັນຂອງ Order ທີ່ Sync ແລ້ວ · ບໍ່ແມ່ນຍອດມື້ນີ້','สถานะปัจจุบันของออเดอร์ที่ซิงค์แล้ว · ไม่ใช่ยอดวันนี้','Current linked-order status · not daily event counts')}}</p>
+        <p class="owner-note">{{tr('ສະຖານະຫຼ້າສຸດທີ່ກວດສອບແລ້ວຂອງ Order · ບໍ່ແມ່ນຍອດມື້ນີ້','สถานะล่าสุดที่ตรวจสอบแล้วของออเดอร์ · ไม่ใช่ยอดวันนี้','Last verified linked-order status · not daily event counts')}}</p>
         <div class="daily-dispatch-metrics">
           <div><strong>{{snapshot.dailyDispatch.carrierAwaiting}}</strong><span>{{tr('ລໍສາຂາຮັບ','รอสาขารับ','Awaiting branch receipt')}}</span></div>
           <div><strong>{{snapshot.dailyDispatch.carrierOrigin}}</strong><span>{{tr('ຕົ້ນທາງຮັບແລ້ວ','ต้นทางรับแล้ว','Origin accepted')}}</span></div>
@@ -185,6 +185,7 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
           <div><strong>{{snapshot.dailyDispatch.carrierDestination}}</strong><span>{{tr('ຮອດປາຍທາງ','ถึงปลายทาง','At destination')}}</span></div>
           <div><strong>{{snapshot.dailyDispatch.carrierDelivered}}</strong><span>{{tr('ສົ່ງສຳເລັດ','ส่งสำเร็จ','Delivered')}}</span></div>
           <div><strong>{{snapshot.dailyDispatch.carrierReturning}}</strong><span>{{tr('ຕີກັບ','ตีกลับ','Returns')}}</span></div>
+          <div v-if="snapshot.dailyDispatch.carrierReview"><strong>{{snapshot.dailyDispatch.carrierReview}}</strong><span>{{tr('ກວດສອບ Sync','ตรวจสอบซิงก์','Verify sync')}}</span></div>
         </div>
 
         <NuxtLink to="/orders/carrier-history">{{tr('ບິນເກົ່າ ແລະ Tracking ທັງໝົດ','บิลเก่าและ Tracking ทั้งหมด','All carrier history')}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
