@@ -10,6 +10,7 @@ import {suggestChatOrder} from '~/utils/chat-order-suggestion'
 import {extractChatCart,type CartDraft} from '~/utils/chat-cart-draft'
 import {classifyChatIntent,type ChatIntentKind} from '~/utils/chat-intent'
 import {createScopedComposerDrafts} from '~/utils/chat-draft-scope'
+import {snapshotChatOrderReview,newChatOrderMessages,type ChatOrderReview} from '~/utils/chat-order-review'
 import {initialCheckoutVariant} from '~/utils/checkout-variant'
 import {checkoutErrorCode} from '~/utils/pos-recovery'
 import {clearRejectedManual} from '~/utils/manual-order-recovery'
@@ -888,6 +889,11 @@ async function closeQuickReservation(){
  finally{submittingOrder.value=false}
  await submitQuickOrder()
 }
+const orderReviewScope=computed(()=>JSON.stringify([activeAccount.value?.id,user.value?.id,activeSender.value]))
+const orderReview=ref<ChatOrderReview|null>(null)
+const unreadDraftMessages=computed(()=>quickOrderDialog.value?newChatOrderMessages(orderReview.value,orderReviewScope.value,activeChatMessages.value):[])
+const newDraftMessageLabel=computed(()=>l({lo:'ມີຂໍ້ຄວາມໃໝ່ · ກວດກ່ອນຢືນຢັນ',th:'มีข้อความใหม่ · ตรวจสอบก่อนยืนยัน',en:'New customer messages · review before confirming'}))
+function acknowledgeDraftMessages(){if(!quickOrderDialog.value||!activeSender.value||pendingQuickOrder.value)return;orderReview.value=snapshotChatOrderReview(orderReviewScope.value,activeChatMessages.value);orderError.value=''}
 const quickStep=ref<1|2>(1)
 const sendConfirmation=ref(true)
 const quickStepTitle=ref<HTMLElement>()
@@ -936,7 +942,8 @@ watch(activeSender, () => { shippingOrder.value=undefined; quickOrderDialog.valu
 watch(()=>activeAccount.value?.id,()=>{draftConsumed.value={};appliedChatSuggestion.value=null;appliedChatCart.value=null;chatDraftBranch.value='';linkedOrder.value=undefined;shippingOrder.value=undefined;quickOrderDialog.value=false;leads.value={};conversations.value={};activeSender.value=null;inboxPhase.value='loading';inboxProblem.value=false;conversationLimit.value=60;historyRefreshAt=0;historyTask=undefined;evtSource.value?.close();if(import.meta.client){connectLiveChat();void fetchHistoryAndLeads()}})
 watch(quickOrderDialog, async (open, _, cleanup) => {
   if (!open || !activeSender.value || pendingQuickOrder.value) return
-  if(resumeRejectedQuick.value){quickStep.value=1;return}
+  if(resumeRejectedQuick.value){if(!orderReview.value||orderReview.value.scope!==orderReviewScope.value)orderReview.value=snapshotChatOrderReview(orderReviewScope.value,activeChatMessages.value);quickStep.value=1;return}
+  orderReview.value=snapshotChatOrderReview(orderReviewScope.value,activeChatMessages.value)
   let stale = false
   cleanup(() => { stale = true })
   const lead = leads.value[activeSender.value]
@@ -1009,6 +1016,7 @@ const quickDeliveryAddress=computed(()=>{
  return recipient.address.trim()
 })
 const quickCartIssue=computed(()=>{
+  if(unreadDraftMessages.value.length)return newDraftMessageLabel.value
   if(!quickOrderForm.productId)return l({lo:'ເລືອກສິນຄ້າກ່ອນ',th:'เลือกสินค้าก่อน',en:'Choose a product.'})
   if(appliedChatSuggestion.value&&cartItems.value.some(i=>i.product&&((cartColors(i.line.productId).length&&!i.line.color)||(cartSizes(i.line.productId).length&&!i.line.size))))return l({lo:'ກວດສີ ແລະໄຊສ໌ຈາກແຊັດ',th:'ตรวจสีและไซซ์จากแชต',en:'Review color and size from chat'})
   if(cartItems.value.some(i=>!i.product||!Number.isFinite(i.price)||i.price<=0||!Number.isInteger(i.line.quantity)||i.line.quantity<1))return l({lo:'ກວດສິນຄ້າ, ລາຄາ ແລະ ຈຳນວນທຸກລາຍການ',th:'ตรวจสินค้า ราคา และจำนวนทุกรายการ',en:'Check each product, price and quantity.'})
@@ -1311,7 +1319,7 @@ const submitQuickOrder = async () => {
        deliveryCourier:quickOrderForm.deliveryCourier,deliveryTracking:supportsAutomaticShipping(quickOrderForm.deliveryCourier)?'':quickOrderForm.deliveryTracking||'',notes:quickOrderForm.notes,
        items:cartItems.value.map(({line,product,price})=>({productId:line.productId,productCode:product?.code,productName:product?.name,productImage:product?.imageUrl,color:line.color||'',size:line.size||'',quantity:line.quantity,unitPrice:price}))
       }
-      request={workspace,actor,conversation:key,payload}
+      request={workspace,actor,conversation:key,payload,reviewedThrough:orderReview.value?.through||0}
       if(!persistQuick(request)){orderError.value=l({lo:'ເກັບລະຫັດອໍເດີບໍ່ໄດ້. ຍັງບໍ່ສ້າງບິນ.',th:'เก็บรหัสออเดอร์ไม่ได้ ยังไม่ได้สร้างบิล',en:'Unable to retain request key. No order submitted.'});return}
       quickDraft.forget()
       quickOrderDialog.value=false
@@ -1334,7 +1342,7 @@ const submitQuickOrder = async () => {
     }
     orderError.value=''
     quickOrderForm.reservationId='';quickOrderForm.reservationExpiresAt=''
-    if(request.payload.pageId&&key===activeSender.value)draftConsumed.value={...draftConsumed.value,[key]:Date.now()}
+    if(request.payload.pageId&&key===activeSender.value&&request.reviewedThrough)draftConsumed.value={...draftConsumed.value,[key]:Math.max(draftConsumed.value[key]||0,request.reviewedThrough)}
     linkedOrder.value=createdOrder;quickOrderDialog.value=false
     if(can('orders:update')&&supportsAutomaticShipping(createdOrder.deliveryCourier)&&!createdOrder.deliveryTracking&&!createdOrder.carrierSyncState){
       await nextTick();if(sameScope()&&key===activeSender.value)shippingOrder.value=createdOrder
@@ -2422,6 +2430,11 @@ const formatTime = (ts: string) => {
           <p class="step-progress" ref="quickStepTitle" tabindex="-1">{{quickStep}} / 2 · {{quickStep===1?l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Products'}):l({lo:'ຂົນສົ່ງ & ຊຳລະ',th:'จัดส่งและชำระเงิน',en:'Delivery & payment'})}}</p>
           <p v-if="appliedChatCart?.reason==='ambiguous'" role="status" class="text-caption" data-testid="chat-cart-review-needed">{{l({lo:'ລາຍການຊ້ຳ ຫຼື ຂໍ້ມູນບໍ່ຊັດ · ກວດສິນຄ້າຈາກແຊັດກ່ອນ',th:'รายการซ้ำหรือข้อมูลไม่ชัดเจน · ตรวจสอบสินค้าจากแชตก่อน',en:'Duplicate or unclear items · check the chat before selecting'})}}</p>
           <p v-else-if="appliedChatSuggestion" class="text-caption" data-testid="chat-draft-review">{{l({lo:'ດຶງຈາກແຊັດແລ້ວ · ກວດສິນຄ້າ ແລະຂໍ້ມູນກ່ອນຢືນຢັນ',th:'ดึงจากแชตแล้ว · ตรวจสินค้าและข้อมูลก่อนยืนยัน',en:'Filled from chat · review items and details before confirming'})}}</p>
+          <section v-if="unreadDraftMessages.length" class="draft-inbound-review" role="status" data-testid="draft-new-message-review">
+            <strong><v-icon icon="mdi-message-alert-outline" size="18"/> {{newDraftMessageLabel}} ({{unreadDraftMessages.length}})</strong>
+            <div class="draft-inbound-list"><p v-for="msg in unreadDraftMessages" :key="msg.id">{{msg.type==='text'?msg.message:l({lo:'ໄຟລ໌ໃໝ່ · ກວດໃນແຊັດ',th:'ไฟล์ใหม่ · ตรวจในแชต',en:'New attachment · review in chat'})}}</p></div>
+            <button type="button" data-testid="acknowledge-draft-messages" @click="acknowledgeDraftMessages">{{l({lo:'ກວດແລ້ວ',th:'ตรวจแล้ว',en:'Reviewed'})}}</button>
+          </section>
           <section v-show="quickStep===1" data-testid="quick-order-products">
           <h3>{{l({lo:'ລາຍການຂາຍ',th:'รายการขาย',en:'Order items'})}}</h3>
           <label>{{l({lo:'ສາງຕັດ Stock',th:'คลังตัดสต็อก',en:'Stock location'})}}<select v-model="quickOrderForm.warehouseId"><option value="">{{l({lo:'ສາງຫຼັກ',th:'คลังหลัก',en:'Default warehouse'})}}</option><option v-for="w in warehouses" :key="w.id" :value="w.id">{{w.name}}</option></select></label>
@@ -4412,6 +4425,7 @@ const formatTime = (ts: string) => {
 }
 .chat-main .message-bubble .bubble-content.bubble-media{padding:0;background:transparent;border:0}.chat-media-wrapper .message-image{max-width:min(280px,65vw);max-height:260px;width:auto;height:auto;object-fit:contain}.chat-media-wrapper .media-view-btn{width:44px;height:44px;display:grid;place-items:center}.quick-tap-chip{min-height:44px}.quick-tap-chip .chip-text{max-width:180px;overflow:hidden;text-overflow:ellipsis}
 .chat-main .message-bubble.system-event{align-self:center;align-items:center;max-width:94%;margin:8px 0;padding:0}.chat-main .message-bubble.system-event .bubble-content{color:var(--color-text-secondary);background:var(--color-surface-soft,#f2f4f7);border:1px solid var(--color-border-subtle,#dce2ea);font-size:12px;line-height:1.5;text-align:center;padding:5px 10px;border-radius:10px}.chat-main .message-bubble.system-event .bubble-time{display:none}
+.draft-inbound-review{border:1px solid #e3c687;background:#fff9eb;border-radius:12px;padding:12px;margin:8px 0;color:#7b4910}.draft-inbound-review strong{display:flex;align-items:center;gap:4px}.draft-inbound-list{max-height:135px;overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere}.draft-inbound-list p{margin:8px 0}.draft-inbound-review button{min-height:44px;font-weight:700;color:#174e98}
 .chat-intent{flex:none;gap:8px}.intent-description{flex:1;min-width:0}.intent-description strong,.intent-description small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.intent-description small{font-weight:400}.intent-quote{min-height:36px;white-space:nowrap;font-weight:700}.intent-quote:disabled{opacity:.45}
 .chat-order-suggestion{min-height:44px;flex:none;display:flex;align-items:center;text-align:left;gap:8px}.chat-order-suggestion>span:nth-child(2){flex:1;min-width:0}.chat-order-suggestion strong,.chat-order-suggestion small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chat-order-suggestion small{font-weight:400}
 </style>

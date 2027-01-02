@@ -1,4 +1,4 @@
-export type PendingChatOrder={workspace:string;actor:string;conversation:string;payload:Record<string,unknown>;reservationClosed?:boolean}
+export type PendingChatOrder={workspace:string;actor:string;conversation:string;payload:Record<string,unknown>;reservationClosed?:boolean;reviewedThrough?:number}
 export const chatOrderKey=(workspace:string,actor:string)=>'packdee:pending-chat-order:'+encodeURIComponent(workspace)+':'+encodeURIComponent(actor)
 export function restoreChatOrder(raw:string|null,workspace:string,actor:string):PendingChatOrder|null{
  if(!raw)return null

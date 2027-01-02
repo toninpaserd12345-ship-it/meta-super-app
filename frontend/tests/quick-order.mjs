@@ -23,7 +23,7 @@ const product={id:productId,salePrice:100,currency:'LAK',variants:JSON.stringify
 const second=secondID?{id:secondID,salePrice:200,currency:'LAK',variants:'[]'}:undefined
 let body,attempts=0,stockReads=0
 const scope={
-  sendConfirmation:ref(true),appliedChatSuggestion:ref(null),draftConsumed:ref({}),
+  sendConfirmation:ref(true),appliedChatSuggestion:ref(null),draftConsumed:ref({}),unreadDraftMessages:ref([]),newDraftMessageLabel:ref('Review new chat'),orderReview:ref({through:Date.now()-1000}),
   computed,ref,can:()=>true,quickWarehouse:ref(warehouseId),quickIds:ref([productId,secondID].filter(Boolean)),quickStock:{loading:ref(false),failed:ref(false),configured:ref([productId,secondID].filter(Boolean)),available:()=>5,check:()=>stockReads<=1,refresh:async()=>{stockReads++}},pendingQuickOrder:pending,quickRecoveryReady:ref(true),canOrder:ref(true),quickScope:ref({workspace:'local',actor:'qa-user'}),quickRecoveryNotice:ref(''),recoveredOrder:ref(),quickDraft:{forget:()=>{}},persistQuick:p=>{pending.value=structuredClone(p);return true},clearQuick:()=>{pending.value=undefined},clearRejectedManual:()=>false,checkoutErrorCode:()=>'',l:x=>x.en,validOrderPhone:phoneExports.validOrderPhone,requestKey,selectedOrderProduct:ref(product),products:ref(second?[product,second]:[product]),extraItems:ref(second?[{key:'second',productId:second.id,color:'',size:'',quantity:2}]:[]),activeSenderSummary:ref({key:original,senderId:'test',pageId:'page',platform:'facebook'}),warehouses:ref([{id:warehouseId}]),
   quickOrderForm:{productId,quantity:1,color:'red',size:'M',deliveryCourier:'HAL Logistics'},activeSender:ref(original),
   recipient:{name:'Synthetic',address:'Fixture',phone:'02012345678',method:'cod'},
@@ -41,6 +41,10 @@ const scope={
   }
 }
 const run=Function(...Object.keys(scope),js+';return submitQuickOrder()')
+scope.unreadDraftMessages.value=[{id:'new',message:'change size'}]
+await run(...Object.values(scope))
+assert.equal(attempts,0);assert.equal(stockReads,0);assert.equal(scope.orderError.value,'Review new chat')
+scope.unreadDraftMessages.value=[]
 await run(...Object.values(scope))
 assert.ok(scope.pendingQuickOrder.value)
 assert.throws(()=>recovery.restoreChatOrder(JSON.stringify(pending.value),'local','foreign'))
