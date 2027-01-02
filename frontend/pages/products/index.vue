@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { detailHistoryMarker, detailHistoryBack } from '~/config/navigation'
 import type { AutomationFlow, ItemsResponse, Product, ProductVariant, Warehouse, WarehouseStock } from '~/types/automation'
 import { useProductAdStrategy, type ProductAdStrategy } from '~/composables/useProductAdStrategy'
@@ -143,6 +144,7 @@ function changeStockReason(reason:'received'|'damaged'|'count'){
  if(adjustmentLocked.value)return
  stockReason.value=reason;stockForm.quantity=reason==='count'?null:0
  stockCounts.value=Object.fromEntries(stockVariants.value.map(v=>[skuKey(v),null]))
+ stockBaseline=stockSnapshot()
 }
 function resetStockAdjustment(){
  pendingAdjustment.value=undefined;adjustmentKey=''
@@ -262,7 +264,7 @@ async function copyCode(code: string, id: string) {
   }, 3000)
 }
 
-function openCreate() {
+function showCreate() {
   if (!canCatalogWrite.value) return
   Object.assign(form, {
     id: '',
@@ -292,10 +294,11 @@ function openCreate() {
   })
   variantsList.value = []
   variantStructureLocked.value = false
+  editorBaseline=editorSnapshot()
   dialog.value = true
 }
 
-function openEdit(product: Product) {
+function showEdit(product: Product) {
   if (!canCatalogWrite.value) return
   Object.assign(
     form,
@@ -327,6 +330,7 @@ function openEdit(product: Product) {
     variantsList.value = []
   }
   variantStructureLocked.value = Number(product.quantity ?? 0) > 0 || variantsList.value.some(v => Number(v.quantity ?? 0) > 0)
+  editorBaseline=editorSnapshot()
   dialog.value = true
 }
 
@@ -498,14 +502,16 @@ async function saveProduct() {
         variants: variantsList.value.length ? JSON.stringify(variantsList.value) : undefined,
       },
     })
-    dialog.value = false
+    editorBaseline=editorSnapshot()
     noticeType.value = 'success'
     notice.value = form.id
       ? l({ lo: 'ອັບເດດສິນຄ້າແລ້ວ', th: 'อัปเดตสินค้าแล้ว', en: 'Product updated.' })
       : l({ lo: 'ສ້າງສິນຄ້າແລ້ວ · ເພີ່ມ Stock ເພື່ອຂາຍ', th: 'สร้างสินค้าแล้ว · เพิ่มสต็อกเพื่อขาย', en: 'Product created. Add stock before selling.' })
     clearApiCache('/proxy/api/v1/products')
     await refresh()
-    if(wasNew&&saved.item)await openWarehouseStock(saved.item)
+    saving.value=false
+    if(wasNew&&saved.item)await openProductPanel('stock:'+saved.item.id,true)
+    else closeProductPanel()
   } catch (error) {
     noticeType.value = 'error'
     notice.value = errorMessage(error, l({ lo: 'ບັນທຶກສິນຄ້າບໍ່ສຳເລັດ', th: 'บันทึกสินค้าไม่สำเร็จ', en: 'Unable to save the product.' }))
@@ -515,7 +521,7 @@ async function saveProduct() {
 }
 
 // Warehouse Stocks modal functions
-async function openWarehouseStock(product: Product, preferredWarehouse?:string) {
+async function showWarehouseStock(product: Product, preferredWarehouse?:string) {
   const waiting=storedAdjustment.value
   if(waiting&&waiting.productId!==product.id){noticeType.value='error';notice.value=l({lo:'ກວດລາຍການ Stock ຄ້າງກ່ອນ',th:'ตรวจรายการสต็อกค้างก่อน',en:'Resolve the pending stock movement first.'});return}
   const generation=++stockLoadGeneration
@@ -538,6 +544,7 @@ async function openWarehouseStock(product: Product, preferredWarehouse?:string) 
     stockForm.alertThreshold = current ? current.alertThreshold : 5
     resetStockAdjustment()
     if(waiting){pendingAdjustment.value=waiting.body;adjustmentKey=waiting.body.requestKey;stockReason.value=waiting.body.reason;stockNote.value=String(waiting.body.note||'');stockForm.quantity=typeof waiting.body.quantity==='number'?waiting.body.quantity:null;stockCounts.value=Object.fromEntries((Array.isArray(waiting.body.counts)?waiting.body.counts:[]).map((v:any)=>[skuKey(v),v.quantity]))}
+    stockBaseline=stockSnapshot()
     await refreshStockHistory()
   } catch (err) {
     if(generation!==stockLoadGeneration)return
@@ -555,6 +562,7 @@ function onWarehouseSelectChanged() {
   stockForm.quantity = current ? current.quantity : 0
   stockForm.alertThreshold = current ? current.alertThreshold : 5
   resetStockAdjustment()
+  stockBaseline=stockSnapshot()
 }
 
 async function resolveStockAdjustment(){
@@ -736,6 +744,63 @@ function goToProductAds(productId: string) {
   strategyDialog.value = false
   navigateTo({ path: '/ads', query: { product: productId } })
 }
+
+let activeProductPanel=''
+let editorBaseline=''
+let stockBaseline=''
+const editorSnapshot=()=>JSON.stringify([form,variantsList.value])
+const stockSnapshot=()=>JSON.stringify([stockForm.quantity,stockCounts.value,stockNote.value])
+const panelName=(value:unknown)=>typeof value==='string'?value:''
+function permitPanelExit(){
+ if(dialog.value&&(saving.value||uploading.value)||stockDialog.value&&adjustmentLocked.value)return false
+ const changed=dialog.value&&editorSnapshot()!==editorBaseline || stockDialog.value&&!stockLoading.value&&!stockError.value&&stockSnapshot()!==stockBaseline
+ return !changed || !import.meta.client || confirm(l({lo:'ອອກໂດຍບໍ່ບັນທຶກການແກ້ໄຂ?',th:'ออกโดยไม่บันทึกการแก้ไข?',en:'Leave without saving changes?'}))
+}
+onBeforeRouteUpdate((to,from)=>panelName(to.query.panel)===panelName(from.query.panel)||permitPanelExit())
+onBeforeRouteLeave(()=>permitPanelExit())
+async function openProductPanel(panel:string,replaceSaved=false){
+ const current=productRouter.currentRoute.value
+ if(current.query.panel===panel)return
+ const state=productRouter.options.history.state
+ const old=panelName(current.query.panel)
+ const parent=replaceSaved&&detailHistoryBack(state.packdeeProductPanel,state.back,productDetailScope(),old,current.fullPath)
+   ? String(state.back):current.fullPath
+ const location={path:current.path,query:{...current.query,panel},state:{packdeeProductPanel:detailHistoryMarker(productDetailScope(),panel,parent)}}
+ if(replaceSaved&&old)await productRouter.replace(location)
+ else await productRouter.push(location)
+}
+function closeProductPanel(){
+ const current=productRouter.currentRoute.value,panel=panelName(current.query.panel)
+ if(!panel)return
+ const state=productRouter.options.history.state
+ if(detailHistoryBack(state.packdeeProductPanel,state.back,productDetailScope(),panel,current.fullPath)){productRouter.back();return}
+ const query={...current.query};delete query.panel
+ void productRouter.replace({path:current.path,query})
+}
+function openCreate(){if(canCatalogWrite.value)void openProductPanel('create')}
+function openEdit(product:Product){if(canCatalogWrite.value)void openProductPanel('edit:'+product.id)}
+async function openWarehouseStock(product:Product,preferredWarehouse?:string){
+ if(storedAdjustment.value&&storedAdjustment.value.productId!==product.id){
+  noticeType.value='error';notice.value=l({lo:'ກວດລາຍການ Stock ຄ້າງກ່ອນ',th:'ตรวจรายการสต็อกค้างก่อน',en:'Resolve the pending stock movement first.'});return
+ }
+ if(productRouter.currentRoute.value.query.panel==='stock:'+product.id){await showWarehouseStock(product,preferredWarehouse);return}
+ await openProductPanel('stock:'+product.id)
+}
+watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,loading])=>{
+ const panel=panelName(raw)
+ if(panel===activeProductPanel||loading)return
+ if(panel.startsWith('stock:')&&import.meta.client)readStoredAdjustment()
+ const row=list.find(p=>p.id===panel.slice(panel.indexOf(':')+1))
+ const allowed=panel==='create'&&write||panel.startsWith('edit:')&&write&&!!row||panel.startsWith('stock:')&&!!row&&(!storedAdjustment.value||storedAdjustment.value.productId===row.id)
+ // Clear stale or unauthorized panels without exposing another record.
+ activeProductPanel=panel
+ dialog.value=false;stockDialog.value=false;stockLoadGeneration++;selectedProductForStock.value=null
+ if(!panel)return
+ if(!allowed){closeProductPanel();return}
+ if(panel==='create')showCreate()
+ else if(panel.startsWith('edit:')&&row)showEdit(row)
+ else if(panel.startsWith('stock:')&&row)void showWarehouseStock(row)
+},{immediate:true})
 </script>
 
 <template>
@@ -805,7 +870,7 @@ function goToProductAds(productId: string) {
     </section>
 
     <!-- Create / Edit Product Dialog -->
-    <AppEditorDialog v-model="dialog" max-width="640" scrollable>
+    <AppEditorDialog :model-value="dialog" :close-on-back="false" :persistent="saving||uploading" @update:model-value="value=>{if(!value)closeProductPanel()}" max-width="640" scrollable>
       <v-card class="dialog-card">
         <v-card-title class="dialog-title">
           {{ form.id ? l({ lo: 'ແກ້ໄຂສິນຄ້າ', th: 'แก้ไขสินค้า', en: 'Edit product' }) : l({ lo: 'ເພີ່ມສິນຄ້າໃໝ່', th: 'เพิ่มสินค้าใหม่', en: 'Add product' }) }}
@@ -986,7 +1051,7 @@ function goToProductAds(productId: string) {
           </details>
         </v-card-text>
         <v-card-actions class="product-editor-actions">
-          <v-btn variant="text" @click="dialog = false">{{ l({ lo: 'ຍົກເລີກ', th: 'ยกเลิก', en: 'Cancel' }) }}</v-btn>
+          <v-btn variant="text" @click="closeProductPanel" :disabled="saving||uploading">{{ l({ lo: 'ຍົກເລີກ', th: 'ยกเลิก', en: 'Cancel' }) }}</v-btn>
           <v-spacer/>
           <v-btn
             color="primary"
@@ -1001,7 +1066,7 @@ function goToProductAds(productId: string) {
     </AppEditorDialog>
 
     <!-- Warehouse Stock Modal -->
-    <AppEditorDialog v-model="stockDialog" scrollable max-width="540" :persistent="adjustmentLocked">
+    <AppEditorDialog :model-value="stockDialog" :close-on-back="false" @update:model-value="value=>{if(!value)closeProductPanel()}" scrollable max-width="540" :persistent="adjustmentLocked">
       <v-card class="dialog-card">
         <v-card-title class="dialog-title">
           <v-icon icon="mdi-warehouse" class="mr-2" color="indigo"/>
@@ -1073,7 +1138,7 @@ function goToProductAds(productId: string) {
         </v-card-text>
         <v-card-actions>
           <v-spacer/>
-          <v-btn color="primary" :disabled="adjustmentLocked" @click="stockDialog = false">{{ l({ lo: 'ປິດ', th: 'ปิด', en: 'Close' }) }}</v-btn>
+          <v-btn color="primary" :disabled="adjustmentLocked" @click="closeProductPanel">{{ l({ lo: 'ປິດ', th: 'ปิด', en: 'Close' }) }}</v-btn>
         </v-card-actions>
       </v-card>
     </AppEditorDialog>
