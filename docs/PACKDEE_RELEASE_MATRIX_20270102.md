@@ -1,6 +1,6 @@
-# Packdee release readiness — 2027-01-02 15:55 ICT
+# Packdee release readiness — 2027-01-02 16:51 ICT
 
-**Current candidate:** app candidate through Stage82, procurement commit 264d17c and encrypted restore/backup guard d665ef7; local branch, not deployed. Exact full app gate 54/54 (Stage82), separate Stage 54 shell/isolated CMS recovery passed. Production remains FE 20753d8 / BE a4cb46c. **10 of 48 original production acceptance checks were previously verified; 38 remain open.** The gate is not the acceptance count. This matrix consolidates actual evidence and remaining scope rather than treating repeated bug fixes as new acceptance checkpoints. Source: OWNER_RELEASE_CHECKLIST.md, OWNER_LOCAL_QA.md, PACKDEE_SYSTEM_REVIEW_20270102.md stages 1–83. No new production acceptance is asserted.
+**Current candidate:** app candidate through Stage84, exact full gate 55/55 (Stage84), separate Stage54 shell/isolated CMS recovery passed. Production FE and BE 688be28 released at 16:01; Stage84 not yet deployed. Seven core live screens checked after previous release. **10 of 48 original production acceptance checks were previously verified; 38 remain open.** The gate is not the acceptance count. This matrix consolidates actual evidence and remaining scope rather than treating repeated bug fixes as new acceptance checkpoints. Source: OWNER_RELEASE_CHECKLIST.md, OWNER_LOCAL_QA.md, PACKDEE_SYSTEM_REVIEW_20270102.md stages 1–84. Previous acceptance count remains conservative pending complete live workflows.
 
 Legend: P = previous verified Production checkpoint; D = substantial local Dev or read-only provider evidence, final actual workflow acceptance pending; B = material provider/device/access dependency remains. D does not imply all subcriteria have passed.
 

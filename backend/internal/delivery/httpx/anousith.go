@@ -186,7 +186,10 @@ func (h *Handler) merchantFinanceReport(ctx context.Context, c fiber.Ctx, a stri
 	if e != nil || through.Before(from) || through.After(from.AddDate(0, 0, 30)) || through.Format(time.DateOnly) > time.Now().In(zone).Format(time.DateOnly) {
 		return nil, invalidCarrierRequest
 	}
-	return h.anousith.FinanceReport(ctx, a, from, through)
+	if mode := c.Query("summaryOnly"); mode != "" && mode != "true" && mode != "false" {
+		return nil, invalidCarrierRequest
+	}
+	return h.anousith.FinanceReport(ctx, a, from, through, c.Query("summaryOnly") == "true")
 }
 
 func (h *Handler) merchantCODConfirm(ctx context.Context, c fiber.Ctx, a string) (any, error) {

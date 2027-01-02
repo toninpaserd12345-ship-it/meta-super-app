@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import {businessDateKey,formatBusinessDateTime} from '~/utils/business-time'
+import {carrierForecastFee} from '~/utils/carrier-forecast'
 import {compareCarrierCOD} from "~/utils/carrier-cod-reconciliation"
 const props=defineProps<{from:string;through:string;autoLoad?:boolean}>()
+const emit=defineEmits<{forecastFee:[value:number|null]}>()
 const {activeAccount}=useAuth(),{l}=useLocale()
 const tr=(lo:string,th:string,en:string)=>l({lo,th,en})
 type Report={origin:number|null;transit:number|null;destination:number|null;completed:number|null;originFeeKip:number|null;destinationFeeKip:number|null;outstandingKip:number|null;outstandingThb:number|null;outstandingUsd:number|null;collectedKip:number|null;collectedThb:number|null;collectedUsd:number|null}
@@ -13,26 +15,23 @@ type DestinationFees={completedCodCount:number;knownDestinationCount:number;noCo
 type NonCODFees={codCount:number;codKnownFeeCount:number;codPackageFeeKip:number;count:number;knownFeeCount:number;unknownFeeCount:number;packageFeeKip:number;originFeeKip:number;destinationFeeKip:number;unknownPayerFeeKip:number;partial:boolean;fetchedAt?:string}
 type Evidence={nonCodFees?:NonCODFees;destinationFees?:DestinationFees;returnedParcels?:ReturnReference;report:Report;cod?:CODSummary;codUnavailable?:boolean;from:string;through:string;checkedAt:string}
 const data=shallowRef<Evidence>(),busy=ref(false),error=ref('')
+watch(data,value=>emit('forecastFee',carrierForecastFee(value?.report)),{immediate:true,flush:'sync'})
 let epoch=0
-type Cached={at:number;value:Evidence}
-const cache=useState<Record<string,Cached>>('packdee-carrier-finance-cache',()=>({}))
-watch(()=>activeAccount.value?.id,(id,old)=>{if(id!==old)cache.value={}})
-const cacheKey=()=>[activeAccount.value?.id,props.from,props.through].join(':')
 const rangeValid=computed(()=>!!props.from&&!!props.through&&props.from<=props.through&&props.through<=businessDateKey()&&Date.parse(props.through)-Date.parse(props.from)<=30*86400000)
-watch([()=>props.from,()=>props.through,()=>activeAccount.value?.id,()=>props.autoLoad],()=>{epoch++;data.value=undefined;busy.value=false;error.value='';if(props.autoLoad)void load(false)})
-onMounted(()=>{if(props.autoLoad)void load(false)})
-async function load(force=true){
+let interval:ReturnType<typeof setInterval>|undefined,lastAttempt=0,stopped=false
+function refreshVisible(){if(!props.autoLoad||document.visibilityState!=='visible'||props.through!==businessDateKey()||busy.value||stopped||Date.now()-lastAttempt<60000)return;void load(false)}
+watch([()=>props.from,()=>props.through,()=>activeAccount.value?.id,()=>props.autoLoad],()=>{epoch++;data.value=undefined;busy.value=false;error.value='';stopped=false;if(props.autoLoad)void load(false)})
+onMounted(()=>{if(props.autoLoad)void load(false);interval=setInterval(refreshVisible,60000);document.addEventListener('visibilitychange',refreshVisible)})
+onBeforeUnmount(()=>{epoch++;clearInterval(interval);document.removeEventListener('visibilitychange',refreshVisible)})
+async function load(details=true){
  const workspace=activeAccount.value?.id;if(!workspace||busy.value||!rangeValid.value)return
- const ck=cacheKey(),prior=cache.value[ck]
- if(!force&&prior&&Date.now()-prior.at<180000){data.value=prior.value;return}
- const key=++epoch;busy.value=true;error.value='';data.value=undefined
+ const key=++epoch;lastAttempt=Date.now();stopped=false;busy.value=true;error.value='';data.value=undefined
  try{
-  const result=await $fetch<Evidence>('/api/anousith/finance-report',{query:{from:props.from,through:props.through},headers:{'X-Packdee-Workspace':workspace},retry:0})
+  const result=await $fetch<Evidence>('/api/anousith/finance-report',{query:{from:props.from,through:props.through,summaryOnly:!details},headers:{'X-Packdee-Workspace':workspace},retry:0})
   if(key!==epoch||activeAccount.value?.id!==workspace)return
   if(result.from!==props.from||result.through!==props.through||!result.report)throw Error('Report date mismatch')
   data.value=result
-  cache.value={...Object.fromEntries(Object.entries(cache.value).filter(([,v])=>Date.now()-v.at<180000)),[ck]:{at:Date.now(),value:result}}
- }catch(e){if(key===epoch){const err=e as {data?:{code?:string;data?:{code?:string}};statusCode?:number};error.value=String(err.data?.code||err.data?.data?.code||err.statusCode||'unavailable')}}finally{if(key===epoch)busy.value=false}
+ }catch(e){if(key===epoch){const err=e as {data?:{code?:string;data?:{code?:string}};statusCode?:number};error.value=String(err.data?.code||err.data?.data?.code||err.statusCode||'unavailable');stopped=true}}finally{if(key===epoch)busy.value=false}
 }
 const money=(n:number|null,c='LAK')=>n==null?'—':n.toLocaleString('en-US',{maximumFractionDigits:c==='LAK'?0:2})+' '+c
 const count=(n:number|null)=>n==null?'—':n.toLocaleString('en-US')
@@ -43,13 +42,13 @@ const stages=computed(()=>data.value?[{label:tr('ຕົ້ນທາງ','ต้�
 </script>
 <template>
  <section class="carrier-report" aria-label="Anousith" data-testid="carrier-finance-report">
-  <div class="report-head"><div><h3>{{tr('ບັນຊີຂົນສົ່ງ Anousith','บัญชีขนส่ง Anousith','Anousith account report')}}</h3><small>{{tr('ລາຍງານຝາກພັດສະດຸ ແລະ COD','รายงานฝากพัสดุและ COD','Parcel service and COD report')}}</small></div><v-btn color="primary" variant="tonal" prepend-icon="mdi-sync" :disabled="!rangeValid" :loading="busy" @click="load(true)">{{tr('ດຶງຍອດ','ดึงยอด','Load report')}}</v-btn></div>
+  <div class="report-head"><div><h3>{{tr('ບັນຊີຂົນສົ່ງ Anousith','บัญชีขนส่ง Anousith','Anousith account report')}}</h3><small>{{tr('ລາຍງານຝາກພັດສະດຸ ແລະ COD','รายงานฝากพัสดุและ COD','Parcel service and COD report')}}</small></div><v-btn color="primary" variant="tonal" prepend-icon="mdi-sync" :disabled="!rangeValid" :loading="busy" @click="load(true)">{{tr('ດຶງຍອດ','ดึงยอด','Load details')}}</v-btn></div>
   <p class="report-note">{{tr('ລວມບິນນອກ Packdee · ບໍ່ແມ່ນຍອດທະນາຄານ','รวมบิลนอก Packdee · ไม่ใช่ยอดธนาคาร','Includes external bills · Not bank receipts')}}</p>
   <small v-if="!rangeValid">{{tr('ເລືອກຊ່ວງບໍ່ເກີນ 31 ມື້','เลือกช่วงไม่เกิน 31 วัน','Select a period of up to 31 days.')}}</small>
   <v-alert v-if="error" type="warning" density="compact">{{tr('ດຶງລາຍງານບໍ່ໄດ້. ກວດການເຊື່ອມ Anousith.','ดึงรายงานไม่ได้ ตรวจการเชื่อม Anousith','Carrier report unavailable. Check the Anousith connection.')}} ({{error}})</v-alert>
   <p v-if="busy" role="status">{{tr("ກຳລັງດຶງຄ່າສົ່ງຈາກ Anousith…","กำลังดึงค่าขนส่งจาก Anousith…","Loading actual Anousith freight…")}}</p>
   <template v-if="data">
-   <div class="report-fee-total" data-testid="carrier-freight-total"><small>{{tr('ຄ່າຂົນສົ່ງລວມຈາກ Anousith','ค่าขนส่งรวมจาก Anousith','Total carrier freight')}}</small><strong>{{money(data.report.originFeeKip==null||data.report.destinationFeeKip==null?null:data.report.originFeeKip+data.report.destinationFeeKip)}}</strong><small>{{tr('ຕາມລາຍງານ Anousith · ບໍ່ແມ່ນລາຍຈ່າຍຮ້ານທັງໝົດ','ตามรายงาน Anousith · ไม่ใช่ต้นทุนร้านทั้งหมด','From the carrier report · not all shop expense')}}</small></div>
+   <div class="report-fee-total" data-testid="carrier-freight-total"><small>{{tr('ຄ່າຂົນສົ່ງລວມຈາກ Anousith','ค่าขนส่งรวมจาก Anousith','Total carrier freight')}}</small><strong>{{money(carrierForecastFee(data.report))}}</strong><small>{{tr('ຕາມລາຍງານ Anousith · ບໍ່ແມ່ນລາຍຈ່າຍຮ້ານທັງໝົດ','ตามรายงาน Anousith · ไม่ใช่ต้นทุนร้านทั้งหมด','From the carrier report · not all shop expense')}}</small><small>{{formatBusinessDateTime(data.checkedAt)}} ICT</small></div>
    <dl class="report-fees"><dt>{{tr('ຄ່າບໍລິການຕົ້ນທາງ','ค่าบริการต้นทาง','Origin service fee')}}</dt><dd>{{money(data.report.originFeeKip)}}</dd><dt>{{tr('ຄ່າບໍລິການປາຍທາງ','ค่าบริการปลายทาง','Destination service fee')}}</dt><dd>{{money(data.report.destinationFeeKip)}}</dd></dl>
    <details v-if="data.nonCodFees" class="report-stages-details" data-testid="non-cod-freight-evidence">
     <summary>{{tr('ແຍກຄ່າຝາກ COD / ບໍ່ COD','แยกค่าฝาก COD / ไม่ใช่ COD','COD / non-COD fee breakdown')}}</summary>

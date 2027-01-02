@@ -25,7 +25,7 @@ export default defineEventHandler(async event => {
   const path=tracking?'api/v1/orders/'+action.slice(9)+'/anousith':'api/v1/anousith'+(session?'':'/'+action)
   const url=new URL(getUpstreamUrl(event,path))
   const query=getQuery(event)
-  if(report&&!codConfirm)for(const k of (action==='cod-evidence'?['from','through','mode','batchId','offset']:['from','through']))if(query[k]!==undefined)url.searchParams.set(k,String(query[k]))
+  if(report&&!codConfirm)for(const k of (action==='cod-evidence'?['from','through','mode','batchId','offset']:['from','through','summaryOnly']))if(query[k]!==undefined)url.searchParams.set(k,String(query[k]))
   if(action==='inbox')for(const k of ['from','through','refresh'])url.searchParams.set(k,String(query[k]??''))
   if(history&&method==='GET')for(const k of ['page','search','filter','register'])if(query[k]!==undefined)url.searchParams.set(k,String(query[k]))
   if(action==='requested')url.searchParams.set('date',String(query.date??''))

@@ -3,15 +3,17 @@ package usecase
 import db "github.com/meta-super-app/backend/internal/infrastructure/database"
 
 type ProfitForecast struct {
-	Orders            int            `json:"orders"`
-	Gross             int64          `json:"gross"`
-	ProductCost       int64          `json:"productCost"`
-	Shipping          int64          `json:"shipping"`
-	Fees              int64          `json:"fees"`
-	ReturnFreight     int64          `json:"returnFreight"`
-	RedispatchFreight int64          `json:"redispatchFreight"`
-	Packaging         int64          `json:"packaging"`
-	Missing           map[string]int `json:"missing"`
+	Orders                int            `json:"orders"`
+	Gross                 int64          `json:"gross"`
+	ProductCost           int64          `json:"productCost"`
+	Shipping              int64          `json:"shipping"`
+	AnousithShipping      int64          `json:"anousithShipping"`
+	AnousithReturnFreight int64          `json:"anousithReturnFreight"`
+	Fees                  int64          `json:"fees"`
+	ReturnFreight         int64          `json:"returnFreight"`
+	RedispatchFreight     int64          `json:"redispatchFreight"`
+	Packaging             int64          `json:"packaging"`
+	Missing               map[string]int `json:"missing"`
 }
 
 // Forecast is based on order-date snapshots; use actual freight when recorded,
@@ -31,6 +33,10 @@ func (f *ProfitForecast) add(o db.OrderModel, inspected map[string]statementInsp
 		f.Shipping += costs.Shipping
 		f.Fees += costs.Fees
 		f.ReturnFreight += costs.ReturnFreight
+		if o.DeliveryCourier == "Anousith Express" {
+			f.AnousithShipping += costs.Shipping
+			f.AnousithReturnFreight += costs.ReturnFreight
+		}
 		f.Packaging += costs.Packaging
 		return
 	}
@@ -77,10 +83,16 @@ func (f *ProfitForecast) add(o db.OrderModel, inspected map[string]statementInsp
 		}
 		f.ProductCost += cost
 	}
+	var shipping int64
 	if o.ActualShipping != nil {
-		f.Shipping += amount(*o.ActualShipping)
+		shipping = amount(*o.ActualShipping)
 	} else if o.DeliveryCourier != "Store Pickup" {
-		f.Shipping += amount(o.StoreShippingCost)
+		shipping = amount(o.StoreShippingCost)
+	}
+	f.Shipping += shipping
+	if o.DeliveryCourier == "Anousith Express" {
+		f.AnousithShipping += shipping
+		f.AnousithReturnFreight += amount(o.ReturnFee)
 	}
 	if o.Fees != nil {
 		f.Fees += amount(*o.Fees)

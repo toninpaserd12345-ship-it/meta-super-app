@@ -129,3 +129,18 @@ func TestCarrierFreightConflictBlocksFinalProfit(t *testing.T) {
 		t.Fatalf("fully reconciled origin freight: %+v", out)
 	}
 }
+
+func TestForecastAnousithSubtotalsForProviderReplacement(t *testing.T) {
+	f := ProfitForecast{}
+	actual := float64(8000)
+	an := db.OrderModel{DeliveryCourier: "Anousith Express", Currency: "LAK", TotalAmount: 120000, FulfillmentStatus: "delivered", CostKnown: true, ProductCost: 50000, ActualShipping: &actual, ReturnFee: 3000}
+	other := db.OrderModel{DeliveryCourier: "Other carrier", Currency: "LAK", TotalAmount: 100000, FulfillmentStatus: "pending", CostKnown: true, ProductCost: 40000, StoreShippingCost: 5000, ReturnFee: 1000}
+	f.add(an, nil)
+	f.add(other, nil)
+	if f.Shipping != 13000 || f.AnousithShipping != 8000 || f.ReturnFreight != 4000 || f.AnousithReturnFreight != 3000 || f.Gross != 220000 {
+		t.Fatalf("forecast split: %+v", f)
+	}
+	if an.ActualShipping == nil || *an.ActualShipping != 8000 {
+		t.Fatal("forecast changed actual charge")
+	}
+}

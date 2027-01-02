@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {forecastFreight} from '~/utils/carrier-forecast'
+import {businessDateKey,formatBusinessDateTime} from '~/utils/business-time'
 const props=defineProps<{overview?:{from:string;through:string;totals:{currency:string;receiptsMinor:number;refundsMinor:number;expenseMinor:number;codNetMinor:number;netFlowMinor:number;advanceRecoveryMinor?:number;bankCodMinor?:number;externalCodMinor?:number}[]};period?:{from:string;through:string};loading:boolean}>()
 const {activeAccount,can}=useAuth(),{l}=useLocale(),route=useRoute(),router=useRouter()
 const tr=(lo:string,th:string,en:string)=>l({lo,th,en})
@@ -13,7 +15,7 @@ watch(currency,value=>{
 })
 
 type ActualProfit={gross:number;refunds:number;directReceipts:number;bankCodGross:number;carrierCollectedAwaitingBank:number;productCost:number;shipping:number;fees:number;returnFreight:number;redispatchFreight?:number;packaging:number;knownOrderContribution:number;completedOrders:number;collectedOrders:number;missing:Record<string,number>;sources?:Record<string,number>;netProfit:number|null}
-type Forecast={orders:number;gross:number;productCost:number;shipping:number;fees:number;returnFreight:number;redispatchFreight?:number;packaging:number;missing:Record<string,number>}
+type Forecast={orders:number;gross:number;productCost:number;shipping:number;anousithShipping?:number;fees:number;returnFreight:number;anousithReturnFreight?:number;redispatchFreight?:number;packaging:number;missing:Record<string,number>}
 type CarrierFreight={knownParcels:number;allocatedParcels?:number;originKip:number;destinationKip:number;merchantKip:number;originShopKip?:number;codDeductedKip?:number;receiverSeparateKip:number;pendingAllocationKip:number;unknownOrders:number;redispatchKip?:number;redispatchShopKip?:number;redispatchPending?:number;redispatchKnown?:number;redispatchAllocatedKip?:number}
 type Profit={inventoryLoss?:{cost:number;units:number;movements:number;unknown:number};carrierFreight?:CarrierFreight;collected?:ActualProfit;forecast?:Forecast;filter:{from:string;through:string;currency:string};operatingContribution:number|null;savedSpend:number|null;cohort:Record<string,number>;cash:Record<string,number>;missing:Record<string,number>}
 type Source={source:string;deliveredGrossMinor:number;shippedEstimateMinor:number;returnedGrossMinor:number;receiptMinor:number;codNetLak:number;refundMinor:number}
@@ -22,27 +24,34 @@ type Owner={financeRevenue?:Revenue;filter:{from:string;through:string;currency:
 type CarrierTiming={provider:string;averageDeliveryDays?:number;deliveryTimesKnown:number}
 const timing=shallowRef<CarrierTiming>()
 const adEstimate=ref<number|null>(null)
+const carrierEstimate=ref<number|null>(null)
 const profit=shallowRef<Profit>(),owner=shallowRef<Owner>(),busyProfit=ref(false),busyOwner=ref(false),profitError=ref(false),ownerError=ref(false)
-let revision=0
+let revision=0,refreshTimer:ReturnType<typeof setInterval>|undefined
+const salesCheckedAt=ref<string>()
 const period=computed(()=>props.period?{...props.period,currency:currency.value}:null)
 function validPeriod(result:{filter?:{from:string;through:string;currency:string}},p:{from:string;through:string;currency:string}){return result.filter?.from===p.from&&result.filter?.through===p.through&&result.filter?.currency===p.currency}
-async function load(){
+async function load(refreshOnly=false){
+ if(refreshOnly&&(busyProfit.value||busyOwner.value))return
  const id=activeAccount.value?.id,p=period.value,key=++revision
- profit.value=undefined;owner.value=undefined;timing.value=undefined;busyProfit.value=false;busyOwner.value=false;profitError.value=false;ownerError.value=false
+ if(!refreshOnly){profit.value=undefined;owner.value=undefined;timing.value=undefined;salesCheckedAt.value=undefined;busyProfit.value=false;busyOwner.value=false}profitError.value=false;ownerError.value=false
  if(!id||!p)return
  const headers={'X-Packdee-Workspace':id},fresh=()=>revision===key&&id===activeAccount.value?.id
  busyProfit.value=true
- const profitRequest=$fetch<Profit>('/api/proxy/api/v1/orders/profit-statement',{query:p,headers,retry:0}).then(r=>{if(!fresh())return;if(!validPeriod(r,p)||!(r.operatingContribution===null||Number.isFinite(r.operatingContribution)))throw Error('Unverified report');profit.value=r}).catch(()=>{if(fresh())profitError.value=true}).finally(()=>{if(fresh())busyProfit.value=false})
+ const profitRequest=$fetch<Profit>('/api/proxy/api/v1/orders/profit-statement',{query:p,headers,retry:0}).then(r=>{if(!fresh())return;if(!validPeriod(r,p)||!(r.operatingContribution===null||Number.isFinite(r.operatingContribution)))throw Error('Unverified report');profit.value=r;salesCheckedAt.value=new Date().toISOString()}).catch(()=>{if(fresh()){profitError.value=true;profit.value=undefined;salesCheckedAt.value=undefined}}).finally(()=>{if(fresh())busyProfit.value=false})
  let ownerRequest:Promise<void>=Promise.resolve()
  if(can('orders:read')){
   busyOwner.value=true
   ownerRequest=$fetch<Owner>('/api/proxy/api/v1/orders/owner-overview',{query:{...p,channel:'',warehouse:''},headers,retry:0}).then(r=>{if(!fresh())return;if(!validPeriod(r,p)||!r.cod||!r.capital)throw Error('Unverified COD');owner.value=r}).catch(()=>{if(fresh())ownerError.value=true}).finally(()=>{if(fresh())busyOwner.value=false})
  }
- const timingRequest=$fetch<{from:string;through:string;observations:CarrierTiming[]}>('/api/proxy/api/v1/orders/carrier-performance',{query:{from:p.from,through:p.through},headers,retry:0}).then(r=>{if(fresh()&&r.from===p.from&&r.through===p.through)timing.value=r.observations?.find(x=>x.provider==='Anousith Express')}).catch(()=>{})
+ const timingRequest=refreshOnly?Promise.resolve():$fetch<{from:string;through:string;observations:CarrierTiming[]}>('/api/proxy/api/v1/orders/carrier-performance',{query:{from:p.from,through:p.through},headers,retry:0}).then(r=>{if(fresh()&&r.from===p.from&&r.through===p.through)timing.value=r.observations?.find(x=>x.provider==='Anousith Express')}).catch(()=>{})
  await Promise.all([profitRequest,ownerRequest,timingRequest])
 }
+watch([()=>props.period?.from,()=>props.period?.through,()=>activeAccount.value?.id],()=>{carrierEstimate.value=null},{flush:'sync'})
 watch([()=>props.period?.from,()=>props.period?.through,currency,()=>activeAccount.value?.id],()=>{adEstimate.value=null})
 watch([()=>props.period,currency,()=>activeAccount.value?.id],()=>void load(),{immediate:true})
+function refreshSales(){if(document.visibilityState==='visible'&&period.value?.through===businessDateKey())void load(true)}
+onMounted(()=>{refreshTimer=setInterval(refreshSales,60000);document.addEventListener('visibilitychange',refreshSales)})
+onBeforeUnmount(()=>{revision++;clearInterval(refreshTimer);document.removeEventListener('visibilitychange',refreshSales)})
 const cash=computed(()=>props.overview?props.overview.totals.find(x=>x.currency===currency.value)||{receiptsMinor:0,codNetMinor:0,expenseMinor:0,refundsMinor:0,netFlowMinor:0,advanceRecoveryMinor:0,bankCodMinor:0,externalCodMinor:0}:null)
 const valid=(n:unknown):n is number=>typeof n==='number'&&Number.isFinite(n)
 const money=(n:unknown,c=currency.value)=>valid(n)?(n/(c==='LAK'?1:100)).toLocaleString('en-US',{maximumFractionDigits:c==='LAK'?0:2})+' '+c:'—'
@@ -77,8 +86,12 @@ const actual=computed(()=>profit.value?.collected)
 const forecast=computed(()=>profit.value?.forecast)
 const actualTotal=computed(()=>actual.value?actual.value.gross-actual.value.refunds:null)
 const actualMissing=computed(()=>Object.values(actual.value?.missing||{}).reduce((sum,n)=>sum+n,0))
-const forecastMissing=computed(()=>Object.values(forecast.value?.missing||{}).reduce((sum,n)=>sum+n,0))
-const forecastBeforeAds=computed(()=>forecast.value&&profit.value&&!forecast.value.missing?.['carrier_completion_review']&&valid(profit.value.cash.overhead)?forecast.value.gross-forecast.value.productCost-forecast.value.shipping-forecast.value.fees-forecast.value.returnFreight-(forecast.value.redispatchFreight||0)-forecast.value.packaging-profit.value.cash.overhead-(profit.value.cash.advanceCostAllocated||0)-(profit.value.inventoryLoss?.cost||0):null)
+const forecastMissing=computed(()=>Object.entries(forecast.value?.missing||{}).reduce((sum,[code,n])=>sum+(currency.value==='LAK'&&carrierEstimate.value!==null&&['carrier_freight_allocation','redispatch_fee_allocation'].includes(code)?0:n),0))
+const estimatedFreight=computed(()=>forecastFreight(currency.value,forecast.value,carrierEstimate.value))
+// In the LAK forecast the provider's account-wide total replaces the linked
+// Anousith package/return/redispatch charges; advance deductions stay in the
+// actual reconciliation rather than risk double charging that estimate.
+const forecastBeforeAds=computed(()=>forecast.value&&profit.value&&estimatedFreight.value&&!forecast.value.missing?.['carrier_completion_review']&&valid(profit.value.cash.overhead)?forecast.value.gross-forecast.value.productCost-estimatedFreight.value.total-forecast.value.fees-forecast.value.packaging-profit.value.cash.overhead-(currency.value==='LAK'?0:profit.value.cash.advanceCostAllocated||0)-(profit.value.inventoryLoss?.cost||0):null)
 const forecastNet=computed(()=>forecastBeforeAds.value!==null&&currency.value==='LAK'&&adEstimate.value!==null?forecastBeforeAds.value-adEstimate.value:null)
 const actualNetReference=computed(()=>{
  const a=actual.value
@@ -105,11 +118,12 @@ const actualCosts=computed(()=>[
 ])
 const forecastCosts=computed(()=>[
  {name:tr('ຕົ້ນທຶນສິນຄ້າ','ต้นทุนสินค้า','Product cost'),value:forecast.value?.productCost},
- {name:tr('ຄ່າສົ່ງ','ค่าขนส่ง','Shipping'),value:forecast.value?.shipping},
+ ...(currency.value==='LAK'?[{name:tr('ຄ່າຝາກ Anousith ລວມ','ค่าฝาก Anousith รวม','Anousith total freight'),value:carrierEstimate.value}]:[]),
+ {name:currency.value==='LAK'?tr('ຄ່າສົ່ງອື່ນ','ค่าขนส่งอื่น','Other carrier freight'):tr('ຄ່າສົ່ງ','ค่าขนส่ง','Shipping'),value:estimatedFreight.value?.other},
  {name:tr('ຄ່າທຳນຽມ','ค่าธรรมเนียม','Fees'),value:forecast.value?.fees},
- {name:tr('ຄ່າຕີກັບ','ค่าตีกลับ','Return freight')+((forecast.value?.missing?.return_freight||0)>0?' · '+tr('ລໍກວດ','รอตรวจ','Review')+' '+forecast.value?.missing?.return_freight:''),value:forecast.value?.returnFreight===0&&forecast.value?.missing?.return_freight?null:forecast.value?.returnFreight},
- ...(forecast.value?.redispatchFreight?[{name:tr('ຄ່າຝາກຕໍ່','ค่าฝากส่งต่อ','Redispatch freight'),value:forecast.value.redispatchFreight}]:[]),
- ...(profit.value?.cash?.advanceCostAllocated?[{name:tr('ຄ່າຫັກ COD ເງິນຮ້ານ','ค่าหัก COD เงินร้าน','Merchant advance deductions'),value:profit.value.cash.advanceCostAllocated}]:[]),
+ {name:tr('ຄ່າຕີກັບ','ค่าตีกลับ','Return freight')+((forecast.value?.missing?.return_freight||0)>0?' · '+tr('ລໍກວດ','รอตรวจ','Review')+' '+forecast.value?.missing?.return_freight:''),value:estimatedFreight.value?.returnFreight},
+ ...(estimatedFreight.value?.redispatch?[{name:tr('ຄ່າຝາກຕໍ່','ค่าฝากส่งต่อ','Redispatch freight'),value:estimatedFreight.value.redispatch}]:[]),
+ ...(currency.value!=='LAK'&&profit.value?.cash?.advanceCostAllocated?[{name:tr('ຄ່າຫັກ COD ເງິນຮ້ານ','ค่าหัก COD เงินร้าน','Merchant advance deductions'),value:profit.value.cash.advanceCostAllocated}]:[]),
  {name:tr('ຄ່າຫຸ້ມຫໍ່','ค่าบรรจุภัณฑ์','Packaging'),value:forecast.value?.packaging},
  ...(profit.value?.inventoryLoss?.movements?[{name:tr('ສິນຄ້າເສຍ','สินค้าเสีย','Damaged inventory'),value:profit.value.inventoryLoss.unknown&&profit.value.inventoryLoss.cost===0?null:profit.value.inventoryLoss.cost}]:[]),
  {name:tr('ຄ່າ Ads + VAT','ค่า Ads + VAT','Ads + VAT'),value:adEstimate.value},
@@ -127,7 +141,7 @@ const link=(path:string)=>({path,query:period.value||{}})
    <div class="finance-kpi"><span>{{tr('ເງິນຮັບແທ້','ยอดเงินได้รับจริง','Actual money received')}}</span><strong>{{money(profit?.cash?.totalMoneyIn)}}</strong><small>{{tr('ຕາມວັນຮັບເງິນ','ตามวันรับเงิน','Payment date')}}</small></div>
    <div class="finance-kpi"><span>{{tr('ຄາດຄະເນຍອດຂາຍ','ยอดขายประมาณการ','Forecast sales')}}</span><strong>{{money(forecast?.gross)}}</strong><small>{{tr('ກຳໄລຄາດຄະເນ','กำไรประมาณการ','Forecast profit')}} {{money(forecastNet)}}</small></div>
   </div>
-  <AppCarrierFinanceReport v-if="period" :from="period.from" :through="period.through" auto-load/>
+  <AppCarrierFinanceReport v-if="period" :from="period.from" :through="period.through" auto-load @forecast-fee="carrierEstimate=$event"/>
   <div v-if="!loading||overview" class="finance-two">
    <section class="finance-statement actual-statement">
     <div class="statement-header"><v-icon icon="mdi-check-circle-outline" color="success" size="22"/><h3>{{tr('ຮັບໄດ້ຈິງ','ได้รับเงินจริง','Actually collected')}}</h3></div>
@@ -175,7 +189,7 @@ const link=(path:string)=>({path,query:period.value||{}})
    </section>
    <section class="finance-statement forecast-statement">
     <div class="statement-header"><v-icon icon="mdi-chart-line" color="primary" size="22"/><h3>{{tr('ຄາດຄະເນຍອດຂາຍ','ประมาณยอดขาย','Sales forecast')}}</h3></div>
-    <div class="statement-hero"><small>{{tr('ຍອດຂາຍລວມ','ยอดขายรวม','Total forecast sales')}}</small><strong>{{busyProfit?'…':money(forecast?.gross)}}</strong><small>{{forecast?.orders??'—'}} {{tr('ອໍເດີ · ລວມທີ່ຍັງຄ້າງ','ออเดอร์ · รวมที่ยังค้าง','orders · includes open orders')}}</small></div>
+    <div class="statement-hero"><small>{{tr('ຍອດຂາຍລວມ','ยอดขายรวม','Total forecast sales')}}</small><strong>{{busyProfit?'…':money(forecast?.gross)}}</strong><small v-if="salesCheckedAt">{{formatBusinessDateTime(salesCheckedAt)}} ICT</small><small>{{forecast?.orders??'—'}} {{tr('ອໍເດີ · ລວມທີ່ຍັງຄ້າງ','ออเดอร์ · รวมที่ยังค้าง','orders · includes open orders')}}</small></div>
     <dl class="statement-lines">
      <dt>{{tr('ມອບສິນຄ້າແລ້ວ','ส่งมอบสินค้าแล้ว','Fulfilled order value')}}</dt><dd>{{money(revenue?.deliveredGrossMinor)}}</dd>
      <dt>{{tr('ສົ່ງແລ້ວ ລໍຮັບ','ส่งแล้วรอรับ','Sent, not delivered')}}</dt><dd>{{money(revenue?.shippedEstimateMinor)}}</dd>
@@ -184,6 +198,7 @@ const link=(path:string)=>({path,query:period.value||{}})
     </dl>
     <h4>{{tr('ຫັກຕົ້ນທຶນຄາດຄະເນ','หักต้นทุนประมาณการ','Estimated costs')}}</h4>
     <dl class="statement-lines"><template v-for="row in forecastCosts" :key="row.name"><dt>{{row.name}}</dt><dd>− {{money(row.value)}}</dd></template></dl>
+    <small v-if="currency==='LAK'" class="freight-note">{{tr('ຫັກຄ່າຝາກຕົ້ນທາງ + ປາຍທາງທັງບັນຊີ Anousith ຕາມຊ່ວງວັນທີ (ລວມບິນນອກ Packdee). ຄ່າຮ້ານຈ່າຍແທ້ແຍກຢູ່ໜ້າຮັບແທ້.','หักค่าฝากต้นทาง + ปลายทางทั้งบัญชี Anousith ตามช่วงวันที่ (รวมบิลนอก Packdee) ร้านจ่ายจริงแยกในยอดรับจริง','Deducts the entire Anousith account’s origin + destination freight for these dates, including external bills. Actual shop-paid costs are separate.')}}</small>
     <div class="statement-net"><small>{{tr('ກຳໄລຄາດຄະເນ','กำไรประมาณการ','Estimated net profit')}}</small><strong>{{forecastNet===null?'—':money(forecastNet)}}</strong><small v-if="forecastNet===null&&forecastBeforeAds!==null">{{tr('ກ່ອນຫັກ Ads','ก่อนหัก Ads','Before Ads')}}: {{money(forecastBeforeAds)}}</small><small v-if="forecastMissing">{{forecastMissing}} {{tr('ຈຸດຕົ້ນທຶນຍັງບໍ່ຄົບ · ຄາດຄະເນ','จุดต้นทุนยังไม่ครบ · ประมาณการ','cost checks pending · estimate')}}</small></div>
    </section>
   </div>

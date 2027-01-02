@@ -33,7 +33,7 @@ func financeOptionalContext(ctx context.Context, maxTime, reserve time.Duration)
 	return context.WithTimeout(ctx, maxTime)
 }
 
-func (u *Anousith) FinanceReport(ctx context.Context, a string, from, through time.Time) (CarrierFinanceReport, error) {
+func (u *Anousith) FinanceReport(ctx context.Context, a string, from, through time.Time, summaryOnly ...bool) (CarrierFinanceReport, error) {
 	g := u.db.WithContext(ctx).Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
 	c, token, e := u.session(g, a)
 	if errors.Is(e, gorm.ErrRecordNotFound) {
@@ -45,7 +45,8 @@ func (u *Anousith) FinanceReport(ctx context.Context, a string, from, through ti
 	if through.Before(from) || through.After(from.AddDate(0, 0, 30)) {
 		return CarrierFinanceReport{}, carrier.Unavailable
 	}
-	key := fmt.Sprintf("carrier-finance:%s:%s:%s:%s", a, c.Revision, from.Format(time.DateOnly), through.Format(time.DateOnly))
+	summary := len(summaryOnly) > 0 && summaryOnly[0]
+	key := fmt.Sprintf("carrier-finance:%s:%s:%s:%s:%t", a, c.Revision, from.Format(time.DateOnly), through.Format(time.DateOnly), summary)
 	v, e, _ := u.requests.Do(key, func() (any, error) {
 		if e := checkCooldown(g, a); e != nil {
 			return nil, e
@@ -59,6 +60,14 @@ func (u *Anousith) FinanceReport(ctx context.Context, a string, from, through ti
 		}
 		if e != nil {
 			return nil, e
+		}
+		if summary {
+			// Forecast uses only current provider totals, not optional payer and settlement scans.
+			var current db.AnousithConnection
+			if e := g.Where("account_id=? AND revision=? AND merchant=? AND ciphertext IS NOT NULL", a, c.Revision, c.Merchant).Take(&current).Error; e != nil {
+				return nil, carrier.Unauthorized
+			}
+			return CarrierFinanceReport{Report: report, From: from.Format(time.DateOnly), Through: through.Format(time.DateOnly), CheckedAt: time.Now()}, nil
 		}
 		codCtx, cancelCOD := financeOptionalContext(ctx, 6*time.Second, 3*time.Second)
 		var cod *CarrierCODSummary
