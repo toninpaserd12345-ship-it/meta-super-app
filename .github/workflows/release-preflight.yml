@@ -56,6 +56,12 @@ jobs:
             cid=$(docker-compose -p meta-super-app -f docker-compose.prod.yml ps -q api)
             test -n "$cid"
             test "$(docker inspect -f '{{.State.Running}}' "$cid")" = true
+            # A core-only snapshot is not a complete release backup when a
+            # separately configured chat database exists. Do not output DSNs.
+            if ! docker-compose -p meta-super-app -f docker-compose.prod.yml exec -T api sh -c 'test -z "${CHAT_DATABASE_URL:-}" || test "$CHAT_DATABASE_URL" = "${DATABASE_URL:-}"'; then
+              echo 'STOP: separate or unverified chat database. Verify encrypted backup and restore for both databases before release.' >&2
+              exit 1
+            fi
             image=$(docker inspect -f '{{.Image}}' "$cid")
             docker tag "$image" packdee-rollback:pre-3dfe6cd
             printf '%s\n' "$image" > "$dir/pre-3dfe6cd.image"

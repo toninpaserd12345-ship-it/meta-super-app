@@ -17,9 +17,12 @@ trap 'rm -f "$TMP"' EXIT
 # pg_dump returns a consistent snapshot; pipefail prevents publishing partial dumps.
 docker compose -p meta-super-app -f docker-compose.prod.yml exec -T postgres pg_dump -U postgres -d meta_super_app -Fc --no-owner --no-acl | age -r "$PACKDEE_BACKUP_AGE_RECIPIENT" -o "$TMP"
 [[ -s "$TMP" ]] || { echo "Empty encrypted backup" >&2; exit 1; }
-mv -n "$TMP" "$FINAL"
+# Atomic no-overwrite publish; a concurrent same-second backup must fail, not report an old file.
+ln "$TMP" "$FINAL" || { echo "Backup destination already exists" >&2; exit 1; }
+rm -f "$TMP"
 if command -v sha256sum >/dev/null; then (cd "$PACKDEE_BACKUP_DIR";sha256sum "$(basename "$FINAL")" >"$(basename "$FINAL").sha256");else (cd "$PACKDEE_BACKUP_DIR";shasum -a 256 "$(basename "$FINAL")" >"$(basename "$FINAL").sha256");fi
-echo "Encrypted backup created: $(basename "$FINAL")"
+echo "Encrypted core database backup created: $(basename "$FINAL")"
+echo "Scope: meta_super_app only. If CHAT_DATABASE_URL is separate, back it up and verify its restore independently."
 # Optional authorized existing rclone remote. Never upload plaintext.
 if [[ -n "${PACKDEE_BACKUP_REMOTE:-}" ]];then
  command -v rclone >/dev/null
