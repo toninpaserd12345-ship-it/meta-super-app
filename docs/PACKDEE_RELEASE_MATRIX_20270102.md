@@ -1,6 +1,6 @@
-# Packdee release readiness — 2027-01-02 12:56 ICT
+# Packdee release readiness — 2027-01-02 13:10 ICT
 
-**Current candidate:** app commit 7579a89, encrypted restore/backup guard d665ef7; local branch, not deployed. Exact full app gate 50/50 (Stage 53d), separate Stage 54 shell/isolated CMS recovery passed. Production remains FE 20753d8 / BE a4cb46c. **10 of 48 original production acceptance checks were previously verified; 38 remain open.** The gate is not the acceptance count. This matrix consolidates actual evidence and remaining scope rather than treating repeated bug fixes as new acceptance checkpoints. Source: OWNER_RELEASE_CHECKLIST.md, OWNER_LOCAL_QA.md, PACKDEE_SYSTEM_REVIEW_20270102.md stages 1–54. No new production acceptance is asserted.
+**Current candidate:** app candidate through Stage57, procurement commit 264d17c and encrypted restore/backup guard d665ef7; local branch, not deployed. Exact full app gate 52/52 (Stage57), separate Stage 54 shell/isolated CMS recovery passed. Production remains FE 20753d8 / BE a4cb46c. **10 of 48 original production acceptance checks were previously verified; 38 remain open.** The gate is not the acceptance count. This matrix consolidates actual evidence and remaining scope rather than treating repeated bug fixes as new acceptance checkpoints. Source: OWNER_RELEASE_CHECKLIST.md, OWNER_LOCAL_QA.md, PACKDEE_SYSTEM_REVIEW_20270102.md stages 1–57. No new production acceptance is asserted.
 
 Legend: P = previous verified Production checkpoint; D = substantial local Dev or read-only provider evidence, final actual workflow acceptance pending; B = material provider/device/access dependency remains. D does not imply all subcriteria have passed.
 
@@ -37,7 +37,7 @@ Legend: P = previous verified Production checkpoint; D = substantial local Dev o
 | 8.1 Actual receipts | D | Local cash/transfer/refund/partial COD and explicit unpaid; owner confirms old PDF download. Production settlement reconciliation pending. |
 | 8.2 Remittance/bank | B | Actual 26 statements; provider minute-grouped transfer evidence, local allocation and bank-inclusive ledger. Actual bank statement/remittance batch contract and partial matching remain. |
 | 8.3 Costs and fees | B | Actual 923k freight source and destination/receiver example; separate return/forward payer/fees not proven; positive ads VAT/FX incomplete. |
-| 8.4 Close/export | D | Local cash close, mixed ledger, exact balances and review guards; real daily/monthly reconciliation/export and supplier document workflows pending. |
+| 8.4 Close/export | D | Stage57 actual Dev day close269k and closed-day guard; CSV API 200 with exact mixed/currency/ICT reconciliation in PostgreSQL. Downloaded file visual not independently verified. Production bank/close and supplier evidence pending. |
 | 9.1 Phone/history | D | Actual local normalized phones, exact history, no automatic merge, workspace/currency scope (43–44); linked carrier history end to end remaining. |
 | 9.2 Customer lifecycle | D | Local history/paid redaction/public checkout; real repeat/return/lifetime correctness and consent default workflow. |
 | 9.3 Follow-up | B | Local comment and private window guard; real authorized customer reminder and 3/5/7-day actual provider trigger validation outstanding. |
@@ -49,7 +49,7 @@ Legend: P = previous verified Production checkpoint; D = substantial local Dev o
 | 11.1 Actual/provisional margin | B | Detailed income/cost evidence modeled; live positive Meta VAT/FX and bank/return cost remain. |
 | 11.2 Carrier performance | D | Actual carrier statuses, branch receipt counts, return source; real complete fees/remittance and drilldown validation. |
 | 11.3 Stock forecast | D | Source and local stock/cost evidence; actual reorder forecasts and lead times, unknowns review. |
-| 11.4 Exports/alerts | D | Local exact statement/exception flags; physical notifications and real alerts/export verification pending. |
+| 11.4 Exports/alerts | D | Stage57 exact CSV signed ledger and bank-inclusive columns, actual Dev export request 200, closed-day workflow. Downloaded file visual and physical notifications/real alerts remain. |
 | 12.1 Live access | P | Prior authorized Packdee and Anousith Web session reused; current source read-only checks. |
 | 12.2 Shipping settings | D | Local branch defaults, real tracking/merchant source; new role guards, provider cooldown/reconnect. Actual settings and multi-carrier contract remaining. |
 | 12.3 Devices/attachments | B | Actual Dev UI 360/390, responsive/native system keyboard, user downloaded PDF, reusable files. Actual physical iOS/Android/PC push/sound/keyboard and carrier printer not proven. |

@@ -25,6 +25,7 @@ const validDate=(d:unknown)=>!!reportDateParam(d,'',today)
 const validPeriod=computed(()=>validDate(from.value)&&validDate(through.value)&&from.value<=through.value)
 type Close={businessDate:string;closedAt:string;note:string;totals:Total[]}
 const closes=shallowRef<Close[]>([]),closeDate=ref(today),closeNote=ref(''),closeConfirm=ref(false),closeBusy=ref(false),exporting=ref(false)
+const exportReady=computed(()=>ledgerReady.value&&!busy.value&&validPeriod.value&&appliedPeriod.value?.from===from.value&&appliedPeriod.value?.through===through.value&&overview.value?.from===from.value&&overview.value?.through===through.value)
 const priorClose=computed(()=>closes.value.find(c=>c.businessDate===closeDate.value))
 const closeDateValid=computed(()=>validDate(closeDate.value))
 const closePreviewReady=computed(()=>ledgerReady.value&&!busy.value&&!previewBusy.value&&!previewError.value&&closePreview.value?.from===closeDate.value&&closePreview.value?.through===closeDate.value)
@@ -53,10 +54,16 @@ async function closeDay(){
  catch{if(workspace===activeAccount.value?.id){closeConfirm.value=false;await load();problem.value=l({lo:'ຍັງບໍ່ຢືນຢັນຜົນການປິດຍອດ. ກວດລາຍການກ່ອນລອງໃໝ່.',th:'ยังไม่ยืนยันผลปิดยอด ตรวจรายการก่อนลองใหม่',en:'Close result unconfirmed. Check closed days before retrying.'})}}finally{closeBusy.value=false}
 }
 async function exportCash(){
- const workspace=activeAccount.value?.id;if(!workspace||exporting.value||!ledgerReady.value||busy.value||!validPeriod.value)return
+ const workspace=activeAccount.value?.id;if(!workspace||exporting.value||!exportReady.value)return
+ const period={from:from.value,through:through.value},version=seq
  exporting.value=true
- try{const text=await $fetch<string>(base+'/cash-export',{query:{from:from.value,through:through.value},headers:{'X-Packdee-Workspace':workspace},retry:0});if(workspace!==activeAccount.value?.id)return;const url=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));const el=document.createElement('a');el.href=url;el.download='packdee-cash-'+from.value+'-'+through.value+'.csv';el.click();URL.revokeObjectURL(url)}
- catch{problem.value=l({lo:'Export ບໍ່ສຳເລັດ',th:'ส่งออกไม่สำเร็จ',en:'Unable to export.'})}finally{exporting.value=false}
+ try{
+  const text=await $fetch<string>(base+'/cash-export',{query:period,headers:{'X-Packdee-Workspace':workspace},retry:0,responseType:'text'})
+  if(workspace!==activeAccount.value?.id||version!==seq||period.from!==from.value||period.through!==through.value||!exportReady.value)return
+  if(typeof text!=='string'||!text.replace(/^\uFEFF/,'').startsWith('date_ict,source,type,reference,'))throw new Error('Invalid CSV')
+  const file=text.startsWith('\uFEFF')?text:'\uFEFF'+text
+  const url=URL.createObjectURL(new Blob([file],{type:'text/csv;charset=utf-8'}));const el=document.createElement('a');el.href=url;el.download='packdee-cash-'+period.from+'-'+period.through+'.csv';document.body.appendChild(el);el.click();el.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)
+ }catch{if(workspace===activeAccount.value?.id&&version===seq)problem.value=l({lo:'Export ບໍ່ສຳເລັດ',th:'ส่งออกไม่สำเร็จ',en:'Unable to export.'})}finally{exporting.value=false}
 }
 const base='/api/proxy/api/v1/orders'
 const categories=['rent','salary','utilities','office_supplies','maintenance','general_operating','equipment','purchase_payment','tax','other','ads_payment','shipping_payment','return_shipping_payment','insurance_payment','packaging_purchase']
@@ -105,7 +112,7 @@ watch(()=>[route.query.from,route.query.through],()=>{
    <AppReportPeriod v-model:from="from" v-model:through="through" :today="today" :busy="busy" @apply="load"/>
    <AppFinanceDashboard :overview="overview" :period="appliedPeriod" :loading="busy"/>
    <details class="sheet finance-details" open><summary>{{l({lo:"ລາຍລະອຽດເງິນຮັບ-ຈ່າຍ",th:"รายละเอียดรับจ่าย",en:"Cash details"})}}</summary>
-   <div class="finance-export"><v-btn variant="text" :loading="exporting" :disabled="!ledgerReady||busy||!validPeriod" prepend-icon="mdi-download" @click="exportCash">CSV</v-btn></div>
+   <div class="finance-export"><v-btn variant="text" :loading="exporting" :disabled="!exportReady" prepend-icon="mdi-download" @click="exportCash">{{l({lo:'ດາວໂຫຼດ CSV',th:'ดาวน์โหลด CSV',en:'Download CSV'})}}</v-btn></div>
    <v-skeleton-loader v-if="busy&&!overview" type="article" aria-busy="true"/>
    <p v-if="overview" class="muted">{{overview.from}} – {{overview.through}} · ICT</p>
    <div v-for="r in overview?.totals||[]" :key="r.currency" class="totals"><h3>{{r.currency}}</h3><span>{{l({lo:'ຮັບເງິນຂາຍ',th:'เงินรับขาย',en:'Sales receipts'})}}</span><strong>{{fmt(r.receiptsMinor,r.currency)}}</strong><span>COD net</span><strong>{{fmt(r.codNetMinor,r.currency)}}</strong><template v-if="r.advancePaidMinor||r.advanceRecoveryMinor||r.externalCodMinor"><span>{{l({lo:'ເງິນສຳຮອງຈ່າຍ',th:'เงินสำรองจ่าย',en:'Advance paid'})}}</span><strong>− {{fmt(r.advancePaidMinor||0,r.currency)}}</strong><span>{{l({lo:'ເງິນສຳຮອງຄືນ (ສຸດທິ)',th:'เงินสำรองคืน (สุทธิ)',en:'Advance recovered (net)'})}}</span><strong>{{fmt(r.advanceRecoveryMinor||0,r.currency)}}</strong><span>{{l({lo:'ເງິນນອກລະບົບ (ອ້າງອີງ)',th:'เงินนอกระบบ (อ้างอิง)',en:'External (reference only)'})}}</span><strong>{{fmt(r.externalCodMinor||0,r.currency)}}</strong><span>{{l({lo:'ເງິນ COD ເຂົ້າທະນາຄານທັງໝົດ',th:'COD เข้าธนาคารทั้งหมด',en:'Total COD bank receipts'})}}</span><strong>{{fmt(r.bankCodMinor||0,r.currency)}}</strong></template><span>{{l({lo:'ຄືນເງິນ',th:'คืนเงิน',en:'Refunds'})}}</span><strong>− {{fmt(r.refundsMinor,r.currency)}}</strong><span>{{l({lo:'ລາຍຈ່າຍ',th:'รายจ่าย',en:'Expenses'})}}</span><strong>− {{fmt(r.expenseMinor,r.currency)}}</strong><span>{{l({lo:'ເງິນໝູນວຽນ Packdee ສຸດທິ',th:'กระแสเงินสด Packdee สุทธิ',en:'Packdee net cash movement'})}}</span><strong>{{fmt(r.netFlowMinor,r.currency)}}</strong><template v-if="r.bankInclusiveFlowMinor!=null&&(r.externalCodMinor||r.codAllocationDifferenceMinor)"><span>{{l({lo:'ເງິນໝູນວຽນລວມບິນນອກລະບົບ',th:'กระแสเงินสดรวมบิลนอกระบบ',en:'Net movement including external COD'})}}</span><strong>{{fmt(r.bankInclusiveFlowMinor,r.currency)}}</strong><template v-if="r.codAllocationDifferenceMinor"><span>{{l({lo:'ສ່ວນຕ່າງ COD ລໍກວດ',th:'ส่วนต่าง COD รอตรวจ',en:'COD allocation difference'})}}</span><strong>{{fmt(r.codAllocationDifferenceMinor,r.currency)}}</strong></template></template></div>

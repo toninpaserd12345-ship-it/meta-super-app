@@ -3,12 +3,14 @@ package usecase
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	db "github.com/meta-super-app/backend/internal/infrastructure/database"
 	"gorm.io/gorm"
@@ -99,7 +101,8 @@ func (u *Orders) ListCashCloses(ctx context.Context, a string) ([]CashCloseResul
 	return result, nil
 }
 func safeCSV(s string) string {
-	if len(s) > 0 && strings.ContainsAny(s[:1], "=+-@\t\r\n") {
+	trimmed := strings.TrimLeftFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) || r == '\uFEFF' })
+	if len(s) > 0 && (strings.ContainsAny(s[:1], "=+-@\t\r\n") || (len(trimmed) > 0 && strings.ContainsAny(trimmed[:1], "=+-@"))) {
 		return "'" + s
 	}
 	return s
@@ -115,7 +118,16 @@ func (u *Orders) ExportCash(ctx context.Context, a, from, through string) ([]byt
 		return nil, ErrMoneyEvidence
 	}
 	end = end.AddDate(0, 0, 1)
-	g := u.db.WithContext(ctx)
+	var output []byte
+	e = u.db.WithContext(ctx).Transaction(func(g *gorm.DB) error {
+		var err error
+		output, err = exportCashSnapshot(g, a, st, end, zone)
+		return err
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	return output, e
+}
+func exportCashSnapshot(g *gorm.DB, a string, st, end time.Time, zone *time.Location) ([]byte, error) {
+	var e error
 	var events []db.MoneyEvent
 	if e = g.Where("account_id=? AND occurred_at>=? AND occurred_at<?", a, st, end).Order("occurred_at,created_at").Limit(10001).Find(&events).Error; e != nil {
 		return nil, e
@@ -132,26 +144,43 @@ func (u *Orders) ExportCash(ctx context.Context, a, from, through string) ([]byt
 		return nil, ErrMoneyEvidence
 	}
 	b := bytes.Buffer{}
+	// UTF-8 BOM helps spreadsheet software display Lao correctly.
+	b.WriteString("\uFEFF")
 	w := csv.NewWriter(&b)
-	_ = w.Write([]string{"date_ict", "source", "type", "reference", "order_id", "currency", "amount_minor", "gross_minor", "deductions_minor", "note"})
+	_ = w.Write([]string{"date_ict", "source", "type", "reference", "order_id", "currency", "amount_minor", "gross_minor", "deductions_minor", "note", "category", "method", "packdee_movement_minor", "bank_inclusive_movement_minor", "bank_reference", "external_cod_reference_minor", "cod_allocation_difference_minor"})
+	n := func(v int64) string { return strconv.FormatInt(v, 10) }
 	for _, r := range events {
 		order := ""
 		if r.OrderID != nil {
 			order = *r.OrderID
 		}
-		_ = w.Write([]string{r.OccurredAt.In(zone).Format(time.DateOnly), "owner_cash_ledger", r.Kind, safeCSV(r.Reference), order, r.Currency, strconv.FormatInt(r.AmountMinor, 10), "", "", safeCSV(r.Note)})
+		signed := ""
+		switch r.Kind {
+		case "receipt":
+			signed = n(r.AmountMinor)
+		case "expense", "refund":
+			signed = n(-r.AmountMinor)
+		}
+		_ = w.Write([]string{r.OccurredAt.In(zone).Format(time.DateOnly), "owner_cash_ledger", safeCSV(r.Kind), safeCSV(r.Reference), safeCSV(order), safeCSV(r.Currency), n(r.AmountMinor), "", "", safeCSV(r.Note), safeCSV(r.Category), safeCSV(r.Method), signed, signed, "", "", ""})
 	}
 	for _, r := range advances {
-		_ = w.Write([]string{r.OccurredAt.In(zone).Format(time.DateOnly), safeCSV(r.Provider), "merchant_advance_out", safeCSV(r.Reference), r.OrderID, "LAK", strconv.FormatInt(-r.GrossLAK, 10), "", "", safeCSV(r.EvidenceNote)})
+		signed := n(-r.GrossLAK)
+		_ = w.Write([]string{r.OccurredAt.In(zone).Format(time.DateOnly), safeCSV(r.Provider), "merchant_advance_out", safeCSV(r.Reference), safeCSV(r.OrderID), "LAK", signed, "", "", safeCSV(r.EvidenceNote), "", "", signed, signed, "", "", ""})
 	}
 	for _, r := range batches {
-		_ = w.Write([]string{r.TransferredAt.In(zone).Format(time.DateOnly), safeCSV(r.Provider), "cod_remittance_net", safeCSV(r.Reference), "", "LAK", strconv.FormatInt(r.NetLAK, 10), strconv.FormatInt(r.GrossLAK, 10), strconv.FormatInt(r.FreightLAK+r.FeeLAK, 10), ""})
-		if r.AdvanceGrossLAK > 0 {
-			_ = w.Write([]string{r.TransferredAt.In(zone).Format(time.DateOnly), safeCSV(r.Provider), "merchant_advance_recovery_net", safeCSV(r.Reference), "", "LAK", strconv.FormatInt(r.AdvanceNetLAK, 10), strconv.FormatInt(r.AdvanceGrossLAK, 10), strconv.FormatInt(r.AdvanceDeductionsLAK, 10), ""})
+		day, provider, ref, bankRef := r.TransferredAt.In(zone).Format(time.DateOnly), safeCSV(r.Provider), safeCSV(r.Reference), safeCSV(r.BankReference)
+		_ = w.Write([]string{day, provider, "cod_remittance_net", ref, "", "LAK", n(r.NetLAK), n(r.GrossLAK), n(r.FreightLAK + r.FeeLAK), "", "", "", n(r.NetLAK), "", bankRef, "", ""})
+		if r.AdvanceGrossLAK > 0 || r.AdvanceNetLAK != 0 {
+			_ = w.Write([]string{day, provider, "merchant_advance_recovery_net", ref, "", "LAK", n(r.AdvanceNetLAK), n(r.AdvanceGrossLAK), n(r.AdvanceDeductionsLAK), "", "", "", n(r.AdvanceNetLAK), "", bankRef, "", ""})
 		}
-		if r.ExternalNetLAK > 0 {
-			_ = w.Write([]string{r.TransferredAt.In(zone).Format(time.DateOnly), safeCSV(r.Provider), "external_cod_reference_only", safeCSV(r.Reference), "", "LAK", "", "", "", strconv.FormatInt(r.ExternalNetLAK, 10)})
+		if r.ExternalNetLAK != 0 {
+			_ = w.Write([]string{day, provider, "external_cod_reference_only", ref, "", "LAK", "", "", "", "Outside Packdee sales; included in recorded bank COD", "", "", "", "", bankRef, n(r.ExternalNetLAK), ""})
 		}
+		bank := r.BankNetLAK
+		if bank <= 0 {
+			bank = r.NetLAK
+		} // same legacy fallback as CashOverview
+		_ = w.Write([]string{day, provider, "cod_bank_inclusive_total", ref, "", "LAK", "", "", "", "Recorded bank movement; do not add to Packdee movement", "", "", "", n(bank), bankRef, "", n(bank - r.NetLAK - r.AdvanceNetLAK - r.ExternalNetLAK)})
 	}
 	w.Flush()
 	if w.Error() != nil {

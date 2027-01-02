@@ -56,3 +56,8 @@ assert.equal(helpers.dashboardPreset({from:'2027-01-01',through:'2027-01-01',pre
 assert.equal(helpers.dashboardPreset({from:'2027-01-01',through:'2027-01-01',preset:'today'},'2027-01-01'),'today')
 assert.equal(helpers.dashboardPreset({from:'2027-02-30',through:'2027-02-30'},'2027-01-02'),'month')
 console.log('PASS dashboard period route restores real ICT dates and explicit preset')
+
+assert.match(finance,/const exportReady=computed\(\(\)=>ledgerReady.value&&!busy.value&&validPeriod.value&&appliedPeriod.value\?\.from===from.value/)
+assert.match(finance,/version!==seq\|\|period.from!==from.value\|\|period.through!==through.value/)
+assert.match(finance,/el.download='packdee-cash-'\+period.from\+'-'\+period.through/)
+console.log('PASS cash CSV uses applied period and suppresses stale downloads')
