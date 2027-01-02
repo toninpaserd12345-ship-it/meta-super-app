@@ -44,6 +44,7 @@ const labels: Record<string, string> = {
   no_verified_orders: 'ຍັງບໍ່ມີອໍເດີທີ່ຢືນຢັນການເຊື່ອມ',
   cohort_coverage_incomplete: 'ອໍເດີຄົນລະສະກຸນເງິນ ຫຼື ຍັງຂາດການເຊື່ອມ',
   return_inspection_missing: 'ຍັງກວດສິນຄ້າຕີກັບບໍ່ຄົບ',
+  carrier_completion_review: 'ລໍກວດສະຖານະຂົນສົ່ງ',
   open_or_reversed_order: 'ອໍເດີຍັງຄ້າງ, ຍົກເລີກ, ຕີກັບ ຫຼື ຄືນເງິນ',
   actual_costs_missing: 'ຂາດຄ່າສົ່ງ ຫຼື ຄ່າທຳນຽມຈິງ',
   cod_unreconciled: 'ຍອດ COD ຍັງກວດທຽບບໍ່ຄົບ',

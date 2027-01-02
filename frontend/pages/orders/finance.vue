@@ -15,10 +15,12 @@ const dateParam=(value:unknown,fallback:string)=>reportDateParam(value,fallback,
 const from=ref(dateParam(route.query.from,today.slice(0,8)+'01')),through=ref(dateParam(route.query.through,today)),overview=shallowRef<Overview>(),orders=shallowRef<Order[]>([])
 if(from.value>through.value)from.value=through.value
 const appliedPeriod=shallowRef<{from:string;through:string}>()
-const view=ref<'overview'|'record'|'close'>('overview')
+const requestedReceipt=typeof route.query.recordOrder==='string'?route.query.recordOrder:''
+const view=ref<'overview'|'record'|'close'>(requestedReceipt?'record':'overview')
 const sections=computed(()=>[{value:'overview' as const,label:l({lo:'ພາບລວມ',th:'ภาพรวม',en:'Overview'})},{value:'record' as const,label:l({lo:'ບັນທຶກ',th:'บันทึก',en:'Record'})},{value:'close' as const,label:l({lo:'ປິດຍອດ',th:'ปิดยอด',en:'Close day'})}])
 
-const kind=ref('expense'),reference=ref(''),orderID=ref(''),category=ref('rent'),method=ref('transfer'),currency=ref('LAK'),amount=ref<number|string>(''),date=ref(today),note=ref(''),confirmed=ref(false),busy=ref(false),saving=ref(false),problem=ref(''),done=ref('')
+let pendingReceiptOrder=requestedReceipt
+const kind=ref(requestedReceipt?'receipt':'expense'),reference=ref(''),orderID=ref(''),category=ref('rent'),method=ref('transfer'),currency=ref('LAK'),amount=ref<number|string>(''),date=ref(requestedReceipt?'':today),note=ref(''),confirmed=ref(false),busy=ref(false),saving=ref(false),problem=ref(''),done=ref('')
 let seq=0,previewSeq=0
 const ledgerReady=ref(false),previewBusy=ref(false),previewError=ref(false),closePreview=shallowRef<Overview>()
 const validDate=(d:unknown)=>!!reportDateParam(d,'',today)
@@ -68,7 +70,7 @@ async function exportCash(){
 const base='/api/proxy/api/v1/orders'
 const categories=['rent','salary','utilities','office_supplies','maintenance','general_operating','equipment','purchase_payment','tax','other','ads_payment','shipping_payment','return_shipping_payment','insurance_payment','packaging_purchase']
 const catLabel=(x:string)=>({rent:l({lo:'ຄ່າເຊົ່າ',th:'ค่าเช่า',en:'Rent'}),salary:l({lo:'ເງິນເດືອນ',th:'เงินเดือน',en:'Salary'}),utilities:l({lo:'ນ້ຳ/ໄຟ',th:'ค่าน้ำไฟ',en:'Utilities'}),office_supplies:l({lo:'ວັດສະດຸໃຊ້ສອຍ',th:'วัสดุสิ้นเปลืองสำนักงาน',en:'Office supplies'}),maintenance:l({lo:'ຄ່າສ້ອມແປງ',th:'ค่าซ่อมบำรุง',en:'Maintenance'}),general_operating:l({lo:'ລາຍຈ່າຍດຳເນີນງານທົ່ວໄປ',th:'ค่าใช้จ่ายดำเนินงานทั่วไป',en:'General operating expense'}),equipment:l({lo:'ອຸປະກອນ',th:'อุปกรณ์',en:'Equipment'}),purchase_payment:l({lo:'ຈ່າຍຊື້ເຂົ້າ',th:'จ่ายซื้อเข้า',en:'Purchase payment'}),tax:l({lo:'ພາສີ',th:'ภาษี',en:'Tax'}),other:l({lo:'ອື່ນໆ',th:'อื่นๆ',en:'Other'}),ads_payment:l({lo:'ຈ່າຍ Ads',th:'จ่าย Ads',en:'Ads payment'}),shipping_payment:l({lo:'ຈ່າຍຂົນສົ່ງ',th:'จ่ายขนส่ง',en:'Shipping payment'}),return_shipping_payment:l({lo:'ຄ່າຕີກັບ',th:'ค่าตีกลับ',en:'Return freight payment'}),insurance_payment:l({lo:'ຄ່າປະກັນຂົນສົ່ງ',th:'ประกันขนส่ง',en:'Carrier insurance payment'}),packaging_purchase:l({lo:'ຊື້ວັດສະດຸຫຸ້ມຫໍ່',th:'ซื้อบรรจุภัณฑ์',en:'Packaging purchase'})}[x]||x)
-const eligible=computed(()=>orders.value.filter(o=>!o.isCod&&o.fulfillmentStatus!=='cancelled'))
+const eligible=computed(()=>orders.value.filter(o=>!o.isCod&&o.origin!=='carrier_import'&&!o.externalImportedAt&&!o.codMerchantAdvanceLak&&o.fulfillmentStatus!=='cancelled'))
 const scale=(c:string)=>c==='LAK'?1:100
 const fmt=(n:number,c:string)=>(n/scale(c)).toLocaleString('en-US',{maximumFractionDigits:c==='LAK'?0:2})+' '+c
 const minor=computed(()=>Math.round(Number(amount.value)*scale(currency.value)))
@@ -82,7 +84,9 @@ async function load(){
  const key=++seq;ledgerReady.value=false;overview.value=undefined;orders.value=[];closes.value=[];confirmed.value=false;closeConfirm.value=false;problem.value=''
  if(!validPeriod.value){appliedPeriod.value=undefined;busy.value=false;problem.value=l({lo:'ກວດຊ່ວງວັນທີ',th:'ตรวจช่วงวันที่',en:'Check the date range.'});return}
  const selected={from:from.value,through:through.value};appliedPeriod.value=selected;busy.value=true
- try{const headers={'X-Packdee-Workspace':workspace};const [m,o,c]=await Promise.allSettled([$fetch<Overview>(base+'/cash-overview',{query:selected,headers,retry:0}),$fetch<ItemsResponse<Order>>(base,{headers,retry:0}),$fetch<{items:Close[]}>(base+'/cash-closes',{headers,retry:0})]);if(key===seq&&workspace===activeAccount.value?.id){if(m.status==='fulfilled'&&m.value.from===selected.from&&m.value.through===selected.through&&Array.isArray(m.value.totals)&&Array.isArray(m.value.events))overview.value=m.value;if(o.status==='fulfilled')orders.value=o.value.items||[];if(c.status==='fulfilled')closes.value=c.value.items||[];if(!overview.value||o.status!=='fulfilled'||c.status!=='fulfilled')throw new Error('ledger dependency unavailable');ledgerReady.value=true}}
+ try{const headers={'X-Packdee-Workspace':workspace};const [m,o,c]=await Promise.allSettled([$fetch<Overview>(base+'/cash-overview',{query:selected,headers,retry:0}),$fetch<ItemsResponse<Order>>(base,{headers,retry:0}),$fetch<{items:Close[]}>(base+'/cash-closes',{headers,retry:0})]);if(key===seq&&workspace===activeAccount.value?.id){if(m.status==='fulfilled'&&m.value.from===selected.from&&m.value.through===selected.through&&Array.isArray(m.value.totals)&&Array.isArray(m.value.events))overview.value=m.value;if(o.status==='fulfilled')orders.value=o.value.items||[];if(c.status==='fulfilled')closes.value=c.value.items||[];if(!overview.value||o.status!=='fulfilled'||c.status!=='fulfilled')throw new Error('ledger dependency unavailable');ledgerReady.value=true
+ if(pendingReceiptOrder){const target=eligible.value.find(o=>o.id===pendingReceiptOrder);pendingReceiptOrder='';if(target){view.value='record';kind.value='receipt';orderID.value=target.id;currency.value=target.currency;date.value='';amount.value='';reference.value='';confirmed.value=false}else problem.value=l({lo:'ບໍ່ພົບບິນສຳລັບກວດເງິນໃນຮ້ານນີ້',th:'ไม่พบบิลที่ตรวจรับเงินได้ในร้านนี้',en:'No eligible receipt order in this workspace'})}
+ }}
  catch{if(key===seq){ledgerReady.value=false;problem.value=l({lo:'ໂຫຼດ Ledger ບໍ່ສຳເລັດ',th:'โหลดบัญชีไม่สำเร็จ',en:'Unable to load ledger.'})}}finally{if(key===seq)busy.value=false}
 }
 async function save(){
@@ -92,7 +96,7 @@ async function save(){
  try{await $fetch(base+'/cash-events',{method:'POST',headers:{'X-Packdee-Workspace':workspace},retry:0,body:{kind:kind.value,reference:reference.value.trim(),orderId:kind.value==='expense'?'':orderID.value,category:kind.value==='expense'?category.value:'',method:method.value,currency:currency.value,amountMinor:minor.value,date:date.value,note:note.value.trim(),confirmed:true}});if(workspace!==activeAccount.value?.id)return;reference.value='';amount.value='';note.value='';confirmed.value=false;done.value=l({lo:'ບັນທຶກເງິນແທ້ແລ້ວ.',th:'บันทึกเงินเรียบร้อย',en:'Cash evidence recorded.'});await load()}
  catch{if(workspace===activeAccount.value?.id){confirmed.value=false;await load();problem.value=l({lo:'ຍັງບໍ່ຢືນຢັນຜົນບັນທຶກ. ກວດຍອດ ແລະເລກອ້າງອີງກ່ອນລອງໃໝ່.',th:'ยังไม่ยืนยันผลบันทึก ตรวจยอดและเลขอ้างอิงก่อนลองใหม่',en:'Record result unconfirmed. Check amount and reference before retrying.'})}}finally{saving.value=false}
 }
-watch(()=>activeAccount.value?.id,()=>{seq++;previewSeq++;ledgerReady.value=false;overview.value=undefined;orders.value=[];closes.value=[];closePreview.value=undefined;previewBusy.value=false;previewError.value=false;closeDate.value=today;closeNote.value='';closeConfirm.value=false;reference.value='';orderID.value='';amount.value='';note.value='';confirmed.value=false;done.value='';problem.value='';void load()})
+watch(()=>activeAccount.value?.id,()=>{pendingReceiptOrder='';seq++;previewSeq++;ledgerReady.value=false;overview.value=undefined;orders.value=[];closes.value=[];closePreview.value=undefined;previewBusy.value=false;previewError.value=false;closeDate.value=today;closeNote.value='';closeConfirm.value=false;reference.value='';orderID.value='';amount.value='';note.value='';confirmed.value=false;done.value='';problem.value='';void load()})
 onMounted(()=>void load())
 watch(()=>[route.query.from,route.query.through],()=>{
  if(route.path!=='/orders/finance')return

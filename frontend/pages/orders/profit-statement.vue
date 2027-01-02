@@ -27,6 +27,7 @@ const cashLabels = { totalMoneyIn: "ຍອດເງິນເຂົ້າລວ�
 const cohortLabels = { sales: 'ຍອດຂາຍກ່ອນຄືນເງິນ', ...common, cogs: 'ຕົ້ນທຶນສິນຄ້າທີ່ຮູ້', recoveredCogs: 'ຕົ້ນທຶນສິນຄ້າຕີກັບທີ່ຂາຍຄືນໄດ້', shipping: 'ຄ່າຂົນສົ່ງ', fees: 'ຄ່າທຳນຽມ', returnFreight: 'ຄ່າສົ່ງຕີກັບ', redispatchFreight: 'ຄ່າຝາກສົ່ງຕໍ່', packaging: 'ຄ່າຫຸ້ມຫໍ່ຕາມອໍເດີ' }
 const expenseLabels: Record<string, string> = { rent: 'ຄ່າເຊົ່າ', salary: 'ເງິນເດືອນ', utilities: 'ຄ່ານ້ຳ ແລະ ໄຟ', office_supplies: 'ວັດສະດຸໃຊ້ສອຍ', maintenance: 'ຄ່າສ້ອມແປງ', general_operating: 'ລາຍຈ່າຍດຳເນີນງານທົ່ວໄປ' }
 const reasons: Record<string, string> = {
+  carrier_completion_review: 'ລໍກວດສະຖານະຂົນສົ່ງ',
   stock_damage_cost_missing: 'ຂາດຕົ້ນທຶນຂອງເສຍຕາມວັນທີເກີດຈິງ', delivered_payment_unverified: 'ສົ່ງມອບແລ້ວ ແຕ່ຍັງຂາດຫຼັກຖານຮັບເງິນ', redispatch_fee_allocation: 'ຄ່າຝາກຕໍ່ລໍກວດຜູ້ຈ່າຍ ຫຼືການຫັກຊ້ຳ', merchant_advance_pending_sale: 'ຮ້ານຈ່າຍ COD ເອງ · ລໍກວດການຂາຍໃໝ່', advance_deduction_review: 'ກວດຄ່າຫັກເງິນສຳຮອງກັບຄ່າຂົນສົ່ງ (ບໍ່ນັບຊ້ຳ)', invalid_amount: 'ພົບຈຳນວນເງິນຜິດປົກກະຕິ', cogs_missing: 'ຂາດຕົ້ນທຶນສິນຄ້າ',
   cancelled_with_activity: 'ອໍເດີຍົກເລີກທີ່ມີເງິນ ຫຼື ການຈັດສົ່ງ', fulfillment_open: 'ອໍເດີຍັງຄ້າງ',
   return_inspection_missing: 'ກວດສິນຄ້າຕີກັບບໍ່ຄົບ', return_cost_conflict: 'ຕົ້ນທຶນຕີກັບບໍ່ກົງ', return_freight_unconfirmed: 'ຍັງບໍ່ຢືນຢັນຄ່າຕີກັບ', return_cost_open: 'ມີຄ່າຕີກັບແລ້ວ ແຕ່ພັດສະດຸຍັງຄ້າງ',

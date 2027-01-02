@@ -123,7 +123,7 @@ func (u *Orders) RecordMoney(ctx context.Context, a, actor string, in MoneyInput
 			if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND id=?", a, in.OrderID).Take(&order).Error; e != nil {
 				return ErrMoneyConflict
 			}
-			if order.IsCOD || order.Currency != in.Currency || order.TotalAmount <= 0 || order.TotalAmount > 1e11 {
+			if isExternalCarrierHistory(order) || order.CODMerchantAdvanceLAK > 0 || order.IsCOD || order.Currency != in.Currency || order.TotalAmount <= 0 || order.TotalAmount > 1e11 {
 				return ErrMoneyConflict
 			}
 			if order.FulfillmentStatus == "cancelled" && in.Kind == "receipt" {

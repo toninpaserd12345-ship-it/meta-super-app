@@ -54,30 +54,32 @@ func historyPhoneAliases(phone string) []string {
 }
 
 type CustomerHistoryOrder struct {
-	IsCOD             bool    `json:"isCod"`
-	ID                string  `json:"id"`
-	OrderNumber       string  `json:"orderNumber"`
-	CustomerName      string  `json:"customerName"`
-	CustomerPhone     string  `json:"customerPhone"`
-	PageID            string  `json:"pageId"`
-	Platform          string  `json:"platform"`
-	Origin            string  `json:"origin"`
-	FulfillmentStatus string  `json:"fulfillmentStatus"`
-	PaymentStatus     string  `json:"paymentStatus"`
-	CODTransferStatus string  `json:"codTransferStatus"`
-	Tracking          string  `json:"tracking"`
-	TotalAmount       float64 `json:"totalAmount"`
-	Currency          string  `json:"currency"`
-	CreatedAt         string  `json:"createdAt"`
+	IsCOD               bool    `json:"isCod"`
+	ID                  string  `json:"id"`
+	OrderNumber         string  `json:"orderNumber"`
+	CustomerName        string  `json:"customerName"`
+	CustomerPhone       string  `json:"customerPhone"`
+	PageID              string  `json:"pageId"`
+	Platform            string  `json:"platform"`
+	Origin              string  `json:"origin"`
+	FulfillmentStatus   string  `json:"fulfillmentStatus"`
+	PaymentStatus       string  `json:"paymentStatus"`
+	CODTransferStatus   string  `json:"codTransferStatus"`
+	Tracking            string  `json:"tracking"`
+	TotalAmount         float64 `json:"totalAmount"`
+	Currency            string  `json:"currency"`
+	CreatedAt           string  `json:"createdAt"`
+	MissingReceiptMinor *int64  `json:"missingReceiptMinor,omitempty"`
 }
 type CustomerHistoryTotals struct {
-	Currency         string `json:"currency"`
-	Orders           int64  `json:"orders"`
-	Delivered        int64  `json:"delivered"`
-	Returned         int64  `json:"returned"`
-	Active           int64  `json:"active"`
-	Review           int64  `json:"review"`
-	RecordedNetMinor *int64 `json:"recordedNetMinor,omitempty"`
+	Currency            string `json:"currency"`
+	Orders              int64  `json:"orders"`
+	Delivered           int64  `json:"delivered"`
+	Returned            int64  `json:"returned"`
+	Active              int64  `json:"active"`
+	Review              int64  `json:"review"`
+	RecordedNetMinor    *int64 `json:"recordedNetMinor,omitempty"`
+	MissingReceiptMinor *int64 `json:"missingReceiptMinor,omitempty"`
 }
 type CustomerHistoryResult struct {
 	Summary             []CustomerHistoryTotals `json:"summary"`
@@ -135,7 +137,35 @@ func (u *Orders) CustomerHistory(ctx context.Context, a, phone string, offset in
 			return result, e
 		}
 		net["LAK"] += cod
+		// A paid legacy flag is a review item, not a receipt. Count only
+		// actual recorded gross receipts, never fabricate a historical cash event.
+		type gap struct {
+			ID, Currency string
+			Missing      int64
+		}
+		var gaps []gap
+		receiptGap := "CAST(GREATEST(0, ROUND(total_amount * CASE WHEN currency='LAK' THEN 1 ELSE 100 END)-COALESCE((SELECT SUM(e.amount_minor) FROM money_events e WHERE e.account_id=order_models.account_id AND e.order_id=order_models.id AND e.currency=order_models.currency AND e.kind='receipt'),0)) AS BIGINT)"
+		gapQuery := cohort.Session(&gorm.Session{}).Where("is_cod=false AND payment_status='paid' AND fulfillment_status<>'cancelled' AND total_amount>0").Where(ownerPackdeeOrderSQL).Where("COALESCE(cod_merchant_advance_lak,0)=0")
+		if e := gapQuery.Select("id,currency," + receiptGap + " AS missing").Scan(&gaps).Error; e != nil {
+			return result, e
+		}
+		byID := map[string]int64{}
+		byCurrency := map[string]int64{}
+		for _, v := range gaps {
+			if v.Missing > 0 {
+				byID[v.ID] = v.Missing
+				byCurrency[v.Currency] += v.Missing
+			}
+		}
+		for i := range result.Orders {
+			if v := byID[result.Orders[i].ID]; v > 0 {
+				amount := v
+				result.Orders[i].MissingReceiptMinor = &amount
+			}
+		}
 		for i := range result.Summary {
+			missing := byCurrency[result.Summary[i].Currency]
+			result.Summary[i].MissingReceiptMinor = &missing
 			v := net[result.Summary[i].Currency]
 			result.Summary[i].RecordedNetMinor = &v
 		}
@@ -161,6 +191,10 @@ func (u *Anousith) CustomerCarrierHistory(ctx context.Context, a, phone string) 
 	if e = g.Where("account_id=? AND provider=? AND merchant=? AND regexp_replace(receiver_phone, '[^0-9]', '', 'g') IN ?", a, "Anousith Express", session.Merchant, aliases).Order("last_seen_at DESC").Limit(500).Find(&rows).Error; e != nil {
 		return result, e
 	}
+	if len(rows) == 500 {
+		result.Partial = true
+		result.WarningCode = "history_limit"
+	}
 	var links []db.AnousithShipment
 	if e = g.Where("account_id=? AND merchant=?", a, session.Merchant).Find(&links).Error; e != nil {
 		return result, e
@@ -171,8 +205,16 @@ func (u *Anousith) CustomerCarrierHistory(ctx context.Context, a, phone string) 
 	}
 	for _, p := range rows {
 		var row carrier.MerchantParcel
-		if e = json.Unmarshal(p.Data, &row); e != nil || row.Customer.ID.String() != session.Merchant {
-			return CarrierInboxResult{}, carrier.Unavailable
+		if e = json.Unmarshal(p.Data, &row); e != nil || row.Customer.ID.String() != session.Merchant || row.ID.String() != p.ParcelID || row.TrackingID != p.Tracking || row.RequestedOnly || row.StatusOnly {
+			result.Partial = true
+			result.WarningCode = "history_evidence_review"
+			continue
+		}
+		rowAliases := historyPhoneAliases(row.ReceiverPhone)
+		if len(rowAliases) == 0 || rowAliases[0] != aliases[0] {
+			result.Partial = true
+			result.WarningCode = "history_evidence_review"
+			continue
 		}
 		row.Customer.ID = ""
 		if result.FetchedAt == nil || p.LastSeenAt.After(*result.FetchedAt) {

@@ -2,11 +2,14 @@ package usecase
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/google/uuid"
+	carrier "github.com/meta-super-app/backend/internal/infrastructure/anousith"
 	db "github.com/meta-super-app/backend/internal/infrastructure/database"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -100,5 +103,74 @@ func TestCustomerHistoryDB(t *testing.T) {
 		if r.Phone == "12345678" && (r.Delivered != 1 || r.Review != 1 || r.RecordedCODNetLAK == nil || *r.RecordedCODNetLAK != 200 || r.RecordedReceiptsMinor == nil || *r.RecordedReceiptsMinor != 0) {
 			t.Fatalf("owner finance: %+v", r)
 		}
+	}
+}
+
+func TestHistoryPaidFlagMissingReceiptDB(t *testing.T) {
+	g := openOwnerLedgerFixture(t)
+	a := uuid.NewString()
+	o := testCarrierOrder(a)
+	o.DeliveryCourier = "Store Pickup"
+	o.Origin = "pos"
+	o.CustomerPhone = "02000007879"
+	o.FulfillmentStatus = "delivered"
+	o.PaymentStatus = "paid"
+	o.TotalAmount = 100000
+	insertOwnerFixtures(t, g, &o)
+	u := &Orders{db: g}
+	get := func(finance bool) CustomerHistoryResult {
+		r, e := u.CustomerHistory(t.Context(), a, o.CustomerPhone, 0, finance)
+		if e != nil || len(r.Summary) != 1 || len(r.Orders) != 1 {
+			t.Fatalf("%+v %v", r, e)
+		}
+		return r
+	}
+	r := get(false)
+	if r.Orders[0].MissingReceiptMinor != nil || r.Summary[0].MissingReceiptMinor != nil {
+		t.Fatal("financial gap leaked without permission")
+	}
+	r = get(true)
+	if *r.Summary[0].MissingReceiptMinor != 100000 || *r.Orders[0].MissingReceiptMinor != 100000 || *r.Summary[0].RecordedNetMinor != 0 {
+		t.Fatalf("legacy gap %+v", r)
+	}
+	for i, amount := range []int64{40000, 60000} {
+		insertOwnerFixtures(t, g, &db.MoneyEvent{ID: uuid.NewString(), AccountID: a, OrderID: &o.ID, Kind: "receipt", Reference: uuid.NewString(), Currency: "LAK", AmountMinor: amount, OccurredAt: time.Now()})
+		r = get(true)
+		want := int64(60000)
+		if i == 1 {
+			want = 0
+		}
+		if *r.Summary[0].MissingReceiptMinor != want || *r.Summary[0].RecordedNetMinor != 100000-want || want > 0 && *r.Orders[0].MissingReceiptMinor != want || want == 0 && r.Orders[0].MissingReceiptMinor != nil {
+			t.Fatalf("partial/full receipt %+v", r)
+		}
+	}
+}
+func TestCustomerCarrierHistoryValidatesCacheIdentity(t *testing.T) {
+	g := openOwnerLedgerFixture(t)
+	if e := g.AutoMigrate(&db.AnousithConnection{}, &db.AnousithDirectory{}, &db.AnousithCooldown{}, &db.CarrierParcelSnapshot{}); e != nil {
+		t.Fatal(e)
+	}
+	a := uuid.NewString()
+	svc := NewAnousith(g, strings.Repeat("k", 32), carrier.Client{Transport: &inboxFixture{}})
+	if _, e := svc.Connect(t.Context(), a, "fixture", "fixture"); e != nil {
+		t.Fatal(e)
+	}
+	var session db.AnousithConnection
+	if e := g.Where("account_id=?", a).Take(&session).Error; e != nil {
+		t.Fatal(e)
+	}
+	for i, rawPhone := range []string{"+856 20 00007879", "02000007880", "02000007879"} {
+		tracking := []string{"8260000079011", "8260000079012", "8260000079013"}[i]
+		id := []string{"911", "912", "913"}[i]
+		rawID := id
+		if i == 2 {
+			rawID = "999"
+		}
+		raw, _ := json.Marshal(map[string]any{"_id": json.Number(rawID), "trackingId": tracking, "receiverPhone": rawPhone, "customerId": map[string]any{"id_list": "123"}, "itemStatus": "COMPLETED", "isBackward": 1})
+		insertOwnerFixtures(t, g, &db.CarrierParcelSnapshot{AccountID: a, Provider: "Anousith Express", Merchant: "123", ParcelID: id, Tracking: tracking, ReceiverPhone: "02000007879", Revision: session.Revision, Data: raw, LastSeenAt: time.Now()})
+	}
+	r, e := svc.CustomerCarrierHistory(t.Context(), a, "00007879")
+	if e != nil || !r.Partial || len(r.Rows) != 1 || r.Rows[0].TrackingID != "8260000079011" || r.Rows[0].IsBackward == nil || *r.Rows[0].IsBackward != 1 {
+		t.Fatalf("cache mismatch %+v %v", r, e)
 	}
 }
