@@ -173,12 +173,80 @@ func (u *Orders) Profit(ctx context.Context, a string) ([]*Profit, error) {
 	}
 	return summarize(orders, spends), nil
 }
+
+// Customer tracking is a capability endpoint: return only a safe public state,
+// never the underlying order, customer, money, branch or carrier credentials.
 func (u *Orders) Status(ctx context.Context, token string) (string, error) {
 	var o database.OrderModel
-	err := u.db.WithContext(ctx).Select("fulfillment_status").Where("status_token=?", token).First(&o).Error
-	switch o.FulfillmentStatus {
-	case "pending", "confirmed", "shipping", "delivered", "returned", "cancelled":
-		return o.FulfillmentStatus, err
+	g := u.db.WithContext(ctx)
+	if err := g.Select("id,account_id,fulfillment_status,packed_at,dispatch_handoff_at,delivery_courier,delivery_tracking,carrier_sync_state,carrier_merchant,carrier_parcel_id,carrier_tracking_status").Where("status_token=?", token).First(&o).Error; err != nil {
+		return "", err
 	}
-	return "", errors.New("unknown")
+	verified := false
+	if o.DeliveryCourier == "Anousith Express" && o.CarrierSyncState == "synced" && numericHistoryTracking.MatchString(o.DeliveryTracking) && o.CarrierMerchant != "" && o.CarrierParcelID != "" && o.CarrierTrackingStatus != "" {
+		var matches int64
+		if err := g.Model(&database.AnousithShipment{}).Where("account_id=? AND order_id=? AND tracking=? AND merchant=? AND carrier_status=?", o.AccountID, o.ID, o.DeliveryTracking, o.CarrierMerchant, o.CarrierTrackingStatus).Count(&matches).Error; err != nil {
+			return "", err
+		}
+		verified = matches == 1
+	}
+	status := publicOrderStatus(o, verified)
+	if status == "" {
+		return "", errors.New("unknown")
+	}
+	return status, nil
+}
+
+func publicOrderStatus(o database.OrderModel, verified bool) string {
+	if o.FulfillmentStatus == "cancelled" || o.FulfillmentStatus == "returned" {
+		return o.FulfillmentStatus
+	}
+	if o.DeliveryCourier == "Anousith Express" {
+		if verified {
+			switch o.CarrierTrackingStatus {
+			case "REQUESTED", "LOCKED":
+				if o.DispatchHandoffAt != nil {
+					return "awaiting_branch_receipt"
+				}
+				if o.PackedAt != nil {
+					return "packed"
+				}
+				return "awaiting_branch_receipt"
+			case "ORIGIN_BRANCH_RECEIVED_FORWARD":
+				return "branch_received"
+			case "TRANSIT_TO_DEST_BRANCH":
+				return "in_transit"
+			case "DEST_BRANCH_RECEIVED_FORWARD":
+				return "arrived"
+			case "DEST_BRANCH_RECEIVED_BACKWARD", "TRANSIT_TO_ORIGIN_BRANCH":
+				return "returning"
+			case "ORIGIN_BRANCH_RECEIVED_BACKWARD", "RETURN_COMPLETED":
+				return "returned"
+			case "COMPLETED":
+				if o.FulfillmentStatus == "delivered" {
+					return "delivered"
+				}
+			}
+			return "carrier_review"
+		}
+		// An unverified or mismatched carrier bill cannot prove transit or delivery.
+		if o.FulfillmentStatus == "shipping" || o.FulfillmentStatus == "delivered" || o.FulfillmentStatus == "shipped" || o.FulfillmentStatus == "in_transit" || o.FulfillmentStatus == "arrived" || o.DispatchHandoffAt != nil {
+			return "carrier_review"
+		}
+	} else {
+		if o.FulfillmentStatus == "delivered" {
+			return "delivered"
+		}
+		if o.DispatchHandoffAt != nil {
+			return "shipping"
+		}
+	}
+	if o.PackedAt != nil {
+		return "packed"
+	}
+	switch o.FulfillmentStatus {
+	case "pending", "confirmed", "packing", "packed", "shipping", "shipped", "in_transit", "arrived":
+		return o.FulfillmentStatus
+	}
+	return ""
 }

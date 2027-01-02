@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { publicOrderStatusLabel } from "~/utils/public-order-status"
 import { validOrderPhone } from "~/utils/order-phone"
 definePageMeta({layout:false})
 useHead({title:'ຢືນຢັນອໍເດີ | Packdee',meta:[{name:'referrer',content:'no-referrer'},{name:'robots',content:'noindex'}]})
@@ -16,11 +17,10 @@ const statusMode=ref(false)
 const trackingToken=ref('')
 const trackingStatus=ref('')
 let generation=0, statusGeneration=0
-const statusLabels:Record<string,string>={pending:'ລໍຢືນຢັນ',confirmed:'ຢືນຢັນແລ້ວ',shipping:'ກຳລັງຈັດສົ່ງ',delivered:'ສົ່ງສຳເລັດ',returned:'ຕີກັບ',cancelled:'ຍົກເລີກ'}
 async function refreshStatus(){
  const seq=++statusGeneration, token=trackingToken.value
  trackingStatus.value='ກຳລັງກວດສະຖານະ…'
- try {const state=await $fetch<string>('/api/status/'+token,{retry:0});if(seq===statusGeneration&&statusMode.value&&token===trackingToken.value)trackingStatus.value=statusLabels[state]||'ສະຖານະຍັງບໍ່ທັນຊັດເຈນ'}
+ try {const state=await $fetch<string>('/api/status/'+token,{retry:0});if(seq===statusGeneration&&statusMode.value&&token===trackingToken.value)trackingStatus.value=publicOrderStatusLabel(state)}
  catch {if(seq===statusGeneration&&statusMode.value&&token===trackingToken.value)trackingStatus.value='ກວດສະຖານະບໍ່ສຳເລັດ. ລອງໃໝ່.'}
 }
 function completed(token:string){statusLink.value='/checkout#status='+token;message.value='ຢືນຢັນອໍເດີສຳເລັດ'}
