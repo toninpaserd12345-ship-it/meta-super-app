@@ -141,7 +141,7 @@ const link=(path:string)=>({path,query:period.value||{}})
    <div class="finance-kpi"><span>{{tr('ເງິນຮັບແທ້','ยอดเงินได้รับจริง','Actual money received')}}</span><strong>{{money(profit?.cash?.totalMoneyIn)}}</strong><small>{{tr('ຕາມວັນຮັບເງິນ','ตามวันรับเงิน','Payment date')}}</small></div>
    <div class="finance-kpi"><span>{{tr('ຄາດຄະເນຍອດຂາຍ','ยอดขายประมาณการ','Forecast sales')}}</span><strong>{{money(forecast?.gross)}}</strong><small>{{tr('ກຳໄລຄາດຄະເນ','กำไรประมาณการ','Forecast profit')}} {{money(forecastNet)}}</small></div>
   </div>
-  <AppCarrierFinanceReport v-if="period" :from="period.from" :through="period.through" auto-load @forecast-fee="carrierEstimate=$event"/>
+  <AppCarrierFinanceReport v-if="period" :from="period.from" :through="period.through" :refresh-key="props.period" auto-load @forecast-fee="carrierEstimate=$event"/>
   <div v-if="!loading||overview" class="finance-two">
    <section class="finance-statement actual-statement">
     <div class="statement-header"><v-icon icon="mdi-check-circle-outline" color="success" size="22"/><h3>{{tr('ຮັບໄດ້ຈິງ','ได้รับเงินจริง','Actually collected')}}</h3></div>
