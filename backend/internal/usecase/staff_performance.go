@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"errors"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
@@ -46,15 +47,19 @@ type StaffPerformanceRow struct {
 	EstimatedCommission      float64 `json:"estimatedCommission"`
 	RecordedEarnedCommission float64 `json:"recordedEarnedCommission"`
 	MissingRate              int     `json:"missingRate"`
+	PaymentReview            int     `json:"paymentReview"`
 }
 type StaffPerformanceResult struct {
-	Rows  []StaffPerformanceRow    `json:"rows"`
-	Rates []db.StaffCommissionRate `json:"rates"`
-	Audit []db.WorkspaceAuditEvent `json:"audit"`
+	From     string                   `json:"from"`
+	Through  string                   `json:"through"`
+	Complete bool                     `json:"complete"`
+	Rows     []StaffPerformanceRow    `json:"rows"`
+	Rates    []db.StaffCommissionRate `json:"rates"`
+	Audit    []db.WorkspaceAuditEvent `json:"audit"`
 }
 
 func (u *Orders) StaffPerformance(ctx context.Context, a, from, through string) (StaffPerformanceResult, error) {
-	out := StaffPerformanceResult{Rows: []StaffPerformanceRow{}, Rates: []db.StaffCommissionRate{}, Audit: []db.WorkspaceAuditEvent{}}
+	out := StaffPerformanceResult{From: from, Through: through, Complete: true, Rows: []StaffPerformanceRow{}, Rates: []db.StaffCommissionRate{}, Audit: []db.WorkspaceAuditEvent{}}
 	zone := time.FixedZone("ICT", 7*3600)
 	start, e := time.ParseInLocation(time.DateOnly, from, zone)
 	if e != nil {
@@ -81,28 +86,48 @@ func (u *Orders) StaffPerformance(ctx context.Context, a, from, through string) 
 		return out, e
 	}
 	var orders []db.OrderModel
-	if e = g.Where("account_id=? AND created_at>=? AND created_at<?", a, start, end).Find(&orders).Error; e != nil {
+	if e = g.Where("account_id=? AND created_at>=? AND created_at<?", a, start, end).Order("created_at DESC,id DESC").Limit(10001).Find(&orders).Error; e != nil {
 		return out, e
 	}
-	var receipts []struct {
-		OrderID string
-		Kind    string
-		Amount  int64
+	if len(orders) > 10000 {
+		out.Complete = false
+		return out, nil
 	}
-	if e = g.Model(&db.MoneyEvent{}).Where("account_id=? AND order_id IS NOT NULL", a).Select("order_id,kind,SUM(amount_minor) AS amount").Group("order_id,kind").Scan(&receipts).Error; e != nil {
-		return out, e
+	ids := make([]string, 0, len(orders))
+	for _, o := range orders {
+		ids = append(ids, o.ID)
 	}
-	paid := map[string]int64{}
-	for _, r := range receipts {
-		if r.Kind == "receipt" {
-			paid[r.OrderID] += r.Amount
-		} else if r.Kind == "refund" {
-			paid[r.OrderID] -= r.Amount
+	paid := map[[2]string]attributionCash{}
+	banks := map[string]statementCOD{}
+	if len(ids) > 0 {
+		var receipts []struct {
+			OrderID, Currency, Kind string
+			Amount                  int64
+		}
+		if e = g.Model(&db.MoneyEvent{}).Where("account_id=? AND order_id IN ? AND kind IN ?", a, ids, []string{"receipt", "refund"}).Select("order_id,currency,kind,SUM(amount_minor) AS amount").Group("order_id,currency,kind").Scan(&receipts).Error; e != nil {
+			return out, e
+		}
+		for _, r := range receipts {
+			key := [2]string{r.OrderID, r.Currency}
+			v := paid[key]
+			if r.Kind == "receipt" {
+				v.receipt = r.Amount
+			} else {
+				v.refund = r.Amount
+			}
+			paid[key] = v
+		}
+		var lines []statementCOD
+		if e = g.Model(&db.CODRemittanceLine{}).Where("account_id=? AND order_id IN ?", a, ids).Select("order_id,SUM(gross_lak) AS gross,SUM(net_lak) AS net,SUM(freight_lak) AS freight,SUM(fee_lak) AS fee").Group("order_id").Scan(&lines).Error; e != nil {
+			return out, e
+		}
+		for _, r := range lines {
+			banks[r.OrderID] = r
 		}
 	}
 	rows := map[[2]string]*StaffPerformanceRow{}
 	for _, o := range orders {
-		if o.CreatorID == "" {
+		if o.CreatorID == "" || o.Origin == "carrier_import" || o.ExternalImportedAt != nil {
 			continue
 		}
 		key := [2]string{o.CreatorID, o.Currency}
@@ -118,27 +143,55 @@ func (u *Orders) StaffPerformance(ctx context.Context, a, from, through string) 
 		if o.FulfillmentStatus == "delivered" {
 			r.Delivered++
 		}
-		if o.FulfillmentStatus == "cancelled" || o.FulfillmentStatus == "returned" || o.PaymentStatus == "refunded" {
+		if o.FulfillmentStatus == "cancelled" || o.FulfillmentStatus == "returned" || o.PaymentStatus == "refunded" || o.CODMerchantAdvanceLAK > 0 {
 			continue
 		}
 		r.Sales += o.TotalAmount
-		if o.CommissionBPS == nil {
+		minor, earned, valid := staffCommissionEvidence(o, paid[[2]string{o.ID, o.Currency}], banks[o.ID])
+		if !valid {
 			r.MissingRate++
 			continue
 		}
-		base := o.Subtotal - o.Discount
-		if base < 0 {
-			base = 0
-		}
-		commission := base * float64(*o.CommissionBPS) / 10000
+		commission := float64(minor) / float64(monetaryScale(o.Currency))
 		r.EstimatedCommission += commission
-		full := o.IsCOD && o.Currency == "LAK" && o.CODRecordedGrossLAK > 0 && float64(o.CODRecordedGrossLAK) >= o.CODAmount || !o.IsCOD && monetaryScale(o.Currency) > 0 && float64(paid[o.ID])/float64(monetaryScale(o.Currency)) >= o.TotalAmount
-		if o.FulfillmentStatus == "delivered" && full {
+		if earned {
 			r.RecordedEarnedCommission += commission
+		} else if o.FulfillmentStatus == "delivered" {
+			r.PaymentReview++
 		}
 	}
 	for _, r := range rows {
 		out.Rows = append(out.Rows, *r)
 	}
+	sort.Slice(out.Rows, func(i, j int) bool {
+		if out.Rows[i].StaffID == out.Rows[j].StaffID {
+			return out.Rows[i].Currency < out.Rows[j].Currency
+		}
+		return out.Rows[i].StaffID < out.Rows[j].StaffID
+	})
 	return out, nil
+}
+
+func staffCommissionEvidence(o db.OrderModel, cash attributionCash, bank statementCOD) (minor int64, earned, valid bool) {
+	scale := monetaryScale(o.Currency)
+	if scale <= 0 || o.CommissionBPS == nil || *o.CommissionBPS < 0 || *o.CommissionBPS > 10000 || o.CODMerchantAdvanceLAK > 0 || o.ExternalImportedAt != nil || o.Origin == "carrier_import" {
+		return 0, false, false
+	}
+	base, ok := attributionAmount(o.Subtotal-o.Discount, float64(scale))
+	if !ok {
+		return 0, false, false
+	}
+	bps := int64(*o.CommissionBPS)
+	// Integer quotient/remainder avoids float rounding and intermediate overflow.
+	minor = base/10000*bps + (base%10000*bps+5000)/10000
+	total, ok := attributionAmount(o.TotalAmount, float64(scale))
+	if !ok || total <= 0 || cash.receipt < 0 || cash.refund != 0 || o.FulfillmentStatus != "delivered" || o.PaymentStatus == "refunded" {
+		return minor, false, true
+	}
+	if !o.IsCOD {
+		return minor, cash.receipt == total && bank.Gross == 0, true
+	}
+	cod, ok := attributionAmount(o.CODAmount, 1)
+	full := o.Currency == "LAK" && ok && cod > 0 && cod <= total && bank.Gross == cod && o.CODRecordedGrossLAK == cod && bank.Freight >= 0 && bank.Fee >= 0 && bank.Net >= 0 && bank.Net == bank.Gross-bank.Freight-bank.Fee && cash.receipt == total-cod
+	return minor, full, true
 }
