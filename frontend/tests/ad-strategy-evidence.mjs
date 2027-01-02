@@ -32,3 +32,7 @@ assert.equal(verifiedBudgetTarget(ad,'UNKNOWN'),null)
 assert.equal(verifiedBudgetTarget({...ad,dailyBudget:0},'LAK'),null)
 assert.equal(verifiedBudgetTarget({...ad,dailyBudgetOwnerType:'ad',dailyBudgetOwnerId:'a'},'LAK'),null)
 console.log('PASS explicit daily budget source, owner ID and currency')
+
+assert.ok(ui.includes("from:report.dateStart,through:report.dateStop,currency:'LAK'"),'Finance link must preserve the actual loaded Ads report dates')
+assert.ok(!ui.includes('Actual gross ad spend with auto VAT breakdown'),'guide must not imply guessed VAT is actual cost')
+console.log('PASS native before-VAT reporting and exact Finance date scope')

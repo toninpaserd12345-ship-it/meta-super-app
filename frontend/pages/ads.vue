@@ -1814,7 +1814,7 @@ onMounted(async () => {
     </div>
 
     <div class="app-filter-group">
-      <!-- Auto VAT indicator pill -->
+      <!-- Native Meta spend excludes VAT -->
       <v-chip size="small" variant="tonal" color="primary" class="font-weight-medium">
         <v-icon icon="mdi-receipt-text-outline" start size="14" />
         {{ l({lo:"Meta Spend · ກ່ອນ VAT",th:"Meta Spend · ก่อน VAT",en:"Meta spend · before VAT"}) }}
@@ -1939,7 +1939,7 @@ onMounted(async () => {
       </v-btn>
     </div>
 
-    <!-- Modern 6-KPI Cards Grid with VAT Breakdown and Messaging Conversations -->
+    <!-- Native Meta spend and messaging conversations -->
     <section class="app-kpi-grid" id="tour-kpi-summary" :class="{ 'tour-spotlight-active': isLiveTourActive && liveTourStep === 3 }" aria-label="Ads summary">
       <article class="app-kpi-card accent-primary">
         <div class="kpi-header">
@@ -1948,7 +1948,7 @@ onMounted(async () => {
         </div>
         <strong class="kpi-value">{{ money(summary?.spend) }}</strong>
         <div class="kpi-sub">
-          <NuxtLink v-if="can('settings:update')" to="/orders/ad-profit">{{ l({lo:"ຄ່າ VAT ແລະ FX ຕາມບັນຊີ",th:"VAT และ FX ตามบัญชี",en:"Account VAT and FX in Finance"}) }}</NuxtLink>
+          <NuxtLink v-if="can('settings:update') && can('analytics:read') && report?.dateStart && report?.dateStop" :to="{path:'/orders/ad-profit',query:{from:report.dateStart,through:report.dateStop,currency:'LAK'}}">{{ l({lo:"Finance: VAT / FX ບັນຊີຮ້ານ ຊ່ວງດຽວກັນ",th:"Finance: VAT / FX บัญชีร้าน ช่วงเดียวกัน",en:"Finance: shop VAT / FX, same dates"}) }}</NuxtLink>
         </div>
       </article>
 
@@ -4002,7 +4002,7 @@ onMounted(async () => {
             <ul class="text-body-2 pl-4 mb-2">
               <li><strong>{{ l({ lo: '1. ຄົນສົ່ງຂໍ້ຄວາມ (Conversations):', th: '1. คนทักข้อความ (Conversations):', en: '1. Conversations:' }) }}</strong> {{ l({ lo: 'ຈຳນວນຄົນທີ່ສົ່ງຂໍ້ຄວາມມາຫາເພຈແທ້ ແລະ ຕົ້ນທຶນສະເລ່ຍ/ຂໍ້ຄວາມ', th: 'จำนวนคนที่ทักข้อความเข้ามา และต้นทุนเฉลี่ย/ข้อความ', en: 'People who messaged your page and cost per message' }) }}</li>
               <li><strong>{{ l({ lo: '2. Purchases & CPA:', th: '2. Purchases & CPA:', en: '2. Purchases & CPA:' }) }}</strong> {{ l({ lo: 'ຈຳນວນອໍເດີຊື້ແທ້ຈິງ. ຖ້າຊື້ >= 3 ແລະ CPA ຕ່ຳ = Winner ພ້ອມສະເກວ', th: 'จำนวนออเดอร์ซื้อจริง ถ้าซื้อ >= 3 และ CPA ต่ำ = Winner พร้อมสเกล', en: 'Verified orders. If >= 3 and low CPA = Winner ready to scale' }) }}</li>
-              <li><strong>{{ l({ lo: '3. Spend (ລວມ VAT):', th: '3. Spend (รวม VAT):', en: '3. Spend (+VAT):' }) }}</strong> {{ l({ lo: 'ຍອດເງິນທີ່ຈ່າຍໃຫ້ Meta ຕົວຈິງບວກອາກອນ VAT ອັດຕະໂນມັດ', th: 'ยอดเงินจ่าย Meta จริงรวม VAT อัตโนมัติ', en: 'Actual gross ad spend with auto VAT breakdown' }) }}</li>
+              <li><strong>{{ l({ lo: '3. Spend (ກ່ອນ VAT):', th: '3. Spend (ก่อน VAT):', en: '3. Spend (before VAT):' }) }}</strong> {{ l({ lo: 'ຍອດຈາກ Meta ກ່ອນ VAT. ເບິ່ງ VAT ແລະ FX ຂອງບັນຊີຮ້ານໃນ Finance ຊ່ວງດຽວກັນ.', th: 'ยอด Meta ก่อน VAT ดู VAT และ FX บัญชีร้านใน Finance ช่วงเดียวกัน', en: 'Native Meta spend before VAT. Compare shop VAT and FX in Finance for the same period.' }) }}</li>
               <li><strong>{{ l({ lo: '4. CTR & Frequency:', th: '4. CTR & Frequency:', en: '4. CTR & Frequency:' }) }}</strong> {{ l({ lo: 'CTR < 1% ແລະ 0 ອໍເດີ = ເຂົ້າເກນ Stop-Loss; Frequency ບໍ່ຄວນເກີນ 2.5', th: 'CTR < 1% และ 0 ออเดอร์ = เกณฑ์หยุดแอด; Frequency ไม่ควรเกิน 2.5', en: 'CTR < 1% with 0 orders = Stop-loss; Frequency <= 2.5' }) }}</li>
             </ul>
           </div>
