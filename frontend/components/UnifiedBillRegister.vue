@@ -2,7 +2,7 @@
 import {businessDateKey,formatBusinessDateTime} from '~/utils/business-time'
 import {carrierStatusLabels} from '~/utils/carrier-status'
 import {billSearch,unifiedBills,billStage,billStageMatches,isCurrentCarrierBill,unifiedVisibleBill,salesHistoryOrders,linkedCarrierOrder,carrierHandoffRows,carrierReceiptState,type BillStage,type CarrierBill,type CODBill,type BillRow} from '~/utils/unified-bills'
-import {openParcelLabels,closeParcelLabels,uniqueLabels,eligibleCarrierLabel,validCarrierTracking,type ParcelLabel} from '~/utils/parcel-label'
+import {openParcelLabels,closeParcelLabels,uniqueLabels,eligibleCarrierLabel,validCarrierTracking,carrierLabelPackingItems,type ParcelLabel} from '~/utils/parcel-label'
 import type {Order} from '~/types/automation'
 const BillLink=resolveComponent('NuxtLink')
 const props=defineProps<{posOnly?:boolean;orders:Order[];orderPending:boolean;orderError:boolean;orderStatus:(o:Order)=>string|undefined;paymentStatus:(o:Order)=>string|undefined;canPrintOrder:(o:Order)=>boolean;orderLabel:(o:Order)=>ParcelLabel}>()
@@ -106,7 +106,7 @@ function printSelection(rows=selected.value){
  // The authenticated carrier record owns its COD and recipient fields.
  const labels=rows.filter(r=>r.kind==='parcel').map(r=>{
   const p=(r as Extract<BillRow,{kind:'parcel'}>).parcel
-  return {code:p.trackingId,codeKind:'carrier' as const,carrier:'Anousith Express',recipient:p.receiverName||'',phone:p.receiverPhone||'',destination:p.destBranchId?.branch_name||'',sender:activeAccount.value?.name||'',origin:p.originBranchId?.branch_name||'',contents:p.itemName||'',cod:parcelCOD(p),serviceFee:p.packagePrice==null?undefined:money(p.packagePrice),reference:p.linkedOrderNumber}
+  return {code:p.trackingId,codeKind:'carrier' as const,carrier:'Anousith Express',recipient:p.receiverName||'',phone:p.receiverPhone||'',destination:p.destBranchId?.branch_name||'',sender:activeAccount.value?.name||'',origin:p.originBranchId?.branch_name||'',contents:p.itemName||'',packingItems:carrierLabelPackingItems(p,props.orderError?[]:scopedOrders.value),cod:parcelCOD(p),serviceFee:p.packagePrice==null?undefined:money(p.packagePrice),reference:p.linkedOrderNumber}
  })
  const orders=rows.filter((r):r is Extract<BillRow,{kind:'order'}>=>r.kind==='order')
  try{openParcelLabels(uniqueLabels([...orders.map(r=>props.orderLabel(r.order)),...labels]))}catch{printError.value=true}

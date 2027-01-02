@@ -61,3 +61,20 @@ console.log('PASS independent ZXing Code128 decode; deduplicated and escaped one
 
 assert.equal(addressAfterRoute('ສາຂາ A(ເມືອງ B)','ສາຂາ A(ເມືອງ B) · ເມືອງ B · ບ້ານ C'),'ບ້ານ C')
 assert.equal(addressAfterRoute('A','A'),'')
+
+const {labelPackingItems,carrierLabelPackingItems}=exports
+const localOrder={id:'local-order',origin:'manual',deliveryCourier:'Anousith Express',carrierSyncState:'synced',deliveryTracking:'1234567890123',carrierParcelId:'1',items:[{id:'i1',productName:'Shirt',color:'ສີດຳ',size:'M',quantity:2},{id:'i2',productName:'Shirt',color:'ສີຂາວ',size:'L',quantity:1}]}
+const original={_id:'1',trackingId:localOrder.deliveryTracking,linkedOrderId:localOrder.id,billSource:'packdee_booked'}
+assert.deepEqual(labelPackingItems(localOrder.items),['Shirt · ສີດຳ · M × 2','Shirt · ສີຂາວ · L × 1'])
+assert.deepEqual(carrierLabelPackingItems(original,[localOrder]),labelPackingItems(localOrder.items))
+for(const patch of [{_id:'2'},{_id:undefined},{linkedOrderId:'foreign'},{trackingId:'1234567890124'},{statusOnly:true}])assert.deepEqual(carrierLabelPackingItems({...original,...patch},[localOrder]),[])
+const child={...original,_id:'2',trackingId:'1234567890124',billSource:'carrier_replacement',parentTracking:localOrder.deliveryTracking,associationKind:'redispatch',allocations:[{orderItemId:'i1',quantity:1}]}
+assert.deepEqual(carrierLabelPackingItems(child,[localOrder]),['Shirt · ສີດຳ · M × 1'])
+for(const patch of [{parentTracking:'1234567890125'},{allocations:[{orderItemId:'i1',quantity:3}]},{allocations:[{orderItemId:'i1',quantity:1},{orderItemId:'i1',quantity:1}]},{allocations:[{orderItemId:'unknown',quantity:1}]},{associationKind:'unknown'}])assert.deepEqual(carrierLabelPackingItems({...child,...patch},[localOrder]),[])
+const longName='ສິນຄ້າ '.repeat(35)+'M'
+const longHtml=labelDocument([{...label,packingItems:[longName+' × 1','<unsafe>'] }])
+assert.match(longHtml,/M × 1/)
+assert.match(longHtml,/&lt;unsafe&gt;/)
+assert.doesNotMatch(longHtml,/QA shirt × 1/)
+assert.match(labelDocument([{...label,contents:longName}]),/M<\/b>/)
+console.log('PASS exact variants and per-replacement allocation without silent parcel label truncation')

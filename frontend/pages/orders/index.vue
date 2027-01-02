@@ -6,7 +6,7 @@ import {packingLane,packingLabels,scheduledDispatchDate,matchesDispatchDate} fro
 import {checkoutErrorCode} from "~/utils/pos-recovery"
 import {manualRecoveryKey,restoreManualOrder,clearRejectedManual,type PendingManualOrder} from "~/utils/manual-order-recovery"
 import { validOrderPhone } from "~/utils/order-phone"
-import { compactAddress, addressAfterRoute, openParcelLabels, closeParcelLabels, validCarrierTracking, requiresAnousithTracking, type ParcelLabel } from '~/utils/parcel-label'
+import { compactAddress, addressAfterRoute, openParcelLabels, closeParcelLabels, validCarrierTracking, requiresAnousithTracking, labelPackingItems, type ParcelLabel } from '~/utils/parcel-label'
 import { customerNotice, officialNoticeBill } from '~/utils/customer-notice'
 import { cancellationBlock } from '~/utils/order-cancellation'
 import { orderReceiptEvidence, receiptShowSubtotal, receiptMethodLabel, receiptCashTender } from "~/utils/order-receipt-evidence"
@@ -422,7 +422,7 @@ function orderLabel(order: Order, useCurrentSender=false): ParcelLabel {
   const cod=order.isCod===true&&order.paymentStatus==='unpaid'&&!evidence.settled
     ? evidence.cod===null?'ກວດຍອດ COD / Verify COD':formatMoney(evidence.cod,order.currency)
     : order.paymentStatus==='paid'||evidence.settled||order.isCod===false?'0 / Non-COD':'—'
-  return {code:verified?order.deliveryTracking!:order.orderNumber,codeKind:verified?'carrier':'order',carrier:order.deliveryCourier||'—',recipient:order.customerName||'',phone:order.customerPhone||'',destination:order.carrierCurrentBranch?compactAddress(order.carrierCurrentBranch,order.carrierCurrentBranchAddress):compactAddress(order.branchName,order.customerAddress),sender:senderShopName.value,senderPhone:senderShopPhone.value,origin:compactAddress(order.shippingOriginBranchName,senderShopAddress.value),contents:order.shipmentDraft?.parcelName||order.items?.map(i=>i.productName+' × '+i.quantity).join(', ')||'',cod,serviceFee:evidence.carrierQuote==null?undefined:formatMoney(evidence.carrierQuote,'LAK'),feeNote:evidence.carrierQuote==null?undefined:l({lo:'ອ້າງອີງ',th:'ประมาณการ',en:'Estimate'}),estimatedTotal:evidence.amountAtDestinationEstimate==null?undefined:formatMoney(evidence.amountAtDestinationEstimate,'LAK'),reference:verified?undefined:order.orderNumber}
+  return {code:verified?order.deliveryTracking!:order.orderNumber,codeKind:verified?'carrier':'order',carrier:order.deliveryCourier||'—',recipient:order.customerName||'',phone:order.customerPhone||'',destination:order.carrierCurrentBranch?compactAddress(order.carrierCurrentBranch,order.carrierCurrentBranchAddress):compactAddress(order.branchName,order.customerAddress),sender:senderShopName.value,senderPhone:senderShopPhone.value,origin:compactAddress(order.shippingOriginBranchName,senderShopAddress.value),contents:order.shipmentDraft?.parcelName||'',packingItems:labelPackingItems(order.items),cod,serviceFee:evidence.carrierQuote==null?undefined:formatMoney(evidence.carrierQuote,'LAK'),feeNote:evidence.carrierQuote==null?undefined:l({lo:'ອ້າງອີງ',th:'ประมาณการ',en:'Estimate'}),estimatedTotal:evidence.amountAtDestinationEstimate==null?undefined:formatMoney(evidence.amountAtDestinationEstimate,'LAK'),reference:verified?undefined:order.orderNumber}
 }
 function printLabels(labels: ParcelLabel[], paper:'thermal'|'a4'='thermal') {
   try { if(openParcelLabels(labels,paper))return } catch {}

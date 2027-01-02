@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import {openParcelLabels,closeParcelLabels,eligibleCarrierLabel,validCarrierTracking,type ParcelLabel} from '~/utils/parcel-label'
+import {openParcelLabels,closeParcelLabels,eligibleCarrierLabel,validCarrierTracking,carrierLabelPackingItems,type ParcelLabel} from '~/utils/parcel-label'
 import { businessDateKey, formatBusinessDateTime } from "~/utils/business-time"
 import {describeAnousithError} from "~/utils/anousith-error"
 import {carrierAdoptionKey,restoreCarrierAdoption,freshAdoptionRejected,type PendingCarrierAdoption} from '~/utils/carrier-adoption-recovery'
 import {checkoutErrorCode} from '~/utils/pos-recovery'
-import {isBranchReceivedStatus,isBranchWaitingStatus,isCurrentCarrierBill,branchReceivedStates} from '~/utils/unified-bills'
+import {isBranchReceivedStatus,isBranchWaitingStatus,isCurrentCarrierBill,branchReceivedStates,type CarrierBill} from '~/utils/unified-bills'
 import {carrierStatusLabels} from "~/utils/carrier-status"
 import type {Order,ItemsResponse,Product,ProductVariant,Warehouse,ExternalOrderAdoption,ExternalOrderStockMode} from "~/types/automation"
 definePageMeta({middleware:'auth'})
@@ -14,7 +14,7 @@ if(!can('orders:read')||!can('settings:update')) throw createError({statusCode:4
 type Parcel={
  _id?:string|number;requestedOnly?:boolean;statusOnly?:boolean;trackingId:string;itemName:string;receiverName:string;receiverPhone:string;itemStatus:string;isCod:number|string
  itemValueKIP:number|null;itemValueTHB:number|null;itemValueUSD:number|null;packagePrice:number|null
- isSummary:number|null;isBackward:number|null;charge_on_shop:number|null;linkedOrderId?:string;linkedOrderNumber?:string;billSource?:'packdee_booked'|'carrier_imported'|'linked_unknown'|'carrier_unlinked'
+ isSummary:number|null;isBackward:number|null;charge_on_shop:number|null;linkedOrderId?:string;linkedOrderNumber?:string;billSource?:'packdee_booked'|'carrier_imported'|'linked_unknown'|'carrier_unlinked'|'carrier_replacement';parentTracking?:string;associationKind?:string;allocations?:CarrierBill['allocations']
  status_pay_by_bank?:string|null;billNumber?:string|number|null;realItemValueKIP?:number|null;invalidMonetaryFields?:boolean
  originReceiveDate?:string;sendCompleteDate?:string;originBranchId?:{branch_name:string};destBranchId?:{branch_name:string}
 }
@@ -94,21 +94,31 @@ const filtered=computed(()=>rows.value.filter(p=>{
 }))
 const visible=computed(()=>filtered.value.slice((page.value-1)*pageSize.value,page.value*pageSize.value))
 const labelSelection=ref<string[]>([])
-const labelError=ref('')
+const labelError=ref(''),labelLoading=ref(false)
+let labelRevision=0
 function canPrintParcel(p:Parcel){
  return eligibleCarrierLabel(p)
 }
 const printableParcels=computed(()=>visible.value.filter(canPrintParcel))
 const selectedParcels=computed(()=>printableParcels.value.filter(p=>labelSelection.value.includes(p.trackingId)))
 function selectParcelLabels(){labelSelection.value=printableParcels.value.slice(0,100).map(p=>p.trackingId)}
-function printParcels(parcels:Parcel[]){
- labelError.value=''
- const labels:ParcelLabel[]=parcels.filter(canPrintParcel).map(p=>({code:p.trackingId,codeKind:'carrier',carrier:'Anousith Express',recipient:p.receiverName,phone:p.receiverPhone,destination:p.destBranchId?.branch_name||'',sender:activeAccount.value?.name||'',origin:p.originBranchId?.branch_name||'',contents:p.itemName,cod:cod(p),serviceFee:p.packagePrice==null?undefined:money(p.packagePrice),reference:p.linkedOrderNumber}))
+async function printParcels(parcels:Parcel[]){
+ const workspace=activeAccount.value?.id
+ if(!workspace||labelLoading.value||!parcels.length||parcels.some(p=>!canPrintParcel(p)))return
+ const key=++labelRevision
+ labelError.value='';labelLoading.value=true
+ let local:Order[]=[]
+ if(parcels.some(p=>p.linkedOrderId)){
+  try{const result=await $fetch<ItemsResponse<Order>>('/api/proxy/api/v1/orders',{headers:{'X-Packdee-Workspace':workspace},retry:0});local=(result.items||[]).filter(o=>o.accountId===workspace)}catch{}
+ }
+ if(key!==labelRevision||workspace!==activeAccount.value?.id)return
+ labelLoading.value=false
+ const labels:ParcelLabel[]=parcels.map(p=>({code:p.trackingId,codeKind:'carrier',carrier:'Anousith Express',recipient:p.receiverName,phone:p.receiverPhone,destination:p.destBranchId?.branch_name||'',sender:activeAccount.value?.name||'',origin:p.originBranchId?.branch_name||'',contents:p.itemName,packingItems:carrierLabelPackingItems(p,local),cod:cod(p),serviceFee:p.packagePrice==null?undefined:money(p.packagePrice),reference:p.linkedOrderNumber}))
  try{if(openParcelLabels(labels))return}catch{}
  labelError.value=l({lo:'ເປີດໜ້າພິມບໍ່ໄດ້. ກວດຂໍ້ມູນແລ້ວລອງໃໝ່.',th:'เปิดหน้าพิมพ์ไม่ได้ ตรวจข้อมูลแล้วลองใหม่',en:'Unable to open print preview. Check data and retry.'})
 }
-watch([from,through,()=>activeAccount.value?.id,search,scope,billType,parcelState,lane,page],()=>{labelSelection.value=[];labelError.value='';closeParcelLabels()})
-onBeforeUnmount(closeParcelLabels)
+watch([from,through,()=>activeAccount.value?.id,search,scope,billType,parcelState,lane,page,rows],()=>{labelRevision++;labelLoading.value=false;labelSelection.value=[];labelError.value='';closeParcelLabels()})
+onBeforeUnmount(()=>{labelRevision++;closeParcelLabels()})
 const valid=computed(()=>!!from.value&&!!through.value&&through.value<=today&&Date.parse(through.value)>=Date.parse(from.value)&&(Date.parse(through.value)-Date.parse(from.value))/86400000<=30)
 const money=(value:number|null|undefined,cur='LAK')=>value==null?'—':Number(value).toLocaleString('en-US')+' '+cur
 function cod(p:Parcel){
@@ -459,7 +469,7 @@ onMounted(()=>{restoreAdoption();void load()})
    <div v-if="printableParcels.length" class="bill-actions" style="margin:8px 0">
     <v-btn variant="text" size="small" @click="selectParcelLabels">{{l({lo:'ເລືອກບິນໃນໜ້ານີ້',th:'เลือกบิลในหน้านี้',en:'Select this page'})}}</v-btn>
     <v-btn v-if="labelSelection.length" variant="text" size="small" @click="labelSelection=[]">{{l({lo:'ລ້າງ',th:'ล้าง',en:'Clear'})}}</v-btn>
-    <v-btn color="primary" size="small" prepend-icon="mdi-printer" :disabled="!selectedParcels.length" @click="printParcels(selectedParcels)">{{l({lo:'ພິມສະຕິກເກີ',th:'พิมพ์สติกเกอร์',en:'Print labels'})}} ({{selectedParcels.length}})</v-btn>
+    <v-btn color="primary" size="small" prepend-icon="mdi-printer" :disabled="!selectedParcels.length||labelLoading||busy" :loading="labelLoading" @click="printParcels(selectedParcels)">{{l({lo:'ພິມສະຕິກເກີ',th:'พิมพ์สติกเกอร์',en:'Print labels'})}} ({{selectedParcels.length}})</v-btn>
    </div>
    <p v-if="labelError" role="alert">{{labelError}}</p>
    <article v-for="parcel in visible" :key="parcel._id||parcel.trackingId" class="bill">
