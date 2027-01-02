@@ -106,8 +106,12 @@ func (u *Anousith) CODEvidence(ctx context.Context, a, mode, batchID string, fro
 				detail = cached
 				out.DetailSource = "carrier_snapshot"
 				out.DetailObservedAt = &observed
+				markCODSnapshotPayer(&detail, observed)
 			} else {
 				out.DetailSource = "live"
+				if cacheErr == nil {
+					mergeCODSnapshotPayer(&detail, cached, observed)
+				}
 			}
 			out.Batch = &batches.Rows[0]
 			out.Items = &detail

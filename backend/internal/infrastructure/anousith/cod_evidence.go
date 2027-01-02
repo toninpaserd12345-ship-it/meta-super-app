@@ -88,20 +88,22 @@ type CODBundle struct {
 	TransferDate     string   `json:"transferDate"`
 }
 type CODBundleItem struct {
-	ID                   string   `json:"id"`
-	Tracking             string   `json:"tracking"`
-	ItemName             string   `json:"itemName"`
-	ValueKIP             *int64   `json:"valueKip"`
-	RealKIP              *int64   `json:"realKip"`
-	ValueTHB             *float64 `json:"valueThb"`
-	RealTHB              *float64 `json:"realThb"`
-	ValueUSD             *float64 `json:"valueUsd"`
-	RealUSD              *float64 `json:"realUsd"`
-	PackagePrice         *float64 `json:"packagePrice"`
-	ChargeOnShop         *int     `json:"chargeOnShop"`
-	ServicePaymentStatus string   `json:"servicePaymentStatus"`
-	OriginReceiveDate    string   `json:"originReceiveDate"`
-	SendCompleteDate     string   `json:"sendCompleteDate"`
+	ID                   string     `json:"id"`
+	Tracking             string     `json:"tracking"`
+	ItemName             string     `json:"itemName"`
+	ValueKIP             *int64     `json:"valueKip"`
+	RealKIP              *int64     `json:"realKip"`
+	ValueTHB             *float64   `json:"valueThb"`
+	RealTHB              *float64   `json:"realThb"`
+	ValueUSD             *float64   `json:"valueUsd"`
+	RealUSD              *float64   `json:"realUsd"`
+	PackagePrice         *float64   `json:"packagePrice"`
+	ChargeOnShop         *int       `json:"chargeOnShop"`
+	FeePayerSource       string     `json:"feePayerSource,omitempty"`
+	FeePayerObservedAt   *time.Time `json:"feePayerObservedAt,omitempty"`
+	ServicePaymentStatus string     `json:"servicePaymentStatus"`
+	OriginReceiveDate    string     `json:"originReceiveDate"`
+	SendCompleteDate     string     `json:"sendCompleteDate"`
 }
 type CODBundlePage struct {
 	Total int         `json:"total"`
