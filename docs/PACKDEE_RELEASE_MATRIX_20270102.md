@@ -1,4 +1,4 @@
-# Packdee release readiness — 2027-01-02 14:26 ICT
+# Packdee release readiness — 2027-01-02 14:29 ICT
 
 **Current candidate:** app candidate through Stage69, procurement commit 264d17c and encrypted restore/backup guard d665ef7; local branch, not deployed. Exact full app gate 53/53 (Stage69), separate Stage 54 shell/isolated CMS recovery passed. Production remains FE 20753d8 / BE a4cb46c. **10 of 48 original production acceptance checks were previously verified; 38 remain open.** The gate is not the acceptance count. This matrix consolidates actual evidence and remaining scope rather than treating repeated bug fixes as new acceptance checkpoints. Source: OWNER_RELEASE_CHECKLIST.md, OWNER_LOCAL_QA.md, PACKDEE_SYSTEM_REVIEW_20270102.md stages 1–69. No new production acceptance is asserted.
 
@@ -53,7 +53,7 @@ Legend: P = previous verified Production checkpoint; D = substantial local Dev o
 | 12.1 Live access | P | Prior authorized Packdee and Anousith Web session reused; current source read-only checks. |
 | 12.2 Shipping settings | D | Local branch defaults, real tracking/merchant source; new role guards, provider cooldown/reconnect. Actual settings and multi-carrier contract remaining. |
 | 12.3 Devices/attachments | B | Actual Dev UI 360/390, responsive/native system keyboard, user downloaded PDF, reusable files. Actual physical iOS/Android/PC push/sound/keyboard and carrier printer not proven. |
-| 12.4 Backup/rollback | D | Stage54 exact encrypted CMS recovery (73 public tables, seven matching counts, tamper rejected), CI preflight split DB guard. Actual Production key custody, complete backup sets & controlled restoration/rollback verification pending. |
+| 12.4 Backup/rollback | D | Stage54 exact encrypted CMS recovery (73 public tables, seven matching counts, tamper rejected), CI preflight split DB guard. Stage70 private old Production backend a4cb46c schema → current 7dccc0d runtime migration → repeat → old runtime migration preserved seven synthetic records and tracked values. Not full old API rollback. Actual Production key custody, complete backup sets (split DB), exact-release preflight and controlled recovery/rollback pending. |
 
 ## Next work in order
 
