@@ -1,7 +1,7 @@
 // Draft extraction only: never reserves inventory, submits a bill or sends a reply.
 export type DraftProduct={id:string;name:string;code?:string;colors?:string;sizes?:string}
 export type DraftLine={productId:string;productName:string;color:string;size:string;quantity:number;needsReview:boolean}
-export type DraftMessage={id:string;platform:string;type:string;inbound?:boolean;message:string;timestamp:string}
+type CartDraftMessage={id:string;platform:string;type:string;inbound?:boolean;message:string;timestamp:string}
 export type CartDraft={items:DraftLine[];reason:'review'|'ambiguous'|'none';sourceIds:string[]}
 
 const normal=(s:string)=>s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ')
@@ -44,7 +44,7 @@ function makeLine(p:DraftProduct,rows:string[]):DraftLine{
  const quantity=quantities.length===1?Number(quantities[0]):0
  return {productId:p.id,productName:p.name,color,size,quantity,needsReview:!quantity||!!opts(p.colors).length&&!color||!!opts(p.sizes).length&&!size}
 }
-export function extractChatCart(messages:DraftMessage[],products:DraftProduct[],now=Date.now(),cutoff=0):CartDraft{
+export function extractChatCart(messages:CartDraftMessage[],products:DraftProduct[],now=Date.now(),cutoff=0):CartDraft{
  const sorted=messages.filter(m=>Number.isFinite(time(m.timestamp))).slice().sort((a,b)=>time(a.timestamp)-time(b.timestamp))
  const order=sorted.filter(m=>m.platform==='system'&&m.type==='order_created').at(-1)
  const since=Math.max(cutoff,order?time(order.timestamp):0,now-2*3600000)

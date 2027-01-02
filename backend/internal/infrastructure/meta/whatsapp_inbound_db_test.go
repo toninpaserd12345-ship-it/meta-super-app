@@ -32,7 +32,7 @@ func TestWhatsAppConnectionEvidenceAndInboundDB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = db.AutoMigrate(&database.MetaWhatsAppConnectionModel{}, &database.WhatsAppReplyGuard{}, &database.ChatMessageModel{}, &database.ChatReadCursor{}); err != nil {
+	if err = db.AutoMigrate(&database.MetaWhatsAppConnectionModel{}, &database.WhatsAppReplyGuard{}, &database.MetaWebhookEventModel{}, &database.ChatMessageModel{}, &database.ChatReadCursor{}); err != nil {
 		t.Fatal(err)
 	}
 	g := NewGraphConnector(GraphConfig{Version: "v24.0", AppSecret: "qa-secret", EncryptionKey: "qa-key"}, nil)
@@ -127,7 +127,7 @@ func TestWhatsAppPersistentRuleAndOutboundEvidenceDB(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = db.AutoMigrate(&database.MetaWhatsAppConnectionModel{}, &database.WhatsAppReplyGuard{}, &database.ChatMessageModel{}); e != nil {
+	if e = db.AutoMigrate(&database.MetaWhatsAppConnectionModel{}, &database.WhatsAppReplyGuard{}, &database.MetaWebhookEventModel{}, &database.ChatMessageModel{}); e != nil {
 		t.Fatal(e)
 	}
 	ctx := context.Background()
@@ -142,9 +142,10 @@ func TestWhatsAppPersistentRuleAndOutboundEvidenceDB(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 	})}
 	rule := &domain.AutomationRule{ID: "first", AccountID: a, PageID: phone, TriggerType: "keyword", TriggerValue: "hello", ReplySetID: "set", IsActive: true, FirstMessageOnly: true}
-	second := &domain.AutomationRule{ID: "second", AccountID: a, PageID: phone, TriggerType: "keyword", TriggerValue: "second", ReplySetID: "set", IsActive: true, CooldownSeconds: 3}
+	second := &domain.AutomationRule{ID: "second", AccountID: a, PageID: phone, TriggerType: "keyword", TriggerValue: "second", ReplySetID: "set2", IsActive: true, CooldownSeconds: 3}
 	foreign := &domain.AutomationRule{ID: "foreign", AccountID: b, PageID: phone, TriggerType: "keyword", TriggerValue: "foreign", ReplySetID: "set", IsActive: true}
-	provider := &mockMultiAutomationProvider{rules: map[string]*domain.AutomationRule{"first": rule, "second": second, "foreign": foreign}, items: map[string][]domain.ReplyItem{"set": {{ID: "item", Type: "text", Content: "QA auto reply", IsEnabled: true}}}}
+	same := &domain.AutomationRule{ID: "same", AccountID: a, PageID: phone, TriggerType: "keyword", TriggerValue: "same", ReplySetID: "set", IsActive: true, CooldownSeconds: 3}
+	provider := &mockMultiAutomationProvider{rules: map[string]*domain.AutomationRule{"first": rule, "second": second, "same": same, "foreign": foreign}, items: map[string][]domain.ReplyItem{"set": {{ID: "item", Type: "text", Content: "QA auto reply", IsEnabled: true}}, "set2": {{ID: "item2", Type: "text", Content: "QA second reply", IsEnabled: true}}}}
 	stream := usecase.NewChatStream(repository.NewGormChat(db))
 	makeConnector := func() *GraphConnector {
 		g := NewGraphConnector(GraphConfig{Version: "v24.0", AppSecret: "qa-secret", EncryptionKey: "qa-key"}, nil)
@@ -171,6 +172,7 @@ func TestWhatsAppPersistentRuleAndOutboundEvidenceDB(t *testing.T) {
 	deliver(restart, "msg2", "hello")
 	deliver(restart, "msg3", "foreign")
 	deliver(restart, "msg4", "second")
+	deliver(restart, "msg5", "same")
 	if sends != 2 {
 		t.Fatalf("unexpected auto replies: %d", sends)
 	}
@@ -187,7 +189,7 @@ func TestWhatsAppPersistentRuleAndOutboundEvidenceDB(t *testing.T) {
 			}
 		}
 	}
-	if out != 1 || len(events) != 5 {
+	if out != 1 || len(events) != 6 {
 		t.Fatalf("unknown response persisted or replay duplicated: %d/%d", out, len(events))
 	}
 	// Separate persistent cooldown claim respects elapsed time and an active lease.

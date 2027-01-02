@@ -1386,6 +1386,30 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 					g.mu.Unlock()
 				}()
 
+				// An automatic welcome may be triggered by multiple distinct
+				// inbound MIDs, rules or retries on different server instances.
+				// Manual/explicit commands remain independent of this guard.
+				if sourceType != "reply_set_command" && sourceType != "comment_unlock" {
+					enabled := false
+					for _, step := range items {
+						if step.IsEnabled && strings.TrimSpace(step.Content) != "" {
+							enabled = true
+							break
+						}
+					}
+					if !enabled {
+						return
+					}
+					claimed, err := g.claimAutoReplyOnce(sendCtx, rule.AccountID, "facebook", pageID, recipientID, rule.ReplySetID, time.Now())
+					if err != nil {
+						slog.Warn("automatic reply guard unavailable")
+						return
+					}
+					if !claimed {
+						return
+					}
+				}
+
 				// Mark conversation as seen
 				_ = g.SendSenderAction(sendCtx, rule.AccountID, pageID, recipientID, "mark_seen")
 				time.Sleep(400 * time.Millisecond)

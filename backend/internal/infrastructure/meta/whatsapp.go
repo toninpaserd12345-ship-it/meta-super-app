@@ -333,6 +333,19 @@ func (g *GraphConnector) processWhatsAppWebhook(ctx context.Context, body []byte
 				if !g.claimWhatsAppReply(ctx, accountID, seenKey, firstOnly, cooldown, attemptAt) {
 					continue
 				}
+				if rule != nil {
+					claimed, claimErr := g.claimAutoReplyOnce(ctx, accountID, "whatsapp", phoneNumberID, senderPhone, setID, attemptAt)
+					if claimErr != nil || !claimed {
+						g.releaseWhatsAppReply(ctx, accountID, seenKey, attemptAt)
+						g.mu.Lock()
+						delete(g.inFlight, seenKey)
+						g.mu.Unlock()
+						if claimErr != nil {
+							slog.Warn("automatic reply guard unavailable")
+						}
+						continue
+					}
+				}
 				// In-memory lock complements the durable claim, including test mode.
 				sent, sendErr := g.sendWhatsAppReplySet(ctx, accountID, phoneNumberID, page.AccessToken, senderPhone, setID, rule)
 				if sendErr == nil {
