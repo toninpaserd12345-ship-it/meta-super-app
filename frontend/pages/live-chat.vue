@@ -603,7 +603,7 @@ const draftConsumed=ref<Record<string,number>>({})
 const chatOrderSuggestion=computed(()=>activeSender.value&&verifiedProducts.value?suggestChatOrder(activeChatMessages.value,verifiedProducts.value,Date.now(),draftConsumed.value[activeSender.value]||0,leads.value[activeSender.value]?.sourceType==="ad"?leads.value[activeSender.value]?.productId||"":""):null)
 const draftContactSummary=computed(()=>{
  const d=chatOrderSuggestion.value;if(!d)return ''
- return [d.phone||l({lo:'ກວດເບີໂທ',th:'ตรวจเบอร์โทร',en:'Check phone'}),d.branch||d.address||[d.district,d.province].filter(Boolean).join(' · ')||l({lo:'ກວດທີ່ຢູ່',th:'ตรวจที่อยู่',en:'Check address'})].join(' · ')
+ return [d.phone||l({lo:'ກວດເບີໂທ',th:'ตรวจเบอร์โทร',en:'Check phone'}),[d.province,d.district,d.village].filter(Boolean).join(' · ')||d.branch||d.address||l({lo:'ກວດທີ່ຢູ່',th:'ตรวจที่อยู่',en:'Check address'})].join(' · ')
 })
 const chatCartSuggestion=computed(()=>activeSender.value&&verifiedProducts.value&&chatOrderSuggestion.value?extractChatCart(activeChatMessages.value,verifiedProducts.value,Date.now(),draftConsumed.value[activeSender.value]||0):null)
 const chatIntent=computed(()=>activeSender.value?classifyChatIntent(activeChatMessages.value,verifiedProducts.value||[],leads.value[activeSender.value]?.sourceType==='ad'?leads.value[activeSender.value]?.productId||'':''):null)
@@ -903,7 +903,7 @@ const newDraftContact=computed(()=>suggestDraftContactUpdate(unreadDraftMessages
 function applyNewDraftContact(){
  if(!quickOrderDialog.value||!activeSender.value||pendingQuickOrder.value||submittingOrder.value||!newDraftContact.value)return
  const d=newDraftContact.value
- const destination=!!(d.address||d.addressUncertain||d.branch||d.branchUncertain||d.district||d.province||d.regionUncertain)
+ const destination=!!(d.address||d.addressUncertain||d.village||d.villageUncertain||d.branch||d.branchUncertain||d.district||d.province||d.regionUncertain)
  if(d.name||d.nameUncertain)recipient.name=d.name
  if(d.phone||d.phoneUncertain)recipient.phone=d.phone
  if(destination){
@@ -914,7 +914,7 @@ function applyNewDraftContact(){
  appliedChatSuggestion.value={...old,
   ...(d.name||d.nameUncertain?{name:d.name,nameUncertain:d.nameUncertain}:{}),
   ...(d.phone||d.phoneUncertain?{phone:d.phone,phoneUncertain:d.phoneUncertain}:{}),
-  ...(destination?{address:d.address,addressUncertain:d.addressUncertain,branch:d.branch,branchUncertain:d.branchUncertain,district:d.district,province:d.province,regionUncertain:d.regionUncertain}:{})
+  ...(destination?{address:d.address,addressUncertain:d.addressUncertain,village:d.village,villageUncertain:d.villageUncertain,branch:d.branch,branchUncertain:d.branchUncertain,district:d.district,province:d.province,regionUncertain:d.regionUncertain}:{})
  }
  // Keep the unread review gate until staff explicitly finishes checking all
  // messages, including possible changes to items or cancellation.
@@ -983,7 +983,7 @@ watch(quickOrderDialog, async (open, _, cleanup) => {
   extraItems.value=[];userVariantKeys.clear()
   loadError.value = ''
   rememberDestination.value=true
-  const newDestination=!!(suggestion?.branch||suggestion?.branchUncertain||suggestion?.district||suggestion?.province||suggestion?.regionUncertain||suggestion?.address||suggestion?.addressUncertain)
+  const newDestination=!!(suggestion?.branch||suggestion?.branchUncertain||suggestion?.district||suggestion?.province||suggestion?.regionUncertain||suggestion?.address||suggestion?.addressUncertain||suggestion?.village||suggestion?.villageUncertain)
   preferredDestinationName.value=newDestination?'':lead?.defaultAnousithBranchName||''
   Object.assign(quickOrderForm, { branchId:newDestination?'':lead?.defaultAnousithBranchId||'',carrierCategoryId:'46',productId:'', quantity:1, notes:'', warehouseId:'',deliveryCourier:warehouses.value.find((w:Warehouse)=>w.isDefault)?.defaultCourier|| (lead?.defaultAnousithBranchId?'Anousith Express':''),deliveryTracking:'', shippingFee:0 })
   Object.assign(recipient, { name:lead?.name || conversations.value[activeSender.value]?.find(m=>m.platform!=='system' && m.sender_name)?.sender_name || '', phone:normalizeLaoDraftPhone(lead?.phone || whatsappPhone(activeSenderSummary.value?.platform,activeSenderSummary.value?.senderId) || ''), address:lead?.address || '', method:'cod' })
@@ -1057,6 +1057,7 @@ const quickOrderIssue=computed(()=>{
   if(!recipient.name.trim())return l({lo:'ປ້ອນຊື່ຜູ້ຮັບ',th:'กรอกชื่อผู้รับ',en:'Enter recipient name.'})
   if(!quickOrderForm.deliveryCourier)return l({lo:'ເລືອກຂົນສົ່ງ ຫຼື ຮັບເອງ',th:'เลือกขนส่งหรือรับเอง',en:'Choose delivery method.'})
   if(!normalizeLaoDraftPhone(recipient.phone))return l({lo:'ກວດເບີໂທລາວ (020 / 030 / +856)',th:'ตรวจสอบเบอร์ลาว (020 / 030 / +856)',en:'Enter a valid Lao recipient phone.'})
+  if(quickOrderForm.deliveryCourier==='Anousith Express'&&(!quickOrderPicker.value?.selected?.district||!quickOrderPicker.value?.selected?.province))return l({lo:'ເລືອກແຂວງ ເມືອງ ແລະສາຂາປາຍທາງ',th:'เลือกจังหวัด เมือง และสาขาปลายทาง',en:'Select the verified destination province, district and branch.'})
   if(!quickDeliveryAddress.value)return l({lo:'ເລືອກສາຂາປາຍທາງ ຫຼື ໃສ່ທີ່ຢູ່',th:'เลือกสาขาปลายทางหรือใส่ที่อยู่',en:'Select a destination branch or enter an address.'})
   if(!Number.isFinite(Number(quickOrderForm.shippingFee||0))||Number(quickOrderForm.shippingFee||0)<0)return l({lo:'ກວດຄ່າສົ່ງ',th:'ตรวจค่าส่ง',en:'Check delivery fee.'})
   return ''
@@ -2468,7 +2469,7 @@ const formatTime = (ts: string) => {
           <p v-else-if="appliedChatSuggestion" class="text-caption" data-testid="chat-draft-review">{{l({lo:'ດຶງຈາກແຊັດແລ້ວ · ກວດສິນຄ້າ ແລະຂໍ້ມູນກ່ອນຢືນຢັນ',th:'ดึงจากแชตแล้ว · ตรวจสินค้าและข้อมูลก่อนยืนยัน',en:'Filled from chat · review items and details before confirming'})}}</p>
           <section v-if="appliedChatSuggestion" class="draft-contact-summary" data-testid="draft-contact-summary">
             <div><v-icon icon="mdi-phone-outline" size="16"/><span>{{recipient.phone||l({lo:'ກວດເບີໂທຜູ້ຮັບ',th:'ตรวจเบอร์ผู้รับ',en:'Check recipient phone'})}}</span></div>
-            <div><v-icon icon="mdi-map-marker-outline" size="16"/><span>{{appliedChatSuggestion.addressUncertain||appliedChatSuggestion.regionUncertain||appliedChatSuggestion.branchUncertain?l({lo:'ທີ່ຢູ່ບໍ່ຊັດ · ກວດຄືນ',th:'ที่อยู่ไม่ชัดเจน · ตรวจสอบ',en:'Ambiguous address · review'}):appliedChatSuggestion.branch||recipient.address||preferredDestinationName||[appliedChatSuggestion.district,appliedChatSuggestion.province].filter(Boolean).join(' · ')||l({lo:'ກວດທີ່ຢູ່ຈັດສົ່ງ',th:'ตรวจที่อยู่จัดส่ง',en:'Check shipping address'})}}</span></div>
+            <div><v-icon icon="mdi-map-marker-outline" size="16"/><span>{{appliedChatSuggestion.addressUncertain||appliedChatSuggestion.regionUncertain||appliedChatSuggestion.branchUncertain||appliedChatSuggestion.villageUncertain?l({lo:'ທີ່ຢູ່ບໍ່ຊັດ · ກວດຄືນ',th:'ที่อยู่ไม่ชัดเจน · ตรวจสอบ',en:'Ambiguous address · review'}):appliedChatSuggestion.branch||recipient.address||preferredDestinationName||[appliedChatSuggestion.district,appliedChatSuggestion.province].filter(Boolean).join(' · ')||l({lo:'ກວດທີ່ຢູ່ຈັດສົ່ງ',th:'ตรวจที่อยู่จัดส่ง',en:'Check shipping address'})}}</span></div>
           </section>
           <section v-if="unreadDraftMessages.length" class="draft-inbound-review" role="status" data-testid="draft-new-message-review">
             <strong><v-icon icon="mdi-message-alert-outline" size="18"/> {{newDraftMessageLabel}} ({{unreadDraftMessages.length}})</strong>
@@ -2529,7 +2530,7 @@ const formatTime = (ts: string) => {
           <template v-if="quickOrderForm.deliveryCourier==='Anousith Express'">
             <AnousithPicker compact origin v-model:branch="quickOrderForm.shippingOriginBranchId" :saved="quickOriginName"/>
             <label v-if="can('settings:update')&&quickOrderForm.shippingOriginBranchId" class="remember-destination"><input type="checkbox" v-model="quickOrderForm.rememberOrigin"> {{l({lo:'ຈື່ສາຂາຕົ້ນທາງຂອງສາງນີ້',th:'จำสาขาต้นทางของคลังนี้',en:'Remember origin for this warehouse'})}}</label>
-            <AnousithPicker compact ref="quickOrderPicker" :suggested="chatDraftBranch" :suggested-district="appliedChatSuggestion?.district" :suggested-province="appliedChatSuggestion?.province" :suggested-region-uncertain="appliedChatSuggestion?.regionUncertain" v-model:branch="quickOrderForm.branchId" v-model:category="quickOrderForm.carrierCategoryId" :saved="preferredDestinationName"/>
+            <AnousithPicker compact district-first ref="quickOrderPicker" :suggested="chatDraftBranch" :suggested-district="appliedChatSuggestion?.district" :suggested-province="appliedChatSuggestion?.province" :suggested-village="appliedChatSuggestion?.village" :suggested-village-uncertain="appliedChatSuggestion?.villageUncertain" :suggested-region-uncertain="appliedChatSuggestion?.regionUncertain" v-model:branch="quickOrderForm.branchId" v-model:category="quickOrderForm.carrierCategoryId" :saved="preferredDestinationName"/>
             <label v-if="quickOrderForm.branchId" class="remember-destination"><input type="checkbox" v-model="rememberDestination"> {{l({lo:'ຈື່ສາຂານີ້ໄວ້ສຳລັບລູກຄ້າ',th:'จำสาขานี้สำหรับลูกค้า',en:'Remember this customer’s branch'})}}</label>
           </template>
           <label v-else-if="quickOrderForm.deliveryCourier!=='Store Pickup'">{{l({lo:'ທີ່ຢູ່',th:'ที่อยู่',en:'Delivery address'})}}<textarea v-model.trim="recipient.address" rows="2"/></label>

@@ -69,7 +69,7 @@ assert.equal(choose(regional,'ບ້ານໂຊກຄັມ','ຜິດເມ�
 assert.equal(choose(regional,'ບ້ານໂຊກຄຳ','ໄຊເສດຖາ')?.id,'233')
 assert.equal(choose(regional,'FCS-PM-0233')?.id,'233')
 assert.equal(choose(regional,'12345'),undefined)
-assert.equal(choose([{id:'a',name:'ບ້ານໂຊກຄຳ'},{id:'b',name:'ບ້ານໂຊກຄາ'}],'ບ້ານໂຊກຄຳ')?.id,'a')
+assert.equal(choose([{id:'a',name:'ບ້ານໂຊກຄຳ'},{id:'b',name:'ບ້ານໂຊກຄາ'}],'ບ້ານໂຊກຄຳ'),undefined)
 console.log('PASS best verified branch prefilled for staff review; ties, contradictory region and unknown code never guessed')
 
 const scattered=[m('ສະບາຍດີ',{timestamp:String(now-3000)}),m('ສັ່ງສິນຄ້າແນ່',{timestamp:String(now-2000)}),m('123456789')]
@@ -147,3 +147,33 @@ console.log('PASS incomplete correction clears old destination; cancellation que
 assert.equal(contactUpdate([m('ປ່ຽນສາຂາ')],now).addressUncertain,true)
 assert.equal(contactUpdate([m('ປ່ຽນເບີໂທ 02091234567',{timestamp:String(now-2000)}),m('ປ່ຽນເບີໂທ 02081234567')],now).phone,'02081234567')
 console.log('PASS open draft correction clears incomplete destination and uses latest explicitly stated number')
+
+const {resolveDraftRegion,branchVillage,matchesDraftProvince}=exports
+assert.equal(resolveDraftRegion(regional,'','ไชเชษฐา','นครหลวงเวียงจันทน์')?.district,'ເມືອງ ໄຊເສດຖາ')
+assert.equal(choose(regional,'บ้านโชคคำ','ไซเสดถา','นครหลวงเวียงจันทน์')?.id,'233')
+assert.equal(choose(regional,'บ้านโชคคำ','','นครหลวงเวียงจันทน์')?.id,'233')
+const sameProvince=regional.map(b=>({...b,province:'ນະຄອນຫຼວງ'}))
+assert.equal(choose(sameProvince,'บ้านโชคคำ','','นครหลวงเวียงจันทน์'),undefined)
+assert.equal(choose(regional,'บ้านโชคคำ','เมืองผิด','นครหลวงเวียงจันทน์'),undefined)
+assert.equal(choose(regional,'FCS-PM-0233')?.id,'233')
+assert.equal(choose(regional,'ບ້ານໂຊກຄັມ'),undefined)
+assert.equal(choose(regional,'','ໄຊເສດຖາ','ນະຄອນຫຼວງ')?.id,'233')
+const multiDistrict=[...regional,{id:'x',name:'ສາຂາອື່ນ',address:'ບ້ານອື່ນ',district:'ເມືອງ ໄຊເສດຖາ',province:'ນະຄອນຫຼວງ'}]
+assert.equal(choose(multiDistrict,'','ໄຊເສດຖາ','ນະຄອນຫຼວງ'),undefined)
+assert.equal(branchVillage(regional[0]),'ໂຊກຄຳ')
+assert.equal(matchesDraftProvince('ນະຄອນຫຼວງ','นครหลวงเวียงจันทน์'),true)
+const thaiAddress=suggestChatOrder([m('ชื่อ QA เบอร์โทร 02091234567 บ้านโชคคำ เมืองไซเสดถา แขวงนครหลวงเวียงจันทน์')],products,now)
+assert.equal(thaiAddress.phone,'02091234567')
+assert.equal(thaiAddress.village,'บ้านโชคคำ')
+assert.equal(choose(regional,thaiAddress.branch,thaiAddress.district,thaiAddress.province)?.id,'233')
+assert.equal(choose(multiDistrict,'ບ້ານອື່ນ','ໄຊເສດຖາ','ນະຄອນຫຼວງ','ບ້ານໂຊກຄຳ'),undefined)
+assert.equal(choose(multiDistrict,'บ้านโชคคำ','ไซเสดถา','นครหลวงเวียงจันทน์','บ้านโชคคำ')?.id,'233')
+console.log('PASS province/district/village hierarchy, Thai locality aliases, no cross-district guesses')
+
+const pickerSource=readFileSync(new URL('../components/AnousithPicker.vue',import.meta.url),'utf8')
+assert.match(pickerSource,/data-testid="district-required"/)
+assert.match(pickerSource,/data-testid="village-filter"/)
+assert.match(pickerSource,/requireDistrict&&!districtReady/)
+assert.match(pickerSource,/districtBranches\.value\.filter\(b=>!village\.value\|\|branchVillage\(b\)===village\.value\)/)
+assert.match(pickerSource,/data-testid="village-review-required"/)
+console.log('PASS destination selector requires known district and filters villages before branches; unknown village requires manual review')

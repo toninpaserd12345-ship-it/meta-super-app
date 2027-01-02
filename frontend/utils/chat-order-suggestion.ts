@@ -2,7 +2,7 @@
 // catalog matches are suggestions until staff confirms the actual order.
 export type DraftMessage={id:string;inbound?:boolean;platform:string;type:string;message:string;timestamp:string}
 type CatalogProduct={id:string;name:string;code?:string;colors?:string;sizes?:string;status?:string}
-type Branch={id:string;name:string;code?:string;address?:string;district?:string;province?:string}
+type Branch={id:string;name:string;code?:string;address?:string;district?:string;province?:string;provinceId?:string}
 const normalize=(s:string)=>s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ')
 const unique=(xs:string[])=>[...new Set(xs.filter(Boolean))]
 const options=(s?:string)=>(s||'').split(',').map(x=>x.trim()).filter(Boolean)
@@ -92,14 +92,56 @@ const branchClean=(x:string)=>normalize(x).replace(/^(?:ສາຂາ|สาข�
 const branchBare=(x:string)=>branchClean(x).replace(/\([^()]+\)$/u,'')
 const districtKey=(x:string)=>normalize(x).replace(/^(?:ເມືອງ|เมือง|อำเภอ|district)\s*/iu,'').replace(/\s+/g,'')
 const provinceKey=(x:string)=>normalize(x).replace(/^(?:ແຂວງ|แขวง|จังหวัด|province)\s*/iu,'').replace(/\s+/g,'')
-function inRegion(b:Branch,district:string,province:string){return (!district||!!b.district&&districtKey(b.district)===districtKey(district))&&(!province||!!b.province&&provinceKey(b.province)===provinceKey(province))}
+// Thai spellings are aliases for comparison only. Official display names,
+// district/province identities and branch IDs are never rewritten.
+const hasThai=(x:string)=>/[ก-๙]/u.test(x)
+function thaiLocality(x:string){
+ let v=x.replace(/ຫຼ|ຫລ/g,'หล').replace(/ໜ/g,'หน').replace(/ໝ/g,'หม').replace(/ຍ/g,'ย').replace(/ຽ/g,'ีย')
+ v=v.replace(/[\u0e81-\u0edb]/gu,c=>String.fromCharCode(c.charCodeAt(0)-0x80))
+ v=v.normalize('NFKC').replace(/ํา/g,'ำ').replace(/[่้๊๋]/gu,'').replace(/\s+/g,'').replace(/(?<!เ)วียง/g,'เวียง').replace(/จันทน์/g,'จัน')
+ const aliases:Record<string,string>={
+  'นะคอนหลวง':'นครหลวง','นครหลวงเวียงจัน':'นครหลวง',
+  'ไซเสดถา':'ไชเสดถา','ไชเชษฐา':'ไชเสดถา','ไชยเชษฐา':'ไชเสดถา','ไซเชษฐา':'ไชเสดถา',
+  'ไซทานี':'ไชทานี','ไชธานี':'ไชทานี','ไซธานี':'ไชทานี',
+ }
+ v=aliases[v]||v
+ return v.replace(/[คฅฆ]/gu,'ก').replace(/[ซ]/gu,'ช').replace(/[ธถ]/gu,'ท').replace(/[ศษ]/gu,'ส').replace(/[ณ]/gu,'น').replace(/[ฎ]/gu,'ด').replace(/[ฏ]/gu,'ต').replace(/[ญ]/gu,'ย')
+}
+function areaMatches(official:string,hint:string,kind:'district'|'province'){
+ const key=kind==='district'?districtKey:provinceKey
+ const a=key(official),b=key(hint)
+ return a===b||hasThai(hint)&&!hasThai(official)&&thaiLocality(a)===thaiLocality(b)
+}
+export const matchesDraftProvince=(official:string,hint:string)=>areaMatches(official,hint,'province')
+function inRegion(b:Branch,district:string,province:string){return (!district||!!b.district&&areaMatches(b.district,district,'district'))&&(!province||!!b.province&&areaMatches(b.province,province,'province'))}
+export function branchVillage(b:Branch):string{
+ return (b.address||'').match(/(?:^|\s)(?:ບ້ານ|บ้าน)\s*([^,;()]+?)(?=\s*(?:ເມືອງ|ແຂວງ|อำเภอ|เมือง|จังหวัด|แขวง)|[,;()]|$)/u)?.[1]?.trim()||''
+}
+function villageMatches(b:Branch,hint:string){
+ const v=branchVillage(b)
+ return !!v&&(branchClean(v)===branchClean(hint)||hasThai(hint)&&thaiLocality(branchClean(v))===thaiLocality(branchClean(hint)))
+}
+export function filterDraftVillage<T extends Branch>(branches:T[],hint:string):T[]{
+ if(!hint)return branches
+ const exact=branches.filter(b=>villageMatches(b,hint))
+ if(exact.length)return exact
+ const text=branchClean(hint),length=Array.from(text).length
+ if(length<4||length>80||/[0-9]/.test(text))return []
+ const compare=(x:string)=>hasThai(hint)?thaiLocality(x):x
+ const villages=[...new Set(branches.map(branchVillage).filter(Boolean))]
+ const ranked=villages.map(v=>({v,d:spellingDistance(compare(text),compare(branchClean(v)))})).filter(x=>x.d<=Math.min(3,length<13?2:3)&&x.d/length<=0.4).sort((a,b)=>a.d-b.d)
+ const first=ranked[0],second=ranked[1]
+ return first&&(!second||first.d<second.d)?branches.filter(b=>branchVillage(b)===first.v):[]
+}
 function exactBranches<T extends Branch>(branches:T[],hint:string):T[]{
  const value=branchClean(hint)
  if(!value)return []
  const code=branches.filter(b=>!!b.code&&normalize(b.code)===normalize(hint))
  if(code.length)return code
  const qualified=/\([^()]+\)$/u.test(value)
- return branches.filter(b=>qualified?branchClean(b.name)===value:branchBare(b.name)===value||!!b.address&&branchClean(b.address)===value)
+ const literal=(b:T)=>qualified?branchClean(b.name)===value:branchBare(b.name)===value||!!b.address&&branchClean(b.address)===value||branchClean(branchVillage(b))===value
+ if(!hasThai(hint))return branches.filter(literal)
+ return branches.filter(b=>literal(b)||(qualified?thaiLocality(branchClean(b.name))===thaiLocality(value):thaiLocality(branchBare(b.name))===thaiLocality(value)||!!b.address&&thaiLocality(branchClean(b.address))===thaiLocality(value)||villageMatches(b,hint)))
 }
 export function matchDraftBranch<T extends Branch>(branches:T[],hint:string,district="",province=""):T|undefined{
  const found=exactBranches(branches.filter(b=>inRegion(b,district,province)),hint)
@@ -130,18 +172,40 @@ function scoreDraftBranches<T extends Branch>(candidates:T[],hint:string):{b:T;d
  if(length<4||length>80||/[0-9]/.test(value))return []
  const qualified=/\([^()]+\)$/u.test(value)
  const cutoff=length<5?1:length<13?2:3
- return candidates.map(b=>({b,d:Math.min(spellingDistance(value,qualified?branchClean(b.name):branchBare(b.name)),b.address&&!qualified?spellingDistance(value,branchClean(b.address)):99)}))
+ const compared=(x:string)=>hasThai(hint)?thaiLocality(x):x
+ return candidates.map(b=>({b,d:Math.min(spellingDistance(compared(value),compared(qualified?branchClean(b.name):branchBare(b.name))),b.address&&!qualified?spellingDistance(compared(value),compared(branchClean(b.address))):99)}))
  .filter(x=>x.d<=cutoff&&x.d/length<=0.4)
  .sort((a,b)=>a.d-b.d||a.b.id.localeCompare(b.b.id))
+}
+export type DraftRegion={district:string;province:string;provinceId?:string}
+function knownRegion(b:Branch):b is Branch&{district:string;province:string}{
+ return !!b.district?.trim()&&!!b.province?.trim()
+}
+// Resolve the district from exact official metadata, never a fuzzy village
+// match across all of Laos. A branch code or unique exact qualified branch
+// may establish the district itself; otherwise ask for the district first.
+export function resolveDraftRegion<T extends Branch>(branches:T[],hint:string,district="",province=""):DraftRegion|undefined{
+ const candidates=branches.filter(b=>knownRegion(b)&&inRegion(b,district,province))
+ let regionCandidates= candidates.filter(b=>!!district||!!hint&&areaMatches(b.district||'',hint,'district'))
+ if(!regionCandidates.length&&!district&&hint)regionCandidates=exactBranches(candidates,hint)
+ const regions=new Map<string,DraftRegion>()
+ for(const b of regionCandidates)if(knownRegion(b)){
+  const key=JSON.stringify([provinceKey(b.province),districtKey(b.district)])
+  regions.set(key,{district:b.district,province:b.province,provinceId:b.provinceId})
+ }
+ return regions.size===1?[...regions.values()][0]:undefined
 }
 export function rankDraftBranches<T extends Branch>(branches:T[],hint:string,district="",province=""):T[]{
  const regional=branches.filter(b=>inRegion(b,district,province))
  return scoreDraftBranches(regional,hint).slice(0,3).map(x=>x.b)
 }
-// Prefill a single best match, never resolve a tie by arbitrary ID or ignore
-// explicit geographic constraints. This is a draft, not a carrier booking.
-export function chooseDraftBranch<T extends Branch>(branches:T[],hint:string,district="",province=""):T|undefined{
- const scores=scoreDraftBranches(branches.filter(b=>inRegion(b,district,province)),hint)
+export function chooseDraftBranch<T extends Branch>(branches:T[],hint:string,district="",province="",village=""):T|undefined{
+ const region=resolveDraftRegion(branches,hint,district,province)
+ if(!region)return
+ const regional=filterDraftVillage(branches.filter(b=>knownRegion(b)&&inRegion(b,region.district,region.province)),village)
+ // District alone narrows the list; it cannot choose among multiple branches.
+ if(!hint||areaMatches(region.district,hint,'district'))return regional.length===1?regional[0]:undefined
+ const scores=scoreDraftBranches(regional,hint)
  const best=scores[0],next=scores[1]
  return best&&(!next||best.d<next.d)?best.b:undefined
 }
@@ -198,7 +262,7 @@ export function suggestChatOrder(messages:DraftMessage[],products:CatalogProduct
  const size=product?pick(options(product.sizes),sizes):''
  const quantity=qty.length===1&&/^\d{1,3}$/.test(qty[0]!)&&Number(qty[0])>0?Number(qty[0]):0
  const hasEvidence=!!(product&&(found.length||color||size||quantity))||found.length>1||branch.length>0||address.length>0||!!phone||phoneUncertain||purchaseRequested||districts.length>0||provinces.length>0||name.length>0
- const result={productId:product?.id||'',productName:product?.name||'',color,size,quantity,name:name.length===1?name[0]!:'',phone,branch:branch.length===1?branch[0]!:'',district:districts.length===1?districts[0]!:'',province:provinces.length===1?provinces[0]!:'',regionUncertain:districts.length>1||provinces.length>1,address:fullAddress,addressUncertain,branchUncertain:branch.length>1,phoneUncertain,nameUncertain:name.length>1,productUncertain:found.length>1||requested.length>1,sourceId:recent.at(-1)?.id||'',sourceTime:recent.length?time(recent.at(-1)!.timestamp):0}
+ const result={productId:product?.id||'',productName:product?.name||'',color,size,quantity,name:name.length===1?name[0]!:'',phone,branch:branch.length===1?branch[0]!:'',district:districts.length===1?districts[0]!:'',province:provinces.length===1?provinces[0]!:'',regionUncertain:districts.length>1||provinces.length>1,address:fullAddress,addressUncertain,village:villages.length===1?villages[0]!:'',villageUncertain:villages.length>1,branchUncertain:branch.length>1,phoneUncertain,nameUncertain:name.length>1,productUncertain:found.length>1||requested.length>1,sourceId:recent.at(-1)?.id||'',sourceTime:recent.length?time(recent.at(-1)!.timestamp):0}
  // Separate explicit contact corrections from the old contact evidence.
  // Parse each correction segment on its own, preserving the original cart.
  // No new order draft solely for a contact change to a confirmed old bill.
@@ -215,7 +279,7 @@ export function suggestChatOrder(messages:DraftMessage[],products:CatalogProduct
   if(changePhone||d?.phone||d?.phoneUncertain){result.phone=d?.phone||'';result.phoneUncertain=!d?.phone||!!d.phoneUncertain;corrected=true}
   if(changeName||d?.name||d?.nameUncertain){result.name=d?.name||'';result.nameUncertain=!d?.name||!!d.nameUncertain;corrected=true}
   if(changeLocation||d?.address||d?.addressUncertain||d?.branch||d?.branchUncertain||d?.district||d?.province||d?.regionUncertain){
-   Object.assign(result,{address:d?.address||'',addressUncertain:!!d?.addressUncertain||!d?.address&&!d?.branch&&!d?.district&&!d?.province,branch:d?.branch||'',branchUncertain:!!d?.branchUncertain,district:d?.district||'',province:d?.province||'',regionUncertain:!!d?.regionUncertain});corrected=true
+   Object.assign(result,{address:d?.address||'',village:d?.village||'',villageUncertain:!!d?.villageUncertain,addressUncertain:!!d?.addressUncertain||!d?.address&&!d?.branch&&!d?.district&&!d?.province,branch:d?.branch||'',branchUncertain:!!d?.branchUncertain,district:d?.district||'',province:d?.province||'',regionUncertain:!!d?.regionUncertain});corrected=true
   }
  }
  return hasEvidence||corrected?result:null
