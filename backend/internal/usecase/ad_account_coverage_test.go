@@ -5,6 +5,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/meta-super-app/backend/internal/domain"
 	db "github.com/meta-super-app/backend/internal/infrastructure/database"
+	"math"
 	"testing"
 	"time"
 )
@@ -87,5 +88,50 @@ func TestPositiveSavedSpendRequiresVATAndPaymentEvidenceDB(t *testing.T) {
 	report.finalizeCollectedProfit()
 	if report.Collected.NetProfit != nil || report.Collected.Missing["ads_payment_review"] != 1 {
 		t.Fatal("unallocated ad cash must not be counted as confirmed cost")
+	}
+}
+
+type positiveDetailFixture struct{ partial bool }
+
+func (positiveDetailFixture) ListAdAccounts(context.Context, string, string) ([]domain.MetaAdAccount, error) {
+	return []domain.MetaAdAccount{{ID: "act_123"}}, nil
+}
+func (f positiveDetailFixture) AdsInsights(_ context.Context, _, _, _, level, start, end string) (*domain.MetaInsightsReport, error) {
+	amount := 412.34
+	items := []domain.MetaInsightItem{{AdID: "ad", CampaignID: "campaign", AdSetID: "set", Spend: &amount}}
+	if f.partial {
+		items = append(items, domain.MetaInsightItem{AdID: "missing"})
+	}
+	return &domain.MetaInsightsReport{Level: level, Currency: "USD", Timezone: "Asia/Vientiane", DateStart: start, DateStop: end, Summary: &domain.MetaInsightItem{Spend: &amount}, Items: items}, nil
+}
+func TestPositiveDetailImportRequiresCompleteReportDB(t *testing.T) {
+	g := openOwnerLedgerFixture(t)
+	if err := g.AutoMigrate(&db.InsightSnapshot{}, &db.AdEvidence{}, &db.AdAccountObservation{}); err != nil {
+		t.Fatal(err)
+	}
+	a := uuid.NewString()
+	u := &Orders{db: g}
+	day := time.Now().In(ownerZone).AddDate(0, 0, -1).Format(time.DateOnly)
+	in := SpendImport{AdAccount: "act_123", Since: day, Until: day, Currency: "USD", FX: 22761}
+	bad := in
+	bad.FX = math.NaN()
+	if u.ImportReport(t.Context(), positiveDetailFixture{}, "fixture", a, bad) == nil {
+		t.Fatal("invalid FX accepted")
+	}
+	if u.ImportReport(t.Context(), positiveDetailFixture{partial: true}, "fixture", a, in) == nil {
+		t.Fatal("unknown spend row accepted")
+	}
+	var count int64
+	if err := g.Model(&db.InsightSnapshot{}).Where("account_id=?", a).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("failed import persisted snapshot %d %v", count, err)
+	}
+	if err := u.ImportReport(t.Context(), positiveDetailFixture{}, "fixture", a, in); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.ImportReport(t.Context(), positiveDetailFixture{}, "fixture", a, in); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Model(&db.InsightSnapshot{}).Where("account_id=?", a).Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("expected one exact snapshot %d %v", count, err)
 	}
 }

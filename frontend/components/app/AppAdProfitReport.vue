@@ -102,14 +102,15 @@ onMounted(load)
   <AppAdsNav v-if="props.adsView"/>
     <AppFinanceNav v-else :from="from" :through="through" :currency="currency"/>
     <AppReportPeriod v-model:from="from" v-model:through="through" v-model:currency="currency" :today="today" :busy="busy" @apply="load"/>
-    <div class="panel"><strong>Meta Ads · ຄ່າໂຄສະນາຕາມບັນຊີຮ້ານ</strong><AppFinanceAdSpend :from="from" :through="through" :currency="currency" @saved="load"/></div>
+    <div class="panel"><strong>Meta Ads · ຄ່າໂຄສະນາຕາມບັນຊີຮ້ານ</strong><AppFinanceAdSpend :from="from" :through="through" :currency="currency" :import-details="true" :missing-accounts="report?.uncoveredAccounts" @saved="load"/></div>
     <v-skeleton-loader v-if="busy&&!report" type="article" aria-busy="true"/>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="report">
       <div class="panel">
         <strong>{{ report.filter.from }} – {{ report.filter.through }} · {{ report.zone }}</strong>
         <p>ເລືອກອໍເດີຕາມວັນສ້າງ. ລວມຫຼັກຖານຮັບເງິນທີ່ບັນທຶກຮອດປັດຈຸບັນ. ສ່ວນຕ່າງຫຼັງຕົ້ນທຶນແລະໂຄສະນາຍັງບໍ່ລວມ VAT Ads ແລະລາຍຈ່າຍປະຈຳ. ບໍ່ແມ່ນກຳໄລສຸດທິ. ຄ່າຫຸ້ມຫໍ່ໃຊ້ຍອດທີ່ບັນທຶກໃນອໍເດີ.</p>
-        <div class="coverage"><strong>ຫຼັກຖານໂຄສະນາຕໍ່ອໍເດີ</strong><span>{{coverage.length}} ບັນຊີ · {{report.uncoveredAccounts.length}} ຂາດລາຍງານຕົງຊ່ວງ</span></div>
+        <div class="coverage"><strong>ຫຼັກຖານໂຄສະນາຕໍ່ອໍເດີ</strong><span>{{coverage.length}} ບັນຊີ · {{report.uncoveredAccounts.length}} ຂາດລາຍງານລາຍໂຄສະນາ</span></div>
+        <p>ຍອດ Meta ຂ້າງເທິງແມ່ນລວມຕາມບັນຊີທີ່ຮ້ານເລືອກ. ລາຍງານນີ້ຕ້ອງມີຂໍ້ມູນລາຍໂຄສະນາແຍກຕາມວັນແລະເຂດເວລາ. ບໍ່ນັບບິນນອກລະບົບ ຫຼື COD ທີ່ຮ້ານຈ່າຍເອງ.</p>
         <details v-if="coverage.length" class="account-coverage"><summary>ເບິ່ງລາຍລະອຽດບັນຊີ</summary>
           <div v-for="account in coverage" :key="account.id" class="coverage-row"><strong>{{account.id}}</strong><small>{{account.observed?formatBusinessDate(account.observed):'—'}} · {{account.missing?'ຂາດລາຍງານຕົງຊ່ວງ':'ມີລາຍງານຕົງຊ່ວງ'}}</small></div>
         </details>

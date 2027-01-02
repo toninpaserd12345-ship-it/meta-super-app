@@ -44,3 +44,27 @@ func TestCommerceAttributionSavedEvidence(t *testing.T) {
 }
 
 func attributionTestInt(n int64) *int64 { return &n }
+
+func TestCommerceAttributionExcludesOutsideHistoryAndMerchantAdvance(t *testing.T) {
+	start := time.Date(2027, 1, 1, 0, 0, 0, 0, ownerZone)
+	ad := db.AdEvidence{AdID: "ad", AdAccount: "act_1", Campaign: "campaign", AdSet: "set"}
+	zero := 0.0
+	own := db.OrderModel{ID: "own", Currency: "LAK", VerifiedAd: "ad", AdAccount: "act_1", FulfillmentStatus: "delivered", TotalAmount: 100, ProductCost: 30, CostKnown: true, ActualShipping: &zero, Fees: &zero}
+	external := own
+	external.ID = "external"
+	external.Origin = "carrier_import"
+	imported := own
+	imported.ID = "imported"
+	imported.ExternalImportedAt = &start
+	advance := own
+	advance.ID = "advance"
+	advance.CODMerchantAdvanceLAK = 100
+	spend, _ := json.Marshal([]db.SpendSnapshot{{AdID: "ad", AdAccount: "act_1", Campaign: "campaign", AdSet: "set", Currency: "LAK", Spend: 20, FX: 1}})
+	snap := db.InsightSnapshot{AdAccount: "act_1", Zone: "Asia/Vientiane", Data: string(spend)}
+	out := AttributionReport{Filter: AttributionFilter{Currency: "LAK"}}
+	cash := map[string]attributionCash{"own": {receipt: 100}, "external": {receipt: 100}, "imported": {receipt: 100}, "advance": {receipt: 100}}
+	summarizeAttribution(&out, start, start.AddDate(0, 0, 1), []db.OrderModel{own, external, imported, advance}, []db.AdEvidence{ad}, []db.InsightSnapshot{snap}, nil, nil, cash)
+	if len(out.Rows) != 1 || out.Rows[0].Orders != 1 || out.Rows[0].SalesMinor != 100 || out.Rows[0].ReceiptsMinor != 100 || out.Rows[0].ContributionMinor == nil || *out.Rows[0].ContributionMinor != 50 || out.Unattributed.Orders != 0 {
+		t.Fatalf("outside history or merchant advance contaminated Ads cohort: %+v", out)
+	}
+}

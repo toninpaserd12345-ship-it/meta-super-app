@@ -71,7 +71,7 @@ func (u *Orders) CommerceAttribution(ctx context.Context, account string, f Attr
 	}
 	err = u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var orders []db.OrderModel
-		cohort := tx.Model(&db.OrderModel{}).Where("account_id = ? AND created_at >= ? AND created_at < ?", account, start, end)
+		cohort := tx.Model(&db.OrderModel{}).Where("account_id = ? AND created_at >= ? AND created_at < ?", account, start, end).Where(ownerPackdeeOrderSQL).Where("COALESCE(cod_merchant_advance_lak,0)=0")
 		if err := cohort.Session(&gorm.Session{}).Where("currency <> ?", f.Currency).Count(&out.OtherCurrencyOrders).Error; err != nil {
 			return err
 		}
@@ -224,6 +224,9 @@ func summarizeAttribution(out *AttributionReport, start, end time.Time, orders [
 	totals := map[string]int64{}
 	scale := float64(monetaryScale(out.Filter.Currency))
 	for _, o := range orders {
+		if isExternalCarrierHistory(o) || o.CODMerchantAdvanceLAK > 0 {
+			continue
+		}
 		row := &out.Unattributed
 		ad := ads[o.VerifiedAd]
 		if ad.AdID != "" && o.AdAccount == ad.AdAccount &&

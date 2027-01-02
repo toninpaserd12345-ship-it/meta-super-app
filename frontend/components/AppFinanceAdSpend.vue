@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const props=defineProps<{from:string;through:string;currency?:string;savedSpend?:number|null}>()
+const props=defineProps<{from:string;through:string;currency?:string;savedSpend?:number|null;importDetails?:boolean;missingAccounts?:string[]}>()
 const emit=defineEmits<{estimate:[number|null];saved:[]}>()
 const {activeAccount,can}=useAuth(),{l}=useLocale()
 const tr=(lo:string,th:string,en:string)=>l({lo,th,en})
@@ -9,6 +9,7 @@ type Report={from:string;through:string;rows:Row[];totals:Record<string,number>;
 const data=shallowRef<Report>(),loading=ref(false),error=ref(false),saving=ref(false),saveError=ref(false)
 const selected=ref<string[]>([]),primary=ref(''),vat=ref<Record<string,string>>({}),fx=ref<Record<string,string>>({})
 const errorStatus=ref<number>()
+const importing=ref(false),importNotice=ref(''),importFailed=ref(false)
 let revision=0
 function resetDraft(r:Report){
  selected.value=r.rows.filter(x=>x.included).map(x=>x.adAccount)
@@ -18,7 +19,7 @@ function resetDraft(r:Report){
 }
 async function load(){
  const workspace=activeAccount.value?.id,from=props.from,through=props.through,key=++revision
- data.value=undefined;loading.value=false;error.value=false;errorStatus.value=undefined;emit('estimate',null)
+ data.value=undefined;loading.value=false;error.value=false;errorStatus.value=undefined;importNotice.value='';importFailed.value=false;emit('estimate',null)
  if(!workspace||!from||!through||from>through)return
  loading.value=true
  try{
@@ -39,6 +40,20 @@ async function save(){
   if(workspace===activeAccount.value?.id){await load();emit('saved')}
  }catch{if(workspace===activeAccount.value?.id)saveError.value=true}
  finally{saving.value=false}
+}
+function canImport(row:Row){
+ return props.importDetails&&data.value?.preferences.configured&&row.included&&props.missingAccounts?.includes(row.adAccount)&&can('pages:connect')&&can('settings:update')&&can('analytics:read')&&typeof row.spend==='number'&&Number.isFinite(row.spend)&&row.spend>=0&&!!row.currency&&typeof row.fx==='number'&&Number.isFinite(row.fx)&&row.fx>0
+}
+async function importAccount(row:Row){
+ const workspace=activeAccount.value?.id,key=revision,from=props.from,through=props.through
+ if(!workspace||importing.value||saving.value||!canImport(row))return
+ importing.value=true;importNotice.value='';importFailed.value=false
+ const same=()=>key===revision&&workspace===activeAccount.value?.id&&from===props.from&&through===props.through
+ try{
+  await $fetch('/api/proxy/api/v1/orders/import-spend',{method:'POST',headers:{'X-Packdee-Workspace':workspace},body:{adAccount:row.adAccount,since:from,until:through,currency:row.currency,fx:row.fx},retry:0})
+  if(same()){importNotice.value=tr('ບັນທຶກລາຍງານແລ້ວ; ກວດຜົນຕາມຊ່ວງວັນແລະເຂດເວລາ.','บันทึกรายงานแล้ว ตรวจผลตามช่วงวันและเขตเวลา','Report saved; check period and timezone coverage.');emit('saved')}
+ }catch{if(same()){importFailed.value=true;importNotice.value=tr('ບັນທຶກລາຍງານລາຍໂຄສະນາບໍ່ໄດ້; ກວດ Meta, FX ແລະຊ່ວງວັນ.','บันทึกรายงานรายโฆษณาไม่ได้ ตรวจ Meta, FX และช่วงวัน','Unable to save ad-level report; check Meta, FX and dates.')}}
+ finally{importing.value=false}
 }
 watch(selected,ids=>{if(!ids.includes(primary.value))primary.value=ids[0]||''})
 onMounted(load)
@@ -65,6 +80,11 @@ const primaryName=computed(()=>data.value?.rows.find(r=>r.primary)?.name||'')
    <span v-if="!totals.length">—</span>
    <div v-if="!data.preferences.configured" class="ads-warning">{{tr('ຍັງບໍ່ເລືອກບັນຊີຮ້ານ; ສະແດງທັງໝົດກ່ອນ','ยังไม่เลือกบัญชีร้าน; แสดงทุกบัญชีก่อน','No shop selection; previewing all accounts')}}</div>
    <div v-if="!data.complete" class="ads-warning">{{tr('ຍອດຍັງບໍ່ຄົບ','ยอดยังไม่ครบ','Partial coverage')}} · {{covered}}/{{included.length}} {{tr('ບັນຊີ','บัญชี','accounts')}}</div>
+   <div v-if="props.importDetails&&props.missingAccounts&&included.some(canImport)" class="ads-note">
+    <span>{{tr('ຄ່າແອັດລວມມີແລ້ວ; ດຶງລາຍລະອຽດແຍກໂຄສະນາເພື່ອທຽບອໍເດີ.','มียอดค่าแอดรวมแล้ว ดึงรายงานรายโฆษณาเพื่อเทียบออเดอร์','Account spend is available. Import ad-level detail for order attribution.')}}</span>
+    <div v-for="row in included.filter(canImport)" :key="'import-'+row.adAccount"><v-btn variant="outlined" size="small" :disabled="importing||saving" @click="importAccount(row)">{{tr('ດຶງລາຍງານ Ads','ดึงรายงาน Ads','Import ad report')}} · {{row.name||row.adAccount}}</v-btn></div>
+   </div>
+   <div v-if="importNotice" :role="importFailed?'alert':'status'" class="ads-note" :class="{'ads-warning':importFailed}">{{importNotice}}</div>
    <details>
     <summary>{{tr('ບັນຊີທີ່ເລືອກ','บัญชีที่เลือก','Selected accounts')}} {{included.length}}/{{data.rows.length}}<span v-if="primaryName"> · {{primaryName}}</span></summary>
     <div class="ads-note">{{tr('VAT ຕາມບັນຊີ; FX ອ້າງອີງອັດຕາຂາຍ BCEL ວັນສິ້ນງວດ. ບໍ່ແມ່ນຍອດຕັດບັນຊີທະນາຄານ.','VAT ตามบัญชี; FX อ้างอิงอัตราขาย BCEL วันสิ้นงวด ไม่ใช่ยอดตัดบัญชีธนาคาร','VAT per account; period-end BCEL reference sell rate, not actual bank debit.')}} <a v-if="data.fxDate" href="https://www.bcel.com.la/bcel/exchange-rate.html?lang=en" target="_blank" rel="noreferrer">BCEL {{data.fxDate}}</a></div>

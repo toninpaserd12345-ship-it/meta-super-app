@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"time"
 
@@ -25,6 +26,9 @@ type SpendImport struct {
 }
 
 func (u *Orders) ImportReport(ctx context.Context, source ReportSource, user, a string, in SpendImport) error {
+	if _, _, err := ownerWindow(OwnerOverviewFilter{From: in.Since, Through: in.Until, Currency: "LAK"}, time.Now()); err != nil || math.IsNaN(in.FX) || math.IsInf(in.FX, 0) || in.FX <= 0 || in.FX > 1000000 {
+		return invalidReport
+	}
 	id := "act_" + strings.TrimPrefix(in.AdAccount, "act_")
 	accounts, e := source.ListAdAccounts(ctx, user, a)
 	if e != nil {
@@ -57,8 +61,8 @@ func (u *Orders) ImportReport(ctx context.Context, source ReportSource, user, a 
 	seen := map[string]bool{}
 	total := 0.
 	for _, item := range report.Items {
-		if item.Spend == nil {
-			continue
+		if item.Spend == nil || math.IsNaN(*item.Spend) || math.IsInf(*item.Spend, 0) {
+			return invalidReport
 		}
 		if item.AdID == "" || seen[item.AdID] || *item.Spend < 0 {
 			return invalidReport
@@ -67,7 +71,7 @@ func (u *Orders) ImportReport(ctx context.Context, source ReportSource, user, a 
 		total += *item.Spend
 		rows = append(rows, db.SpendSnapshot{AdAccount: id, AdID: item.AdID, Campaign: item.CampaignID, AdSet: item.AdSetID, Currency: report.Currency, Spend: *item.Spend, FX: in.FX, UpdatedAt: time.Now()})
 	}
-	if report.Summary == nil || report.Summary.Spend == nil || len(rows) == 0 && *report.Summary.Spend != 0 || total-*report.Summary.Spend > 0.01 || *report.Summary.Spend-total > 0.01 {
+	if report.Summary == nil || report.Summary.Spend == nil || math.IsNaN(*report.Summary.Spend) || math.IsInf(*report.Summary.Spend, 0) || *report.Summary.Spend < 0 || math.IsInf(total, 0) || len(rows) == 0 && *report.Summary.Spend != 0 || total-*report.Summary.Spend > 0.01 || *report.Summary.Spend-total > 0.01 {
 		return invalidReport
 	}
 	b, e := json.Marshal(rows)
