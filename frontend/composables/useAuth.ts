@@ -1,10 +1,14 @@
+import {homeDestination} from '~/config/navigation'
 import type { Account, AuthResponse, Permission, User } from '~/types/auth'
 
 export function useAuth() {
   const user = useState<User | null>('auth.user', () => null)
   const activeAccount = useState<Account | null>('auth.account', () => null)
   const switchingAccount = useState('auth.switchingAccount', () => false)
+  const accountTransition=useState('auth.accountTransition',()=>false)
+  const workspaceHistoryFloor=useState<number|null>('auth.workspaceHistoryFloor',()=>null)
   const requestFetch = useRequestFetch()
+  const router=useRouter()
 
   async function login(email: string, password: string) {
     const result = await $fetch<AuthResponse>('/api/auth/login', {
@@ -12,6 +16,7 @@ export function useAuth() {
       body: { email, password },
     })
     clearApiCache()
+    workspaceHistoryFloor.value=null
     user.value = result.user
     activeAccount.value = result.activeAccount
     return result.user
@@ -37,11 +42,29 @@ export function useAuth() {
     switchingAccount.value = true
     try {
       const result = await $fetch<AuthResponse>('/api/auth/account', { method: 'POST', body: { accountId } })
+      if(result.activeAccount?.id!==accountId||!result.user.accounts.some(m=>m.account.id===accountId))throw new Error('Workspace switch not verified')
+      // Unmount the previous workspace's view BEFORE applying the new identity;
+      // an owner-only page must never remount on the employee workspace.
+      accountTransition.value=true
+      await nextTick()
       clearApiCache()
+      const position=router.options.history.state.position
+      workspaceHistoryFloor.value=typeof position==='number'?position:null
       user.value = result.user
       activeAccount.value = result.activeAccount
-      // The account-keyed page remount loads the new workspace once.
+      const destination=homeDestination(can)||'/'
+      // A new workspace starts at its role-appropriate home, with no old order,
+      // customer, channel or warehouse query parameters in the new route.
+      try{
+        const failure=await router.replace(destination)
+        if(failure&&router.currentRoute.value.path!==destination)throw new Error('Workspace route failed')
+      }catch(e){
+        if(import.meta.client){window.location.replace(destination);return}
+        throw e
+      }
+      await nextTick()
     } finally {
+      accountTransition.value=false
       switchingAccount.value = false
     }
   }
@@ -58,9 +81,10 @@ export function useAuth() {
     await $fetch('/api/auth/logout', { method: 'POST' })
     user.value = null
     activeAccount.value = null
+    workspaceHistoryFloor.value=null
     clearApiCache()
     await navigateTo('/login')
   }
 
-  return { user, activeAccount, switchingAccount, login, fetchUser, switchAccount, can, logout }
+  return { user, activeAccount, switchingAccount, accountTransition, workspaceHistoryFloor, login, fetchUser, switchAccount, can, logout }
 }
