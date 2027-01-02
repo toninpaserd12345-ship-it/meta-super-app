@@ -74,3 +74,18 @@ func TestOwnerCompletedModesAreSeparate(t *testing.T) {
 		t.Fatalf("incorrect breakdown %+v", out.Cohort)
 	}
 }
+
+func TestOwnerCohortExcludesExternalHistoryAndPreservesAdvanceCost(t *testing.T) {
+	now := time.Now()
+	out := OwnerOverview{Filter: OwnerOverviewFilter{Currency: "LAK"}, Queues: map[string]OwnerQueue{}}
+	orders := []db.OrderModel{
+		{ID: "own", Origin: "manual", FulfillmentStatus: "delivered", Currency: "LAK", IsCOD: true, CODAmount: 100, TotalAmount: 100, CostKnown: true, ProductCost: 40},
+		{ID: "external", Origin: "carrier_import", FulfillmentStatus: "delivered", Currency: "LAK", IsCOD: true, CODAmount: 200, TotalAmount: 200, CostKnown: true, ProductCost: 80},
+		{ID: "imported", Origin: "manual", ExternalImportedAt: &now, FulfillmentStatus: "delivered", Currency: "LAK", IsCOD: true, CODAmount: 300, TotalAmount: 300, CostKnown: true, ProductCost: 100},
+		{ID: "merchant", Origin: "manual", FulfillmentStatus: "delivered", Currency: "LAK", IsCOD: true, CODAmount: 400, TotalAmount: 400, CODMerchantAdvanceLAK: 400, CostKnown: true, ProductCost: 120},
+	}
+	summarizeOwnerCohort(&out, orders, map[string]ownerRemittance{"external": {Gross: 200, Net: 190}, "own": {Gross: 25, Net: 20}}, nil)
+	if out.Cohort.Orders != 2 || out.Cohort.Delivered != 1 || out.Cohort.NetSalesMinor != 100 || out.Cohort.KnownProductCostMinor != 160 || out.COD.RemainingLAK != 75 || out.COD.VerifiedNetLAK != 20 {
+		t.Fatalf("%+v %+v", out.Cohort, out.COD)
+	}
+}

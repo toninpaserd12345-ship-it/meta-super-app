@@ -9,7 +9,8 @@ export function parseOwnerOrderScope(query:Record<string,unknown>,today:string):
  if(typeof currency!=='string'||!['LAK','THB','USD'].includes(currency)||typeof channel!=='string'||!['','facebook','whatsapp','instagram','unknown'].includes(channel)||typeof warehouse!=='string'||warehouse&&!/^[0-9a-f-]{36}$/i.test(warehouse))return null
  return {from,through,currency,channel,warehouse}
 }
-export function matchesOwnerOrderScope(o:Pick<Order,'createdAt'|'currency'|'customerPlatform'|'warehouseId'>,s:OwnerOrderScope):boolean {
+export function matchesOwnerOrderScope(o:Pick<Order,'createdAt'|'currency'|'customerPlatform'|'warehouseId'|'origin'|'externalImportedAt'>,s:OwnerOrderScope):boolean {
+ if(o.origin==="carrier_import"||o.externalImportedAt)return false
  const day=businessDateKey(o.createdAt)
  if(!day||day<s.from||day>s.through||o.currency!==s.currency||s.warehouse&&o.warehouseId!==s.warehouse)return false
  const platform=o.customerPlatform||''
@@ -25,7 +26,8 @@ export function parseOpenOrderScope(query:Record<string,unknown>):OpenOrderScope
  const ts=Date.parse(before)
  return Number.isFinite(ts)?{before:ts,warehouse}:null
 }
-export function matchesOpenOrderScope(o:Pick<Order,'createdAt'|'fulfillmentStatus'|'warehouseId'>,s:OpenOrderScope):boolean {
+export function matchesOpenOrderScope(o:Pick<Order,'createdAt'|'fulfillmentStatus'|'warehouseId'|'paymentStatus'|'origin'|'externalImportedAt'>,s:OpenOrderScope):boolean {
+ if(o.origin==="carrier_import"||o.externalImportedAt||o.paymentStatus==="refunded")return false
  const created=Date.parse(o.createdAt||'')
  return Number.isFinite(created)&&created<s.before&&!!o.fulfillmentStatus&&!['delivered','returned','cancelled'].includes(o.fulfillmentStatus)&&(!s.warehouse||o.warehouseId===s.warehouse)
 }

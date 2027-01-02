@@ -155,7 +155,7 @@ func (u *Orders) OwnerOverview(ctx context.Context, account string, f OwnerOverv
 			Select("id, name").Order("name, id").Scan(&out.Warehouses).Error; err != nil {
 			return err
 		}
-		q := tx.Where("account_id = ? AND created_at >= ? AND created_at < ? AND currency = ?", account, start, end, f.Currency)
+		q := tx.Where("account_id = ? AND created_at >= ? AND created_at < ? AND currency = ?", account, start, end, f.Currency).Where(ownerPackdeeOrderSQL)
 		if f.Warehouse != "" {
 			found := false
 			for _, w := range out.Warehouses {
@@ -272,10 +272,19 @@ func ownerEvidence(tx *gorm.DB, account string, codIDs, returnIDs []string) (map
 	return cod, returned, nil
 }
 
+const ownerPackdeeOrderSQL = "COALESCE(origin,'')<>'carrier_import' AND external_imported_at IS NULL"
+
+func isExternalCarrierHistory(o db.OrderModel) bool {
+	return o.Origin == "carrier_import" || o.ExternalImportedAt != nil
+}
+
 func summarizeOwnerCohort(out *OwnerOverview, orders []db.OrderModel, cod map[string]ownerRemittance, returned map[string]bool) map[string]bool {
 	verifiedAds := map[string]bool{}
 	scale := float64(monetaryScale(out.Filter.Currency))
 	for _, o := range orders {
+		if isExternalCarrierHistory(o) {
+			continue
+		}
 		out.Cohort.Orders++
 		evidence := cod[o.ID]
 		if o.Currency == "LAK" {
@@ -469,14 +478,14 @@ func loadOwnerCapital(ctx context.Context, worker *Orders, tx *gorm.DB, account 
 		return err
 	}
 	for _, row := range stock.Rows {
-		if row.Currency != f.Currency || row.Available <= 0 || f.Warehouse != "" && row.WarehouseID != f.Warehouse {
+		if row.Currency != f.Currency || row.OnHand <= 0 || f.Warehouse != "" && row.WarehouseID != f.Warehouse {
 			continue
 		}
 		if row.VerifiedCostMinor != nil {
 			out.StockMinor += *row.VerifiedCostMinor
-			out.KnownStockUnits += row.Available
+			out.KnownStockUnits += row.OnHand
 		} else {
-			out.UnknownStockUnits += row.Available
+			out.UnknownStockUnits += row.OnHand
 		}
 	}
 	q := tx.Model(&db.Purchase{}).Where("account_id=? AND currency=? AND total-paid-COALESCE(supplier_credit,0)>0", account, f.Currency)
@@ -493,7 +502,7 @@ func loadOwnerCapital(ctx context.Context, worker *Orders, tx *gorm.DB, account 
 	out.SupplierOutstandingMinor = payable.SupplierOutstandingMinor
 	out.SupplierOverdueMinor = payable.SupplierOverdueMinor
 	out.NextDueDate = payable.NextDueDate
-	cod := tx.Model(&db.OrderModel{}).Where("account_id=? AND is_cod AND currency='LAK' AND fulfillment_status='delivered' AND payment_status<>'refunded' AND COALESCE(cod_merchant_advance_lak,0)=0", account)
+	cod := tx.Model(&db.OrderModel{}).Where("account_id=? AND is_cod AND currency='LAK' AND fulfillment_status='delivered' AND payment_status<>'refunded' AND COALESCE(cod_merchant_advance_lak,0)=0", account).Where(ownerPackdeeOrderSQL)
 	if f.Warehouse != "" {
 		cod = cod.Where("warehouse_id=?", f.Warehouse)
 	}
@@ -511,7 +520,7 @@ func loadOwnerCapital(ctx context.Context, worker *Orders, tx *gorm.DB, account 
 		return err
 	}
 	out.OpenOlderCutoff = now.AddDate(0, 0, -3).Truncate(time.Millisecond)
-	open := tx.Model(&db.OrderModel{}).Where("account_id=? AND fulfillment_status NOT IN ('delivered','returned','cancelled') AND created_at<?", account, out.OpenOlderCutoff)
+	open := tx.Model(&db.OrderModel{}).Where("account_id=? AND fulfillment_status NOT IN ('delivered','returned','cancelled') AND payment_status<>'refunded' AND created_at<?", account, out.OpenOlderCutoff).Where(ownerPackdeeOrderSQL)
 	if f.Warehouse != "" {
 		open = open.Where("warehouse_id=?", f.Warehouse)
 	}

@@ -126,6 +126,7 @@ export interface Order {
   carrierSyncState?:'submitting'|'ambiguous'|'accepted'|'synced'
   carrierParcelId?:string
   codMerchantAdvanceLak?:number
+  externalImportedAt?:string
   carrierCurrentBranch?:string
   carrierCurrentBranchAddress?:string
   carrierRouteObservedAt?:string
