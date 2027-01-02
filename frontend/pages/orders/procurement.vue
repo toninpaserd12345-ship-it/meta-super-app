@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { purchaseReturnLimits } from "~/utils/purchase-return"
 import { businessDateKey, formatBusinessDate } from "~/utils/business-time"
 import type { ItemsResponse, Product, Warehouse } from '~/types/automation'
 
@@ -54,6 +55,9 @@ const draftValid=computed(()=>!!form.value.supplierId&&!!form.value.warehouseId&
 const receiptMaximum=computed(()=>{const item=selected.value?.items.find(i=>i.id===receipt.value.itemId);return item?item.quantity-item.received:0})
 const receipt = ref({ itemId: '', quantity: 1, reference: '' })
 const supplierReturn = ref({ itemId: '', quantity: 1, amount: 0, reference: '' })
+const returnLimits=computed(()=>purchaseReturnLimits(selected.value?.items.find(i=>i.id===supplierReturn.value.itemId),supplierReturn.value.quantity,Math.max(0,(selected.value?.total||0)-(selected.value?.paid||0)-(selected.value?.supplierCredit||0))))
+const returnValid=computed(()=>!!supplierReturn.value.itemId&&returnLimits.value.valid&&Number.isSafeInteger(supplierReturn.value.amount)&&supplierReturn.value.amount>=0&&supplierReturn.value.amount<=returnLimits.value.maxCredit&&!!supplierReturn.value.reference.trim()&&supplierReturn.value.reference.trim().length<=250)
+
 const blankPayment = () => ({ amountMinor: 0, reference: '', method: '', date: '', confirmed: false })
 const payment = ref(blankPayment())
 const busy = ref(false)
@@ -140,7 +144,7 @@ async function createPurchase() {
 }
 async function record(kind: 'receipts' | 'payments' | 'returns') {
   const row = selected.value,workspace=activeAccount.value?.id
-  if (!row||!workspace) return
+  if (!row||!workspace||(kind==='returns'&&!returnValid.value)) return
   await run(async () => {
     const payload = { ...(kind === 'receipts' ? receipt.value : kind === 'returns' ? supplierReturn.value : payment.value) }
     const signature = JSON.stringify([activeAccount.value?.id, row.id, kind, payload])
@@ -253,10 +257,11 @@ watch(() => activeAccount.value?.id, () => {
         <summary>ສົ່ງຄືນຜູ້ສະໜອງ</summary>
         <form @submit.prevent="record('returns')">
           <label>ລາຍການ<select v-model="supplierReturn.itemId" required><option value="">ເລືອກ</option><option v-for="item in selected.items.filter(i => i.received > (i.returned || 0))" :key="item.id" :value="item.id">{{ productName(item.productId) }} {{ item.color }} {{ item.size }}</option></select></label>
-          <label>ຈຳນວນສົ່ງຄືນ<NumericInput v-model.number="supplierReturn.quantity"  min="1" required/></label>
-          <label>ຍອດຫັກຄ້າງຈ່າຍ · {{selected.currency}}{{!['LAK','THB','USD'].includes(selected.currency.toUpperCase())?' (minor units)':''}}<NumericInput :scale="minorScale(selected.currency)" :step="minorScale(selected.currency)===100?0.01:1" v-model.number="supplierReturn.amount"  min="0" required/></label>
-          <label>ເລກອ້າງອີງ<input v-model="supplierReturn.reference" required></label>
-          <button :disabled="busy">ບັນທຶກສົ່ງຄືນ</button>
+          <label>ຈຳນວນສົ່ງຄືນ<NumericInput v-model.number="supplierReturn.quantity" min="1" :max="returnLimits.maxQuantity" required/></label>
+          <label>ຍອດຫັກຄ້າງຈ່າຍ · {{selected.currency}}{{!['LAK','THB','USD'].includes(selected.currency.toUpperCase())?' (minor units)':''}}<NumericInput :scale="minorScale(selected.currency)" :step="minorScale(selected.currency)===100?0.01:1" v-model.number="supplierReturn.amount" min="0" :max="returnLimits.maxCredit" required/></label>
+          <small v-if="supplierReturn.itemId">{{l({lo:'ສົ່ງຄືນໄດ້ສູງສຸດ',th:'คืนได้สูงสุด',en:'Max return'})}} {{returnLimits.maxQuantity}} · {{l({lo:'ຫັກຍອດຄ້າງຈ່າຍໄດ້ສູງສຸດ',th:'เครดิตสูงสุด',en:'Max supplier credit'})}} {{money(returnLimits.maxCredit,selected.currency)}}</small>
+          <label>ເລກອ້າງອີງ<input v-model.trim="supplierReturn.reference" maxlength="250" required></label>
+          <button :disabled="busy||!returnValid">ບັນທຶກສົ່ງຄືນ</button>
         </form>
       </details>
       <h3>ເອກະສານຈັດຊື້</h3>
