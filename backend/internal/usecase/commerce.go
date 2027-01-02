@@ -184,11 +184,15 @@ func (u *Orders) Status(ctx context.Context, token string) (string, error) {
 	}
 	verified := false
 	if o.DeliveryCourier == "Anousith Express" && o.CarrierSyncState == "synced" && numericHistoryTracking.MatchString(o.DeliveryTracking) && o.CarrierMerchant != "" && o.CarrierParcelID != "" && o.CarrierTrackingStatus != "" {
-		var matches int64
-		if err := g.Model(&database.AnousithShipment{}).Where("account_id=? AND order_id=? AND tracking=? AND merchant=? AND carrier_status=?", o.AccountID, o.ID, o.DeliveryTracking, o.CarrierMerchant, o.CarrierTrackingStatus).Count(&matches).Error; err != nil {
+		var link database.AnousithShipment
+		err := g.Where("account_id=? AND order_id=? AND tracking=? AND merchant=? AND carrier_status=?", o.AccountID, o.ID, o.DeliveryTracking, o.CarrierMerchant, o.CarrierTrackingStatus).Take(&link).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", err
 		}
-		verified = matches == 1
+		if err == nil {
+			matched, state := classifyCarrierRegistry(o, link, true)
+			verified = matched && (o.CarrierTrackingStatus != "COMPLETED" || state != "review")
+		}
 	}
 	status := publicOrderStatus(o, verified)
 	if status == "" {
@@ -198,7 +202,7 @@ func (u *Orders) Status(ctx context.Context, token string) (string, error) {
 }
 
 func publicOrderStatus(o database.OrderModel, verified bool) string {
-	if o.FulfillmentStatus == "cancelled" || o.FulfillmentStatus == "returned" {
+	if o.FulfillmentStatus == "cancelled" || o.FulfillmentStatus == "returned" && o.DeliveryCourier != "Anousith Express" {
 		return o.FulfillmentStatus
 	}
 	if o.DeliveryCourier == "Anousith Express" {
@@ -223,6 +227,9 @@ func publicOrderStatus(o database.OrderModel, verified bool) string {
 			case "ORIGIN_BRANCH_RECEIVED_BACKWARD", "RETURN_COMPLETED":
 				return "returned"
 			case "COMPLETED":
+				if o.FulfillmentStatus == "returned" {
+					return "returned"
+				}
 				if o.FulfillmentStatus == "delivered" {
 					return "delivered"
 				}
@@ -230,7 +237,7 @@ func publicOrderStatus(o database.OrderModel, verified bool) string {
 			return "carrier_review"
 		}
 		// An unverified or mismatched carrier bill cannot prove transit or delivery.
-		if o.FulfillmentStatus == "shipping" || o.FulfillmentStatus == "delivered" || o.FulfillmentStatus == "shipped" || o.FulfillmentStatus == "in_transit" || o.FulfillmentStatus == "arrived" || o.DispatchHandoffAt != nil {
+		if o.FulfillmentStatus == "returned" || o.FulfillmentStatus == "shipping" || o.FulfillmentStatus == "delivered" || o.FulfillmentStatus == "shipped" || o.FulfillmentStatus == "in_transit" || o.FulfillmentStatus == "arrived" || o.DispatchHandoffAt != nil {
 			return "carrier_review"
 		}
 	} else {

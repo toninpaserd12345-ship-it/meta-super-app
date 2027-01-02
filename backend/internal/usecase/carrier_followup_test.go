@@ -263,6 +263,7 @@ func TestCarrierRegistryClassification(t *testing.T) {
 		o.CarrierTrackingStatus = tc.status
 		o.FulfillmentStatus = tc.fulfillment
 		l.CarrierStatus = tc.status
+		l.CompletionDirection = completionDirection(tc.status, tc.fulfillment)
 		v, k := classifyCarrierRegistry(o, l, true)
 		if !v || k != tc.want {
 			t.Fatal(tc, v, k)
@@ -270,6 +271,13 @@ func TestCarrierRegistryClassification(t *testing.T) {
 		v, k = classifyCarrierRegistry(o, l, false)
 		if v || k != "review" {
 			t.Fatal("missing", v, k)
+		}
+		if tc.status == "COMPLETED" {
+			legacy := l
+			legacy.CompletionDirection = nil
+			if v, k := classifyCarrierRegistry(o, legacy, true); !v || k != "review" {
+				t.Fatal("legacy completion", v, k)
+			}
 		}
 		foreign := l
 		foreign.AccountID = uuid.NewString()

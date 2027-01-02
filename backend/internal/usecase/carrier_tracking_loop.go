@@ -41,6 +41,22 @@ func carrierFulfillmentEvidence(status string, backward, backwardKnown bool, pre
 	return carrierFulfillment(status)
 }
 
+func completionDirection(status, fulfillment string) *int {
+	if status != "COMPLETED" {
+		return nil
+	}
+	switch fulfillment {
+	case "delivered":
+		v := 0
+		return &v
+	case "returned":
+		v := 1
+		return &v
+	default:
+		return nil
+	}
+}
+
 func carrierParcelFulfillment(row carrier.MerchantParcel, previous string) string {
 	return carrierFulfillmentEvidence(row.ItemStatus, row.IsBackward != nil && *row.IsBackward == 1, row.IsBackward != nil && (*row.IsBackward == 0 || *row.IsBackward == 1), previous)
 }
@@ -74,7 +90,7 @@ func (u *Anousith) ProcessTracking(ctx context.Context) error {
 	var links []db.AnousithShipment
 	e = g.Transaction(func(tx *gorm.DB) error {
 		due := func(q *gorm.DB) *gorm.DB {
-			return q.Where("(next_check_at IS NULL OR next_check_at<=?) AND carrier_status NOT IN ?", now, []string{"COMPLETED", "ORIGIN_BRANCH_RECEIVED_BACKWARD"}).Where("EXISTS (SELECT 1 FROM anousith_connections c WHERE c.account_id=anousith_shipments.account_id AND c.merchant=anousith_shipments.merchant AND c.ciphertext IS NOT NULL)").Where("EXISTS (SELECT 1 FROM order_models o WHERE o.id=anousith_shipments.order_id AND o.account_id=anousith_shipments.account_id AND o.delivery_tracking=anousith_shipments.tracking AND o.delivery_courier='Anousith Express' AND o.fulfillment_status NOT IN ('cancelled','delivered','returned'))")
+			return q.Where("(next_check_at IS NULL OR next_check_at<=?) AND (carrier_status NOT IN ? OR (carrier_status='COMPLETED' AND completion_direction IS NULL))", now, []string{"COMPLETED", "ORIGIN_BRANCH_RECEIVED_BACKWARD", "RETURN_COMPLETED"}).Where("EXISTS (SELECT 1 FROM anousith_connections c WHERE c.account_id=anousith_shipments.account_id AND c.merchant=anousith_shipments.merchant AND c.ciphertext IS NOT NULL)").Where("EXISTS (SELECT 1 FROM order_models o WHERE o.id=anousith_shipments.order_id AND o.account_id=anousith_shipments.account_id AND o.delivery_tracking=anousith_shipments.tracking AND o.delivery_courier='Anousith Express' AND (o.fulfillment_status NOT IN ('cancelled','delivered','returned') OR (o.fulfillment_status IN ('delivered','returned') AND anousith_shipments.carrier_status='COMPLETED' AND anousith_shipments.completion_direction IS NULL)))")
 		}
 		var first db.AnousithShipment
 		if e := due(tx.Model(&db.AnousithShipment{})).Order("next_check_at NULLS FIRST, updated_at").Limit(1).Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).Find(&first).Error; e != nil {
@@ -92,7 +108,11 @@ func (u *Anousith) ProcessTracking(ctx context.Context) error {
 			return e
 		}
 		for _, link := range links {
-			if e := tx.Model(&db.AnousithShipment{}).Where("account_id=? AND order_id=?", link.AccountID, link.OrderID).UpdateColumn("next_check_at", now.Add(20*time.Minute)).Error; e != nil {
+			delay := 20 * time.Minute
+			if link.CarrierStatus == "COMPLETED" {
+				delay = 24 * time.Hour
+			}
+			if e := tx.Model(&db.AnousithShipment{}).Where("account_id=? AND order_id=?", link.AccountID, link.OrderID).UpdateColumn("next_check_at", now.Add(delay)).Error; e != nil {
 				return e
 			}
 		}
@@ -172,7 +192,7 @@ func (u *Anousith) applyTrackingBatch(ctx context.Context, session db.AnousithCo
 		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND id=?", link.AccountID, link.OrderID).Take(&order).Error; e != nil {
 			return e
 		}
-		if order.DeliveryCourier != "Anousith Express" || order.DeliveryTracking != link.Tracking || order.FulfillmentStatus == "cancelled" || order.FulfillmentStatus == "delivered" || order.FulfillmentStatus == "returned" {
+		if order.DeliveryCourier != "Anousith Express" || order.DeliveryTracking != link.Tracking || order.FulfillmentStatus == "cancelled" {
 			return nil
 		}
 		var verified db.AnousithShipment
@@ -184,9 +204,13 @@ func (u *Anousith) applyTrackingBatch(ctx context.Context, session db.AnousithCo
 			return nil
 		}
 		patch := map[string]any{}
-		next := carrierFulfillmentEvidence(status, evidence.Backward, evidence.BackwardKnown, order.CarrierTrackingStatus)
+		next := carrierFulfillmentEvidence(status, evidence.Backward, evidence.BackwardKnown, verified.CarrierStatus)
+		terminal := order.FulfillmentStatus == "delivered" || order.FulfillmentStatus == "returned"
+		if terminal && (verified.CarrierStatus != "COMPLETED" || verified.CompletionDirection != nil || status != "COMPLETED" || next == "" || order.FulfillmentStatus == "returned" && next != "returned") {
+			return nil
+		}
 		if next != "" && !(order.FulfillmentStatus == "shipping" && next == "confirmed") {
-			if e := tx.Model(&verified).Update("carrier_status", status).Error; e != nil {
+			if e := tx.Model(&verified).Updates(map[string]any{"carrier_status": status, "completion_direction": completionDirection(status, next)}).Error; e != nil {
 				return e
 			}
 			patch["carrier_tracking_checked_at"] = now

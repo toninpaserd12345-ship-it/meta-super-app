@@ -38,7 +38,9 @@ func loadOwnerDailyDispatch(tx *gorm.DB, account string, now time.Time, out *Own
   AND COALESCE(o.carrier_parcel_id,'')<>'' AND EXISTS(
   SELECT 1 FROM anousith_shipments s WHERE s.account_id=o.account_id AND s.order_id=o.id
   AND s.merchant=o.carrier_merchant AND s.tracking=o.delivery_tracking AND s.carrier_status=o.carrier_tracking_status
- )) AS carrier_link_valid
+ )) AS carrier_link_valid,
+ (SELECT s.completion_direction FROM anousith_shipments s WHERE s.account_id=o.account_id AND s.order_id=o.id
+  AND s.merchant=o.carrier_merchant AND s.tracking=o.delivery_tracking AND s.carrier_status=o.carrier_tracking_status) AS completion_direction
  FROM order_models o WHERE o.account_id=@account
  )
  SELECT
@@ -53,10 +55,10 @@ func loadOwnerDailyDispatch(tx *gorm.DB, account string, now time.Time, out *Own
  COUNT(*) FILTER(WHERE carrier_link_valid AND carrier_tracking_status='ORIGIN_BRANCH_RECEIVED_FORWARD') AS carrier_origin,
  COUNT(*) FILTER(WHERE carrier_link_valid AND carrier_tracking_status='TRANSIT_TO_DEST_BRANCH') AS carrier_transit,
  COUNT(*) FILTER(WHERE carrier_link_valid AND carrier_tracking_status='DEST_BRANCH_RECEIVED_FORWARD') AS carrier_destination,
- COUNT(*) FILTER(WHERE carrier_link_valid AND carrier_tracking_status='COMPLETED' AND fulfillment_status<>'returned') AS carrier_delivered,
- COUNT(*) FILTER(WHERE carrier_link_valid AND (carrier_tracking_status IN ('DEST_BRANCH_RECEIVED_BACKWARD','TRANSIT_TO_ORIGIN_BRANCH','ORIGIN_BRANCH_RECEIVED_BACKWARD','RETURN_COMPLETED') OR (carrier_tracking_status='COMPLETED' AND fulfillment_status='returned'))) AS carrier_returning,
+ COUNT(*) FILTER(WHERE carrier_link_valid AND carrier_tracking_status='COMPLETED' AND completion_direction=0 AND fulfillment_status='delivered') AS carrier_delivered,
+ COUNT(*) FILTER(WHERE carrier_link_valid AND (carrier_tracking_status IN ('DEST_BRANCH_RECEIVED_BACKWARD','TRANSIT_TO_ORIGIN_BRANCH','ORIGIN_BRANCH_RECEIVED_BACKWARD','RETURN_COMPLETED') OR (carrier_tracking_status='COMPLETED' AND completion_direction=1 AND fulfillment_status='returned'))) AS carrier_returning,
  COUNT(*) FILTER(WHERE delivery_courier='Anousith Express' AND carrier_sync_state='synced'
-  AND (NOT COALESCE(carrier_link_valid,false) OR COALESCE(carrier_tracking_status,'') NOT IN ('REQUESTED','ORIGIN_BRANCH_RECEIVED_FORWARD','TRANSIT_TO_DEST_BRANCH','DEST_BRANCH_RECEIVED_FORWARD','COMPLETED','DEST_BRANCH_RECEIVED_BACKWARD','TRANSIT_TO_ORIGIN_BRANCH','ORIGIN_BRANCH_RECEIVED_BACKWARD','RETURN_COMPLETED'))) AS carrier_review
+  AND (NOT COALESCE(carrier_link_valid,false) OR (carrier_tracking_status='COMPLETED' AND NOT COALESCE((completion_direction=0 AND fulfillment_status='delivered') OR (completion_direction=1 AND fulfillment_status='returned'),false)) OR COALESCE(carrier_tracking_status,'') NOT IN ('REQUESTED','ORIGIN_BRANCH_RECEIVED_FORWARD','TRANSIT_TO_DEST_BRANCH','DEST_BRANCH_RECEIVED_FORWARD','COMPLETED','DEST_BRANCH_RECEIVED_BACKWARD','TRANSIT_TO_ORIGIN_BRANCH','ORIGIN_BRANCH_RECEIVED_BACKWARD','RETURN_COMPLETED'))) AS carrier_review
  FROM evidence
  `, map[string]any{"account": account, "start": start, "end": end}).Scan(out).Error
 	out.Date = start.Format(time.DateOnly)

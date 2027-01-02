@@ -171,10 +171,15 @@ func classifyCarrierRegistry(o db.OrderModel, link db.AnousithShipment, ok bool)
 	case "DEST_BRANCH_RECEIVED_FORWARD":
 		return true, "destination"
 	case "COMPLETED":
-		if o.FulfillmentStatus == "returned" {
-			return true, "returning"
+		if link.CompletionDirection != nil {
+			if *link.CompletionDirection == 1 && o.FulfillmentStatus == "returned" {
+				return true, "returning"
+			}
+			if *link.CompletionDirection == 0 && o.FulfillmentStatus == "delivered" {
+				return true, "delivered"
+			}
 		}
-		return true, "delivered"
+		return true, "review"
 	case "DEST_BRANCH_RECEIVED_BACKWARD", "TRANSIT_TO_ORIGIN_BRANCH", "ORIGIN_BRANCH_RECEIVED_BACKWARD", "RETURN_COMPLETED":
 		return true, "returning"
 	default:

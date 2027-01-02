@@ -77,6 +77,23 @@ func TestOwnerDailyDispatchEventsAndCarrierSnapshot(t *testing.T) {
 	if e := loadOwnerDailyDispatch(g, a, today, &out); e != nil || out.CarrierAwaiting != 1 || out.CarrierBranchReceived != 2 || out.CarrierReturning != 1 || out.CarrierReview != 2 || out.CarrierDelivered != 0 || out.NewOrders != 2 {
 		t.Fatalf("exact provider status counts: %+v %v", out, e)
 	}
+	for i, dir := range []*int{nil, completionDirection("COMPLETED", "delivered"), completionDirection("COMPLETED", "returned")} {
+		o := testCarrierOrder(a)
+		o.CreatedAt = yesterday
+		o.CarrierSyncState = "synced"
+		o.CarrierTrackingStatus = "COMPLETED"
+		o.DeliveryTracking = []string{"8260000000031", "8260000000032", "8260000000033"}[i]
+		o.FulfillmentStatus = "delivered"
+		if i == 2 {
+			o.FulfillmentStatus = "returned"
+		}
+		l := link(&o)
+		l.CompletionDirection = dir
+		insertOwnerFixtures(t, g, &o, l)
+	}
+	if e := loadOwnerDailyDispatch(g, a, today, &out); e != nil || out.CarrierReview != 3 || out.CarrierDelivered != 1 || out.CarrierReturning != 2 {
+		t.Fatalf("completion buckets %+v %v", out, e)
+	}
 	var row db.OrderModel
 	if e := g.First(&row, "id=?", two.ID).Error; e != nil || row.CarrierTrackingStatus != "REQUESTED" {
 		t.Fatal("carrier state changed", e)

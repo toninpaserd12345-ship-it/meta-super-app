@@ -59,6 +59,30 @@ func TestPublicOrderStatusRegistryDB(t *testing.T) {
 	if status, e := u.Status(t.Context(), token); e != nil || status != "in_transit" {
 		t.Fatalf("linked: %q %v", status, e)
 	}
+	if e := g.Model(&o).Updates(map[string]any{"carrier_tracking_status": "COMPLETED", "fulfillment_status": "delivered"}).Error; e != nil {
+		t.Fatal(e)
+	}
+	if e := g.Model(&link).Update("carrier_status", "COMPLETED").Error; e != nil {
+		t.Fatal(e)
+	}
+	if status, e := u.Status(t.Context(), token); e != nil || status != "carrier_review" {
+		t.Fatalf("legacy completion %q %v", status, e)
+	}
+	if e := g.Model(&link).Update("completion_direction", 0).Error; e != nil {
+		t.Fatal(e)
+	}
+	if status, e := u.Status(t.Context(), token); e != nil || status != "delivered" {
+		t.Fatalf("verified delivery %q %v", status, e)
+	}
+	if e := g.Model(&o).Update("fulfillment_status", "returned").Error; e != nil {
+		t.Fatal(e)
+	}
+	if e := g.Model(&link).Update("completion_direction", 1).Error; e != nil {
+		t.Fatal(e)
+	}
+	if status, e := u.Status(t.Context(), token); e != nil || status != "returned" {
+		t.Fatalf("verified return %q %v", status, e)
+	}
 	if status, e := u.Status(t.Context(), uuid.NewString()); e == nil || status != "" {
 		t.Fatalf("unknown token: %q %v", status, e)
 	}

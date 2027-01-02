@@ -582,6 +582,7 @@ const lanes=['packing','packed','handedOff'] as const
 const packingCounts=computed(()=>Object.fromEntries(lanes.map(lane=>[lane,orders.value.filter(o=>matchesOrderView(o,lane)).length])))
 function orderWorkflow(o:Order){
  const raw=carrierStatusKey(o)
+ if(o.carrierRegistryState==='review')return 'exceptions'
  if(['returned','cancelled'].includes(o.fulfillmentStatus)||raw.includes('BACKWARD')||raw==='TRANSIT_TO_ORIGIN_BRANCH'||raw==='RETURN_COMPLETED')return 'exceptions'
  if(o.fulfillmentStatus==='delivered')return 'delivered'
  if(raw==='REQUESTED'||supportsAutomaticShipping(o.deliveryCourier)&&o.carrierSyncState==='synced'&&!raw||['submitting','ambiguous','accepted'].includes(o.carrierSyncState||''))return 'awaitCarrier'
@@ -596,6 +597,7 @@ function packingDisplay(o:Order){
  return lane?l(packingLabels[lane]):visibleFulfillment(o)
 }
 function visibleFulfillment(o:Order){
+ if(carrierStatusKey(o)==='COMPLETION_REVIEW')return l(carrierStatusLabels.COMPLETION_REVIEW!)
  if(o.carrierRegistryState==='review')return l({lo:'ກວດສອບ Sync',th:'ตรวจสอบซิงก์',en:'Verify carrier sync'})
  if(o.fulfillmentStatus==='cancelled')return statusNames.value.cancelled
  if(o.fulfillmentStatus==='delivered'){
@@ -615,7 +617,7 @@ function visibleFulfillment(o:Order){
 }
 const providerLocked=computed(()=>!!shipmentOrder.value&&supportsAutomaticShipping(shipmentOrder.value.deliveryCourier)&&(!!shipmentOrder.value.carrierSyncState||!!shipmentOrder.value.deliveryTracking))
 const canPrepare=(o:Order)=>!o.carrierSyncState && !o.deliveryTracking && supportsAutomaticShipping(o.deliveryCourier) && ['confirmed','pending'].includes(o.fulfillmentStatus)
-const needsCOD=(o:Order)=>o.isCod && !settled(o) && o.fulfillmentStatus==='delivered' && o.paymentStatus!=='refunded'
+const needsCOD=(o:Order)=>o.carrierRegistryState!=='review' && o.isCod && !settled(o) && o.fulfillmentStatus==='delivered' && o.paymentStatus!=='refunded'
 const preparing=ref<Order>()
 const editMode=ref<'tracking'|'payment'>('tracking')
 const prepareLabel=computed(()=>l({lo:'ກຽມຝາກ',th:'เตรียมส่ง',en:'Prepare'}))

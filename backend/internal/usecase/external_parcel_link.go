@@ -72,7 +72,7 @@ func (u *Anousith) LinkExternalParcel(ctx context.Context, a, orderID, tracking 
 		if o.FulfillmentStatus == "delivered" && next != "delivered" || o.FulfillmentStatus == "returned" && next != "returned" {
 			return ErrShipmentConflict
 		}
-		if e := tx.Create(&db.AnousithShipment{AccountID: a, OrderID: o.ID, Merchant: session.Merchant, Tracking: tracking, CarrierStatus: row.ItemStatus}).Error; e != nil {
+		if e := tx.Create(&db.AnousithShipment{AccountID: a, OrderID: o.ID, Merchant: session.Merchant, Tracking: tracking, CarrierStatus: row.ItemStatus, CompletionDirection: completionDirection(row.ItemStatus, next)}).Error; e != nil {
 			return ErrShipmentConflict
 		}
 		patch := map[string]any{"carrier_parcel_id": parcel.ParcelID, "carrier_merchant": session.Merchant, "carrier_sync_state": "synced", "delivery_tracking": tracking, "carrier_tracking_status": row.ItemStatus, "carrier_tracking_checked_at": time.Now(), "carrier_bill_url": AnousithBillURL(tracking), "fulfillment_status": next}

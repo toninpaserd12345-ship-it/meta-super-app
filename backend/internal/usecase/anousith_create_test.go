@@ -262,6 +262,33 @@ func TestCarrierCreateDB(t *testing.T) {
 	if e = g.Where("id=?", ambiguous.ID).First(&unresolved).Error; e != nil || unresolved.FulfillmentStatus != "returned" || unresolved.CarrierTrackingStatus != "COMPLETED" || unresolved.PaymentStatus != "unpaid" {
 		t.Fatalf("verified return was not preserved as return: %v %v", unresolved.FulfillmentStatus, e)
 	}
+	var storedLink db.AnousithShipment
+	if e = g.Where("account_id=? AND order_id=?", a, ambiguous.ID).Take(&storedLink).Error; e != nil || storedLink.CompletionDirection == nil || *storedLink.CompletionDirection != 1 {
+		t.Fatal("return direction missing", e)
+	}
+	// Recheck a legacy completed link without changing payment or creating money/stock.
+	if e = g.Model(&db.AnousithShipment{}).Where("account_id=? AND order_id=?", a, second.ID).Update("completion_direction", nil).Error; e != nil {
+		t.Fatal(e)
+	}
+	var legacy db.AnousithShipment
+	if e = g.Where("account_id=? AND order_id=?", a, second.ID).Take(&legacy).Error; e != nil {
+		t.Fatal(e)
+	}
+	if e = svc.applyTrackingBatch(ctx, merchantSession, legacy, carrier.TrackingEvidence{Status: "TRANSIT_TO_DEST_BRANCH"}, time.Now()); e != nil {
+		t.Fatal(e)
+	}
+	if e = g.Where("id=?", second.ID).Take(&secondStored).Error; e != nil || secondStored.FulfillmentStatus != "delivered" {
+		t.Fatal("terminal regressed", e)
+	}
+	if e = svc.applyTrackingBatch(ctx, merchantSession, legacy, carrier.TrackingEvidence{Status: "COMPLETED", Backward: true, BackwardKnown: true}, time.Now()); e != nil {
+		t.Fatal(e)
+	}
+	if e = g.Where("id=?", second.ID).Take(&secondStored).Error; e != nil || secondStored.FulfillmentStatus != "returned" || secondStored.PaymentStatus != "unpaid" {
+		t.Fatal("legacy return not corrected", e)
+	}
+	if e = g.Where("account_id=? AND order_id=?", a, second.ID).Take(&legacy).Error; e != nil || legacy.CompletionDirection == nil || *legacy.CompletionDirection != 1 {
+		t.Fatal("legacy direction not stored", e)
+	}
 	var updatedChild db.CarrierRedispatch
 	if e = g.Where("id=?", child.ID).Take(&updatedChild).Error; e != nil || updatedChild.Status != "REQUESTED" || updatedChild.CurrentStatus != "TRANSIT_TO_DEST_BRANCH" || updatedChild.LastCheckedAt == nil {
 		t.Fatalf("child status %+v %v", updatedChild, e)

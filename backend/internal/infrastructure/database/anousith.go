@@ -17,8 +17,10 @@ type AnousithShipment struct {
 	Tracking      string `gorm:"uniqueIndex:idx_ans_tracking"`
 	Merchant      string `json:"-"`
 	CarrierStatus string
-	NextCheckAt   *time.Time `gorm:"index"`
-	UpdatedAt     time.Time
+	// 0: forward delivery; 1: return. Nil: legacy or incomplete evidence.
+	CompletionDirection *int
+	NextCheckAt         *time.Time `gorm:"index"`
+	UpdatedAt           time.Time
 }
 
 // Keep provider cooldowns independent from disconnect and credential rotation.

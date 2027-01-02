@@ -284,7 +284,7 @@ func (u *Anousith) SyncSelection(ctx context.Context, a, id, tracking string, br
 	if e != nil {
 		return out, e
 	}
-	next := carrierFulfillmentEvidence(status, evidence.Backward || original.FulfillmentStatus == "returned" && original.CarrierTrackingStatus == "COMPLETED", evidence.BackwardKnown, original.CarrierTrackingStatus)
+	next := carrierFulfillmentEvidence(status, evidence.Backward, evidence.BackwardKnown, original.CarrierTrackingStatus)
 	if next == "" {
 		if status == "COMPLETED" {
 			return out, carrier.DirectionUnverified
@@ -301,7 +301,7 @@ func (u *Anousith) SyncSelection(ctx context.Context, a, id, tracking string, br
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND id=?", a, id).First(&o).Error; err != nil {
 			return err
 		}
-		if !original.UpdatedAt.Equal(o.UpdatedAt) || o.FulfillmentStatus == "cancelled" || o.FulfillmentStatus == "returned" && next != "returned" || o.FulfillmentStatus == "delivered" && next == "shipping" {
+		if !original.UpdatedAt.Equal(o.UpdatedAt) || o.FulfillmentStatus == "cancelled" || o.FulfillmentStatus == "returned" && next != "returned" || o.FulfillmentStatus == "delivered" && next != "delivered" && next != "returned" {
 			return ErrShipmentConflict
 		}
 		if e := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "carrier-child:"+a+":"+tracking).Error; e != nil {
@@ -317,7 +317,7 @@ func (u *Anousith) SyncSelection(ctx context.Context, a, id, tracking string, br
 		var link db.AnousithShipment
 		err := tx.Where("account_id=? AND order_id=?", a, id).Take(&link).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			link = db.AnousithShipment{AccountID: a, OrderID: id, Merchant: c.Merchant, Tracking: tracking, CarrierStatus: status}
+			link = db.AnousithShipment{AccountID: a, OrderID: id, Merchant: c.Merchant, Tracking: tracking, CarrierStatus: status, CompletionDirection: completionDirection(status, next)}
 			if tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&link).RowsAffected != 1 {
 				return ErrShipmentConflict
 			}
@@ -325,8 +325,11 @@ func (u *Anousith) SyncSelection(ctx context.Context, a, id, tracking string, br
 			return err
 		} else if link.Tracking != tracking || link.Merchant != c.Merchant {
 			return ErrShipmentConflict
-		} else if link.CarrierStatus != status {
-			if err := tx.Model(&link).Update("carrier_status", status).Error; err != nil {
+		} else {
+			if link.CarrierStatus == "COMPLETED" && link.CompletionDirection != nil && status == "COMPLETED" && (*link.CompletionDirection == 1 && next != "returned") {
+				return ErrShipmentConflict
+			}
+			if err := tx.Model(&link).Updates(map[string]any{"carrier_status": status, "completion_direction": completionDirection(status, next)}).Error; err != nil {
 				return err
 			}
 		}

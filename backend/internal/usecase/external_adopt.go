@@ -215,7 +215,7 @@ func (u *Anousith) AdoptExternal(ctx context.Context, a, actor string, in Extern
 		if e := tx.Create(&out).Error; e != nil {
 			return e
 		}
-		if e := tx.Create(&db.AnousithShipment{AccountID: a, OrderID: out.ID, Tracking: row.TrackingID, Merchant: session.Merchant, CarrierStatus: row.ItemStatus}).Error; e != nil {
+		if e := tx.Create(&db.AnousithShipment{AccountID: a, OrderID: out.ID, Tracking: row.TrackingID, Merchant: session.Merchant, CarrierStatus: row.ItemStatus, CompletionDirection: completionDirection(row.ItemStatus, out.FulfillmentStatus)}).Error; e != nil {
 			return ErrShipmentConflict
 		}
 		return tx.Create(&db.WorkspaceAuditEvent{ID: uuid.NewString(), AccountID: a, ActorID: actor, Action: "external_cod_order_adopted", TargetID: out.ID, Detail: in.StockMode}).Error
