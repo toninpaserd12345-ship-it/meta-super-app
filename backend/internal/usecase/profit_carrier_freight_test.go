@@ -107,3 +107,25 @@ func TestRedispatchShopCostAllocatedOnlyWithNoOverlap(t *testing.T) {
 		t.Fatalf("unknown payer: %+v", f)
 	}
 }
+
+func TestCarrierFreightConflictBlocksFinalProfit(t *testing.T) {
+	zero, one := 0, 1
+	price, recorded, fee := 8.0, 2.0, 0.0
+	received := "2027-01-01"
+	o := db.OrderModel{DeliveryCourier: "Anousith Express", DeliveryTracking: "T1", CarrierParcelID: "1", Currency: "LAK", TotalAmount: 100, FulfillmentStatus: "delivered", CostKnown: true, ProductCost: 40, ActualShipping: &recorded, Fees: &fee}
+	p := carrier.MerchantParcel{ID: "1", TrackingID: "T1", ItemStatus: "COMPLETED", OriginReceiveDate: &received, IsBackward: &zero, PackagePrice: &price, ChargeOnShop: &one}
+	spend := int64(0)
+	out := ProfitStatement{Missing: map[string]int{}, SavedSpend: &spend}
+	out.addOrderWithCarrierFreight(o, attributionCash{receipt: 100}, statementCOD{}, p, false, nil)
+	out.finalizeCollectedProfit()
+	if out.CarrierFreight.AllocatedParcels != 0 || out.CarrierFreight.PendingAllocationKIP != 8 || out.Missing["carrier_freight_allocation"] != 1 || out.Collected.Missing["carrier_freight_allocation"] != 1 || out.Forecast.Missing["carrier_freight_allocation"] != 1 || out.Cohort.Finalized != 0 || out.Collected.CompletedOrders != 0 || out.Collected.KnownOrderContribution != 0 || out.Collected.NetProfit != nil {
+		t.Fatalf("conflicting accepted freight must block final result: %+v", out)
+	}
+	o.ActualShipping = &price
+	out = ProfitStatement{Missing: map[string]int{}, SavedSpend: &spend}
+	out.addOrderWithCarrierFreight(o, attributionCash{receipt: 100}, statementCOD{}, p, false, nil)
+	out.finalizeCollectedProfit()
+	if out.CarrierFreight.AllocatedParcels != 1 || out.Cohort.Finalized != 1 || out.Collected.NetProfit == nil || *out.Collected.NetProfit != 52 {
+		t.Fatalf("fully reconciled origin freight: %+v", out)
+	}
+}

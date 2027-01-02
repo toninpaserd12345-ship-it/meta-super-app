@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	carrier "github.com/meta-super-app/backend/internal/infrastructure/anousith"
 	db "github.com/meta-super-app/backend/internal/infrastructure/database"
 	"gorm.io/gorm"
 )
@@ -284,10 +285,7 @@ func loadStatementCohort(tx *gorm.DB, account string, orders []db.OrderModel, ou
 			out.Collected.KnownOrderContribution -= cost
 			out.Forecast.RedispatchFreight += cost
 		}
-		o = out.CarrierFreight.apply(o, carrierEvidence[o.DeliveryTracking], cod[o.ID], len(children[o.ID]) > 0)
-		out.addCohortOrder(o, cash[o.ID], cod[o.ID], recovered)
-		out.Collected.add(o, cash[o.ID], cod[o.ID], carrierEvidence[o.DeliveryTracking], recovered)
-		out.Forecast.add(o, recovered)
+		out.addOrderWithCarrierFreight(o, cash[o.ID], bank, carrierEvidence[o.DeliveryTracking], len(children[o.ID]) > 0, recovered)
 	}
 	if out.CarrierFreight.RedispatchPending > 0 {
 		out.Missing["redispatch_fee_allocation"] += out.CarrierFreight.RedispatchPending
@@ -295,6 +293,32 @@ func loadStatementCohort(tx *gorm.DB, account string, orders []db.OrderModel, ou
 		out.Forecast.Missing["redispatch_fee_allocation"] += out.CarrierFreight.RedispatchPending
 	}
 	return nil
+}
+
+// An accepted carrier charge with unresolved payer or conflicting recorded
+// expense is not proof of reconciled cost. Preserve the known reference amounts
+// while preventing a misleading final profit even if local fields are populated.
+func (out *ProfitStatement) addOrderWithCarrierFreight(o db.OrderModel, cash attributionCash, bank statementCOD, parcel carrier.MerchantParcel, hasChildren bool, inspected map[string]statementInspection) {
+	known, unknown := out.CarrierFreight.KnownParcels, out.CarrierFreight.UnknownOrders
+	o = out.CarrierFreight.apply(o, parcel, bank, hasChildren)
+	review := out.CarrierFreight.KnownParcels > known && out.CarrierFreight.UnknownOrders > unknown
+	finalized, completed := out.Cohort.Finalized, out.Collected.CompletedOrders
+	verifiedContribution := out.Collected.KnownOrderContribution
+	out.addCohortOrder(o, cash, bank, inspected)
+	out.Collected.add(o, cash, bank, parcel, inspected)
+	out.Forecast.add(o, inspected)
+	if review {
+		out.Missing["carrier_freight_allocation"]++
+		out.Collected.Missing["carrier_freight_allocation"]++
+		out.Forecast.Missing["carrier_freight_allocation"]++
+		// Keep amounts as recorded references, but exclude an unresolved bill
+		// from the UI’s verified-order contribution subtotal.
+		if out.Collected.CompletedOrders > completed {
+			out.Collected.KnownOrderContribution = verifiedContribution
+		}
+		out.Cohort.Finalized = finalized
+		out.Collected.CompletedOrders = completed
+	}
 }
 
 func (out *ProfitStatement) addCohortOrder(o db.OrderModel, cash attributionCash, cod statementCOD, inspected map[string]statementInspection) {

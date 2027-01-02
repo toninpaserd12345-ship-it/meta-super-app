@@ -10,6 +10,7 @@ import (
 
 type ProfitCarrierFreight struct {
 	KnownParcels           int   `json:"knownParcels"`
+	AllocatedParcels       int   `json:"allocatedParcels"`
 	OriginKIP              int64 `json:"originKip"`
 	DestinationKIP         int64 `json:"destinationKip"`
 	MerchantKIP            int64 `json:"merchantKip"`
@@ -116,6 +117,7 @@ func (f *ProfitCarrierFreight) apply(o db.OrderModel, p carrier.MerchantParcel, 
 		n := float64(*merchant)
 		o.ActualShipping = &n
 	}
+	f.AllocatedParcels++
 	f.MerchantKIP += *merchant
 	if bankKnown && bank.Freight == *merchant && *merchant > 0 {
 		f.CODDeductedKIP += *merchant
