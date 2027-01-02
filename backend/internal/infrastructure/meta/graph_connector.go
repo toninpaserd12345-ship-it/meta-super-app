@@ -951,7 +951,7 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 						if broadcastContent == "" && ref != nil {
 							broadcastContent = "Started chat from Ad / Post"
 						}
-						g.chatStream.Broadcast(accountID, usecase.ChatEvent{
+						event := usecase.ChatEvent{
 							Inbound: !isSystem && !message.Message.IsEcho && message.Timestamp > 0 && msgContent != "", MID: message.Message.MID,
 							AccountID:  accountID,
 							PageID:     entry.ID,
@@ -962,7 +962,16 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 							Type:       msgType,
 							Timestamp:  timestampStr,
 							Platform:   platform,
-						})
+						}
+						if isSystem && message.Message.MID != "" {
+							event.ProviderMID = message.Message.MID
+							event.MID = ""
+							if _, err := g.chatStream.PersistConfirmedOutbound(ctx, event); err != nil {
+								slog.Error("outbound echo persistence failed", "error", err)
+							}
+						} else {
+							g.chatStream.Broadcast(accountID, event)
+						}
 					}
 				}
 			}
@@ -4407,6 +4416,11 @@ func (g *GraphConnector) findOutboundPage(accountID, pageID string) (graphPage, 
 }
 
 func (g *GraphConnector) SendMessage(ctx context.Context, accountID, pageID, recipientID, text string) error {
+	_, err := g.SendMessageReceipt(ctx, accountID, pageID, recipientID, text)
+	return err
+}
+
+func (g *GraphConnector) SendMessageReceipt(ctx context.Context, accountID, pageID, recipientID, text string) (string, error) {
 	if pageID == "" && accountID != "" {
 		g.mu.RLock()
 		if session := g.sessions[accountID]; session != nil {
@@ -4428,35 +4442,43 @@ func (g *GraphConnector) SendMessage(ctx context.Context, accountID, pageID, rec
 
 	page, found := g.findOutboundPage(accountID, pageID)
 	if !found || page.AccessToken == "" {
-		return errors.New("meta page not found or not connected")
+		return "", errors.New("meta page not found or not connected")
 	}
 
 	if page.Category == "WhatsApp" {
-		return g.sendWhatsAppMessage(ctx, page.ID, page.AccessToken, recipientID, text)
+		payload, err := whatsappTextPayload(recipientID, text)
+		if err != nil {
+			return "", err
+		}
+		return g.executeWhatsAppRequestID(ctx, page.ID, page.AccessToken, payload)
 	}
 	payload, err := json.Marshal(map[string]any{"recipient": map[string]string{"id": recipientID}, "messaging_type": "RESPONSE", "message": map[string]string{"text": text}})
 	if err != nil {
-		return err
+		return "", err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://graph.facebook.com/"+g.cfg.Version+"/"+url.PathEscape(page.ID)+"/messages?access_token="+url.QueryEscape(page.AccessToken), strings.NewReader(string(payload)))
 	if err != nil {
-		return err
+		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return errors.New("message response not confirmed by provider")
+		return "", errors.New("message response not confirmed by provider")
 	}
 	defer resp.Body.Close()
-	return requireMessengerReceipt(resp)
+	return messengerReceiptID(resp)
 }
 
 // A transport success is not evidence that Meta accepted a message. Require
 // the provider's message receipt for both text and media, never infer success.
 func requireMessengerReceipt(resp *http.Response) error {
+	_, err := messengerReceiptID(resp)
+	return err
+}
+func messengerReceiptID(resp *http.Response) (string, error) {
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return errors.New("message response not confirmed by provider")
+		return "", errors.New("message response not confirmed by provider")
 	}
 	var envelope struct {
 		Error     *graphError `json:"error"`
@@ -4464,12 +4486,12 @@ func requireMessengerReceipt(resp *http.Response) error {
 	}
 	decodeErr := json.Unmarshal(body, &envelope)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 || envelope.Error != nil {
-		return graphResponseError(resp.StatusCode, envelope.Error)
+		return "", graphResponseError(resp.StatusCode, envelope.Error)
 	}
 	if decodeErr != nil || strings.TrimSpace(envelope.MessageID) == "" {
-		return errors.New("message not confirmed by provider")
+		return "", errors.New("message not confirmed by provider")
 	}
-	return nil
+	return strings.TrimSpace(envelope.MessageID), nil
 }
 
 func (g *GraphConnector) SendSenderAction(ctx context.Context, accountID, pageID, recipientID, action string) error {
@@ -4501,6 +4523,11 @@ func (g *GraphConnector) SendSenderAction(ctx context.Context, accountID, pageID
 }
 
 func (g *GraphConnector) SendMedia(ctx context.Context, accountID, pageID, recipientID, mediaType, mediaURL string) error {
+	_, err := g.SendMediaReceipt(ctx, accountID, pageID, recipientID, mediaType, mediaURL)
+	return err
+}
+
+func (g *GraphConnector) SendMediaReceipt(ctx context.Context, accountID, pageID, recipientID, mediaType, mediaURL string) (string, error) {
 	if pageID == "" && accountID != "" {
 		g.mu.RLock()
 		if session := g.sessions[accountID]; session != nil {
@@ -4522,11 +4549,15 @@ func (g *GraphConnector) SendMedia(ctx context.Context, accountID, pageID, recip
 
 	page, found := g.findOutboundPage(accountID, pageID)
 	if !found || page.AccessToken == "" {
-		return errors.New("meta page not found or not connected")
+		return "", errors.New("meta page not found or not connected")
 	}
 	mediaURL = g.resolveMediaURL(mediaURL)
 	if page.Category == "WhatsApp" {
-		return g.sendWhatsAppMedia(ctx, page.ID, page.AccessToken, recipientID, mediaType, mediaURL)
+		payload, err := whatsappMediaPayload(recipientID, mediaType, mediaURL)
+		if err != nil {
+			return "", err
+		}
+		return g.executeWhatsAppRequestID(ctx, page.ID, page.AccessToken, payload)
 	}
 
 	mType := strings.ToLower(strings.TrimSpace(mediaType))
@@ -4561,19 +4592,19 @@ func (g *GraphConnector) SendMedia(ctx context.Context, accountID, pageID, recip
 
 	payload, err := json.Marshal(payloadMap)
 	if err != nil {
-		return err
+		return "", err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://graph.facebook.com/"+g.cfg.Version+"/"+url.PathEscape(page.ID)+"/messages?access_token="+url.QueryEscape(page.AccessToken), strings.NewReader(string(payload)))
 	if err != nil {
-		return err
+		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return errors.New("message response not confirmed by provider")
+		return "", errors.New("message response not confirmed by provider")
 	}
 	defer resp.Body.Close()
-	return requireMessengerReceipt(resp)
+	return messengerReceiptID(resp)
 }
 
 func (g *GraphConnector) sendPrivateReply(ctx context.Context, page graphPage, commentID, text string) error {

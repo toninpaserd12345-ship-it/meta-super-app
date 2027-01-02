@@ -265,3 +265,30 @@ func (u *Meta) WhatsAppMedia(ctx context.Context, account, page, reference strin
 	}
 	return source.WhatsAppMedia(ctx, account, page, reference)
 }
+
+// The production Graph connector returns its exact provider receipt so an
+// HTTP acknowledgement and message_echoes can refer to one persisted message.
+func (u *Meta) SendMessageReceipt(ctx context.Context, a, p, r, text string) (string, error) {
+	if c, ok := u.connector.(interface {
+		SendMessageReceipt(context.Context, string, string, string, string) (string, error)
+	}); ok {
+		return c.SendMessageReceipt(ctx, a, p, r, text)
+	}
+	return "", u.SendMessage(ctx, a, p, r, text)
+}
+func (u *Meta) SendMediaReceipt(ctx context.Context, a, p, r, kind, media string) (string, error) {
+	if c, ok := u.connector.(interface {
+		SendMediaReceipt(context.Context, string, string, string, string, string) (string, error)
+	}); ok {
+		return c.SendMediaReceipt(ctx, a, p, r, kind, media)
+	}
+	return "", u.SendMedia(ctx, a, p, r, kind, media)
+}
+func (u *Meta) SendNativeLinkButtonReceipt(ctx context.Context, a, p, r, platform, text, title, link string) (string, error) {
+	if c, ok := u.connector.(interface {
+		SendLinkButtonReceipt(context.Context, string, string, string, string, string, string, string) (string, error)
+	}); ok {
+		return c.SendLinkButtonReceipt(ctx, a, p, r, platform, text, title, link)
+	}
+	return "", u.SendNativeLinkButton(ctx, a, p, r, platform, text, title, link)
+}

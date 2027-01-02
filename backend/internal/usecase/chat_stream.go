@@ -10,18 +10,19 @@ import (
 )
 
 type ChatEvent struct {
-	Inbound    bool   `json:"inbound"`
-	SeqID      uint64 `json:"seq_id,omitempty"`
-	MID        string `json:"mid,omitempty"`
-	AccountID  string `json:"account_id"`
-	PageID     string `json:"page_id"`
-	SenderID   string `json:"sender_id"`
-	SenderName string `json:"sender_name"`
-	SenderPic  string `json:"sender_pic"`
-	Message    string `json:"message"`
-	Type       string `json:"type"` // "text", "image", etc.
-	Timestamp  string `json:"timestamp"`
-	Platform   string `json:"platform"` // "facebook" or "whatsapp" or "system"
+	Inbound     bool   `json:"inbound"`
+	SeqID       uint64 `json:"seq_id,omitempty"`
+	MID         string `json:"mid,omitempty"`
+	ProviderMID string `json:"provider_mid,omitempty"`
+	AccountID   string `json:"account_id"`
+	PageID      string `json:"page_id"`
+	SenderID    string `json:"sender_id"`
+	SenderName  string `json:"sender_name"`
+	SenderPic   string `json:"sender_pic"`
+	Message     string `json:"message"`
+	Type        string `json:"type"` // "text", "image", etc.
+	Timestamp   string `json:"timestamp"`
+	Platform    string `json:"platform"` // "facebook" or "whatsapp" or "system"
 }
 
 type ChatReadState struct {
@@ -312,7 +313,7 @@ func collapseNoticeEchoes(events []ChatEvent) []ChatEvent {
 	}
 	index := map[key][]int64{}
 	for _, e := range events {
-		if valid(e) && e.MID != "" {
+		if valid(e) && (e.MID != "" || e.ProviderMID != "") {
 			if ts, err := strconv.ParseInt(e.Timestamp, 10, 64); err == nil && ts > 0 {
 				k := key{e.AccountID, e.PageID, e.SenderID, e.Message}
 				index[k] = append(index[k], ts)
@@ -322,7 +323,7 @@ func collapseNoticeEchoes(events []ChatEvent) []ChatEvent {
 	result := make([]ChatEvent, 0, len(events))
 	for _, e := range events {
 		shadow := false
-		if valid(e) && e.MID == "" {
+		if valid(e) && e.MID == "" && e.ProviderMID == "" {
 			if ts, err := strconv.ParseInt(e.Timestamp, 10, 64); err == nil && ts > 0 {
 				for _, echo := range index[key{e.AccountID, e.PageID, e.SenderID, e.Message}] {
 					d := echo - ts

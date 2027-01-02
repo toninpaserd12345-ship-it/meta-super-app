@@ -184,3 +184,70 @@ func TestChatHTTPReplySetNoDuplicate(t *testing.T) {
 		t.Fatalf("confirmed rows=%d err=%v", len(rows), e)
 	}
 }
+
+type receiptChatFixture struct {
+	confirmedChatFixture
+	providerID string
+}
+
+func (f *receiptChatFixture) SendMessageReceipt(ctx context.Context, a, p, r, text string) (string, error) {
+	if err := f.SendMessage(ctx, a, p, r, text); err != nil {
+		return "", err
+	}
+	return f.providerID, nil
+}
+
+func TestChatHTTPAttachesEchoFirstReceipt(t *testing.T) {
+	sock := os.Getenv("PACKDEE_TEST_SOCKET")
+	if sock == "" {
+		t.Skip("disposable PostgreSQL required")
+	}
+	db, e := gorm.Open(postgres.Open("host="+sock+" dbname=postgres sslmode=disable"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = db.AutoMigrate(&database.ChatMessageModel{}, &database.MetaWebhookEventModel{}); e != nil {
+		t.Fatal(e)
+	}
+	account := uuid.NewString()
+	fixture := &receiptChatFixture{providerID: "synthetic-graph-receipt-1"}
+	repo := repository.NewGormChat(db)
+	stream := usecase.NewChatStream(repo)
+	echo, e := stream.PersistConfirmedOutbound(context.Background(), usecase.ChatEvent{AccountID: account, PageID: "test-page", SenderID: "test-recipient", Message: "synthetic confirmed", Type: "text", Platform: "system", Timestamp: "1798884000000", ProviderMID: fixture.providerID})
+	if e != nil {
+		t.Fatal(e)
+	}
+	h := &Handler{meta: usecase.NewMeta(fixture), Stream: stream}
+	app := fiber.New()
+	app.Post("/chat/send", func(c fiber.Ctx) error { c.Locals("accountID", account); return h.sendChatMessage(c) })
+	clientID := uuid.NewString()
+	payload, _ := json.Marshal(map[string]string{"page_id": "test-page", "recipient_id": "test-recipient", "message": "synthetic confirmed", "client_message_id": clientID})
+	post := func() usecase.ChatEvent {
+		req := httptest.NewRequest("POST", "/chat/send", bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		resp, e := app.Test(req)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("unexpected status %d", resp.StatusCode)
+		}
+		var out struct {
+			Event usecase.ChatEvent `json:"message_event"`
+		}
+		if e = json.NewDecoder(resp.Body).Decode(&out); e != nil {
+			t.Fatal(e)
+		}
+		return out.Event
+	}
+	ack := post()
+	replay := post()
+	if ack.SeqID != echo.SeqID || ack.MID != "packdee-outbox:"+clientID || ack.ProviderMID != fixture.providerID || replay.SeqID != ack.SeqID || replay.ProviderMID != ack.ProviderMID || fixture.calls != 1 {
+		t.Fatalf("echo receipt did not converge: %+v %+v", ack, replay)
+	}
+	rows, e := repo.GetRecentMessages(context.Background(), account, 10)
+	if e != nil || len(rows) != 1 {
+		t.Fatalf("duplicate persisted: %d %v", len(rows), e)
+	}
+}

@@ -48,6 +48,7 @@ interface ChatMessage {
   inbound?:boolean
   seq_id?:number
   mid?:string
+  provider_mid?:string
   sender_id: string
   sender_name?: string
   sender_pic?: string
@@ -1370,7 +1371,7 @@ async function sendSavedMedia(id:string){const channel=activeSenderSummary.value
 
 let reconnectTimeout: any = null
 
-const messageKey = (msg: ChatMessage) => msg.mid&&(msg.inbound===true||msg.mid.startsWith('packdee-outbox:'))?JSON.stringify([msg.page_id,msg.sender_id,msg.platform,msg.mid]): msg.seq_id&&msg.platform==='system'?JSON.stringify([msg.page_id,msg.sender_id,msg.seq_id]): `${msg.page_id}|${msg.sender_id}|${msg.platform}|${msg.timestamp}|${msg.type}|${msg.message}`
+const messageKey = (msg: ChatMessage) => msg.provider_mid?JSON.stringify([msg.page_id,msg.sender_id,msg.provider_mid]):msg.mid&&(msg.inbound===true||msg.mid.startsWith('packdee-outbox:'))?JSON.stringify([msg.page_id,msg.sender_id,msg.platform,msg.mid]): msg.seq_id&&msg.platform==='system'?JSON.stringify([msg.page_id,msg.sender_id,msg.seq_id]): `${msg.page_id}|${msg.sender_id}|${msg.platform}|${msg.timestamp}|${msg.type}|${msg.message}`
 const mergeMessages = (items: ChatMessage[]) => {
   const viewport=messagesContainer.value
   const nearBottom=!viewport||viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight<100

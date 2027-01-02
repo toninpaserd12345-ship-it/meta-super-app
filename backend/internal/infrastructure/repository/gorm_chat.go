@@ -107,6 +107,7 @@ func (r *GormChat) FindConfirmedOutbound(ctx context.Context, msg usecase.ChatEv
 		return msg, false, err
 	}
 	msg.SeqID = row.SeqID
+	msg.ProviderMID = row.ProviderMID
 	msg.Timestamp = row.Timestamp
 	msg.Platform = row.Platform
 	msg.Inbound = false
@@ -116,6 +117,9 @@ func (r *GormChat) FindConfirmedOutbound(ctx context.Context, msg usecase.ChatEv
 func (r *GormChat) SaveConfirmedOutbound(ctx context.Context, msg usecase.ChatEvent) (usecase.ChatEvent, bool, error) {
 	if msg.Inbound || msg.Platform != "system" || msg.AccountID == "" || msg.PageID == "" || msg.SenderID == "" || msg.Type == "" || msg.Message == "" {
 		return msg, false, errors.New("invalid confirmed outbound scope")
+	}
+	if msg.ProviderMID != "" {
+		return r.saveProviderConfirmed(ctx, msg)
 	}
 	id := uuid.NewString()
 	if msg.MID != "" {
@@ -142,6 +146,55 @@ func (r *GormChat) SaveConfirmedOutbound(ctx context.Context, msg usecase.ChatEv
 	return msg, true, nil
 }
 
+// One row per provider receipt regardless of whether the webhook or send
+// response arrives first. Do not compare message text: repeated identical
+// messages and media with different provider IDs are legitimate.
+func (r *GormChat) saveProviderConfirmed(ctx context.Context, msg usecase.ChatEvent) (usecase.ChatEvent, bool, error) {
+	if len(msg.ProviderMID) > 4096 {
+		return msg, false, errors.New("invalid provider receipt")
+	}
+	if msg.MID != "" {
+		if _, err := uuid.Parse(strings.TrimPrefix(msg.MID, "packdee-outbox:")); !strings.HasPrefix(msg.MID, "packdee-outbox:") || err != nil {
+			return msg, false, errors.New("invalid client receipt")
+		}
+	}
+	key := strings.Join([]string{"packdee-provider-confirmed-v2", msg.AccountID, msg.PageID, msg.SenderID, msg.ProviderMID}, "\x00")
+	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(key)).String()
+	g := r.db.WithContext(ctx)
+	row := database.ChatMessageModel{ID: id, MID: msg.MID, ProviderMID: msg.ProviderMID, AccountID: msg.AccountID, PageID: msg.PageID, SenderID: msg.SenderID, SenderName: msg.SenderName, SenderPic: msg.SenderPic, Message: msg.Message, Type: msg.Type, Platform: msg.Platform, Timestamp: msg.Timestamp}
+	result := g.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true}).Create(&row)
+	if result.Error != nil {
+		return msg, false, result.Error
+	}
+	if result.RowsAffected == 1 {
+		msg.SeqID = row.SeqID
+		return msg, true, nil
+	}
+	// Echo-first: attach the original client UUID to the SAME row, so a
+	// lost client response can still be replayed without another Meta send.
+	if msg.MID != "" {
+		midCol := g.NamingStrategy.ColumnName("chat_message_models", "MID")
+		result = g.Model(&database.ChatMessageModel{}).Where("id=? AND (COALESCE("+midCol+",'')='' OR "+midCol+"=?)", id, msg.MID).Updates(map[string]any{midCol: msg.MID, "message": msg.Message, "type": msg.Type, "timestamp": msg.Timestamp})
+		if result.Error != nil {
+			return msg, false, result.Error
+		}
+		if result.RowsAffected != 1 {
+			return msg, false, errors.New("conflicting client/provider receipt")
+		}
+	}
+	if err := g.Where("id=?", id).Take(&row).Error; err != nil {
+		return msg, false, err
+	}
+	msg.SeqID = row.SeqID
+	msg.MID = row.MID
+	msg.Message = row.Message
+	msg.Type = row.Type
+	msg.Timestamp = row.Timestamp
+	msg.SenderName = row.SenderName
+	msg.SenderPic = row.SenderPic
+	return msg, false, nil
+}
+
 func (r *GormChat) GetRecentMessages(ctx context.Context, accountID string, limit int) ([]usecase.ChatEvent, error) {
 	var models []database.ChatMessageModel
 	err := r.db.WithContext(ctx).
@@ -158,7 +211,7 @@ func (r *GormChat) GetRecentMessages(ctx context.Context, accountID string, limi
 	for i, m := range models {
 		events[len(models)-1-i] = usecase.ChatEvent{
 			SeqID:   m.SeqID,
-			Inbound: m.Inbound, MID: m.MID,
+			Inbound: m.Inbound, MID: m.MID, ProviderMID: m.ProviderMID,
 			AccountID:  m.AccountID,
 			PageID:     m.PageID,
 			SenderID:   m.SenderID,
@@ -191,13 +244,13 @@ func (r *GormChat) CustomerPlatform(ctx context.Context, workspace, page, sender
 func (r *GormChat) LatestInboundMessage(ctx context.Context, a, page, sender string) (usecase.ChatEvent, error) {
 	var m database.ChatMessageModel
 	e := r.db.WithContext(ctx).Where("account_id=? AND page_id=? AND sender_id=? AND inbound=true AND platform IN ? AND type IN ?", a, page, sender, []string{"facebook", "instagram", "whatsapp"}, []string{"text", "image", "video", "audio", "file", "wa_attachment"}).Where(clause.Neq{Column: clause.Column{Name: r.db.NamingStrategy.ColumnName("chat_message_models", "MID")}, Value: ""}).Order("created_at DESC, seq_id DESC").Limit(1).Find(&m).Error
-	return usecase.ChatEvent{AccountID: m.AccountID, PageID: m.PageID, SenderID: m.SenderID, Platform: m.Platform, Inbound: m.Inbound, MID: m.MID, Timestamp: m.Timestamp, Type: m.Type, Message: m.Message}, e
+	return usecase.ChatEvent{AccountID: m.AccountID, PageID: m.PageID, SenderID: m.SenderID, Platform: m.Platform, Inbound: m.Inbound, MID: m.MID, ProviderMID: m.ProviderMID, Timestamp: m.Timestamp, Type: m.Type, Message: m.Message}, e
 }
 
 func (r *GormChat) LatestInboundText(ctx context.Context, a, page, sender, platform string) (usecase.ChatEvent, error) {
 	var m database.ChatMessageModel
 	e := r.db.WithContext(ctx).Where("account_id=? AND page_id=? AND sender_id=? AND platform=? AND inbound=true AND type=?", a, page, sender, platform, "text").Where(clause.Neq{Column: clause.Column{Name: r.db.NamingStrategy.ColumnName("chat_message_models", "MID")}, Value: ""}).Order("created_at DESC").Limit(1).Find(&m).Error
-	return usecase.ChatEvent{AccountID: m.AccountID, PageID: m.PageID, SenderID: m.SenderID, Platform: m.Platform, Inbound: m.Inbound, MID: m.MID, Timestamp: m.Timestamp, Type: m.Type, Message: m.Message}, e
+	return usecase.ChatEvent{AccountID: m.AccountID, PageID: m.PageID, SenderID: m.SenderID, Platform: m.Platform, Inbound: m.Inbound, MID: m.MID, ProviderMID: m.ProviderMID, Timestamp: m.Timestamp, Type: m.Type, Message: m.Message}, e
 }
 
 func (r *GormChat) InboundContacts(ctx context.Context, a string, start, end time.Time) ([]usecase.FunnelContact, error) {
