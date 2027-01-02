@@ -861,7 +861,7 @@ async function submitCreateOrder() {
       fulfillmentStatus: orderForm.paymentStatus === 'paid' || orderForm.paymentMethod === 'COD' ? 'confirmed' : 'pending',
       branchId:orderForm.deliveryCourier==='Anousith Express'?draftBranch.value:'',
       shippingOriginBranchId:orderForm.deliveryCourier==='Anousith Express'?orderForm.shippingOriginBranchId||'':'',
-      rememberOrigin:orderForm.deliveryCourier==='Anousith Express'&&!!orderForm.shippingOriginBranchId&&orderForm.rememberOrigin,
+      rememberOrigin:can('settings:update')&&orderForm.deliveryCourier==='Anousith Express'&&!!orderForm.shippingOriginBranchId&&orderForm.rememberOrigin,
       carrierCategoryId:orderForm.deliveryCourier==='Anousith Express'?draftCategory.value:'',
       deliveryCourier: orderForm.deliveryCourier,
       deliveryTracking: supportsAutomaticShipping(orderForm.deliveryCourier)?'':orderForm.deliveryTracking.trim(),
@@ -1441,7 +1441,7 @@ async function saveStatusUpdate() {
 
           <template v-if="orderForm.deliveryCourier==='Anousith Express'">
           <AnousithPicker compact origin v-model:branch="orderForm.shippingOriginBranchId" :saved="manualOriginName"/>
-          <label v-if="orderForm.shippingOriginBranchId" class="d-flex align-center ga-2 py-2"><input type="checkbox" v-model="orderForm.rememberOrigin"> {{l({lo:'ຈື່ສາຂາຕົ້ນທາງຂອງສາງນີ້',th:'จำสาขาต้นทางของคลังนี้',en:'Remember origin for this warehouse'})}}</label>
+          <label v-if="can('settings:update')&&orderForm.shippingOriginBranchId" class="d-flex align-center ga-2 py-2"><input type="checkbox" v-model="orderForm.rememberOrigin"> {{l({lo:'ຈື່ສາຂາຕົ້ນທາງຂອງສາງນີ້',th:'จำสาขาต้นทางของคลังนี้',en:'Remember origin for this warehouse'})}}</label>
           <AnousithPicker compact v-model:branch="draftBranch" v-model:category="draftCategory"/>
           </template>
           <!-- Step 3: Payment, Delivery & Calculation -->

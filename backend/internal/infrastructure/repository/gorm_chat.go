@@ -114,6 +114,13 @@ func (r *GormChat) CustomerPlatform(ctx context.Context, workspace, page, sender
 	return platforms[0]
 }
 
+// Sales agents may reply only to an already-observed, provider-identified contact.
+func (r *GormChat) LatestInboundMessage(ctx context.Context, a, page, sender string) (usecase.ChatEvent, error) {
+	var m database.ChatMessageModel
+	e := r.db.WithContext(ctx).Where("account_id=? AND page_id=? AND sender_id=? AND inbound=true AND platform IN ? AND type IN ?", a, page, sender, []string{"facebook", "instagram", "whatsapp"}, []string{"text", "image", "video", "audio", "file", "wa_attachment"}).Where(clause.Neq{Column: clause.Column{Name: r.db.NamingStrategy.ColumnName("chat_message_models", "MID")}, Value: ""}).Order("created_at DESC, seq_id DESC").Limit(1).Find(&m).Error
+	return usecase.ChatEvent{AccountID: m.AccountID, PageID: m.PageID, SenderID: m.SenderID, Platform: m.Platform, Inbound: m.Inbound, MID: m.MID, Timestamp: m.Timestamp, Type: m.Type, Message: m.Message}, e
+}
+
 func (r *GormChat) LatestInboundText(ctx context.Context, a, page, sender, platform string) (usecase.ChatEvent, error) {
 	var m database.ChatMessageModel
 	e := r.db.WithContext(ctx).Where("account_id=? AND page_id=? AND sender_id=? AND platform=? AND inbound=true AND type=?", a, page, sender, platform, "text").Where(clause.Neq{Column: clause.Column{Name: r.db.NamingStrategy.ColumnName("chat_message_models", "MID")}, Value: ""}).Order("created_at DESC").Limit(1).Find(&m).Error

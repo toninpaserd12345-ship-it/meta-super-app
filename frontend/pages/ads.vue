@@ -6,6 +6,7 @@ import { useProductAdStrategy, type ProductAdStrategy } from '~/composables/useP
 definePageMeta({ middleware: 'auth' })
 const { l } = useLocale()
 const {activeAccount,user,can}=useAuth()
+if(!can('pages:read'))throw createError({statusCode:403})
 const adStorageKey=(kind:string)=>scopedAdKey(kind,activeAccount.value?.id,user.value?.id,adAccountId.value)
 
 type Level = 'campaign' | 'adset' | 'ad'

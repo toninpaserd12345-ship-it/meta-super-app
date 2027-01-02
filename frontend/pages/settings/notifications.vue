@@ -91,7 +91,7 @@ async function updatePreference(type: NotificationType, patch: Partial<Notificat
  </div>
 
  <div v-else class="notification-list">
- <article v-if="can('pages:read')" class="notification-row" :class="{muted:!sound}">
+ <article v-if="(can('pages:read')||can('chat:read'))" class="notification-row" :class="{muted:!sound}">
   <div class="notification-icon" aria-hidden="true"><v-icon :icon="sound?'mdi-volume-high':'mdi-volume-off'" size="22"/></div>
   <div class="notification-copy"><h3>{{l({lo:'ສຽງແຊັດໃໝ່',th:'เสียงข้อความใหม่',en:'New chat sound'})}}</h3><p>{{l({lo:'ສຽງໃນເຄື່ອງນີ້ ເມື່ອເປີດແອັບຢູ່',th:'เสียงบนอุปกรณ์นี้ขณะเปิดแอป',en:'Sound on this device while the app is open'})}}</p></div>
   <button type="button" role="switch" class="preference-toggle sound-toggle" :aria-checked="sound" :aria-label="l({lo:'ສຽງແຊັດໃໝ່',th:'เสียงข้อความใหม่',en:'New chat sound'})" @click="toggleChatSound"><span aria-hidden="true"/></button>

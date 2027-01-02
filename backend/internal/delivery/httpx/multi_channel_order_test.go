@@ -314,7 +314,7 @@ func TestMultiChannelCartDB(t *testing.T) {
 		t.Fatal("invalid default courier accepted")
 	}
 	identity := salesRoleIdentity{account: a, users: map[string]string{}}
-	for _, role := range []string{"owner", "member", "viewer"} {
+	for _, role := range []string{"owner", "member", "viewer", "sales"} {
 		id, mid := uuid.NewString(), uuid.NewString()
 		identity.users[role] = id
 		check(g.Create(&db.MembershipModel{ID: mid, AccountID: a, UserID: id, Role: role}).Error)
@@ -342,6 +342,17 @@ func TestMultiChannelCartDB(t *testing.T) {
 		return string(data)
 	}
 	roleCall("viewer", a, "GET", "/api/v1/orders", nil, 200)
+	roleCall("sales", a, "GET", "/api/v1/orders", nil, 200)
+	roleCall("sales", a, "POST", "/api/v1/orders", map[string]any{"rememberOrigin": true}, 403)
+	roleCall("sales", a, "GET", "/api/v1/meta/pages", nil, 403)
+	roleCall("sales", a, "GET", "/api/v1/meta/ad-accounts", nil, 403)
+	roleCall("sales", a, "POST", "/api/v1/meta/pages/connect", map[string]string{}, 403)
+	roleCall("sales", a, "POST", "/api/v1/automations", map[string]string{}, 403)
+	roleCall("sales", a, "PUT", "/api/v1/orders/"+unpaidOrder.ID+"/status", map[string]string{}, 403)
+	roleCall("sales", a, "POST", "/api/v1/chat/send", map[string]string{}, 400)
+	roleCall("sales", uuid.NewString(), "POST", "/api/v1/chat/send", map[string]string{}, 403)
+	roleCall("member", a, "POST", "/api/v1/chat/send", map[string]string{}, 403)
+
 	roleCall("viewer", a, "POST", "/api/v1/orders", pos, 403)
 	memberWarehouses := roleCall("member", a, "GET", "/api/v1/warehouses", nil, 200)
 	if !strings.Contains(memberWarehouses, `"warehouseRestricted":true`) || strings.Contains(memberWarehouses, w2) {

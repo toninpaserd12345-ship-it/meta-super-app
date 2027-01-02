@@ -1156,3 +1156,26 @@ func TestPrimaryFacebookLoginProfileAndReplay(t *testing.T) {
 		}
 	}
 }
+
+func TestSenderActionUsesExactWorkspace(t *testing.T) {
+	var calls int
+	g := &GraphConnector{cfg: GraphConfig{Version: "v24.0"}, sessions: map[string]*graphSession{
+		"first":  {Pages: map[string]graphPage{"page": {MetaPage: domain.MetaPage{ID: "page", Connected: true}, AccessToken: "fixture"}}},
+		"second": {Pages: map[string]graphPage{}},
+	}, client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("{}")), Header: make(http.Header)}, nil
+	})}}
+	ctx := context.Background()
+	for _, a := range []string{"", "second"} {
+		if e := g.SendSenderAction(ctx, a, "page", "recipient", "typing_on"); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if calls != 0 {
+		t.Fatal("sender action used another workspace")
+	}
+	if e := g.SendSenderAction(ctx, "first", "page", "recipient", "typing_on"); e != nil || calls != 1 {
+		t.Fatalf("valid account %v calls %d", e, calls)
+	}
+}

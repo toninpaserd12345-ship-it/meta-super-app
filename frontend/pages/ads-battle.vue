@@ -4,7 +4,7 @@ import {metric,purchaseCount,total,dailyEvidence,eligibleBuyer,csvCell} from '~/
 import {businessDateKey,formatBusinessDate} from '~/utils/business-time'
 definePageMeta({middleware:'auth'})
 const {l}=useLocale(),{can,activeAccount,user}=useAuth()
-if(!can('analytics:read'))throw createError({statusCode:403})
+if(!can('pages:read')||!can('analytics:read'))throw createError({statusCode:403})
 const canBuyers=computed(()=>can('orders:read')&&can('customers:read'))
 const tabs=computed(()=>[
  {id:'ads',label:l({lo:'ໂຄສະນາ',th:'โฆษณา',en:'Ads'})},

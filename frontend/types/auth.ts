@@ -10,12 +10,12 @@ export interface AuthResponse {
   activeAccount: Account | null
 }
 
-export type AccountRole = 'owner' | 'admin' | 'manager' | 'member' | 'viewer'
+export type AccountRole = 'owner' | 'admin' | 'manager' | 'member' | 'sales' | 'viewer'
 
 export type Permission =
   | '*'
   | 'dashboard:read'
-  | 'pages:read' | 'pages:connect'
+  | 'pages:read' | 'pages:connect' | 'chat:read' | 'chat:send'
   | 'analytics:read'
   | 'customers:read' | 'customers:create' | 'customers:update' | 'customers:delete'
   | 'orders:read' | 'orders:create' | 'orders:update' | 'orders:delete'

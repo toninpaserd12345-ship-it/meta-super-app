@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 	"os"
 	"testing"
+	"time"
 )
 
 func TestLatestInboundBillTextDB(t *testing.T) {
@@ -39,6 +40,25 @@ func TestLatestInboundBillTextDB(t *testing.T) {
 	m, e := repo.LatestInboundText(ctx, a, "page", "self", "facebook")
 	if e != nil || m.MID != "valid" {
 		t.Fatalf("verified inbound lookup failed: %v / %s", e, m.MID)
+	}
+	agent := usecase.NewChatStream(repo)
+	fixtureTime := time.UnixMilli(1798650000000)
+	for _, tc := range []struct {
+		account, page, contact string
+		now                    time.Time
+		want                   bool
+	}{
+		{a, "page", "self", fixtureTime.Add(time.Hour), true},
+		{a, "page", "self", fixtureTime.Add(25 * time.Hour), false},
+		{a, "page", "self", fixtureTime.Add(-time.Second), false},
+		{a, "other", "self", fixtureTime.Add(time.Hour), false},
+		{a, "page", "stranger", fixtureTime.Add(time.Hour), false},
+		{uuid.NewString(), "page", "self", fixtureTime.Add(time.Hour), false},
+	} {
+		ok, err := agent.CanReplyExisting(ctx, tc.account, tc.page, tc.contact, tc.now)
+		if err != nil || ok != tc.want {
+			t.Fatalf("chat scope mismatch: %v %v", ok, err)
+		}
 	}
 	events, e := repo.GetRecentMessages(ctx, a, 20)
 	if e != nil {

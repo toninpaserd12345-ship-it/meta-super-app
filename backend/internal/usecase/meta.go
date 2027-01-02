@@ -248,8 +248,8 @@ func (u *Meta) SendNativeLinkButton(ctx context.Context, accountID, pageID, reci
 	return native.SendLinkButton(ctx, accountID, pageID, recipientID, platform, text, title, link)
 }
 
-func (u *Meta) SendSenderAction(ctx context.Context, pageID, recipientID, action string) error {
-	return u.connector.SendSenderAction(ctx, pageID, recipientID, action)
+func (u *Meta) SendSenderAction(ctx context.Context, accountID, pageID, recipientID, action string) error {
+	return u.connector.SendSenderAction(ctx, accountID, pageID, recipientID, action)
 }
 
 func (u *Meta) SendMedia(ctx context.Context, accountID, pageID, recipientID, mediaType, mediaURL string) error {

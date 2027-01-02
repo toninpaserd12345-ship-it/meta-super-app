@@ -124,13 +124,13 @@ const exactReplyCode=(value:string)=>{
 }
 function submitComposer(){
   const text=inputMessage.value.trim()
-  if(!text||sending.value)return
+  if(!canReply.value||!text||sending.value)return
   if(exactReplyCode(text)){void sendReply();return}
   queuePlainMessage(text)
 }
 function queuePlainMessage(text:string){
   const channel=activeSenderSummary.value,workspace=activeAccount.value?.id, actor=String(user.value?.id||''), conversation=activeSender.value
-  if(!workspace||!actor||!conversation||!channel?.pageId||!channel.senderId||channel.platform==='unknown'||!text.trim()||!import.meta.client)return
+  if(!canReply.value||!workspace||!actor||!conversation||!channel?.pageId||!channel.senderId||channel.platform==='unknown'||!text.trim()||!import.meta.client)return
   if(pendingOutbox.value.filter(x=>x.workspace===workspace&&x.actor===actor&&x.localState==='pending').length>=50){
     loadError.value=l({lo:'ມີຂໍ້ຄວາມລໍສົ່ງຫຼາຍ ກະລຸນາລໍຖ້າ.',th:'มีข้อความรอส่งหลายรายการ กรุณารอสักครู่',en:'Too many queued messages. Please wait.'});return
   }
@@ -142,7 +142,7 @@ function queuePlainMessage(text:string){
   const setState=(state:'unknown'|'failed')=>{pendingOutbox.value=pendingOutbox.value.map(x=>x.mid===mid?{...x,localState:state}:x)}
   plainSendTail=plainSendTail.catch(()=>{}).then(async()=>{
     // Never cross a workspace or actor boundary if the operator switches before dispatch.
-    if(workspace!==activeAccount.value?.id||actor!==String(user.value?.id||'') ){setState('failed');return}
+    if(!canReply.value||workspace!==activeAccount.value?.id||actor!==String(user.value?.id||'') ){setState('failed');return}
     try{
       const result=await $fetch<{status:string;message_event?:ChatMessage}>('/api/proxy/api/v1/chat/send',{
         method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace},
@@ -183,6 +183,8 @@ const loadError = ref('')
 const { locale, l } = useLocale()
 const {mobile:mobileInbox}=useDisplay({mobileBreakpoint:641})
 const { user, can, activeAccount } = useAuth()
+const canReply=computed(()=>can('pages:connect')||can('chat:send'))
+if(!can('pages:read')&&!can('chat:read'))throw createError({statusCode:403})
 watch(()=>[activeAccount.value?.id,user.value?.id],()=>{if(import.meta.client)resetWaMedia()})
 const liveConnected = ref(false)
 const inboxPhase=ref<'loading'|'ready'|'error'>('loading')
@@ -206,7 +208,7 @@ function applyReadCursors(rows:ReadCursor[]|null|undefined){
 async function markVisibleRead(){
  if(!import.meta.client||!readEvidenceReady.value||document.visibilityState!=='visible'||!document.hasFocus())return
  const key=activeSender.value,workspace=activeAccount.value?.id,actor=user.value?.id
- if(!key||key!==readTarget.value||!workspace||actor==null||!can('pages:read'))return
+ if(!key||key!==readTarget.value||!workspace||actor==null||!(can('pages:read')||can('chat:read')))return
  const viewport=messagesContainer.value
  if(!viewport||viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight>120)return
  const messages=conversations.value[key]||[]
@@ -274,7 +276,7 @@ const [
   useApi<ReplySet[]>('/proxy/api/v1/replies'),
   useApi<ItemsResponse<Product>>('/proxy/api/v1/products'),
   useApi<ItemsResponse<Warehouse>>('/proxy/api/v1/warehouses',{clientCacheTtl:0}).catch(() => ({ value: { items: [] } } as any)),
-  useApi<any[]>('/proxy/api/v1/team').catch(() => ({ value: [] } as any)),
+  useApi<any[]>('/proxy/api/v1/team',{immediate:can('users:read')}).catch(() => ({ value: [] } as any)),
   useApi<ItemsResponse<{id:string;name:string;category?:string;phoneNumber?:string}>>('/proxy/api/v1/meta/pages?source=saved'),
 ])
 const replySets = computed(() => replySetsData.value || [])
@@ -287,7 +289,7 @@ const savedPlatform=(id:string)=>{
  return 'unknown' as const
 }
 const products = computed(() => productsData.value?.items || [])
-const canInviteCustomer = computed(() => can('pages:connect') && can('orders:create') && productsData.value?.warehouseRestricted === false)
+const canInviteCustomer = computed(() => canReply.value && can('orders:create') && productsData.value?.warehouseRestricted === false)
 const warehouses = computed(() => warehouseData.value?.items || [])
 const teamMembers = computed(() => (Array.isArray(teamData?.value) ? teamData.value : []).map((m: any) => ({
   id: m.userId || m.id,
@@ -316,7 +318,7 @@ async function shippingSaved(result?:{state:string;parcelId?:string;trackingId?:
  if(activeAccount.value?.id===workspace&&activeSender.value===conversationKey(order.pageId||'',order.senderId||''))linkedOrder.value=current}catch{}
 }
 const orderError=ref('')
-const canOrder=computed(()=>can('pages:connect')&&can('orders:create'))
+const canOrder=computed(()=>canReply.value&&can('orders:create'))
 const resumeRejectedQuick=ref(false)
 const quickOrderForm = reactive({
   reservationId:'',reservationExpiresAt:'',
@@ -1221,7 +1223,7 @@ const submitQuickOrder = async () => {
        paymentStatus:recipient.method==='transfer'?'paid':'unpaid',paymentMethod:recipient.method,fulfillmentStatus:'confirmed',
        branchId:quickOrderForm.deliveryCourier==='Anousith Express'?quickOrderForm.branchId:'',
        shippingOriginBranchId:quickOrderForm.deliveryCourier==='Anousith Express'?quickOrderForm.shippingOriginBranchId||'':'',
-       rememberOrigin:quickOrderForm.deliveryCourier==='Anousith Express'&&!!quickOrderForm.shippingOriginBranchId&&quickOrderForm.rememberOrigin,
+       rememberOrigin:can('settings:update')&&quickOrderForm.deliveryCourier==='Anousith Express'&&!!quickOrderForm.shippingOriginBranchId&&quickOrderForm.rememberOrigin,
        rememberDestination:quickOrderForm.deliveryCourier==='Anousith Express'&&!!quickOrderForm.branchId&&rememberDestination.value,
        carrierCategoryId:quickOrderForm.deliveryCourier==='Anousith Express'?quickOrderForm.carrierCategoryId:'',
        deliveryCourier:quickOrderForm.deliveryCourier,deliveryTracking:supportsAutomaticShipping(quickOrderForm.deliveryCourier)?'':quickOrderForm.deliveryTracking||'',notes:quickOrderForm.notes,
@@ -1251,7 +1253,7 @@ const submitQuickOrder = async () => {
     orderError.value=''
     quickOrderForm.reservationId='';quickOrderForm.reservationExpiresAt=''
     linkedOrder.value=createdOrder;quickOrderDialog.value=false
-    if(supportsAutomaticShipping(createdOrder.deliveryCourier)&&!createdOrder.deliveryTracking&&!createdOrder.carrierSyncState){
+    if(can('orders:update')&&supportsAutomaticShipping(createdOrder.deliveryCourier)&&!createdOrder.deliveryTracking&&!createdOrder.carrierSyncState){
       await nextTick();if(sameScope()&&key===activeSender.value)shippingOrder.value=createdOrder
     }
   }catch(err:any){
@@ -1291,7 +1293,7 @@ const currentButtonKey=computed(()=>JSON.stringify([activeAccount.value?.id,acti
 async function sendNativeButton(){
   const link=nativeLink.value, channel=activeSenderSummary.value, workspace=activeAccount.value?.id, key=activeSender.value
   const message=inputMessage.value.trim(), attempt=currentButtonKey.value
-  if(sending.value||!link||!workspace||!key||!channel?.pageId||!channel.senderId||!['facebook','whatsapp'].includes(channel.platform)||uncertainButton.value===attempt)return
+  if(!canReply.value||sending.value||!link||!workspace||!key||!channel?.pageId||!channel.senderId||!['facebook','whatsapp'].includes(channel.platform)||uncertainButton.value===attempt)return
   sending.value=true;loadError.value='';sendSuccessNotice.value=''
   const same=()=>workspace===activeAccount.value?.id&&key===activeSender.value
   try{
@@ -1310,7 +1312,7 @@ async function sendNativeButton(){
 
 const sendReply = async (explicitCode?: string, explicitReplySetId?: string) => {
   const msgToSend = (explicitCode !== undefined ? explicitCode : inputMessage.value).trim()
-  if (!msgToSend || !activeSender.value || sending.value) return
+  if (!canReply.value || !msgToSend || !activeSender.value || sending.value) return
 
   const senderId=activeSender.value
   const workspace=activeAccount.value?.id
@@ -1384,9 +1386,9 @@ const openLightbox = (url: string, type: 'image' | 'video' = 'image') => {
   lightboxOpen.value = true
 }
 
-const triggerMediaPick=()=>{if(!activeSender.value||!activeAccount.value?.id)return;mediaLibraryWorkspace.value=activeAccount.value.id;mediaLibraryChat.value=activeSender.value;mediaLibraryOpen.value=true}
+const triggerMediaPick=()=>{if(!canReply.value||!activeSender.value||!activeAccount.value?.id)return;mediaLibraryWorkspace.value=activeAccount.value.id;mediaLibraryChat.value=activeSender.value;mediaLibraryOpen.value=true}
 watch([activeSender,()=>activeAccount.value?.id],()=>{mediaLibraryOpen.value=false})
-async function sendSavedMedia(id:string){const channel=activeSenderSummary.value;const workspace=mediaLibraryWorkspace.value,key=mediaLibraryChat.value;if(!workspace||workspace!==activeAccount.value?.id||key!==activeSender.value||!channel?.pageId||!channel.senderId||channel.platform==='unknown')throw new Error('Conversation changed')
+async function sendSavedMedia(id:string){const channel=activeSenderSummary.value;const workspace=mediaLibraryWorkspace.value,key=mediaLibraryChat.value;if(!canReply.value||!workspace||workspace!==activeAccount.value?.id||key!==activeSender.value||!channel?.pageId||!channel.senderId||channel.platform==='unknown')throw new Error('Conversation changed')
  await $fetch('/api/proxy/api/v1/chat/send',{method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace},body:{page_id:channel.pageId,recipient_id:channel.senderId,media_id:id}})
  if(workspace===activeAccount.value?.id&&key===activeSender.value){sendSuccessNotice.value=l({lo:'ສົ່ງໄຟລ໌ສຳເລັດ',th:'ส่งไฟล์สำเร็จ',en:'Media sent.'});setTimeout(()=>{sendSuccessNotice.value=''},4000);await fetchHistoryAndLeads(true);scrollToBottom()}}
 
@@ -1887,7 +1889,7 @@ const formatTime = (ts: string) => {
 
       <div class="chat-input-wrapper">
         <!-- Quick 1-Tap Codes Bar: Specially optimized for iPhone 11 and Mobile -->
-        <div class="quick-chips-bar" v-if="availableCodes.length">
+        <div class="quick-chips-bar" v-if="canReply&&availableCodes.length">
           <div class="quick-chips-header">
             <span class="quick-chips-title">
               <v-icon icon="mdi-flash" size="14" color="primary"/>
@@ -1913,7 +1915,7 @@ const formatTime = (ts: string) => {
           </div>
         </div>
 
-        <div v-if="matchingCodes.length" class="code-suggestions">
+        <div v-if="canReply&&matchingCodes.length" class="code-suggestions">
           <span class="suggestion-label"><v-icon icon="mdi-flash" size="14"/> {{ l({lo:'ໂຄ້ດທີ່ກົງກັນ:',th:'โค้ดที่ตรงกัน:',en:'Matching codes:'}) }}</span>
           <button
             v-for="codeItem in matchingCodes"
@@ -1933,11 +1935,11 @@ const formatTime = (ts: string) => {
           <span>{{ sendSuccessNotice }}</span>
         </div>
 
-        <div v-if="nativeLink && ['facebook','whatsapp'].includes(activeSenderSummary?.platform||'')" class="native-link-preview">
+        <div v-if="canReply && nativeLink && ['facebook','whatsapp'].includes(activeSenderSummary?.platform||'')" class="native-link-preview">
           <span><v-icon icon="mdi-link-variant" size="18"/> {{ nativeLink.host }}</span>
           <button type="button" :disabled="sending||uncertainButton===currentButtonKey" @click="sendNativeButton">{{l({lo:'ສົ່ງເປັນ Button',th:'ส่งเป็นปุ่ม',en:'Send as button'})}}</button>
         </div>
-        <div class="chat-input">
+        <div v-if="canReply" class="chat-input">
           <div v-if="loadError" class="chat-error">{{loadError}}</div>
           <div class="mobile-composer-tools">
             <v-menu location="top start" :offset="8">
@@ -2002,6 +2004,7 @@ const formatTime = (ts: string) => {
             <v-icon v-else icon="mdi-send"/>
           </button>
         </div>
+        <p v-else class="chat-error" role="status">{{l({lo:'ສິດເບິ່ງ Chat ເທົ່ານັ້ນ',th:'สิทธิ์ดูแชทเท่านั้น',en:'Read-only chat access'})}}</p>
       </div>
     </div>
 
@@ -2368,7 +2371,7 @@ const formatTime = (ts: string) => {
               </select></label>
           <template v-if="quickOrderForm.deliveryCourier==='Anousith Express'">
             <AnousithPicker compact origin v-model:branch="quickOrderForm.shippingOriginBranchId" :saved="quickOriginName"/>
-            <label v-if="quickOrderForm.shippingOriginBranchId" class="remember-destination"><input type="checkbox" v-model="quickOrderForm.rememberOrigin"> {{l({lo:'ຈື່ສາຂາຕົ້ນທາງຂອງສາງນີ້',th:'จำสาขาต้นทางของคลังนี้',en:'Remember origin for this warehouse'})}}</label>
+            <label v-if="can('settings:update')&&quickOrderForm.shippingOriginBranchId" class="remember-destination"><input type="checkbox" v-model="quickOrderForm.rememberOrigin"> {{l({lo:'ຈື່ສາຂາຕົ້ນທາງຂອງສາງນີ້',th:'จำสาขาต้นทางของคลังนี้',en:'Remember origin for this warehouse'})}}</label>
             <AnousithPicker compact ref="quickOrderPicker" v-model:branch="quickOrderForm.branchId" v-model:category="quickOrderForm.carrierCategoryId" :saved="preferredDestinationName"/>
             <label v-if="quickOrderForm.branchId" class="remember-destination"><input type="checkbox" v-model="rememberDestination"> {{l({lo:'ຈື່ສາຂານີ້ໄວ້ສຳລັບລູກຄ້າ',th:'จำสาขานี้สำหรับลูกค้า',en:'Remember this customer’s branch'})}}</label>
           </template>
@@ -2405,7 +2408,7 @@ const formatTime = (ts: string) => {
     </AppEditorDialog>
 
     <ShipmentPreparation v-if="shippingOrder" :key="shippingOrder.id" :order="shippingOrder" @close="shippingOrder=undefined" @saved="shippingSaved"/>
-    <ChatMediaLibrary v-if="mediaLibraryOpen" v-model="mediaLibraryOpen" :workspace="mediaLibraryWorkspace" :send="sendSavedMedia"/>
+    <ChatMediaLibrary v-if="canReply&&mediaLibraryOpen" v-model="mediaLibraryOpen" :workspace="mediaLibraryWorkspace" :send="sendSavedMedia"/>
     <v-dialog v-model="lightboxOpen" max-width="900" class="chat-media-lightbox">
       <v-card class="lightbox-card">
         <div class="lightbox-header">

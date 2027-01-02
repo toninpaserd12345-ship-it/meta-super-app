@@ -10,11 +10,14 @@ const (
 	RoleAdmin   Role = "admin"
 	RoleManager Role = "manager"
 	RoleMember  Role = "member"
+	RoleSales   Role = "sales"
 	RoleViewer  Role = "viewer"
 
 	ClaimAll          Permission = "*"
 	ClaimPagesRead    Permission = "pages:read"
 	ClaimPagesConnect Permission = "pages:connect"
+	ClaimChatRead     Permission = "chat:read"
+	ClaimChatSend     Permission = "chat:send"
 )
 
 type Account struct {
@@ -55,6 +58,7 @@ var DefaultRoleClaims = map[Role][]Permission{
 	RoleOwner:   {ClaimAll},
 	RoleAdmin:   {"dashboard:read", ClaimPagesRead, ClaimPagesConnect, "analytics:read", "customers:read", "customers:create", "customers:update", "customers:delete", "orders:read", "orders:create", "orders:update", "orders:delete", "users:read", "users:invite", "users:update", "users:remove", "settings:read", "settings:update", "billing:read"},
 	RoleManager: {"dashboard:read", ClaimPagesRead, ClaimPagesConnect, "analytics:read", "customers:read", "customers:create", "customers:update", "orders:read", "orders:create", "orders:update", "users:read"},
+	RoleSales:   {"dashboard:read", ClaimChatRead, ClaimChatSend, "customers:read", "customers:update", "orders:read", "orders:create"},
 	RoleMember:  {"dashboard:read", "customers:read", "orders:read", "orders:create", "orders:update"},
 	RoleViewer:  {"dashboard:read", "analytics:read", "customers:read", "orders:read"},
 }

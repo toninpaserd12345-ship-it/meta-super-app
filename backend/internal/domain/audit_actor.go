@@ -18,6 +18,8 @@ func WorkspaceRoleRank(r Role) int {
 		return 3
 	case RoleMember:
 		return 2
+	case RoleSales:
+		return 2
 	case RoleViewer:
 		return 1
 	}

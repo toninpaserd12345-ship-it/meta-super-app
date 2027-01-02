@@ -26,7 +26,7 @@ export default defineEventHandler(async (event) => {
     if(/^api\/v1\/orders\/[^/]+\/(packing|recipient|items)$/.test(path)){requireClaim(context,'orders:update');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
     if(/^api\/v1\/orders\/[^/]+\/cancel$/.test(path)){requireClaim(context,'orders:delete');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
     if(/^api\/v1\/orders\/[^/]+\/anousith\/(selected-tracking|route-sync)$/.test(path)){requireClaim(context,'orders:update');requireClaim(context,'settings:update');if(requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})}
-    if(path==='api/v1/chat/read')requireClaim(context,'pages:read')
+    if(path==='api/v1/chat/read')requireClaim(context,'pages:read','chat:read')
     if(path==='api/v1/anousith/inbox'||path==='api/v1/orders/customer-history')requireClaim(context,'orders:read')
     if(['api/v1/orders/cod-advances','api/v1/orders/cod-remittances','api/v1/orders/cash-overview','api/v1/orders/cash-events','api/v1/orders/owner-overview','api/v1/orders/ad-profit','api/v1/orders/cash-closes','api/v1/orders/cash-export','api/v1/orders/carrier-performance','api/v1/orders/stock-insights','api/v1/orders/profit-statement','api/v1/orders/customer-insights'].includes(path)){requireClaim(context,'analytics:read');requireClaim(context,'settings:update')}
     if(path==='api/v1/orders/return-inspections')requireClaim(context,'orders:read')
@@ -59,7 +59,7 @@ export default defineEventHandler(async (event) => {
     setHeader(event, 'Expires', '0')
 
     if(path==='api/v1/chat/whatsapp-attachment'){
-      requireClaim(context,'pages:read')
+      requireClaim(context,'pages:read','chat:read')
       if(event.method!=='GET'||requestedWorkspace!==context.activeAccount.id)throw createError({statusCode:403})
       const qs=new URLSearchParams({pageId:String(query.pageId||''),mid:String(query.mid||'')})
       const response=await fetch(getUpstreamUrl(event,path)+'?'+qs.toString(),{headers:{Authorization:`Bearer ${getSessionToken(event)}`,'X-Account-ID':context.activeAccount.id},redirect:'error',cache:'no-store'})

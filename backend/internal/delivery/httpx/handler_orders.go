@@ -44,8 +44,11 @@ func (h *Handler) createOrder(c fiber.Ctx) error {
 	if err := c.Bind().JSON(&in); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid request body"})
 	}
-	if c.Locals("accountMembership") != nil && !accountCan(c, domain.ClaimPagesConnect) && (in.Key == "" || in.PageID != "" || in.SenderID != "" || in.LeadID != "") {
+	if c.Locals("accountMembership") != nil && !accountCan(c, domain.ClaimPagesConnect) && !accountCan(c, domain.ClaimChatSend) && (in.Key == "" || in.PageID != "" || in.SenderID != "" || in.LeadID != "") {
 		return fail(c, 403, "permission_denied", "Use POS or confirmed manual checkout.")
+	}
+	if c.Locals("accountMembership") != nil && in.RememberOrigin && !accountCan(c, "settings:update") {
+		return fail(c, 403, "permission_denied", "Only a workspace administrator may change the warehouse origin default.")
 	}
 	in.CreatorID = userID(c)
 	if in.CreatorID == "" {

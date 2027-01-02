@@ -118,15 +118,15 @@ func (h *Handler) App() *fiber.App {
 	auth := app.Group("", authenticate(h.tokens))
 	auth.Get("/auth/me", h.me)
 	auth.Get("/api/v1/accounts", h.accounts)
-	auth.Get("/api/v1/chat/history", requireAccount(h.auth, domain.ClaimPagesRead), h.getChatHistory)
-	auth.Get("/api/v1/chat/whatsapp-attachment", requireAccount(h.auth, domain.ClaimPagesRead), h.getWhatsAppAttachment)
-	auth.Get("/api/v1/chat/comments", requireAccount(h.auth, domain.ClaimPagesRead), h.listInboxComments)
-	auth.Post("/api/v1/chat/comments/reply", requireAccount(h.auth, domain.ClaimPagesConnect), h.replyInboxComment)
-	auth.Post("/api/v1/chat/read", requireAccount(h.auth, domain.ClaimPagesRead), h.markChatRead)
-	auth.Post("/api/v1/chat/send", requireAccount(h.auth, domain.ClaimPagesConnect), h.sendChatMessage)
-	auth.Get("/api/v1/chat/media", requireAccount(h.auth, domain.ClaimPagesConnect), h.listChatMedia)
-	auth.Post("/api/v1/chat/media", requireAccount(h.auth, domain.ClaimPagesConnect), h.uploadChatMedia)
-	auth.Get("/api/v1/chat/stream", requireAccount(h.auth, domain.ClaimPagesRead), h.chatStream)
+	auth.Get("/api/v1/chat/history", requireAccount(h.auth, domain.ClaimPagesRead, domain.ClaimChatRead), h.getChatHistory)
+	auth.Get("/api/v1/chat/whatsapp-attachment", requireAccount(h.auth, domain.ClaimPagesRead, domain.ClaimChatRead), h.getWhatsAppAttachment)
+	auth.Get("/api/v1/chat/comments", requireAccount(h.auth, domain.ClaimPagesRead, domain.ClaimChatRead), h.listInboxComments)
+	auth.Post("/api/v1/chat/comments/reply", requireAccount(h.auth, domain.ClaimPagesConnect, domain.ClaimChatSend), h.replyInboxComment)
+	auth.Post("/api/v1/chat/read", requireAccount(h.auth, domain.ClaimPagesRead, domain.ClaimChatRead), h.markChatRead)
+	auth.Post("/api/v1/chat/send", requireAccount(h.auth, domain.ClaimPagesConnect, domain.ClaimChatSend), h.sendChatMessage)
+	auth.Get("/api/v1/chat/media", requireAccount(h.auth, domain.ClaimPagesConnect, domain.ClaimChatSend), h.listChatMedia)
+	auth.Post("/api/v1/chat/media", requireAccount(h.auth, domain.ClaimPagesConnect, domain.ClaimChatSend), h.uploadChatMedia)
+	auth.Get("/api/v1/chat/stream", requireAccount(h.auth, domain.ClaimPagesRead, domain.ClaimChatRead), h.chatStream)
 	auth.Get("/api/v1/leads", requireAccount(h.auth, "customers:read"), h.listLeads)
 	auth.Get("/api/v1/leads/settings", requireAccount(h.auth, "settings:read"), h.leadSettings)
 	auth.Get("/api/v1/leads/capi/health", requireAccount(h.auth, "settings:read"), h.capiHealth)
@@ -141,7 +141,7 @@ func (h *Handler) App() *fiber.App {
 	auth.Post("/api/v1/storage/upload", requireAccount(h.auth, domain.ClaimPagesConnect), h.UploadFile)
 
 	// Quick Replies
-	auth.Get("/api/v1/replies", requireAccount(h.auth, domain.ClaimPagesRead), h.GetReplySets)
+	auth.Get("/api/v1/replies", requireAccount(h.auth, domain.ClaimPagesRead, domain.ClaimChatRead), h.GetReplySets)
 	auth.Get("/api/v1/replies/:id", requireAccount(h.auth, domain.ClaimPagesRead), h.GetReplySet)
 	auth.Post("/api/v1/replies", requireAccount(h.auth, domain.ClaimPagesConnect), h.CreateReplySet)
 	auth.Put("/api/v1/replies/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.UpdateReplySet)
@@ -159,7 +159,7 @@ func (h *Handler) App() *fiber.App {
 	auth.Patch("/api/v1/automations/:id/status", requireAccount(h.auth, domain.ClaimPagesConnect), h.UpdateAutomationFlowStatus)
 	auth.Delete("/api/v1/automations/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.DeleteAutomationFlow)
 
-	auth.Get("/api/v1/meta/pages", requireAccount(h.auth, domain.ClaimPagesRead), h.metaPages)
+	auth.Get("/api/v1/meta/pages", requireAccount(h.auth, domain.ClaimPagesRead, domain.ClaimChatRead), h.metaPages)
 	auth.Get("/api/v1/meta/whatsapp/signup/config", requireAccount(h.auth, domain.ClaimPagesRead), h.whatsAppSignupConfig)
 	auth.Post("/api/v1/meta/whatsapp/signup/complete", requireAccount(h.auth, domain.ClaimPagesConnect), h.completeWhatsAppSignup)
 	auth.Post("/api/v1/meta/whatsapp/direct-connect", requireAccount(h.auth, domain.ClaimPagesConnect), h.connectWhatsAppDirect)
@@ -231,8 +231,8 @@ func (h *Handler) App() *fiber.App {
 	auth.Delete("/api/v1/order-notifications", requireAccount(h.auth, "orders:read"), h.orderPushRevoke)
 	auth.Get("/api/v1/orders", requireAccount(h.auth, "orders:read"), h.warehouseOperation, h.listOrders)
 	auth.Post("/api/v1/orders", requireAccount(h.auth, "orders:create"), h.warehouseOperation, h.createOrder)
-	auth.Post("/api/v1/orders/invite", requireAccount(h.auth, domain.ClaimPagesConnect), requireAccount(h.auth, "orders:create"), h.unrestrictedWarehouse, h.invite)
-	auth.Get("/api/v1/orders/bound/:lead", requireAccount(h.auth, domain.ClaimPagesRead), h.unrestrictedWarehouse, func(c fiber.Ctx) error {
+	auth.Post("/api/v1/orders/invite", requireAccount(h.auth, domain.ClaimPagesConnect, domain.ClaimChatSend), requireAccount(h.auth, "orders:create"), h.unrestrictedWarehouse, h.invite)
+	auth.Get("/api/v1/orders/bound/:lead", requireAccount(h.auth, domain.ClaimPagesRead, domain.ClaimChatRead), h.unrestrictedWarehouse, func(c fiber.Ctx) error {
 		id, e := h.Orders.Bound(c.Context(), c.Locals("accountID").(string), c.Params("lead"))
 		if e != nil {
 			return c.SendStatus(404)
@@ -485,10 +485,27 @@ func (h *Handler) accounts(c fiber.Ctx) error {
 func (h *Handler) metaPages(c fiber.Ctx) error {
 	ctx, cancel := requestContext(c)
 	defer cancel()
+	if !accountCan(c, domain.ClaimPagesRead) && c.Query("source") != "saved" {
+		return fail(c, 403, "permission_denied", "Channel setup is not available for this role.")
+	}
 	if c.Query("source") == "saved" {
 		pages, err := h.meta.ListSavedPages(ctx, userID(c), c.Locals("accountID").(string))
 		if err != nil {
 			return usecaseError(c, err)
+		}
+		if !accountCan(c, domain.ClaimPagesRead) {
+			// Sales agents need channel identity, not account setup or permission diagnostics.
+			type channel struct {
+				ID          string `json:"id"`
+				Name        string `json:"name"`
+				Category    string `json:"category"`
+				PhoneNumber string `json:"phoneNumber,omitempty"`
+			}
+			items := make([]channel, 0, len(pages))
+			for _, p := range pages {
+				items = append(items, channel{p.ID, p.Name, p.Category, p.PhoneNumber})
+			}
+			return c.JSON(fiber.Map{"items": items})
 		}
 		return c.JSON(fiber.Map{"items": pages, "mode": h.metaMode})
 	}

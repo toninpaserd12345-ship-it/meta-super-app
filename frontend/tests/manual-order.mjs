@@ -18,7 +18,7 @@ assert.equal(clearRejectedManual(400,'reservation_unavailable',true,true),true)
 
 let stockReads=0,attempts=0,first
 const scope={
- creating:ref(false),pendingManualOrder:pending,manualScope:ref({workspace:'qa-shop',actor:'qa-user'}),manualRecoveryReady:ref(true),can:x=>x==='orders:create',
+ creating:ref(false),pendingManualOrder:pending,manualScope:ref({workspace:'qa-shop',actor:'qa-user'}),manualRecoveryReady:ref(true),can:x=>['orders:create','settings:update'].includes(x),
  orderForm:{customerName:'Fixture',customerPhone:'02012345678',customerAddress:'Synthetic',shippingFee:0,discount:0,warehouseId:'qa-wh',shippingOriginBranchId:'qa-from',rememberOrigin:true,currency:'LAK',paymentStatus:'unpaid',paymentMethod:'COD',deliveryCourier:'Anousith Express',deliveryTracking:'',notes:'QA',items:[{productId:'qa',color:'black',size:'M',quantity:2,unitPrice:100000}]},
  notice:ref(''),noticeType:ref(),validOrderPhone:()=>true,l:x=>x.en,manualStock:{refresh:async()=>{stockReads++},check:()=>stockReads===1},
  manualIds:ref(['qa']),manualDraft:{forget:()=>{}},persistManual:p=>{pending.value=structuredClone(p);return true},clearManual:()=>{pending.value=undefined},checkoutErrorCode:e=>e?.data?.data?.code||'',clearRejectedManual,manualStep:ref(2),crypto:{randomUUID:()=> 'fixture-next'},createRequestKey:'fixture-key',formSubtotal:ref(200000),formTotal:ref(200000),draftBranch:ref('qa-dest'),draftCategory:ref('46'),createDialog:dialog,refresh:async()=>{throw {statusCode:503}},supportsAutomaticShipping:()=>false,canPrepare:()=>false,prepare:()=>{},

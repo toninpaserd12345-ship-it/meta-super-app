@@ -17,6 +17,7 @@ const roleNames: Record<AccountRole, {lo:string;th:string;en:string}> = {
   owner:{lo:'ເຈົ້າຂອງ',th:'เจ้าของ',en:'Owner'},
   admin:{lo:'ຜູ້ບໍລິຫານ',th:'ผู้ดูแล',en:'Admin'},
   manager:{lo:'ຜູ້ຈັດການ',th:'ผู้จัดการ',en:'Manager'},
+  sales:{lo:'ພະນັກງານຂາຍ / Chat',th:'พนักงานขาย / Chat',en:'Chat sales agent'},
   member:{lo:'ພະນັກງານ / Cashier',th:'พนักงาน / Cashier',en:'Employee / Cashier'},
   viewer:{lo:'ຜູ້ເບິ່ງ',th:'ผู้ดูข้อมูล',en:'Viewer'}
 }
@@ -24,6 +25,7 @@ const roleHelp: Record<AccountRole, {lo:string;th:string;en:string}> = {
   owner:{lo:'ສິດເຕັມຂອງ Workspace',th:'สิทธิ์เต็มในเวิร์กสเปซ',en:'Full workspace access'},
   admin:{lo:'ຈັດການທີມ, ຂາຍ, ລາຍງານ ແລະຕັ້ງຄ່າ',th:'จัดการทีม การขาย รายงานและการตั้งค่า',en:'Manage team, sales, reports and settings'},
   manager:{lo:'ຈັດການເພຈ, ລູກຄ້າ, ອໍເດີ ແລະລາຍງານ',th:'จัดการเพจ ลูกค้า ออเดอร์และรายงาน',en:'Manage pages, customers, orders and reports'},
+  sales:{lo:'ຕອບ Chat/Comment, ເບິ່ງລູກຄ້າ ແລະສ້າງອໍເດີ; ບໍ່ຈັດການ Page, Ads ຫຼືການເງິນ',th:'ตอบแชท/คอมเมนต์ ดูลูกค้าและสร้างออเดอร์ ไม่จัดการเพจ โฆษณาหรือการเงิน',en:'Reply to chat/comments, view customers and create orders; no Page setup, ads or finance administration'},
   member:{lo:'ເບິ່ງລູກຄ້າ, ສ້າງ ແລະແກ້ອໍເດີ',th:'ดูลูกค้า สร้างและแก้ไขออเดอร์',en:'View customers, create and update orders'},
   viewer:{lo:'ເບິ່ງຂໍ້ມູນ ແລະລາຍງານ',th:'ดูข้อมูลและรายงาน',en:'View data and reports'}
 }

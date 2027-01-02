@@ -1,6 +1,7 @@
 <script setup lang="ts">
 definePageMeta({middleware:'auth'})
 const {can}=useAuth(),{l}=useLocale()
+if(!can('pages:read'))throw createError({statusCode:403})
 const allowed=computed(()=>can('analytics:read')&&can('settings:update'))
 </script>
 <template>

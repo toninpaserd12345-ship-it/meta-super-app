@@ -28,8 +28,8 @@ function validateMembership(value: AccountMembership) {
   }
 }
 
-export function requireClaim(context: AuthContext, claim: Permission) {
-  if (!context.membership.claims.includes('*') && !context.membership.claims.includes(claim)) {
+export function requireClaim(context: AuthContext, claim: Permission, ...alternatives:Permission[]) {
+  if (!context.membership.claims.includes('*') && !context.membership.claims.includes(claim) && !alternatives.some(alt=>context.membership.claims.includes(alt))) {
     throw createError({ statusCode: 403, statusMessage: `Missing permission: ${claim}` })
   }
 }

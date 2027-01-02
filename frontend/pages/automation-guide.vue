@@ -1,5 +1,7 @@
 <script setup lang="ts">
 definePageMeta({ middleware: 'auth' })
+const {can}=useAuth()
+if(!can('pages:read'))throw createError({statusCode:403})
 const { locale, t } = useLocale()
 const open = ref(1)
 const steps = computed(() => locale.value === 'lo' ? [

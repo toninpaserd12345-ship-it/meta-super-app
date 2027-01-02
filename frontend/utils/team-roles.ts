@@ -1,7 +1,7 @@
 import type { AccountRole } from '../types/auth'
 
-const ranks: Record<AccountRole, number> = { owner: 5, admin: 4, manager: 3, member: 2, viewer: 1 }
-export const teamRoles = ['owner', 'admin', 'manager', 'member', 'viewer'] as const
+const ranks: Record<AccountRole, number> = { owner: 5, admin: 4, manager: 3, member: 2, sales: 2, viewer: 1 }
+export const teamRoles = ['owner', 'admin', 'manager', 'sales', 'member', 'viewer'] as const
 export function roleRank(role?: string): number {
   return role && Object.prototype.hasOwnProperty.call(ranks, role) ? ranks[role as AccountRole] : 0
 }

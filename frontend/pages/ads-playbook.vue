@@ -1,5 +1,7 @@
 <script setup lang="ts">
 definePageMeta({ middleware: 'auth' })
+const {can}=useAuth()
+if(!can('pages:read'))throw createError({statusCode:403})
 const { l } = useLocale()
 
 const activeTab = ref<'routine' | 'metrics' | 'decision' | 'ghost'>('routine')

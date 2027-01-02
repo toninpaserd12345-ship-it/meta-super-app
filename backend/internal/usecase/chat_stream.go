@@ -196,6 +196,53 @@ func (s *ChatStream) canSendBill(ctx context.Context, a, page, sender, platform 
 	return false, nil
 }
 
+// Sales-agent sends are restricted to recent inbound evidence in their workspace.
+func (s *ChatStream) CanReplyExisting(ctx context.Context, a, page, sender string, now time.Time) (bool, error) {
+	if s == nil || s.repo == nil || a == "" || page == "" || sender == "" {
+		return false, nil
+	}
+	validate := func(m ChatEvent) bool {
+		if !m.Inbound || m.MID == "" || m.AccountID != a || m.PageID != page || m.SenderID != sender {
+			return false
+		}
+		switch m.Type {
+		case "text", "image", "video", "audio", "file", "wa_attachment":
+		default:
+			return false
+		}
+		stamp, err := strconv.ParseInt(m.Timestamp, 10, 64)
+		if err != nil || stamp <= 0 {
+			return false
+		}
+		var at time.Time
+		switch m.Platform {
+		case "facebook", "instagram":
+			at = time.UnixMilli(stamp)
+		case "whatsapp":
+			at = time.Unix(stamp, 0)
+		default:
+			return false
+		}
+		return !at.After(now) && now.Before(at.Add(24*time.Hour-time.Minute))
+	}
+	if source, ok := s.repo.(interface {
+		LatestInboundMessage(context.Context, string, string, string) (ChatEvent, error)
+	}); ok {
+		m, err := source.LatestInboundMessage(ctx, a, page, sender)
+		return validate(m), err
+	}
+	history, err := s.GetHistory(ctx, a)
+	if err != nil {
+		return false, err
+	}
+	for _, m := range history {
+		if validate(m) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // CanSendLinkButton requires a recent inbound message on the exact workspace,
 // Page, recipient and platform; use the same conservative window as bill notices.
 func (s *ChatStream) CanSendLinkButton(ctx context.Context, a, page, sender, platform string, now time.Time) (bool, error) {

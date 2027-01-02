@@ -198,6 +198,20 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 		return fail(c, 400, "invalid_message_id", "A queued message must be plain text.")
 	}
 
+	// A sales-agent's dedicated permission must not be used to message arbitrary
+	// identifiers or pass arbitrary media URLs. Existing admin capabilities stay unchanged.
+	if !accountCan(c, domain.ClaimPagesConnect) && accountCan(c, domain.ClaimChatSend) {
+		if strings.TrimSpace(body.PageID) == "" || strings.TrimSpace(body.RecipientID) == "" || body.MediaURL != "" || body.MediaType != "" || h.Stream == nil {
+			return fail(c, 400, "chat_target_required", "Select a known customer and saved media.")
+		}
+		ok, e := h.Stream.CanReplyExisting(c.Context(), accountID, body.PageID, body.RecipientID, time.Now())
+		if e != nil {
+			return fail(c, 503, "chat_window_unavailable", "Cannot verify the conversation.")
+		}
+		if !ok {
+			return fail(c, 403, "chat_window_closed", "Select a recent customer conversation.")
+		}
+	}
 	if (body.ButtonURL != "" || body.ButtonTitle != "") && strings.TrimSpace(body.PageID) == "" {
 		return fail(c, 400, "page_required", "Select the exact Page or WhatsApp channel.")
 	}
@@ -307,11 +321,11 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 			}
 			sendCtx, cancel := context.WithTimeout(c.Context(), 45*time.Second)
 			defer cancel()
-			_ = h.meta.SendSenderAction(sendCtx, body.PageID, body.RecipientID, "mark_seen")
+			_ = h.meta.SendSenderAction(sendCtx, accountID, body.PageID, body.RecipientID, "mark_seen")
 			sentCount := 0
 			for index, step := range activeItems {
 				if step.Type == "text" {
-					_ = h.meta.SendSenderAction(sendCtx, body.PageID, body.RecipientID, "typing_on")
+					_ = h.meta.SendSenderAction(sendCtx, accountID, body.PageID, body.RecipientID, "typing_on")
 				}
 				var sendErr error
 				if step.Type == "text" {

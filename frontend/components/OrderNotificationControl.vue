@@ -26,11 +26,11 @@ async function togglePush(){const id=workspace(),owner=currentBinding();if(busy.
 async function toggleSound(){sound.value=!sound.value;setChatSound(sound.value);if(sound.value)await unlockChatSound()}
 </script>
 <template>
- <v-menu v-if="can('orders:read')||can('pages:read')" v-model="open" :close-on-content-click="false" location="bottom end" max-width="320">
+ <v-menu v-if="can('orders:read')||(can('pages:read')||can('chat:read'))" v-model="open" :close-on-content-click="false" location="bottom end" max-width="320">
   <template #activator="{props}"><button v-bind="props" type="button" class="notification-button" :aria-label="l({lo:'ການແຈ້ງເຕືອນ',th:'การแจ้งเตือน',en:'Notifications'})"><v-icon :icon="subscribed?'mdi-bell-ring-outline':'mdi-bell-outline'" size="22"/></button></template>
   <v-card class="notification-menu" flat>
    <h3>{{l({lo:'ການແຈ້ງເຕືອນ',th:'การแจ้งเตือน',en:'Notifications'})}}</h3>
-   <button v-if="can('pages:read')" type="button" class="notification-row" @click="toggleSound"><v-icon :icon="sound?'mdi-volume-high':'mdi-volume-off'" size="20"/><span>{{l({lo:'ສຽງ Chat ໃໝ່',th:'เสียงข้อความใหม่',en:'New chat sound'})}}</span><strong>{{sound?l({lo:'ເປີດ',th:'เปิด',en:'On'}):l({lo:'ປິດ',th:'ปิด',en:'Off'})}}</strong></button>
+   <button v-if="(can('pages:read')||can('chat:read'))" type="button" class="notification-row" @click="toggleSound"><v-icon :icon="sound?'mdi-volume-high':'mdi-volume-off'" size="20"/><span>{{l({lo:'ສຽງ Chat ໃໝ່',th:'เสียงข้อความใหม่',en:'New chat sound'})}}</span><strong>{{sound?l({lo:'ເປີດ',th:'เปิด',en:'On'}):l({lo:'ປິດ',th:'ปิด',en:'Off'})}}</strong></button>
    <template v-if="can('orders:read')">
     <button class="notification-row" type="button" :disabled="!loaded||!configured||!supported||busy" @click="togglePush"><v-icon icon="mdi-bell-outline" size="20"/><span>{{l({lo:'Order ໃໝ່ · ເຄື່ອງນີ້',th:'ออเดอร์ใหม่ · เครื่องนี้',en:'New orders · this device'})}}</span><strong>{{subscribed?l({lo:'ເປີດ',th:'เปิด',en:'On'}):l({lo:'ເປີດໃຊ້',th:'เปิดใช้',en:'Enable'})}}</strong></button>
     <p v-if="loaded&&!supported">{{l({lo:'iPhone/iPad: ເພີ່ມ Packdee ໄວ້ Home Screen ແລ້ວເປີດໃໝ່.',th:'iPhone/iPad: เพิ่ม Packdee ไปหน้าจอโฮม แล้วเปิดแอป',en:'On iPhone/iPad, add Packdee to the Home Screen and reopen.'})}}</p>

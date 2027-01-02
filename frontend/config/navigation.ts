@@ -26,7 +26,7 @@ export const navigationSections: NavigationSection[] = [
 export const appNavigation: NavigationItem[] = [
   // Core workflows kept in the current product scope.
   { labelKey: 'nav.overview', icon: 'mdi-view-dashboard-outline', to: '/', claim: 'dashboard:read', sectionKey: 'core' },
-  { labelKey: 'nav.chat', icon: 'mdi-forum-outline', to: '/live-chat', claim: 'pages:read', sectionKey: 'core' },
+  { labelKey: 'nav.chat', icon: 'mdi-forum-outline', to: '/live-chat', anyClaims: ['pages:read','chat:read'], sectionKey: 'core' },
   { labelKey: 'nav.orders', icon: 'mdi-receipt-text-outline', to: '/orders', claim: 'orders:read', sectionKey: 'content' },
   { labelKey: 'nav.pos', icon: 'mdi-cash-register', to: '/pos', claim: 'orders:create', sectionKey: 'content' },
   { labelKey: 'nav.products', icon: 'mdi-package-variant-closed', to: '/products', claim: 'pages:read', sectionKey: 'inventory' },
@@ -43,7 +43,7 @@ export const appNavigation: NavigationItem[] = [
 // Use the same permission and active-route rules on compact and desktop navigation.
 export function visibleNavigation(can: (claim: Permission) => boolean) {
   const home=homeDestination(can)
-  return appNavigation.filter(item => !(item.to==='/'&&(home==='/pos'||home==='/orders')) && (!item.claim || can(item.claim)) &&
+  return appNavigation.filter(item => !(item.to==='/'&&(home==='/pos'||home==='/orders'||home==='/live-chat')) && (!item.claim || can(item.claim)) &&
     (!item.anyClaims || item.anyClaims.some(can)) && (!item.allClaims || item.allClaims.every(can)))
 }
 // The URL's historical /orders prefix does not determine which job owns a screen.
@@ -85,6 +85,7 @@ export function navigationActive(path: string, current: string, query?: {view?:u
 export function homeDestination(can:(claim:Permission)=>boolean,explicitSetup=false):string|null{
   if(explicitSetup&&can('pages:read'))return null
   if(can('orders:read')&&can('analytics:read')&&can('settings:update'))return '/orders/owner-overview'
+  if(!can('pages:read')&&can('chat:read'))return '/live-chat'
   if(!can('pages:read')&&can('orders:create'))return '/pos'
   if(!can('pages:read')&&can('orders:read'))return '/orders'
   return null

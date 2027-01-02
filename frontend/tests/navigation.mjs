@@ -78,3 +78,9 @@ assert.equal(detailHistoryBack(marker,back,'tenant:actor','fixture','/orders?ord
 assert.equal(detailHistoryBack(null,back,'tenant:actor','fixture',detail),false)
 assert.equal(detailHistoryBack('bad',back,'tenant:actor','fixture',detail),false)
 console.log('PASS refresh-persistent, actor/workspace-scoped detail history')
+
+const sales=claim=>['dashboard:read','chat:read','chat:send','orders:read','orders:create','customers:read','customers:update'].includes(claim)
+assert.equal(homeDestination(sales),'/live-chat')
+assert.equal(navigationAllowed('/live-chat',sales),true)
+for(const path of ['/meta-pages','/ads','/auto-replies','/replies','/orders/finance','/settings/team'])assert.equal(navigationAllowed(path,sales),false)
+console.log('PASS sales chat role routes to inbox without Ads, setup or finance permissions')

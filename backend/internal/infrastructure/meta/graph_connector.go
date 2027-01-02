@@ -1378,7 +1378,7 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 				}()
 
 				// Mark conversation as seen
-				_ = g.SendSenderAction(sendCtx, pageID, recipientID, "mark_seen")
+				_ = g.SendSenderAction(sendCtx, rule.AccountID, pageID, recipientID, "mark_seen")
 				time.Sleep(400 * time.Millisecond)
 
 				for index, step := range items {
@@ -1402,7 +1402,7 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 						if index > 0 {
 							time.Sleep(600 * time.Millisecond)
 						}
-						_ = g.SendSenderAction(sendCtx, pageID, recipientID, "typing_on")
+						_ = g.SendSenderAction(sendCtx, rule.AccountID, pageID, recipientID, "typing_on")
 						runeCount := len([]rune(step.Content))
 						delayMs := 1000 + (runeCount * 12)
 						if delayMs < 1200 {
@@ -4455,11 +4455,11 @@ func (g *GraphConnector) SendMessage(ctx context.Context, accountID, pageID, rec
 	return nil
 }
 
-func (g *GraphConnector) SendSenderAction(ctx context.Context, pageID, recipientID, action string) error {
+func (g *GraphConnector) SendSenderAction(ctx context.Context, accountID, pageID, recipientID, action string) error {
 	if pageID == "" {
 		return nil
 	}
-	_, page, found := g.findPage(pageID)
+	page, found := g.findOutboundPage(accountID, pageID)
 	if !found || page.AccessToken == "" || page.Category == "WhatsApp" {
 		return nil
 	}
