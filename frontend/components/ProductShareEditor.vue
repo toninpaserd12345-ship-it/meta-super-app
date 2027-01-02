@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {validProductShareText} from "~/utils/product-share-text"
+import {formatBusinessDateTime} from "~/utils/business-time"
 import type {Product} from '~/types/automation'
 import type {ProductShareState} from '~/types/product-share'
 const props=defineProps<{product:Product}>()
@@ -21,7 +23,7 @@ defineExpose({canLeave:()=>{
  if(state.value?.token||(!approved.value&&JSON.stringify(form)===initialForm))return true
  return !import.meta.client||confirm(l({lo:'ອອກໂດຍບໍ່ສ້າງ Link?',th:'ออกโดยไม่สร้างลิงก์?',en:'Leave without creating the link?'}))
 }})
-const valid=computed(()=>!!form.title.trim()&&new TextEncoder().encode(form.title.trim()).length<=120&&new TextEncoder().encode(form.priceText.trim()).length<=80&&new TextEncoder().encode(form.description.trim()).length<=1000)
+const valid=computed(()=>validProductShareText(form.title,form.priceText,form.description))
 const link=computed(()=>state.value?.active&&state.value.token&&import.meta.client?location.origin+'/product-info#'+state.value.token:'')
 const options={headers:{'X-Packdee-Workspace':workspace||''},retry:0 as const}
 let generation=0
@@ -58,7 +60,7 @@ onBeforeUnmount(()=>{generation++})
     <template v-if="state?.token&&state.details">
       <p role="status">{{state.active?l({lo:'Link ເປີດໃຊ້ແລ້ວ',th:'ลิงก์เปิดใช้งานแล้ว',en:'Link is active'}):l({lo:'ສິນຄ້າຖືກປິດໃຊ້',th:'สินค้าถูกปิดใช้งาน',en:'Product is inactive'})}}</p>
       <ProductShareCard :details="state.details"/>
-      <p class="share-hint">{{l({lo:'ໝົດອາຍຸ',th:'หมดอายุ',en:'Expires'})}}: {{new Date(state.details.expiresAt).toLocaleString()}}</p>
+      <p class="share-hint">{{l({lo:'ໝົດອາຍຸ',th:'หมดอายุ',en:'Expires'})}}: {{formatBusinessDateTime(state.details.expiresAt)}}</p>
       <template v-if="link">
         <v-text-field :model-value="link" readonly label="Link" hide-details/>
         <v-btn color="primary" block prepend-icon="mdi-content-copy" :disabled="busy||failed" @click="copy">{{copied?'Copied':l({lo:'ສຳເນົາ Link',th:'คัดลอกลิงก์',en:'Copy link'})}}</v-btn>
@@ -68,9 +70,10 @@ onBeforeUnmount(()=>{generation++})
     </template>
     <template v-else-if="state?.canPublish">
       <p class="share-hint">{{l({lo:'ກວດແລະແກ້ຂໍ້ມູນກ່ອນແຊຣ໌. ມີພຽງຂໍ້ມູນດ້ານລຸ່ມເທົ່ານັ້ນທີ່ລູກຄ້າເຫັນ.',th:'ตรวจสอบและแก้ข้อมูลก่อนแชร์ ลูกค้าเห็นเฉพาะข้อมูลด้านล่าง',en:'Review the information before sharing. Customers see only these fields.'})}}</p>
-      <v-text-field v-model="form.title" :label="l({lo:'ຊື່ສິນຄ້າ',th:'ชื่อสินค้า',en:'Product name'})" maxlength="120" :disabled="busy" hide-details/>
-      <v-text-field v-model="form.priceText" :label="l({lo:'ລາຄາສຳລັບລູກຄ້າ',th:'ราคาสำหรับลูกค้า',en:'Customer price'})" maxlength="80" :disabled="busy" hide-details/>
-      <v-textarea v-model="form.description" :label="l({lo:'ລາຍລະອຽດສຳລັບລູກຄ້າ (ສີ, ຂະໜາດ)',th:'รายละเอียดลูกค้า (สี, ขนาด)',en:'Customer details (colors, sizes)'})" rows="3" maxlength="1000" :disabled="busy" hide-details/>
+      <v-text-field v-model="form.title" :label="l({lo:'ຊື່ສິນຄ້າ',th:'ชื่อสินค้า',en:'Product name'})" maxlength="240" :disabled="busy" hide-details/>
+      <v-text-field v-model="form.priceText" :label="l({lo:'ລາຄາສຳລັບລູກຄ້າ',th:'ราคาสำหรับลูกค้า',en:'Customer price'})" maxlength="160" :disabled="busy" hide-details/>
+      <v-textarea v-model="form.description" :label="l({lo:'ລາຍລະອຽດສຳລັບລູກຄ້າ (ສີ, ຂະໜາດ)',th:'รายละเอียดลูกค้า (สี, ขนาด)',en:'Customer details (colors, sizes)'})" rows="3" maxlength="2000" :disabled="busy" hide-details/>
+      <small v-if="!valid" role="status">{{l({lo:'ຊື່ 1–120, ລາຄາສູງສຸດ 80, ລາຍລະອຽດສູງສຸດ 1,000 ໂຕອັກສອນ',th:'ชื่อ 1–120, ราคาไม่เกิน 80, รายละเอียดไม่เกิน 1,000 ตัวอักษร',en:'Name 1–120, price up to 80, details up to 1,000 characters'})}}</small>
       <v-checkbox v-if="state.candidateImage" :model-value="!!form.imageUrl" :label="l({lo:'ສະແດງຮູບສິນຄ້າ',th:'แสดงรูปสินค้า',en:'Include product image'})" hide-details :disabled="busy" @update:model-value="form.imageUrl=$event?state?.candidateImage||'':''"/>
       <h3>{{l({lo:'ຕົວຢ່າງທີ່ລູກຄ້າເຫັນ',th:'ตัวอย่างที่ลูกค้าเห็น',en:'Customer preview'})}}</h3>
       <ProductShareCard :details="form"/>

@@ -122,7 +122,7 @@ func (s *ProductShares) Publish(ctx context.Context, a, p string, in ProductShar
 	in.Title = strings.TrimSpace(in.Title)
 	in.PriceText = strings.TrimSpace(in.PriceText)
 	in.Description = strings.TrimSpace(in.Description)
-	if in.Title == "" || len(in.Title) > 120 || len(in.PriceText) > 80 || len(in.Description) > 1000 || !utf8.ValidString(in.Title+in.PriceText+in.Description) {
+	if in.Title == "" || utf8.RuneCountInString(in.Title) > 120 || utf8.RuneCountInString(in.PriceText) > 80 || utf8.RuneCountInString(in.Description) > 1000 || !utf8.ValidString(in.Title+in.PriceText+in.Description) {
 		return state, ErrShareInvalid
 	}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

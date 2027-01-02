@@ -58,7 +58,17 @@ func TestProductShareDB(t *testing.T) {
 	if _, e = s.State(ctx, other, p); !errors.Is(e, ErrShareUnavailable) {
 		t.Fatal("foreign read", e)
 	}
-	in := ProductShareInput{Title: "Customer approved shirt", PriceText: "110,000 LAK", Description: "Black L"}
+	in := ProductShareInput{Title: "ສິນຄ້າທົດລອງ ແພັກດີ ສີຟ້າ ຂະໜາດກາງ ຄຸນນະພາບດີ ສຳລັບລູກຄ້າ", PriceText: "110,000 ກີບ", Description: strings.TrimSpace(strings.Repeat("ສິນຄ້າດີ ", 80))}
+	tooLong := in
+	tooLong.Title = strings.Repeat("ກ", 121)
+	if _, e = s.Publish(ctx, a, p, tooLong); !errors.Is(e, ErrShareInvalid) {
+		t.Fatal("overlong unicode title accepted", e)
+	}
+	tooLong = in
+	tooLong.Description = strings.Repeat("ກ", 1001)
+	if _, e = s.Publish(ctx, a, p, tooLong); !errors.Is(e, ErrShareInvalid) {
+		t.Fatal("overlong unicode description accepted", e)
+	}
 	if _, e = s.Publish(ctx, other, p, in); !errors.Is(e, ErrShareUnavailable) {
 		t.Fatal("foreign publish", e)
 	}
