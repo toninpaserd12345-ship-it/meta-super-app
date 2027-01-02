@@ -190,6 +190,7 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 		Platform          string `json:"platform"`
 		ClientMessageID   string `json:"client_message_id"`
 		ReplySetAttemptID string `json:"reply_set_attempt_id"`
+		ClientActionID    string `json:"client_action_id"`
 	}
 	if err := c.Bind().JSON(&body); err != nil {
 		return fail(c, fiber.StatusBadRequest, "invalid_request", err.Error())
@@ -199,6 +200,13 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 		return fail(c, 400, "invalid_message_id", "A queued message must be plain text.")
 	}
 
+	actionID := strings.TrimSpace(body.ClientActionID)
+	if actionID != "" {
+		id, err := uuid.Parse(actionID)
+		if err != nil || id.String() != actionID || body.ClientMessageID != "" || body.ReplySetAttemptID != "" || body.ReplySetID != "" || body.MediaURL != "" || body.MediaType != "" || (body.MediaID == "" && body.ButtonURL == "") {
+			return fail(c, 400, "invalid_chat_action", "Choose one saved media item or a native link button.")
+		}
+	}
 	attemptID := strings.TrimSpace(body.ReplySetAttemptID)
 	if attemptID != "" {
 		id, err := uuid.Parse(attemptID)
@@ -241,6 +249,32 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 		defer cancel()
 		return h.Stream.PersistConfirmedOutbound(ctx, event)
 	}
+	// A new client UUID must not bypass an in-flight or ambiguous identical
+	// action. The durable reply-attempt repository hashes the target and
+	// serializes the short guard; the reserved namespace cannot be a Reply Set ID.
+	claimAction := func(parts ...string) (bool, error) {
+		if actionID == "" {
+			actionID = uuid.NewString()
+		}
+		scope, err := json.Marshal(parts)
+		if err != nil {
+			return false, fail(c, 400, "invalid_chat_action", "Invalid send action.")
+		}
+		claimed, err := h.Stream.ClaimReplySet(c.Context(), accountID, body.PageID, body.RecipientID, "manual-chat-action:"+string(scope), actionID)
+		if err != nil {
+			return false, fail(c, 503, "outbox_unavailable", "Message queue unavailable. Nothing was sent.")
+		}
+		if !claimed {
+			return false, fail(c, 409, "message_already_attempted", "This action was already attempted. Check the chat before another send.")
+		}
+		return true, nil
+	}
+	actionMID := func() string {
+		if actionID != "" {
+			return "packdee-action:" + actionID
+		}
+		return ""
+	}
 	if body.ButtonURL != "" || body.ButtonTitle != "" {
 		target, err := url.Parse(body.ButtonURL)
 		if err != nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil || len(body.ButtonURL) > 2048 || strings.ContainsAny(body.ButtonURL, "\r\n\x00") ||
@@ -255,18 +289,22 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 		if !allowed {
 			return fail(c, 400, "chat_window_closed", "A recent customer message is required on this channel.")
 		}
+		if ok, e := claimAction("button", body.Platform, body.Message, body.ButtonURL); !ok {
+			return e
+		}
 		providerMID, err := h.meta.SendNativeLinkButtonReceipt(c.Context(), accountID, body.PageID, body.RecipientID, body.Platform, body.Message, body.ButtonTitle, body.ButtonURL)
 		if err != nil {
 			return fail(c, 502, "button_unconfirmed", "Button not confirmed. Check the customer chat before sending again.")
 		}
-		if _, err := recordConfirmed(usecase.ChatEvent{AccountID: accountID, PageID: body.PageID, SenderID: body.RecipientID, Message: body.Message, ProviderMID: providerMID, Type: "text", Timestamp: fmt.Sprintf("%d", time.Now().UnixMilli()), Platform: "system"}); err != nil {
+		confirmed, err := recordConfirmed(usecase.ChatEvent{AccountID: accountID, PageID: body.PageID, SenderID: body.RecipientID, Message: body.Message, MID: actionMID(), ProviderMID: providerMID, Type: "text", Timestamp: fmt.Sprintf("%d", time.Now().UnixMilli()), Platform: "system"})
+		if err != nil {
 			return fail(c, 502, "chat_record_unconfirmed", "Provider accepted the message but local recording is unconfirmed. Check the customer chat before sending again.")
 		}
-		return c.JSON(fiber.Map{"status": "success", "button_sent": true})
+		return c.JSON(fiber.Map{"status": "success", "button_sent": true, "message_event": confirmed})
 	}
 
 	if body.MediaID != "" {
-		if strings.TrimSpace(body.MediaURL) != "" || strings.TrimSpace(body.ReplySetID) != "" || strings.TrimSpace(body.Message) != "" {
+		if strings.TrimSpace(body.MediaURL) != "" || strings.TrimSpace(body.MediaType) != "" || strings.TrimSpace(body.ReplySetID) != "" || strings.TrimSpace(body.Message) != "" || body.ButtonTitle != "" || body.ButtonURL != "" || body.ReplySetAttemptID != "" {
 			return fail(c, 400, "invalid_media", "Choose one saved media item.")
 		}
 		item, e := h.ChatMedia.Get(c.Context(), accountID, body.MediaID)
@@ -398,6 +436,11 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 		} else if mType == "" {
 			mType = "image"
 		}
+		if body.MediaID != "" {
+			if ok, e := claimAction("media", body.MediaID); !ok {
+				return e
+			}
+		}
 		providerMID, err := h.meta.SendMediaReceipt(c.Context(), accountID, body.PageID, body.RecipientID, mType, body.MediaURL)
 		if err != nil {
 			return fail(c, fiber.StatusBadGateway, "send_unconfirmed", "Message not confirmed. Check the customer chat before sending again.")
@@ -405,10 +448,11 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 		if body.MediaID != "" {
 			h.ChatMedia.Touch(c.Context(), accountID, body.MediaID)
 		}
-		if _, err := recordConfirmed(usecase.ChatEvent{AccountID: accountID, PageID: body.PageID, SenderID: body.RecipientID, Message: body.MediaURL, ProviderMID: providerMID, Type: mType, Timestamp: fmt.Sprintf("%d", time.Now().UnixMilli()), Platform: "system"}); err != nil {
+		confirmed, err := recordConfirmed(usecase.ChatEvent{AccountID: accountID, PageID: body.PageID, SenderID: body.RecipientID, Message: body.MediaURL, MID: actionMID(), ProviderMID: providerMID, Type: mType, Timestamp: fmt.Sprintf("%d", time.Now().UnixMilli()), Platform: "system"})
+		if err != nil {
 			return fail(c, 502, "chat_record_unconfirmed", "Provider accepted the message but local recording is unconfirmed. Check the customer chat before sending again.")
 		}
-		return c.JSON(fiber.Map{"status": "success"})
+		return c.JSON(fiber.Map{"status": "success", "message_event": confirmed})
 	}
 
 	if strings.TrimSpace(body.Message) == "" || strings.TrimSpace(body.RecipientID) == "" {

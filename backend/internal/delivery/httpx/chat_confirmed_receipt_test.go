@@ -5,9 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -249,5 +252,130 @@ func TestChatHTTPAttachesEchoFirstReceipt(t *testing.T) {
 	rows, e := repo.GetRecentMessages(context.Background(), account, 10)
 	if e != nil || len(rows) != 1 {
 		t.Fatalf("duplicate persisted: %d %v", len(rows), e)
+	}
+}
+
+type actionReceiptFixture struct{ confirmedChatFixture }
+
+func (f *actionReceiptFixture) SendMediaReceipt(ctx context.Context, a, p, r, kind, media string) (string, error) {
+	if err := f.SendMessage(ctx, a, p, r, media); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("synthetic-media-%d", f.calls), nil
+}
+func (f *actionReceiptFixture) SendLinkButtonReceipt(ctx context.Context, a, p, r, platform, text, title, link string) (string, error) {
+	if err := f.SendMessage(ctx, a, p, r, text); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("synthetic-button-%d", f.calls), nil
+}
+
+func TestChatHTTPActionReceiptAndGuard(t *testing.T) {
+	sock := os.Getenv("PACKDEE_TEST_SOCKET")
+	if sock == "" {
+		t.Skip("disposable PostgreSQL required")
+	}
+	db, e := gorm.Open(postgres.Open("host="+sock+" dbname=postgres sslmode=disable"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = db.AutoMigrate(&database.ChatMessageModel{}, &database.MetaWebhookEventModel{}, &database.ChatMediaAsset{}); e != nil {
+		t.Fatal(e)
+	}
+	account := uuid.NewString()
+	fixture := &actionReceiptFixture{}
+	repo := repository.NewGormChat(db)
+	asset := database.ChatMediaAsset{ID: uuid.NewString(), AccountID: account, CreatedBy: uuid.NewString(), SHA256: strings.Repeat("a", 64), Name: "QA.png", Kind: "image", ObjectKey: "https://example.invalid/qa.png", Size: 100}
+	if e = db.Create(&asset).Error; e != nil {
+		t.Fatal(e)
+	}
+	for _, recipient := range []string{"button-customer", "another-button", "failed-button"} {
+		e = repo.SaveMessage(context.Background(), usecase.ChatEvent{AccountID: account, PageID: "qa-page", SenderID: recipient, Inbound: true, MID: "inbound-" + recipient, Platform: "facebook", Type: "text", Message: "synthetic inquiry", Timestamp: fmt.Sprint(time.Now().Add(-time.Minute).UnixMilli())})
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	h := &Handler{meta: usecase.NewMeta(fixture), Stream: usecase.NewChatStream(repo), ChatMedia: usecase.NewChatMedia(db, usecase.NewStorageUseCase(nil))}
+	app := fiber.New()
+	app.Post("/chat/send", func(c fiber.Ctx) error { c.Locals("accountID", account); return h.sendChatMessage(c) })
+	post := func(payload map[string]string, want int) usecase.ChatEvent {
+		t.Helper()
+		body, _ := json.Marshal(payload)
+		req := httptest.NewRequest("POST", "/chat/send", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var out struct {
+			Event usecase.ChatEvent `json:"message_event"`
+			Error any               `json:"error"`
+		}
+		if err = json.NewDecoder(res.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode != want {
+			t.Fatalf("status=%d want=%d error=%v", res.StatusCode, want, out.Error)
+		}
+		return out.Event
+	}
+	media := map[string]string{"page_id": "qa-page", "recipient_id": "media-customer", "media_id": asset.ID, "client_action_id": uuid.NewString()}
+	first := post(media, 200)
+	if first.MID != "packdee-action:"+media["client_action_id"] || first.ProviderMID != "synthetic-media-1" || first.Type != "image" || first.Message != asset.ObjectKey || first.SeqID == 0 {
+		t.Fatalf("bad media receipt: %+v", first)
+	}
+	post(media, 409)
+	media["client_action_id"] = uuid.NewString()
+	post(media, 409)
+	media["recipient_id"] = "another-media"
+	media["client_action_id"] = uuid.NewString()
+	post(media, 200)
+	media["recipient_id"] = "failed-media"
+	media["client_action_id"] = uuid.NewString()
+	fixture.fail = true
+	post(media, 502)
+	fixture.fail = false
+	media["client_action_id"] = uuid.NewString()
+	post(media, 409)
+	media["recipient_id"] = "foreign-asset"
+	media["media_id"] = uuid.NewString()
+	media["client_action_id"] = uuid.NewString()
+	post(media, 404)
+
+	button := map[string]string{"page_id": "qa-page", "recipient_id": "button-customer", "platform": "facebook", "message": "QA https://example.invalid/a", "button_url": "https://example.invalid/a", "button_title": "Open", "client_action_id": uuid.NewString()}
+	ack := post(button, 200)
+	if ack.MID != "packdee-action:"+button["client_action_id"] || ack.ProviderMID != "synthetic-button-4" || ack.SeqID == 0 || ack.Message != button["message"] {
+		t.Fatalf("bad button receipt %+v", ack)
+	}
+	post(button, 409)
+	button["client_action_id"] = uuid.NewString()
+	post(button, 409)
+	button["recipient_id"] = "another-button"
+	button["client_action_id"] = uuid.NewString()
+	post(button, 200)
+	button["recipient_id"] = "failed-button"
+	button["client_action_id"] = uuid.NewString()
+	fixture.fail = true
+	post(button, 502)
+	fixture.fail = false
+	button["client_action_id"] = uuid.NewString()
+	post(button, 409)
+	invalid := map[string]string{"page_id": "qa-page", "recipient_id": "test", "message": "text", "client_action_id": uuid.NewString()}
+	post(invalid, 400)
+	invalid["media_url"] = "https://example.invalid/raw.png"
+	post(invalid, 400)
+	if fixture.calls != 6 {
+		t.Fatalf("provider calls=%d want=6", fixture.calls)
+	}
+	var count int64
+	if e = db.Model(&database.ChatMessageModel{}).Where("account_id=? AND inbound=false", account).Count(&count).Error; e != nil || count != 4 {
+		t.Fatalf("confirmed action rows=%d err=%v", count, e)
+	}
+	// Plain message replay cannot read the action receipt.
+	replay := first
+	replay.MID = first.MID
+	if _, found, e := repo.FindConfirmedOutbound(context.Background(), replay); e != nil || found {
+		t.Fatalf("plain replay matched action")
 	}
 }

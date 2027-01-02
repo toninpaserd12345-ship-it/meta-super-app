@@ -62,3 +62,35 @@ const replyQueue=liveChat.split('function queueReplySet(')[1].split('const media
 assert.doesNotMatch(replyQueue,/fetchHistoryAndLeads|sending\.value/)
 assert.match(replyQueue,/mergeMessages\(res\.message_events/)
 console.log('PASS independent customer sends and direct reply-set action')
+
+
+// Both native button and saved media share the same independent per-customer
+// queue; the library closes after enqueue and the composer remains enabled.
+const actionSource=liveChat.slice(liveChat.indexOf('function queueChatAction('),liveChat.indexOf('function sendNativeButton(')).replace('import.meta.client','true')
+const {ref}=await import('vue')
+const {randomUUID}=await import('node:crypto')
+const actionQueue=composer.createConversationSendQueue()
+const outbox=ref([]),guards=ref({}),acknowledged=[],requests=[]
+let releaseAction
+const slowAction=new Promise(resolve=>{releaseAction=resolve})
+const mock={canReply:ref(true),activeAccount:ref({id:'shop'}),user:ref({id:'actor'}),pendingOutbox:outbox,actionAttempts:guards,chatActionBlocked:key=>!!guards.value[key],crypto:{randomUUID},loadError:ref(''),sendSuccessNotice:ref(''),scrollToBottom:()=>{},queueConversationSend:actionQueue,setTimeout:()=>{},mergeMessages:events=>acknowledged.push(...events),$fetch:async(path,opts)=>{
+  assert.equal(path,'/api/proxy/api/v1/chat/send');assert.equal(opts.retry,0);assert.equal(opts.headers['X-Packdee-Workspace'],'shop')
+  requests.push(opts.body)
+  if(opts.body.recipient_id==='a')await slowAction
+  if(opts.body.recipient_id==='c')throw {statusCode:502}
+  return {status:'success',button_sent:!!opts.body.button_url,message_event:{mid:'packdee-action:'+opts.body.client_action_id,page_id:opts.body.page_id,sender_id:opts.body.recipient_id}}
+}}
+const queueAction=Function(...Object.keys(mock),ts.transpile(actionSource,{target:ts.ScriptTarget.ES2022})+';return queueChatAction')(...Object.values(mock))
+const target=recipient=>({workspace:'shop',actor:'actor',conversation:recipient,pageId:'page',recipientId:recipient})
+assert.equal(queueAction(target('a'),'a:button',{message:'https://example.invalid/a',button_url:'https://example.invalid/a',button_title:'Open Link'},'text','https://example.invalid/a'),true)
+assert.equal(queueAction(target('a'),'a:button',{message:'https://example.invalid/a',button_url:'https://example.invalid/a'},'text','https://example.invalid/a'),false)
+assert.equal(queueAction(target('b'),'b:media',{media_id:'asset'},'image','https://example.invalid/asset.png'),true)
+await new Promise(resolve=>setImmediate(resolve))
+assert.equal(requests.length,2);assert.equal(acknowledged.length,1);assert.equal(outbox.value.length,1);assert.equal(outbox.value[0].sender_id,'a')
+assert.equal(requests[1].media_id,'asset');assert.ok(requests[1].client_action_id)
+releaseAction();await new Promise(resolve=>setImmediate(resolve));assert.equal(acknowledged.length,2);assert.equal(outbox.value.length,0)
+assert.equal(queueAction(target('c'),'c:media',{media_id:'asset'},'image','https://example.invalid/asset.png'),true)
+await new Promise(resolve=>setImmediate(resolve));assert.equal(outbox.value[0].localState,'unknown');assert.equal(requests.length,3)
+assert.equal(queueAction(target('c'),'c:media',{media_id:'asset'},'image','https://example.invalid/asset.png'),false)
+assert.doesNotMatch(actionSource,/fetchHistoryAndLeads|sending\.value/)
+console.log('PASS native link and saved media queues share per-customer ordering, immediate pending display, confirmed merge and duplicate guard')

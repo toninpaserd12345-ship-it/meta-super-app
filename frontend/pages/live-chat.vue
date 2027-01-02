@@ -133,7 +133,7 @@ const findExactReplyCode=(value:string)=>{
 }
 function submitComposer(){
   const text=inputMessage.value.trim()
-  if(!canReply.value||!text||sending.value)return
+  if(!canReply.value||!text)return
   const code=findExactReplyCode(text)
   if(code){selectCode(code,true);return}
   queuePlainMessage(text)
@@ -178,7 +178,7 @@ function focusComposer() {
   try{input.focus({preventScroll:true})}catch{input.focus()}
 }
 function sendComposerMessage(){
-  if(import.meta.client&&window.innerWidth<=640&&!sending.value&&inputMessage.value.trim())focusComposer()
+  if(import.meta.client&&window.innerWidth<=640&&inputMessage.value.trim())focusComposer()
   submitComposer()
 }
 function onComposerEnter(event:KeyboardEvent){
@@ -188,7 +188,6 @@ function onComposerEnter(event:KeyboardEvent){
 }
 
 const evtSource = ref<EventSource | null>(null)
-const sending = ref(false)
 const loadError = ref('')
 const { locale, l } = useLocale()
 const {mobile:mobileInbox}=useDisplay({mobileBreakpoint:641})
@@ -1293,26 +1292,58 @@ const nativeLink = computed(() => {
   if(Array.from(message).length>640)return undefined
   return singleNativeChatLink(message)
 })
-const uncertainButton=ref('')
-const currentButtonKey=computed(()=>JSON.stringify([activeAccount.value?.id,activeSender.value,inputMessage.value.trim()]))
-async function sendNativeButton(){
-  const link=nativeLink.value, channel=activeSenderSummary.value, workspace=activeAccount.value?.id, key=activeSender.value
-  const message=inputMessage.value.trim(), attempt=currentButtonKey.value
-  if(!canReply.value||sending.value||!link||!workspace||!key||!channel?.pageId||!channel.senderId||!['facebook','whatsapp'].includes(channel.platform)||uncertainButton.value===attempt)return
-  sending.value=true;loadError.value='';sendSuccessNotice.value=''
-  const same=()=>workspace===activeAccount.value?.id&&key===activeSender.value
-  try{
-    const result=await $fetch<{button_sent?:boolean}>('/api/proxy/api/v1/chat/send',{method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace},body:{page_id:channel.pageId,recipient_id:channel.senderId,platform:channel.platform,message,button_url:link.url,button_title:l({lo:'ເປີດ Link',th:'เปิด Link',en:'Open Link'})}})
-    if(!result.button_sent)throw Error('Button result unconfirmed')
-    if(!same())return
+const actionAttempts=ref<Record<string,number>>({})
+const actionGuardKey=(workspace:string|undefined,conversation:string|null,kind:string,signature:string)=>JSON.stringify([workspace,conversation,kind,signature])
+const currentButtonKey=computed(()=>actionGuardKey(activeAccount.value?.id,activeSender.value,'button',inputMessage.value.trim()))
+const chatActionBlocked=(key:string)=>!!actionAttempts.value[key]
+type ChatActionBody={message?:string;button_url?:string;button_title?:string;platform?:string;media_id?:string}
+type ChatActionScope={workspace:string;actor:string;conversation:string;pageId:string;recipientId:string}
+function queueChatAction(scope:ChatActionScope,guard:string,body:ChatActionBody,kind:string,preview:string){
+  const {workspace,actor,conversation,pageId,recipientId}=scope
+  if(!canReply.value||!import.meta.client||!workspace||!actor||!conversation||!pageId||!recipientId||chatActionBlocked(guard))return false
+  if(pendingOutbox.value.filter(x=>x.workspace===workspace&&x.actor===actor&&x.localState==='pending').length>=50)return false
+  const clientID=crypto.randomUUID(),mid='packdee-action:'+clientID
+  const pending:PendingChat={id:mid,mid,inbound:false,workspace,actor,conversation,page_id:pageId,sender_id:recipientId,platform:'system',type:kind,timestamp:String(Date.now()),message:preview,localState:'pending'}
+  actionAttempts.value={...actionAttempts.value,[guard]:Infinity}
+  pendingOutbox.value=[...pendingOutbox.value,pending]
+  loadError.value='';sendSuccessNotice.value=''
+  scrollToBottom()
+  const sameAccount=()=>workspace===activeAccount.value?.id&&actor===String(user.value?.id||'')
+  const setState=(state:'unknown'|'failed')=>{pendingOutbox.value=pendingOutbox.value.map(x=>x.mid===mid?{...x,localState:state}:x)}
+  queueConversationSend(JSON.stringify([workspace,conversation]),async()=>{
+    try{
+      if(!sameAccount()||!canReply.value){setState('failed');return}
+      const res=await $fetch<{status:string;button_sent?:boolean;message_event?:ChatMessage}>('/api/proxy/api/v1/chat/send',{
+        method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace},
+        body:{page_id:pageId,recipient_id:recipientId,...body,client_action_id:clientID}
+      })
+      if(!sameAccount()){setState('unknown');return}
+      const ack=res.message_event
+      if(res.status!=='success'||(body.button_url&&!res.button_sent)||!ack||ack.mid!==mid||ack.page_id!==pageId||ack.sender_id!==recipientId){setState('unknown');return}
+      mergeMessages([ack])
+      pendingOutbox.value=pendingOutbox.value.filter(x=>x.mid!==mid)
+    }catch(error:any){
+      const status=Number(error?.statusCode||error?.response?.status||0)
+      setState(status>=400&&status<500&&status!==409?'failed':'unknown')
+    }finally{
+      // Keep identical taps blocked through the provider attempt and the
+      // durable server guard window; never automatically resend ambiguity.
+      const expiry=Date.now()+120000
+      actionAttempts.value={...actionAttempts.value,[guard]:expiry}
+      setTimeout(()=>{if(actionAttempts.value[guard]===expiry){const next={...actionAttempts.value};delete next[guard];actionAttempts.value=next}},120000)
+    }
+  })
+  return true
+}
+function sendNativeButton(){
+  const link=nativeLink.value,channel=activeSenderSummary.value,workspace=activeAccount.value?.id,conversation=activeSender.value,actor=String(user.value?.id||'')
+  const message=inputMessage.value.trim(),guard=currentButtonKey.value
+  if(!canReply.value||!link||!workspace||!actor||!conversation||!channel?.pageId||!channel.senderId||!['facebook','whatsapp'].includes(channel.platform)||chatActionBlocked(guard))return
+  if(queueChatAction({workspace,actor,conversation,pageId:channel.pageId,recipientId:channel.senderId},guard,{platform:channel.platform,message,button_url:link.url,button_title:l({lo:'ເປີດ Link',th:'เปิด Link',en:'Open Link'})},'text',message)){
+    // Clear only the draft that was enqueued. Another conversation is free
+    // to type and send immediately, before this provider confirms.
     if(inputMessage.value.trim()===message)inputMessage.value=''
-    sendSuccessNotice.value=l({lo:'ສົ່ງ Button ແລ້ວ',th:'ส่งปุ่มแล้ว',en:'Button sent'})
-    await fetchHistoryAndLeads(true); scrollToBottom()
-  }catch(error:any){
-    const status=error?.statusCode||error?.response?.status
-    if(!status||status>=500)uncertainButton.value=attempt
-    if(same())loadError.value=status===400?l({lo:'ກວດ Link ແລະຂໍ້ຄວາມລ່າສຸດຂອງລູກຄ້າ',th:'ตรวจลิงก์และข้อความล่าสุดจากลูกค้า',en:'Check the link and recent customer message'}):l({lo:'ຍັງບໍ່ຢືນຢັນການສົ່ງ. ກວດແຊັດກ່ອນສົ່ງອີກ.',th:'ยังไม่ยืนยันการส่ง ตรวจแชตก่อนส่งอีกครั้ง',en:'Button not confirmed. Check the chat before sending again.'})
-  }finally{sending.value=false}
+  }
 }
 
 function queueReplySet(item:ReplyCodeItem,clearTypedCode=false){
@@ -1365,13 +1396,16 @@ const openLightbox = (url: string, type: 'image' | 'video' = 'image') => {
 
 const triggerMediaPick=()=>{if(!canReply.value||!activeSender.value||!activeAccount.value?.id)return;mediaLibraryWorkspace.value=activeAccount.value.id;mediaLibraryChat.value=activeSender.value;mediaLibraryOpen.value=true}
 watch([activeSender,()=>activeAccount.value?.id],()=>{mediaLibraryOpen.value=false})
-async function sendSavedMedia(id:string){const channel=activeSenderSummary.value;const workspace=mediaLibraryWorkspace.value,key=mediaLibraryChat.value;if(!canReply.value||!workspace||workspace!==activeAccount.value?.id||key!==activeSender.value||!channel?.pageId||!channel.senderId||channel.platform==='unknown')throw new Error('Conversation changed')
- await $fetch('/api/proxy/api/v1/chat/send',{method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace},body:{page_id:channel.pageId,recipient_id:channel.senderId,media_id:id}})
- if(workspace===activeAccount.value?.id&&key===activeSender.value){sendSuccessNotice.value=l({lo:'ສົ່ງໄຟລ໌ສຳເລັດ',th:'ส่งไฟล์สำเร็จ',en:'Media sent.'});setTimeout(()=>{sendSuccessNotice.value=''},4000);await fetchHistoryAndLeads(true);scrollToBottom()}}
+async function sendSavedMedia(id:string,asset:{id:string;kind:'image'|'video'|'audio';url:string}){
+  const channel=activeSenderSummary.value,workspace=mediaLibraryWorkspace.value,conversation=mediaLibraryChat.value,actor=String(user.value?.id||'')
+  if(!canReply.value||!workspace||!actor||workspace!==activeAccount.value?.id||conversation!==activeSender.value||!channel?.pageId||!channel.senderId||channel.platform==='unknown'||asset?.id!==id||!asset.url||!['image','video','audio'].includes(asset.kind))throw new Error('Conversation changed')
+  const guard=actionGuardKey(workspace,conversation,'media',id)
+  if(!queueChatAction({workspace,actor,conversation,pageId:channel.pageId,recipientId:channel.senderId},guard,{media_id:id},asset.kind,asset.url))throw new Error('Action already queued')
+}
 
 let reconnectTimeout: any = null
 
-const messageKey = (msg: ChatMessage) => msg.provider_mid?JSON.stringify([msg.page_id,msg.sender_id,msg.provider_mid]):msg.mid&&(msg.inbound===true||msg.mid.startsWith('packdee-outbox:'))?JSON.stringify([msg.page_id,msg.sender_id,msg.platform,msg.mid]): msg.seq_id&&msg.platform==='system'?JSON.stringify([msg.page_id,msg.sender_id,msg.seq_id]): `${msg.page_id}|${msg.sender_id}|${msg.platform}|${msg.timestamp}|${msg.type}|${msg.message}`
+const messageKey = (msg: ChatMessage) => msg.provider_mid?JSON.stringify([msg.page_id,msg.sender_id,msg.provider_mid]):msg.mid&&(msg.inbound===true||(msg.mid.startsWith('packdee-outbox:')||msg.mid.startsWith('packdee-action:')))?JSON.stringify([msg.page_id,msg.sender_id,msg.platform,msg.mid]): msg.seq_id&&msg.platform==='system'?JSON.stringify([msg.page_id,msg.sender_id,msg.seq_id]): `${msg.page_id}|${msg.sender_id}|${msg.platform}|${msg.timestamp}|${msg.type}|${msg.message}`
 const mergeMessages = (items: ChatMessage[]) => {
   const viewport=messagesContainer.value
   const nearBottom=!viewport||viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight<100
@@ -1394,7 +1428,7 @@ const mergeMessages = (items: ChatMessage[]) => {
     })
   }
   conversations.value = next
-  const acknowledged=new Set(items.filter(x=>x.mid?.startsWith('packdee-outbox:')).map(x=>x.mid))
+  const acknowledged=new Set(items.filter(x=>(x.mid?.startsWith('packdee-outbox:')||x.mid?.startsWith('packdee-action:'))).map(x=>x.mid))
   if(acknowledged.size)pendingOutbox.value=pendingOutbox.value.filter(x=>!acknowledged.has(x.mid))
   if(activeSender.value&&!allConversationsList.value.some(c=>c.key===activeSender.value)){
     const raw=activeSender.value
@@ -1921,7 +1955,7 @@ const formatTime = (ts: string) => {
 
         <div v-if="canReply && nativeLink && ['facebook','whatsapp'].includes(activeSenderSummary?.platform||'')" class="native-link-preview">
           <span><v-icon icon="mdi-link-variant" size="18"/> {{ nativeLink.host }}</span>
-          <button type="button" :disabled="sending||uncertainButton===currentButtonKey" @click="sendNativeButton">{{l({lo:'ສົ່ງເປັນ Button',th:'ส่งเป็นปุ่ม',en:'Send as button'})}}</button>
+          <button type="button" :disabled="chatActionBlocked(currentButtonKey)" @click="sendNativeButton">{{l({lo:'ສົ່ງເປັນ Button',th:'ส่งเป็นปุ่ม',en:'Send as button'})}}</button>
         </div>
         <div v-if="canReply" class="chat-input">
           <div v-if="loadError" class="chat-error">{{loadError}}</div>
@@ -1935,7 +1969,7 @@ const formatTime = (ts: string) => {
               <v-list density="comfortable" min-width="210">
                 <v-list-item prepend-icon="mdi-lightning-bolt" :title="l({lo:'ຊຸດຂໍ້ຄວາມ / ໂຄ້ດ',th:'ชุดข้อความ / โค้ด',en:'Reply sets and codes'})" @click="replySetsDialog = true"/>
                 <v-list-item prepend-icon="mdi-chat-quote-outline" :title="l({lo:'ຕອບດ່ວນ',th:'ตอบด่วน',en:'Quick replies'})" @click="cannedPhrasesDialog = true"/>
-                <v-list-item prepend-icon="mdi-paperclip" :title="l({lo:'ໄຟລ໌ ແລະ ຮູບພາບ',th:'ไฟล์และรูปภาพ',en:'Files and images'})" :disabled="sending" @click="triggerMediaPick"/>
+                <v-list-item prepend-icon="mdi-paperclip" :title="l({lo:'ໄຟລ໌ ແລະ ຮູບພາບ',th:'ไฟล์และรูปภาพ',en:'Files and images'})" @click="triggerMediaPick"/>
               </v-list>
             </v-menu>
           </div>
@@ -1960,7 +1994,6 @@ const formatTime = (ts: string) => {
           <button
             type="button"
             class="quick-reply-btn attach-btn"
-            :disabled="sending"
             @click="triggerMediaPick"
             :title="l({ lo: 'ອັບໂຫລດໄຟລ໌ ສຽງ / ວິດີໂອ / ຮູບພາບ ຂຶ້ນ Cloudflare R2', th: 'อัปโหลดไฟล์ เสียง / วิดีโอ / รูปภาพ ขึ้น Cloudflare R2', en: 'Attach Audio / Video / Image to Cloudflare R2' })"
           >
@@ -1983,9 +2016,8 @@ const formatTime = (ts: string) => {
               en: 'Message'
             })"
           ></textarea>
-          <button class="message-send-btn" type="button" :aria-label="l({lo:'ສົ່ງຂໍ້ຄວາມ',th:'ส่งข้อความ',en:'Send message'})" :disabled="sending||!inputMessage.trim()" @mousedown.prevent @click="sendComposerMessage">
-            <v-progress-circular v-if="sending" indeterminate size="18" width="2"/>
-            <v-icon v-else icon="mdi-send"/>
+          <button class="message-send-btn" type="button" :aria-label="l({lo:'ສົ່ງຂໍ້ຄວາມ',th:'ส่งข้อความ',en:'Send message'})" :disabled="!inputMessage.trim()" @mousedown.prevent @click="sendComposerMessage">
+            <v-icon icon="mdi-send"/>
           </button>
         </div>
         <p v-else class="chat-error" role="status">{{l({lo:'ສິດເບິ່ງ Chat ເທົ່ານັ້ນ',th:'สิทธิ์ดูแชทเท่านั้น',en:'Read-only chat access'})}}</p>

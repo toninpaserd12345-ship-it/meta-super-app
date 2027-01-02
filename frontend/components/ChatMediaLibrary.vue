@@ -2,7 +2,7 @@
 import {onBeforeRouteLeave,onBeforeRouteUpdate} from 'vue-router'
 import {normalizeMediaFile} from '~/composables/useMediaUpload'
 interface Media {id:string;name:string;kind:'image'|'video'|'audio';url:string;size:number}
-const props=defineProps<{workspace:string;send?:(id:string)=>Promise<void>;choose?:(asset:Media)=>Promise<void>|void;kind?:Media['kind']}>()
+const props=defineProps<{workspace:string;send?:(id:string,asset:Media)=>Promise<void>;choose?:(asset:Media)=>Promise<void>|void;kind?:Media['kind']}>()
 const open=defineModel<boolean>({required:true})
 const {activeAccount}=useAuth();const {l}=useLocale()
 const items=ref<Media[]>([]),selected=ref<Media>(),search=ref(''),offset=ref(0),more=ref(false),loading=ref(false),uploading=ref(false),sending=ref(false),notice=ref(''),error=ref(''),picker=ref<HTMLInputElement>()
@@ -35,7 +35,7 @@ async function send(){
  sending.value=true;error.value=''
  try{
    if(props.choose)await props.choose(selected.value)
-   else if(props.send)await props.send(selected.value.id)
+   else if(props.send)await props.send(selected.value.id,selected.value)
    else throw new Error('No media action')
    open.value=false
  }catch{

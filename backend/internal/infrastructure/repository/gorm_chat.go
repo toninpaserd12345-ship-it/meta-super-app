@@ -114,6 +114,19 @@ func (r *GormChat) FindConfirmedOutbound(ctx context.Context, msg usecase.ChatEv
 	return msg, true, nil
 }
 
+// Action receipts are a different namespace from plain messages. A replay
+// of a plain message may never claim an action receipt.
+func validManualChatMID(mid string) bool {
+	for _, prefix := range []string{"packdee-outbox:", "packdee-action:"} {
+		if strings.HasPrefix(mid, prefix) {
+			raw := strings.TrimPrefix(mid, prefix)
+			id, err := uuid.Parse(raw)
+			return err == nil && id.String() == raw
+		}
+	}
+	return false
+}
+
 func (r *GormChat) SaveConfirmedOutbound(ctx context.Context, msg usecase.ChatEvent) (usecase.ChatEvent, bool, error) {
 	if msg.Inbound || msg.Platform != "system" || msg.AccountID == "" || msg.PageID == "" || msg.SenderID == "" || msg.Type == "" || msg.Message == "" {
 		return msg, false, errors.New("invalid confirmed outbound scope")
@@ -123,7 +136,7 @@ func (r *GormChat) SaveConfirmedOutbound(ctx context.Context, msg usecase.ChatEv
 	}
 	id := uuid.NewString()
 	if msg.MID != "" {
-		if _, err := uuid.Parse(strings.TrimPrefix(msg.MID, "packdee-outbox:")); !strings.HasPrefix(msg.MID, "packdee-outbox:") || err != nil {
+		if !validManualChatMID(msg.MID) {
 			return msg, false, errors.New("invalid manual client receipt")
 		}
 		if found, ok, err := r.FindConfirmedOutbound(ctx, msg); err != nil || ok {
@@ -154,7 +167,7 @@ func (r *GormChat) saveProviderConfirmed(ctx context.Context, msg usecase.ChatEv
 		return msg, false, errors.New("invalid provider receipt")
 	}
 	if msg.MID != "" {
-		if _, err := uuid.Parse(strings.TrimPrefix(msg.MID, "packdee-outbox:")); !strings.HasPrefix(msg.MID, "packdee-outbox:") || err != nil {
+		if !validManualChatMID(msg.MID) {
 			return msg, false, errors.New("invalid client receipt")
 		}
 	}
