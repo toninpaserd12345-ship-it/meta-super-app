@@ -165,3 +165,64 @@ func TestPurchaseCreationIdempotencyDB(t *testing.T) {
 		t.Fatalf("purchase duplicated %d %v", count, e)
 	}
 }
+
+// A lost response must not have a second financial or inventory effect when
+// the operator retries the same request key, including after returning all stock.
+func TestPurchaseReturnReplayLedgerDB(t *testing.T) {
+	g := openOwnerLedgerFixture(t)
+	if e := g.AutoMigrate(&db.Supplier{}, &db.Purchase{}, &db.PurchaseItem{}, &db.PurchaseEvent{}); e != nil {
+		t.Fatal(e)
+	}
+	a, owner := uuid.NewString(), uuid.NewString()
+	supplier := db.Supplier{ID: uuid.NewString(), AccountID: a, Name: "Synthetic supplier"}
+	warehouse := db.WarehouseModel{ID: uuid.NewString(), AccountID: a, Name: "Synthetic warehouse", IsActive: true}
+	q := int64(0)
+	product := db.ProductModel{ID: uuid.NewString(), AccountID: a, Name: "Synthetic return product", Price: "100000", Quantity: &q, Currency: "LAK"}
+	insertOwnerFixtures(t, g, &supplier, &warehouse, &product)
+	u := NewInventory(g)
+	ctx := context.Background()
+	key := uuid.NewString()
+	p, e := u.CreatePurchase(ctx, a, owner, db.Purchase{SupplierID: supplier.ID, WarehouseID: warehouse.ID, Currency: "LAK", CreateRequestKey: &key, Items: []db.PurchaseItem{{ProductID: product.ID, Quantity: 2, UnitCost: 50000}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	item := p.Items[0].ID
+	receive := PurchaseAction{RequestKey: uuid.NewString(), ItemID: item, Quantity: 2, Reference: "synthetic receive"}
+	payment := PurchaseAction{RequestKey: uuid.NewString(), AmountMinor: 50000, Method: "cash", Date: time.Now().In(time.FixedZone("ICT", 7*3600)).Format(time.DateOnly), Confirmed: true, Reference: "synthetic payment"}
+	returned := PurchaseAction{RequestKey: uuid.NewString(), ItemID: item, Quantity: 1, Amount: 50000, Reference: "synthetic return"}
+	for _, step := range []struct {
+		kind  string
+		input PurchaseAction
+	}{{"receipt", receive}, {"payment", payment}, {"return", returned}} {
+		for i := 0; i < 2; i++ {
+			p, e = u.ApplyPurchase(ctx, a, owner, p.ID, step.kind, step.input)
+			if e != nil {
+				t.Fatalf("%s replay %d: %v", step.kind, i, e)
+			}
+		}
+	}
+	if p.Total != 100000 || p.Paid != 50000 || p.SupplierCredit != 50000 || p.ReceivedCost != 50000 || p.Items[0].Received != 2 || p.Items[0].Returned != 1 || len(p.Events) != 3 {
+		t.Fatalf("unexpected purchase after replay %+v", p)
+	}
+	changed := returned
+	changed.Amount = 1
+	if _, e = u.ApplyPurchase(ctx, a, owner, p.ID, "return", changed); !errors.Is(e, ErrProcurement) {
+		t.Fatalf("changed replay accepted %v", e)
+	}
+	var stock db.WarehouseStockModel
+	var cost db.PurchaseSKUCost
+	if e = g.Where("account_id=? AND product_id=? AND warehouse_id=?", a, product.ID, warehouse.ID).Take(&stock).Error; e != nil || stock.Quantity != 1 {
+		t.Fatalf("stock %+v %v", stock, e)
+	}
+	if e = g.Where("account_id=? AND product_id=? AND warehouse_id=?", a, product.ID, warehouse.ID).Take(&cost).Error; e != nil || cost.Quantity != 1 || cost.CostMinor != 50000 || !cost.Complete {
+		t.Fatalf("cost %+v %v", cost, e)
+	}
+	var money []db.MoneyEvent
+	var moves []db.StockMovement
+	if e = g.Where("account_id=?", a).Find(&money).Error; e != nil || len(money) != 1 || money[0].Kind != "expense" || money[0].AmountMinor != 50000 {
+		t.Fatalf("supplier credit became cash %+v %v", money, e)
+	}
+	if e = g.Where("account_id=?", a).Find(&moves).Error; e != nil || len(moves) != 2 {
+		t.Fatalf("stock movements duplicated %+v %v", moves, e)
+	}
+}

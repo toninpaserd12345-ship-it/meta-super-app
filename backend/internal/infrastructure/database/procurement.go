@@ -54,7 +54,7 @@ type PurchaseItem struct {
 type PurchaseEvent struct {
 	ID            string    `gorm:"type:uuid;primaryKey" json:"id"`
 	PurchaseID    string    `gorm:"type:uuid;uniqueIndex:purchase_request;not null" json:"purchaseId"`
-	RequestKey    string    `gorm:"size:100;uniqueIndex:purchase_request;not null" json:"-"`
+	RequestKey    string    `gorm:"size:100;uniqueIndex:purchase_request;not null" json:"requestKey"`
 	ItemID        string    `json:"itemId,omitempty"`
 	Kind          string    `json:"kind"`
 	Quantity      int64     `json:"quantity"`

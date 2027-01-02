@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { procurementRecoveryScope, readProcurementPending, procurementDigest, sameProcurementPending, procurementConfirmed, type ProcurementKind, type ProcurementPending } from "~/utils/procurement-recovery"
 import { purchaseReturnLimits } from "~/utils/purchase-return"
 import { businessDateKey, formatBusinessDate } from "~/utils/business-time"
 import type { ItemsResponse, Product, Warehouse } from '~/types/automation'
 
 definePageMeta({ middleware: 'auth' })
-const { can, activeAccount } = useAuth()
+const { can, activeAccount, user } = useAuth()
 const { l }=useLocale()
 const view=ref<'list'|'create'|'suppliers'>('list')
 const tabs=computed(()=>[{value:'list' as const,label:l({lo:'ໃບສັ່ງຊື້',th:'ใบสั่งซื้อ',en:'Purchases'})},{value:'create' as const,label:l({lo:'ສ້າງໃໝ່',th:'สร้างใหม่',en:'New purchase'})},{value:'suppliers' as const,label:l({lo:'ຜູ້ສະໜອງ',th:'ผู้ขาย',en:'Suppliers'})}])
@@ -12,7 +13,7 @@ if (!can('settings:update')) throw createError({ statusCode: 403 })
 type Supplier = { id: string; name: string; phone: string; note: string; archived: boolean }
 type DraftItem = { productId: string; color: string; size: string; quantity: number; unitCost: number }
 type Item = DraftItem & { id: string; received: number; returned: number; landedTotal: number }
-type Purchase = { id: string; supplierId: string; warehouseId: string; status: string; currency: string; total: number; paid: number; supplierCredit: number; purchaseDate: string; dueDate: string; reference: string; document: string; receivedCost: number; items: Item[]; events?: { id: string; kind: string; quantity: number; amount: number; credit?: number; reference: string; moneyEventId?: string; paymentMethod?: string; paymentDate?: string; createdAt: string }[] }
+type Purchase = { id: string; requestKey?: string; supplierId: string; warehouseId: string; status: string; currency: string; total: number; paid: number; supplierCredit: number; purchaseDate: string; dueDate: string; reference: string; document: string; receivedCost: number; items: Item[]; events?: { id: string; requestKey?: string; kind: string; quantity: number; amount: number; credit?: number; reference: string; moneyEventId?: string; paymentMethod?: string; paymentDate?: string; createdAt: string }[] }
 const base = '/api/proxy/api/v1/procurement'
 const catalog = '/api/proxy/api/v1'
 const suppliers = ref<Supplier[]>([])
@@ -48,7 +49,6 @@ const supplier = ref({ id: '', name: '', phone: '', note: '', archived: false })
 const blankItem = (): DraftItem => ({ productId: '', color: '', size: '', quantity: 1, unitCost: 0 })
 const blankPurchase=()=>({supplierId:'',warehouseId:'',currency:'LAK',reference:'',document:'',purchaseDate:businessDateKey(),dueDate:'',freight:0,duty:0,discount:0,items:[blankItem()]})
 const form=ref(blankPurchase())
-const createRequestKey=ref('')
 const draftSubtotal=computed(()=>form.value.items.reduce((sum,item)=>sum+(Number(item.quantity)||0)*(Number(item.unitCost)||0),0))
 const draftTotal=computed(()=>draftSubtotal.value+Number(form.value.freight||0)+Number(form.value.duty||0)-Number(form.value.discount||0))
 const draftValid=computed(()=>!!form.value.supplierId&&!!form.value.warehouseId&&/^[A-Za-z]{3}$/.test(form.value.currency)&&form.value.items.every(i=>i.productId&&Number.isInteger(i.quantity)&&i.quantity>0&&i.quantity<=10000&&Number.isInteger(i.unitCost)&&i.unitCost>=0)&&Number.isSafeInteger(draftTotal.value)&&draftTotal.value>=0)
@@ -60,10 +60,45 @@ const returnValid=computed(()=>!!supplierReturn.value.itemId&&returnLimits.value
 
 const blankPayment = () => ({ amountMinor: 0, reference: '', method: '', date: '', confirmed: false })
 const payment = ref(blankPayment())
+const outstanding=computed(()=>Math.max(0,(selected.value?.total||0)-(selected.value?.paid||0)-(selected.value?.supplierCredit||0)))
+const receiptValid=computed(()=>!!receipt.value.itemId&&Number.isSafeInteger(receipt.value.quantity)&&receipt.value.quantity>=1&&receipt.value.quantity<=receiptMaximum.value&&receipt.value.reference.trim().length<=250)
+const paymentValid=computed(()=>can('analytics:read')&&Number.isSafeInteger(payment.value.amountMinor)&&payment.value.amountMinor>0&&payment.value.amountMinor<=outstanding.value&&['cash','transfer'].includes(payment.value.method)&&/^\d{4}-\d{2}-\d{2}$/.test(payment.value.date)&&payment.value.date<=businessDateKey()&&!!payment.value.reference.trim()&&payment.value.reference.trim().length<=120&&payment.value.confirmed)
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
-const pendingKeys = new Map<string, string>()
+const pending=ref<ProcurementPending|null>(null)
+const recoveryScope=computed(()=>user.value?.id!=null&&activeAccount.value?.id?procurementRecoveryScope(user.value.id,activeAccount.value.id):'')
+const recoveryMessage=()=>l({lo:'ມີລາຍການທີ່ຍັງບໍ່ຮູ້ຜົນ. ກວດປະຫວັດກ່ອນ; ຖ້າບໍ່ມີ ໃຫ້ໃສ່ຂໍ້ມູນເດີມແລ້ວລອງບັນທຶກຄືນ.',th:'มีรายการที่ยังไม่ทราบผล ตรวจประวัติก่อน หากไม่พบให้กรอกข้อมูลเดิมแล้วบันทึกซ้ำ',en:'A purchase operation is unconfirmed. Check history first; if absent, re-enter the same details and retry.'})
+function refreshPending(){try{pending.value=recoveryScope.value?readProcurementPending(localStorage,recoveryScope.value):null}catch(e){error.value=message(e)}}
+function clearPending(scope:string,key:string){if(readProcurementPending(localStorage,scope)?.key===key)localStorage.removeItem(scope);if(scope===recoveryScope.value)refreshPending()}
+async function beginPending(kind:ProcurementKind,purchaseId:string,payload:unknown,scope:string){
+ const digest=await procurementDigest(kind,purchaseId,payload)
+ if(scope!==recoveryScope.value)throw new Error(recoveryMessage())
+ const reserve=()=>{
+  if(scope!==recoveryScope.value)throw new Error(recoveryMessage())
+  const prior=readProcurementPending(localStorage,scope)
+  if(prior&&!sameProcurementPending(prior,kind,purchaseId,digest))throw new Error(recoveryMessage())
+  const next=prior||{kind,purchaseId,key:crypto.randomUUID(),digest}
+  localStorage.setItem(scope,JSON.stringify(next))
+  pending.value=next;return next
+ }
+ return navigator.locks?await navigator.locks.request(scope,reserve):reserve()
+}
+async function checkPending(){
+ const scope=recoveryScope.value, workspace=activeAccount.value?.id
+ if(!scope||!workspace)return
+ await run(async()=>{
+  const p=readProcurementPending(localStorage,scope);if(!p)return
+  const headers={'X-Packdee-Workspace':workspace}
+  let row:Purchase|undefined
+  if(p.kind==='create')row=(await $fetch<ItemsResponse<Purchase>>(base+'/purchases',{headers,retry:0})).items?.find(x=>procurementConfirmed(p,x))
+  else row=await $fetch<Purchase>(base+'/purchases/'+encodeURIComponent(p.purchaseId),{headers,retry:0})
+  if(scope!==recoveryScope.value)return
+  if(row&&procurementConfirmed(p,row)){clearPending(scope,p.key);selected.value=row;view.value='list';notice.value=l({lo:'ກວດພົບລາຍການບັນທຶກແລ້ວ',th:'พบรายการที่บันทึกแล้ว',en:'Saved operation found'});await load()}
+  else {if(row){selected.value=row;view.value='list'}else if(p.kind==='create')view.value='create';error.value=recoveryMessage()}
+ })
+}
+function definiteRejection(e:unknown){const x=e as {statusCode?:number;data?:{error?:{code?:string}}};return [400,409].includes(x.statusCode||0)&&['invalid_procurement','invalid_payment_evidence','closed_cash_date','purchase_payment_conflict'].includes(x.data?.error?.code||'')}
 let loadVersion = 0
 function variants(id: string): { color: string; size: string }[] {
   try {
@@ -109,9 +144,12 @@ async function run(action: () => Promise<void>) {
 }
 async function open(id: string) {
   const workspace = activeAccount.value?.id
-  const result = await $fetch<Purchase>(base + '/purchases/' + encodeURIComponent(id))
+  const result = await $fetch<Purchase>(base + '/purchases/' + encodeURIComponent(id),{headers:{'X-Packdee-Workspace':workspace||''},retry:0})
   if (workspace !== activeAccount.value?.id) return
+  if(selected.value?.id!==result.id){receipt.value={itemId:'',quantity:1,reference:''};supplierReturn.value={itemId:'',quantity:1,amount:0,reference:''};payment.value=blankPayment()}
   selected.value = result
+  const scope=recoveryScope.value,p=scope?readProcurementPending(localStorage,scope):null
+  if(p&&procurementConfirmed(p,result))clearPending(scope,p.key)
 }
 async function saveSupplier(archive = false) {
   const id = supplier.value.id
@@ -126,16 +164,19 @@ async function saveSupplier(archive = false) {
 }
 async function createPurchase() {
   const workspace=activeAccount.value?.id
-  if(!workspace||!draftValid.value)return
+  const scope=recoveryScope.value
+  if(!workspace||!scope||!draftValid.value)return
   await run(async () => {
-    if(!createRequestKey.value)createRequestKey.value=crypto.randomUUID()
+    const payload=JSON.parse(JSON.stringify(form.value))
+    const p=await beginPending('create','',payload,scope)
     let row:Purchase
-    try{row=await $fetch<Purchase>(base + '/purchases', { method: 'POST', body: {...form.value,requestKey:createRequestKey.value},headers:{'X-Packdee-Workspace':workspace},retry:0 })}
-    catch(e){if((e as {statusCode?:number}).statusCode===400)createRequestKey.value='';throw e}
+    try{row=await $fetch<Purchase>(base + '/purchases', { method: 'POST', body: {...payload,requestKey:p.key},headers:{'X-Packdee-Workspace':workspace},retry:0 })}
+    catch(e){if(definiteRejection(e))clearPending(scope,p.key);throw e}
+    if(!procurementConfirmed(p,row))throw new Error(recoveryMessage())
+    clearPending(scope,p.key)
     if(workspace!==activeAccount.value?.id)return
     const supplierId=form.value.supplierId,warehouseId=form.value.warehouseId
     form.value={...blankPurchase(),supplierId,warehouseId}
-    createRequestKey.value=''
     selected.value = row
     view.value='list'
     notice.value = 'ສ້າງໃບສັ່ງຊື້ແລ້ວ'
@@ -143,17 +184,17 @@ async function createPurchase() {
   })
 }
 async function record(kind: 'receipts' | 'payments' | 'returns') {
-  const row = selected.value,workspace=activeAccount.value?.id
-  if (!row||!workspace||(kind==='returns'&&!returnValid.value)) return
+  const row = selected.value,workspace=activeAccount.value?.id,scope=recoveryScope.value
+  if (!row||!workspace||!scope||(kind==='returns'&&!returnValid.value)||(kind==='receipts'&&!receiptValid.value)||(kind==='payments'&&!paymentValid.value)) return
   await run(async () => {
     const payload = { ...(kind === 'receipts' ? receipt.value : kind === 'returns' ? supplierReturn.value : payment.value) }
-    const signature = JSON.stringify([activeAccount.value?.id, row.id, kind, payload])
-    const key = pendingKeys.get(signature) || crypto.randomUUID()
-    pendingKeys.set(signature, key)
-    const updated = await $fetch<Purchase>(base + '/purchases/' + encodeURIComponent(row.id) + '/' + kind, {
-      method: 'POST', body: { ...payload, requestKey: key }, headers:{'X-Packdee-Workspace':workspace},retry: 0,
-    })
-    pendingKeys.delete(signature)
+    const p=await beginPending(kind,row.id,payload,scope)
+    let updated:Purchase
+    try{updated=await $fetch<Purchase>(base + '/purchases/' + encodeURIComponent(row.id) + '/' + kind, {
+      method: 'POST', body: { ...payload, requestKey: p.key }, headers:{'X-Packdee-Workspace':workspace},retry: 0,
+    })}catch(e){if(definiteRejection(e))clearPending(scope,p.key);throw e}
+    if(!procurementConfirmed(p,updated))throw new Error(recoveryMessage())
+    clearPending(scope,p.key)
     if(workspace!==activeAccount.value?.id||selected.value?.id!==row.id)return
     selected.value = updated
     if (kind === 'receipts') receipt.value = { itemId: '', quantity: 1, reference: '' }
@@ -163,15 +204,17 @@ async function record(kind: 'receipts' | 'payments' | 'returns') {
     await load()
   })
 }
-onMounted(load)
+function onPendingStorage(e:StorageEvent){if(e.key===recoveryScope.value)refreshPending()}
+onMounted(()=>{refreshPending();window.addEventListener('storage',onPendingStorage);void load()})
+onBeforeUnmount(()=>window.removeEventListener('storage',onPendingStorage))
+watch(recoveryScope,()=>{if(import.meta.client)refreshPending()})
 watch(() => activeAccount.value?.id, () => {
   suppliers.value = []; purchases.value = []; products.value = []; warehouses.value = []; payables.value = []; selected.value = undefined
   supplier.value = { id: '', name: '', phone: '', note: '', archived: false }
-  form.value = blankPurchase();createRequestKey.value=''
+  form.value = blankPurchase()
   receipt.value = { itemId: '', quantity: 1, reference: '' }
   payment.value = blankPayment()
   supplierReturn.value = { itemId: '', quantity: 1, amount: 0, reference: '' }
-  pendingKeys.clear()
   void load()
 })
 </script>
@@ -182,6 +225,7 @@ watch(() => activeAccount.value?.id, () => {
     <AppWorkflowTabs v-model="view" :items="tabs" :label="l({lo:'ຈັດຊື້',th:'จัดซื้อ',en:'Purchasing'})" :disabled="busy"/>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
+    <section v-if="pending" class="panel" role="status"><p>{{recoveryMessage()}}</p><button type="button" :disabled="busy" @click="checkPending">{{l({lo:'ກວດລາຍການຄ້າງ',th:'ตรวจรายการค้าง',en:'Check pending operation'})}}</button></section>
     <section v-show="view==='suppliers'" class="panel">
       <h2>{{l({lo:'ຜູ້ສະໜອງ',th:'ผู้ขาย',en:'Suppliers'})}}</h2>
       <div class="row" v-for="item in suppliers" :key="item.id">
@@ -242,7 +286,7 @@ watch(() => activeAccount.value?.id, () => {
         <label>ລາຍການທີ່ຮັບ<select v-model="receipt.itemId" required><option value="">ເລືອກ</option><option v-for="item in selected.items.filter(i => i.received < i.quantity)" :key="item.id" :value="item.id">{{ productName(item.productId) }} {{ item.color }} {{ item.size }} · {{ item.quantity - item.received }}</option></select></label>
         <label>ຈຳນວນທີ່ຮັບ<NumericInput v-model.number="receipt.quantity" min="1" :max="receiptMaximum" required/></label>
         <label>ເລກອ້າງອີງ<input v-model="receipt.reference"></label>
-        <button :disabled="busy||!receipt.itemId||receipt.quantity<1||receipt.quantity>receiptMaximum">ບັນທຶກຮັບສິນຄ້າ</button>
+        <button :disabled="busy||!receiptValid">ບັນທຶກຮັບສິນຄ້າ</button>
       </form>
       <form v-if="can('analytics:read') && selected.total - selected.paid - (selected.supplierCredit || 0) > 0" @submit.prevent="record('payments')" class="purchase-action"><h3>{{l({lo:'ບັນທຶກເງິນຈ່າຍ',th:'บันทึกเงินจ่าย',en:'Record payment'})}}</h3>
         <label>ຈຳນວນທີ່ຈ່າຍແລ້ວ · {{selected.currency}}{{!['LAK','THB','USD'].includes(selected.currency.toUpperCase())?' (minor units)':''}}<NumericInput :scale="minorScale(selected.currency)" :step="minorScale(selected.currency)===100?0.01:1" v-model.number="payment.amountMinor"  min="1" :max="selected.total - selected.paid - (selected.supplierCredit || 0)" required/></label>
@@ -251,7 +295,7 @@ watch(() => activeAccount.value?.id, () => {
         <label>ເລກໃບຮັບເງິນ ຫຼື ເລກໂອນ<input v-model.trim="payment.reference" maxlength="120" required></label>
         <label class="row"><input v-model="payment.confirmed" type="checkbox" required>ຢືນຢັນວ່າຈ່າຍແລ້ວ ແລະ ມີຫຼັກຖານ</label>
         <p>ບັນທຶກການຈ່າຍເທົ່ານັ້ນ</p>
-        <button :disabled="busy">ບັນທຶກການຈ່າຍ</button>
+        <button :disabled="busy||!paymentValid">ບັນທຶກການຈ່າຍ</button>
       </form>
       <details v-if="selected.items.some(i => i.received > (i.returned || 0))">
         <summary>ສົ່ງຄືນຜູ້ສະໜອງ</summary>

@@ -26,9 +26,9 @@ Legend: P = previous verified Production checkpoint; D = substantial local Dev o
 | 5.2 Package preset | P | Prior real folded garment package defaults and editable fields. |
 | 5.3 Warehouse inventory | D | Local concurrent hold, SKU count/damage/transfer; exact role scope and stock reservation. Real inventory count/production acceptance required. |
 | 5.4 Returns/valuation | D | Local received/damaged separated and immutable loss valuation (4–5); actual physical return and loss cost evidence → live acceptance. |
-| 6.1 Purchasing | D | Local supplier/PO partial receipt/fixture invoice. End-to-end current live purchase workflow pending. |
+| 6.1 Purchasing | D | Local supplier/PO, partial receipt, fixture invoice, Stage56 actual isolated complete PO/receipt/return. Production purchase workflow pending. |
 | 6.2 Landed costs | D | Local allocation/cost and stock receipt; exact real supplier and freight amounts pending. |
-| 6.3 Payables/returns | D | Local partial payments/private PDF dedup, purchase receipt; actual supplier return and reconciliation QA remaining. |
+| 6.3 Payables/returns | D | Stage56 actual isolated Web create→receive2→pay50k→return1/credit50k, due0 and stock/cost50k; exactly one cash expense, replay regression passed. Production acceptance and actual supplier evidence remain. |
 | 6.4 Replenishment | D | Stock forecast code and existing local evidence; verify actual velocity, lead time and cash assumptions. |
 | 7.1 Real booking | P | Authorized prior Anousith shipment only; no repeat. |
 | 7.2 Official bill/status | P | Actual official bill and fee and waiting-branch state previously checked. |
