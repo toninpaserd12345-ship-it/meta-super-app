@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { detailHistoryMarker, detailHistoryBack } from '~/config/navigation'
 import { businessDateKey, formatBusinessDateTime, formatBusinessTime } from "~/utils/business-time"
 import {parseOwnerOrderScope,matchesOwnerOrderScope,parseOpenOrderScope,matchesOpenOrderScope} from "~/utils/owner-order-scope"
 import {packingLane,packingLabels,scheduledDispatchDate,matchesDispatchDate} from '~/utils/order-packing'
@@ -552,7 +553,7 @@ function payment(o:Order){
   return statusNames.value[o.paymentStatus]||o.paymentStatus
 }
 let openedReceiptId=''
-const receiptParents=new Map<string,string>()
+const receiptScope=()=>activeAccount.value?.id&&user.value?.id!=null?activeAccount.value.id+':'+user.value.id:''
 watch([()=>route.query.order,orders],([id,list])=>{
   if(typeof id!=='string'){if(openedReceiptId){openedReceiptId='';receiptDialog.value=false}return}
   const row=list.find(o=>o.id===id)
@@ -562,10 +563,10 @@ watch([()=>route.query.order,orders],([id,list])=>{
 watch(receiptDialog,open=>{
  if(!open&&openedReceiptId&&route.query.order===openedReceiptId){
   const id=openedReceiptId;openedReceiptId=''
-  const parent=receiptParents.get(id)
+  const state=billRouter.options.history.state
   // User closes a receipt opened in this list: consume its own history entry.
   // Deep-linked receipts have no trusted list entry; replace only the order query.
-  if(parent&&billRouter.options.history.state.back===parent){billRouter.back();return}
+  if(detailHistoryBack(state.packdeeReceiptDetail,state.back,receiptScope(),id,billRouter.currentRoute.value.fullPath)){billRouter.back();return}
   const q={...route.query};delete q.order
   void billRouter.replace({path:route.path,query:q})
  }
@@ -929,9 +930,7 @@ async function submitCreateOrder() {
 async function openReceipt(order:Order):Promise<boolean>{
  if(billRouter.currentRoute.value.query.order!==order.id){
   const parent=route.fullPath
-  receiptParents.set(order.id,parent)
-  if(receiptParents.size>100)receiptParents.delete(receiptParents.keys().next().value!)
-  const failure=await billRouter.push({path:route.path,query:{...route.query,order:order.id}})
+  const failure=await billRouter.push({path:route.path,query:{...route.query,order:order.id},state:{packdeeReceiptDetail:detailHistoryMarker(receiptScope(),order.id,parent)}})
   if(failure||billRouter.currentRoute.value.query.order!==order.id)return false
  }
  if(openedReceiptId!==order.id){openedReceiptId=order.id;showReceipt(order)}

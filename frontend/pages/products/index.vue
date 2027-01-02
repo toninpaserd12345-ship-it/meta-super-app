@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { detailHistoryMarker, detailHistoryBack } from '~/config/navigation'
 import type { AutomationFlow, ItemsResponse, Product, ProductVariant, Warehouse, WarehouseStock } from '~/types/automation'
 import { useProductAdStrategy, type ProductAdStrategy } from '~/composables/useProductAdStrategy'
 import { normalizeMediaFile } from '~/composables/useMediaUpload'
@@ -8,6 +9,7 @@ definePageMeta({ middleware: 'auth' })
 
 const { can, activeAccount, user } = useAuth()
 const route=useRoute()
+const productRouter=useRouter()
 const { l } = useLocale()
 if (!can('pages:read')) throw createError({ statusCode: 403, statusMessage: 'You do not have permission to view Products.' })
 
@@ -182,6 +184,29 @@ const shareDialog = ref(false)
 const shareProduct = shallowRef<Product|null>(null)
 function openProductShare(product: Product){if(!canCatalogWrite.value)return;detailDialog.value=false;shareProduct.value=product;shareDialog.value=true}
 const selectedProductForDetail = ref<Product | null>(null)
+// The detail is a real history entry. Browser Back/Forward must close/reopen
+// it without leaving the catalog or losing the current list position.
+let openedProductId=''
+let detailRequest=0
+const productDetailScope=()=>activeAccount.value?.id&&user.value?.id!=null?activeAccount.value.id+':'+user.value.id:''
+watch([()=>route.query.product,products],([id,list])=>{
+  if(typeof id!=='string'){
+    if(openedProductId){openedProductId='';detailRequest++;detailDialog.value=false;selectedProductForDetail.value=null}
+    return
+  }
+  const product=list.find(p=>p.id===id)
+  if(product&&openedProductId!==id){openedProductId=id;void showProductDetail(product)}
+  else if(!product&&openedProductId){openedProductId='';detailRequest++;detailDialog.value=false;selectedProductForDetail.value=null}
+},{immediate:true})
+watch(detailDialog,open=>{
+  const current=productRouter.currentRoute.value
+  if(open||!openedProductId||current.path!=='/products'||current.query.product!==openedProductId)return
+  const id=openedProductId;openedProductId='';detailRequest++
+  const state=productRouter.options.history.state
+  if(detailHistoryBack(state.packdeeProductDetail,state.back,productDetailScope(),id,current.fullPath)){productRouter.back();return}
+  const query={...current.query};delete query.product
+  void productRouter.replace({path:current.path,query})
+})
 
 // Product Ad Strategy modal
 const { productStrategies, loadStrategies, getStrategy, setStrategy, autoCalculate } = useProductAdStrategy()
@@ -588,19 +613,27 @@ async function saveWarehouseStock() {
 
 // Product Detail modal
 async function openProductDetail(product: Product) {
+  const current=productRouter.currentRoute.value
+  if(current.query.product!==product.id){
+    const failure=await productRouter.push({path:current.path,query:{...current.query,product:product.id},state:{packdeeProductDetail:detailHistoryMarker(productDetailScope(),product.id,current.fullPath)}})
+    if(failure||productRouter.currentRoute.value.query.product!==product.id)return
+  }
+  if(openedProductId!==product.id||stockError.value){openedProductId=product.id;await showProductDetail(product)}
+}
+async function showProductDetail(product: Product) {
+  const request=++detailRequest, workspace=activeAccount.value?.id
   selectedProductForDetail.value = product
   detailDialog.value = true
   stockError.value = false
   currentProductStocks.value = []
   stockLoading.value = true
   try {
-    const res = await $fetch<ItemsResponse<WarehouseStock>>(`/api/proxy/api/v1/products/${product.id}/stock`)
-    currentProductStocks.value = res.items || []
+    const res = await $fetch<ItemsResponse<WarehouseStock>>(`/api/proxy/api/v1/products/${product.id}/stock`,{headers:{'X-Packdee-Workspace':workspace||''},retry:0})
+    if(request===detailRequest&&workspace===activeAccount.value?.id)currentProductStocks.value = res.items || []
   } catch {
-    stockError.value = true
-    currentProductStocks.value = []
+    if(request===detailRequest){stockError.value = true;currentProductStocks.value = []}
   } finally {
-    stockLoading.value = false
+    if(request===detailRequest)stockLoading.value = false
   }
 }
 
@@ -701,7 +734,6 @@ function resetAdStrategy() {
 
 function goToProductAds(productId: string) {
   strategyDialog.value = false
-  if (detailDialog.value) detailDialog.value = false
   navigateTo({ path: '/ads', query: { product: productId } })
 }
 </script>
@@ -1054,7 +1086,7 @@ function goToProductAds(productId: string) {
         <v-card-actions><v-spacer/><v-btn @click="shareDialog=false">{{l({lo:'ປິດ',th:'ปิด',en:'Close'})}}</v-btn></v-card-actions>
       </v-card>
     </AppEditorDialog>
-    <AppEditorDialog v-model="detailDialog" scrollable max-width="560">
+    <AppEditorDialog v-model="detailDialog" :close-on-back="false" scrollable max-width="560">
       <v-card v-if="selectedProductForDetail" class="dialog-card">
         <v-card-title class="dialog-title">
           <v-icon icon="mdi-information-outline" class="mr-2" color="teal"/>

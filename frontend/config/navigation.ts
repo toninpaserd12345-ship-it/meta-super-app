@@ -159,3 +159,18 @@ export function safeBackTarget(current:string,fallback:string|undefined,can:(cla
  }
  return homeDestination(can)||'/'
 }
+
+
+// Mark only detail entries that were opened from the current authorized list.
+// Browser history.state survives a refresh; in-memory Maps do not.
+export function detailHistoryMarker(scope:string,id:string,parent:string):string{
+ return JSON.stringify({scope,id,parent})
+}
+export function detailHistoryBack(marker:unknown,back:unknown,scope:string,id:string,current:string):boolean{
+ if(!scope||!id||typeof marker!=='string')return false
+ try{
+  const value=JSON.parse(marker)
+  return value?.scope===scope&&value?.id===id&&typeof value.parent==='string'&&
+    value.parent.split(/[?#]/)[0]===current.split(/[?#]/)[0]&&sameAppHistory(back,value.parent,current)
+ }catch{return false}
+}

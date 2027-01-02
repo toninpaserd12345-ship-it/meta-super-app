@@ -65,3 +65,16 @@ assert.equal(navigationActive('/orders/operations','/ads-intelligence'),true)
 assert.equal(navigationActive('/auto-replies','/automation-guide'),true)
 assert.equal(navigationAllowed('/settings/notifications',cashier),true)
 assert.equal(navigationAllowed('/settings/billing',cashier),false)
+
+
+const {detailHistoryMarker,detailHistoryBack}=exports
+const marker=detailHistoryMarker('tenant:actor','fixture','/products?stock=uncounted')
+const back='/products?stock=uncounted',detail='/products?stock=uncounted&product=fixture'
+assert.equal(detailHistoryBack(marker,back,'tenant:actor','fixture',detail),true)
+assert.equal(detailHistoryBack(marker,back,'other:actor','fixture',detail),false)
+assert.equal(detailHistoryBack(marker,back,'tenant:actor','different',detail),false)
+assert.equal(detailHistoryBack(marker,'/orders','tenant:actor','fixture',detail),false)
+assert.equal(detailHistoryBack(marker,back,'tenant:actor','fixture','/orders?order=fixture'),false)
+assert.equal(detailHistoryBack(null,back,'tenant:actor','fixture',detail),false)
+assert.equal(detailHistoryBack('bad',back,'tenant:actor','fixture',detail),false)
+console.log('PASS refresh-persistent, actor/workspace-scoped detail history')
