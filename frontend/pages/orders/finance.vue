@@ -14,6 +14,7 @@ const route=useRoute()
 const dateParam=(value:unknown,fallback:string)=>reportDateParam(value,fallback,today)
 const from=ref(dateParam(route.query.from,today.slice(0,8)+'01')),through=ref(dateParam(route.query.through,today)),overview=shallowRef<Overview>(),orders=shallowRef<Order[]>([])
 if(from.value>through.value)from.value=through.value
+const appliedPeriod=shallowRef<{from:string;through:string}>()
 const view=ref<'overview'|'record'|'close'>('overview')
 const sections=computed(()=>[{value:'overview' as const,label:l({lo:'ພາບລວມ',th:'ภาพรวม',en:'Overview'})},{value:'record' as const,label:l({lo:'ບັນທຶກ',th:'บันทึก',en:'Record'})},{value:'close' as const,label:l({lo:'ປິດຍອດ',th:'ปิดยอด',en:'Close day'})}])
 
@@ -72,9 +73,9 @@ async function load(){
  const workspace=activeAccount.value?.id
  if(!workspace)return
  const key=++seq;ledgerReady.value=false;overview.value=undefined;orders.value=[];closes.value=[];confirmed.value=false;closeConfirm.value=false;problem.value=''
- if(!validPeriod.value){busy.value=false;problem.value=l({lo:'ກວດຊ່ວງວັນທີ',th:'ตรวจช่วงวันที่',en:'Check the date range.'});return}
- busy.value=true
- try{const headers={'X-Packdee-Workspace':workspace};const [m,o,c]=await Promise.all([$fetch<Overview>(base+'/cash-overview',{query:{from:from.value,through:through.value},headers,retry:0}),$fetch<ItemsResponse<Order>>(base,{headers,retry:0}),$fetch<{items:Close[]}>(base+'/cash-closes',{headers,retry:0})]);if(key===seq&&workspace===activeAccount.value?.id){if(m.from!==from.value||m.through!==through.value)throw new Error('period mismatch');overview.value=m;orders.value=o.items||[];closes.value=c.items||[];ledgerReady.value=true}}
+ if(!validPeriod.value){appliedPeriod.value=undefined;busy.value=false;problem.value=l({lo:'ກວດຊ່ວງວັນທີ',th:'ตรวจช่วงวันที่',en:'Check the date range.'});return}
+ const selected={from:from.value,through:through.value};appliedPeriod.value=selected;busy.value=true
+ try{const headers={'X-Packdee-Workspace':workspace};const [m,o,c]=await Promise.allSettled([$fetch<Overview>(base+'/cash-overview',{query:selected,headers,retry:0}),$fetch<ItemsResponse<Order>>(base,{headers,retry:0}),$fetch<{items:Close[]}>(base+'/cash-closes',{headers,retry:0})]);if(key===seq&&workspace===activeAccount.value?.id){if(m.status==='fulfilled'&&m.value.from===selected.from&&m.value.through===selected.through&&Array.isArray(m.value.totals)&&Array.isArray(m.value.events))overview.value=m.value;if(o.status==='fulfilled')orders.value=o.value.items||[];if(c.status==='fulfilled')closes.value=c.value.items||[];if(!overview.value||o.status!=='fulfilled'||c.status!=='fulfilled')throw new Error('ledger dependency unavailable');ledgerReady.value=true}}
  catch{if(key===seq){ledgerReady.value=false;problem.value=l({lo:'ໂຫຼດ Ledger ບໍ່ສຳເລັດ',th:'โหลดบัญชีไม่สำเร็จ',en:'Unable to load ledger.'})}}finally{if(key===seq)busy.value=false}
 }
 async function save(){
@@ -95,7 +96,7 @@ onMounted(()=>void load())
   <div v-if="!ledgerReady&&!busy&&problem" class="sheet ledger-block" role="status"><span>{{l({lo:'ກວດບັນຊີບໍ່ສຳເລັດ. ກະລຸນາໂຫຼດໃໝ່ກ່ອນບັນທຶກ.',th:'ยังตรวจบัญชีไม่สำเร็จ กรุณาโหลดใหม่ก่อนบันทึก',en:'Ledger not verified. Reload before recording or closing.'})}}</span><v-btn variant="tonal" color="primary" @click="load">{{l({lo:'ໂຫຼດໃໝ່',th:'โหลดใหม่',en:'Reload'})}}</v-btn></div>
   <div v-show="view==='overview'" class="overview-body">
    <AppReportPeriod v-model:from="from" v-model:through="through" :today="today" :busy="busy" @apply="load"/>
-   <AppFinanceDashboard :overview="overview" :loading="busy"/>
+   <AppFinanceDashboard :overview="overview" :period="appliedPeriod" :loading="busy"/>
    <details class="sheet finance-details" open><summary>{{l({lo:"ລາຍລະອຽດເງິນຮັບ-ຈ່າຍ",th:"รายละเอียดรับจ่าย",en:"Cash details"})}}</summary>
    <div class="finance-export"><v-btn variant="text" :loading="exporting" :disabled="!ledgerReady||busy||!validPeriod" prepend-icon="mdi-download" @click="exportCash">CSV</v-btn></div>
    <v-skeleton-loader v-if="busy&&!overview" type="article" aria-busy="true"/>

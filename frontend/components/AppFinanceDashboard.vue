@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const props=defineProps<{overview?:{from:string;through:string;totals:{currency:string;receiptsMinor:number;refundsMinor:number;expenseMinor:number;codNetMinor:number;netFlowMinor:number;advanceRecoveryMinor?:number;bankCodMinor?:number;externalCodMinor?:number}[]};loading:boolean}>()
+const props=defineProps<{overview?:{from:string;through:string;totals:{currency:string;receiptsMinor:number;refundsMinor:number;expenseMinor:number;codNetMinor:number;netFlowMinor:number;advanceRecoveryMinor?:number;bankCodMinor?:number;externalCodMinor?:number}[]};period?:{from:string;through:string};loading:boolean}>()
 const {activeAccount,can}=useAuth(),{l}=useLocale(),route=useRoute()
 const tr=(lo:string,th:string,en:string)=>l({lo,th,en})
 const currency=ref(['LAK','THB','USD'].includes(String(route.query.currency))?String(route.query.currency):'LAK')
@@ -15,7 +15,7 @@ const timing=shallowRef<CarrierTiming>()
 const adEstimate=ref<number|null>(null)
 const profit=shallowRef<Profit>(),owner=shallowRef<Owner>(),busyProfit=ref(false),busyOwner=ref(false),profitError=ref(false),ownerError=ref(false)
 let revision=0
-const period=computed(()=>props.overview?{from:props.overview.from,through:props.overview.through,currency:currency.value}:null)
+const period=computed(()=>props.period?{...props.period,currency:currency.value}:null)
 function validPeriod(result:{filter?:{from:string;through:string;currency:string}},p:{from:string;through:string;currency:string}){return result.filter?.from===p.from&&result.filter?.through===p.through&&result.filter?.currency===p.currency}
 async function load(){
  const id=activeAccount.value?.id,p=period.value,key=++revision
@@ -32,8 +32,8 @@ async function load(){
  const timingRequest=$fetch<{from:string;through:string;observations:CarrierTiming[]}>('/api/proxy/api/v1/orders/carrier-performance',{query:{from:p.from,through:p.through},headers,retry:0}).then(r=>{if(fresh()&&r.from===p.from&&r.through===p.through)timing.value=r.observations?.find(x=>x.provider==='Anousith Express')}).catch(()=>{})
  await Promise.all([profitRequest,ownerRequest,timingRequest])
 }
-watch([()=>props.overview?.from,()=>props.overview?.through,currency,()=>activeAccount.value?.id],()=>{adEstimate.value=null})
-watch([()=>props.overview,currency,()=>activeAccount.value?.id],()=>void load(),{immediate:true})
+watch([()=>props.period?.from,()=>props.period?.through,currency,()=>activeAccount.value?.id],()=>{adEstimate.value=null})
+watch([()=>props.period,currency,()=>activeAccount.value?.id],()=>void load(),{immediate:true})
 const cash=computed(()=>props.overview?props.overview.totals.find(x=>x.currency===currency.value)||{receiptsMinor:0,codNetMinor:0,expenseMinor:0,refundsMinor:0,netFlowMinor:0,advanceRecoveryMinor:0,bankCodMinor:0,externalCodMinor:0}:null)
 const valid=(n:unknown):n is number=>typeof n==='number'&&Number.isFinite(n)
 const money=(n:unknown,c=currency.value)=>valid(n)?(n/(c==='LAK'?1:100)).toLocaleString('en-US',{maximumFractionDigits:c==='LAK'?0:2})+' '+c:'—'
@@ -116,6 +116,7 @@ const link=(path:string)=>({path,query:period.value||{}})
    <div class="finance-kpi"><span>{{tr('ເງິນຮັບແທ້','ยอดเงินได้รับจริง','Actual money received')}}</span><strong>{{money(profit?.cash?.totalMoneyIn)}}</strong><small>{{tr('ຕາມວັນຮັບເງິນ','ตามวันรับเงิน','Payment date')}}</small></div>
    <div class="finance-kpi"><span>{{tr('ຄາດຄະເນຍອດຂາຍ','ยอดขายประมาณการ','Forecast sales')}}</span><strong>{{money(forecast?.gross)}}</strong><small>{{tr('ກຳໄລຄາດຄະເນ','กำไรประมาณการ','Forecast profit')}} {{money(forecastNet)}}</small></div>
   </div>
+  <AppCarrierFinanceReport v-if="period" :from="period.from" :through="period.through" auto-load/>
   <div v-if="!loading||overview" class="finance-two">
    <section class="finance-statement actual-statement">
     <div class="statement-header"><v-icon icon="mdi-check-circle-outline" color="success" size="22"/><h3>{{tr('ຮັບໄດ້ຈິງ','ได้รับเงินจริง','Actually collected')}}</h3></div>
@@ -166,7 +167,6 @@ const link=(path:string)=>({path,query:period.value||{}})
    </section>
   </div>
   <section v-if="sourceRows.length" class="dash-sources"><div class="dash-row-title"><h3>{{tr('ຍອດທຸກຊ່ອງທາງ','ยอดทุกช่องทาง','Every sales channel')}}</h3></div><div class="source-header"><span>{{tr('ຊ່ອງທາງ','ช่องทาง','Source')}}</span><span>{{tr('ຮັບໄດ້ຈິງ','รับจริง','Collected')}}</span><span>{{tr('ເງິນເຂົ້າ','เงินเข้า','Cash/bank')}}</span><span>{{tr('ມອບສິນຄ້າແລ້ວ','ส่งมอบแล้ว','Fulfilled value')}}</span></div><div v-for="row in sourceRows" :key="row.source" class="source-row"><strong>{{sourceLabel(row.source)}}</strong><span>{{actual?money(actual.sources?.[row.source]??0):'—'}}</span><span>{{money(sourceCash(row))}}</span><span>{{money(row.deliveredGrossMinor)}}</span></div></section>
-  <AppCarrierFinanceReport v-if="overview" :from="overview.from" :through="overview.through" auto-load/>
   <section v-if="period" class="dash-breakdown"><div class="dash-row-title"><h3>{{tr('ຄ່າ Ads + VAT','ค่า Ads + VAT','Ads + VAT')}}</h3><NuxtLink :to="link('/orders/ad-profit')">{{tr('ລາຍລະອຽດ','รายละเอียด','Details')}} <v-icon icon="mdi-chevron-right" size="15"/></NuxtLink></div><AppFinanceAdSpend :from="period.from" :through="period.through" :currency="currency" :saved-spend="profit?.savedSpend" @estimate="adEstimate=$event" @saved="load"/></section>
   <div v-if="profitError||ownerError" class="dash-error" role="status"><v-icon icon="mdi-alert-circle-outline" size="17"/><span>{{tr('ບາງຍອດຍັງໂຫຼດບໍ່ໄດ້','บางยอดยังโหลดไม่ได้','Some reports unavailable')}}</span><v-btn variant="text" size="small" @click="load">{{tr('ລອງໃໝ່','ลองใหม่','Retry')}}</v-btn></div>
  </section>
