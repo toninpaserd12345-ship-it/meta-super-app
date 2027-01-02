@@ -43,8 +43,14 @@ func (g *GraphConnector) sendWhatsAppMessage(ctx context.Context, phoneNumberID,
 
 // SendWhatsAppMedia sends a media message (image/video/audio) via WhatsApp Business API
 func whatsappMediaPayload(recipientPhone, mediaType, mediaURL string) ([]byte, error) {
-	waType := mediaType
+	waType := strings.ToLower(strings.TrimSpace(mediaType))
 	switch waType {
+	case "voice", "void":
+		waType = "audio"
+	case "vedio":
+		waType = "video"
+	case "file":
+		waType = "document"
 	case "image", "video", "audio", "document":
 	default:
 		return nil, errors.New("unsupported WhatsApp media type")
@@ -68,13 +74,10 @@ func (g *GraphConnector) sendWhatsAppMedia(ctx context.Context, phoneNumberID, a
 }
 
 func (g *GraphConnector) executeWhatsAppRequest(ctx context.Context, phoneNumberID, accessToken string, payload []byte) error {
-	return g.executeWhatsAppRequestReceipt(ctx, phoneNumberID, accessToken, payload, false)
-}
-func (g *GraphConnector) executeWhatsAppRequestReceipt(ctx context.Context, phoneNumberID, accessToken string, payload []byte, requireReceipt bool) error {
-	_, e := g.executeWhatsAppRequestID(ctx, phoneNumberID, accessToken, payload, requireReceipt)
+	_, e := g.executeWhatsAppRequestID(ctx, phoneNumberID, accessToken, payload)
 	return e
 }
-func (g *GraphConnector) executeWhatsAppRequestID(ctx context.Context, phoneNumberID, accessToken string, payload []byte, requireReceipt bool) (string, error) {
+func (g *GraphConnector) executeWhatsAppRequestID(ctx context.Context, phoneNumberID, accessToken string, payload []byte) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://graph.facebook.com/"+g.cfg.Version+"/"+phoneNumberID+"/messages", bytes.NewReader(payload))
 	if err != nil {
 		return "", err
@@ -99,16 +102,13 @@ func (g *GraphConnector) executeWhatsAppRequestID(ctx context.Context, phoneNumb
 		} `json:"messages"`
 	}
 	decodeErr := json.Unmarshal(body, &envelope)
-	if resp.StatusCode >= 400 || envelope.Error != nil {
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || envelope.Error != nil {
 		return "", graphResponseError(resp.StatusCode, envelope.Error)
 	}
-	if requireReceipt && (decodeErr != nil || len(envelope.Messages) == 0 || strings.TrimSpace(envelope.Messages[0].ID) == "") {
-		return "", errors.New("unconfirmed button response")
+	if decodeErr != nil || len(envelope.Messages) != 1 || strings.TrimSpace(envelope.Messages[0].ID) == "" {
+		return "", errors.New("WhatsApp message not confirmed by provider")
 	}
-	if decodeErr == nil && len(envelope.Messages) > 0 {
-		return strings.TrimSpace(envelope.Messages[0].ID), nil
-	}
-	return "", nil
+	return strings.TrimSpace(envelope.Messages[0].ID), nil
 }
 
 // WhatsApp Webhook Payload Structures
@@ -426,7 +426,7 @@ func (g *GraphConnector) sendWhatsAppReplySet(ctx context.Context, accountID, ph
 			return sent, err
 		}
 		// Do not repeat a provider-accepted message after local persistence failure.
-		mid, e := g.executeWhatsAppRequestID(ctx, phoneNumberID, accessToken, payload, true)
+		mid, e := g.executeWhatsAppRequestID(ctx, phoneNumberID, accessToken, payload)
 		if e != nil {
 			return sent, e
 		}

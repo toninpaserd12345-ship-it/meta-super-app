@@ -38,7 +38,7 @@ func (g *GraphConnector) SendLinkButton(ctx context.Context, accountID, pageID, 
 		if e != nil {
 			return e
 		}
-		return g.executeWhatsAppRequestReceipt(ctx, page.ID, page.AccessToken, payload, true)
+		return g.executeWhatsAppRequest(ctx, page.ID, page.AccessToken, payload)
 	}
 	if utf8.RuneCountInString(text) > 640 {
 		return g.SendMessage(ctx, accountID, pageID, recipientID, text)
@@ -57,18 +57,5 @@ func (g *GraphConnector) SendLinkButton(ctx context.Context, accountID, pageID, 
 		return e
 	}
 	defer resp.Body.Close()
-	var envelope struct {
-		Error     *graphError `json:"error"`
-		MessageID string      `json:"message_id"`
-	}
-	if e = json.NewDecoder(resp.Body).Decode(&envelope); e != nil {
-		return errors.New("unconfirmed button response")
-	}
-	if resp.StatusCode >= 400 || envelope.Error != nil {
-		return graphResponseError(resp.StatusCode, envelope.Error)
-	}
-	if strings.TrimSpace(envelope.MessageID) == "" {
-		return errors.New("unconfirmed button response")
-	}
-	return nil
+	return requireMessengerReceipt(resp)
 }

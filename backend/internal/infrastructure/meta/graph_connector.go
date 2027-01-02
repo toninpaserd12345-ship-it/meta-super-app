@@ -4445,12 +4445,29 @@ func (g *GraphConnector) SendMessage(ctx context.Context, accountID, pageID, rec
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return err
+		return errors.New("message response not confirmed by provider")
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("facebook send message failed: %s", string(body))
+	return requireMessengerReceipt(resp)
+}
+
+// A transport success is not evidence that Meta accepted a message. Require
+// the provider's message receipt for both text and media, never infer success.
+func requireMessengerReceipt(resp *http.Response) error {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return errors.New("message response not confirmed by provider")
+	}
+	var envelope struct {
+		Error     *graphError `json:"error"`
+		MessageID string      `json:"message_id"`
+	}
+	decodeErr := json.Unmarshal(body, &envelope)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || envelope.Error != nil {
+		return graphResponseError(resp.StatusCode, envelope.Error)
+	}
+	if decodeErr != nil || strings.TrimSpace(envelope.MessageID) == "" {
+		return errors.New("message not confirmed by provider")
 	}
 	return nil
 }
@@ -4553,21 +4570,10 @@ func (g *GraphConnector) SendMedia(ctx context.Context, accountID, pageID, recip
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return err
+		return errors.New("message response not confirmed by provider")
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return err
-	}
-	var envelope struct {
-		Error *graphError `json:"error"`
-	}
-	_ = json.Unmarshal(body, &envelope)
-	if resp.StatusCode >= 400 || envelope.Error != nil {
-		return graphResponseError(resp.StatusCode, envelope.Error)
-	}
-	return nil
+	return requireMessengerReceipt(resp)
 }
 
 func (g *GraphConnector) sendPrivateReply(ctx context.Context, page graphPage, commentID, text string) error {

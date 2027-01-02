@@ -335,7 +335,7 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 				}
 				if sendErr != nil {
 					slog.Error("failed to send reply set step", "reply_set_id", matchedSet.ID, "page_id", body.PageID, "recipient_id", body.RecipientID, "step", index+1, "type", step.Type, "error", sendErr)
-					return fail(c, fiber.StatusBadGateway, "reply_set_send_failed", fmt.Sprintf("Reply Set stopped at item %d of %d: %v", index+1, len(activeItems), sendErr))
+					return fail(c, fiber.StatusBadGateway, "reply_set_send_failed", fmt.Sprintf("Reply Set stopped at item %d of %d. Check the customer chat before another send.", index+1, len(activeItems)))
 				}
 				sentCount++
 				if h.Stream != nil {
@@ -363,7 +363,7 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 			mType = "image"
 		}
 		if err := h.meta.SendMedia(c.Context(), accountID, body.PageID, body.RecipientID, mType, body.MediaURL); err != nil {
-			return fail(c, fiber.StatusInternalServerError, "send_failed", err.Error())
+			return fail(c, fiber.StatusBadGateway, "send_unconfirmed", "Message not confirmed. Check the customer chat before sending again.")
 		}
 		if body.MediaID != "" {
 			h.ChatMedia.Touch(c.Context(), accountID, body.MediaID)
@@ -403,7 +403,7 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 		}
 	}
 	if err := h.meta.SendMessage(c.Context(), accountID, body.PageID, body.RecipientID, body.Message); err != nil {
-		return fail(c, fiber.StatusInternalServerError, "send_failed", err.Error())
+		return fail(c, fiber.StatusBadGateway, "send_unconfirmed", "Message not confirmed. Check the customer chat before sending again.")
 	}
 	event := usecase.ChatEvent{AccountID: accountID, PageID: body.PageID, SenderID: body.RecipientID, Message: body.Message, Type: "text", Timestamp: fmt.Sprintf("%d", time.Now().UnixMilli()), Platform: "system"}
 	if clientID != "" {
