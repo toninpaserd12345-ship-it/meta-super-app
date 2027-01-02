@@ -10,6 +10,7 @@ const tokens=(s:string)=>normal(s).split(/[^a-z0-9_-]+/)
 const unique=(a:string[])=>[...new Set(a.filter(Boolean))]
 const time=(s:string)=>{const n=Number(s);return Number.isFinite(n)&&n>0?n<1e11?n*1000:n:Date.parse(s)}
 const unsafe=/[?？]|ບໍ່ເອົາ|ຍົກເລີກ|ປ່ຽນ|ຖາມລາຄາ|ไม่เอา|ยกเลิก|เปลี่ยน|ถามราคา|ราคาเท่าไหร่|มีไหม|\b(?:cancel|change|how much|available)\b/iu
+const contactCorrection=/^(?:ຂໍປ່ຽນ|ປ່ຽນ|ຂໍແກ້|ແກ້|ขอเปลี่ยน|เปลี่ยน|ขอแก้|แก้ไข|change|correct)\s*(?=(?:ເບີໂທ|ເບີຕິດຕໍ່|ທີ່ຢູ່|ສາຂາ|ບ້ານ|ຊື່|เบอร์โทร|ที่อยู่|สาขา|บ้าน|ชื่อ|phone\b|address\b|branch\b|name\b))/iu
 const identity=/^(?:ຊື່|ເບີ(?:ໂທ)?|ໂທ|ທີ່ຢູ່|ບ້ານ|ເມືອງ|ແຂວງ|ສາຂາ|ชื่อ|เบอร์|โทร|ที่อยู่|บ้าน|อำเภอ|จังหวัด|สาขา|name|phone|address|receiver|recipient|branch|district|province)\s*[:：=]?/iu
 const field=/^(?:ສີ|ໄຊສ໌|ໄຊ|ເບີ|ຂະໜາດ|ຈຳນວນ|สี|ไซซ์|ไซส์|ขนาด|จำนวน|color|size|qty|quantity)\s*[:：=]/iu
 const label=/^(?:ສິນຄ້າ|สินค้า|product|sku)\s*[:：=]\s*/iu
@@ -50,7 +51,7 @@ export function extractChatCart(messages:CartDraftMessage[],products:DraftProduc
  const since=Math.max(cutoff,order?time(order.timestamp):0,now-2*3600000)
  const recent=sorted.filter(m=>m.inbound===true&&['facebook','instagram','whatsapp'].includes(m.platform)&&m.type==='text'&&time(m.timestamp)>since&&time(m.timestamp)<=now+60000).slice(-12)
  const sourceIds=recent.map(m=>m.id)
- const rows=recent.flatMap(m=>m.message.split(/[\n,;]+/u)).map(x=>x.trim()).filter(x=>x&&x.length<=250)
+ const rows=recent.flatMap(m=>m.message.split(/[\n,;]+/u)).map(x=>x.trim().replace(contactCorrection,'')).filter(x=>x&&x.length<=250)
  if(!rows.length)return {items:[],reason:'none',sourceIds}
  if(rows.some(row=>unsafe.test(row)))return {items:[],reason:'ambiguous',sourceIds}
  const groups:{product:DraftProduct;rows:string[]}[]=[]

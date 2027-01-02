@@ -28,3 +28,7 @@ assert.equal(extractChatCart([m('SH001 M 2 ໂຕ\nP002 L 1 ໂຕ',{inbound:fal
 assert.equal(extractChatCart([m('SH001 M 2 ໂຕ\nP002 L 1 ໂຕ',{timestamp:String(now-3*3600000)})],products,now).reason,'none')
 assert.equal(extractChatCart([m('SH001 M 2 ໂຕ\nP002 L 1 ໂຕ'),m('order',{platform:'system',type:'order_created',timestamp:String(now)})],products,now).reason,'none')
 console.log('PASS 10 synthetic multi-SKU draft cases, scoped variants/quantities, duplicate review, correction and question exclusion, old/outgoing replay prevention')
+const updated=extractChatCart([m('SH001 ດຳ M 2 ໂຕ\nP002 ຂາວ L 1 ໂຕ'),m('ປ່ຽນເບີໂທ 02081234567\nສາຂາ FCS-QA-7777')],products,now)
+assert.equal(updated.reason,'review');assert.equal(updated.items.length,2)
+assert.equal(extractChatCart([m('SH001 ດຳ M 2 ໂຕ\nP002 ຂາວ L 1 ໂຕ'),m('ປ່ຽນ M')],products,now).reason,'ambiguous')
+console.log('PASS explicit contact change does not lose multi-item draft; product change still requires review')

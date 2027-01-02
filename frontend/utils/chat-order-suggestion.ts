@@ -37,7 +37,16 @@ function contactLines(message:string):string[]{
    result.push(before);start=at
   }
   result.push(chunk.slice(start).trim())
-  return result
+  return result.flatMap(line=>{
+   if(/(?:tracking|account number|transaction|ເລກພັດສະດຸ|ເລກບັນຊີ|เลขพัสดุ|เลขบัญชี)/iu.test(line))return [line]
+   const matched=line.match(/(?<!\d)((?:(?:\+856|00856|856)\s*0?|0)(?:20(?:[\s().-]*\d){8}|30(?:[\s().-]*\d){7}))(?![\s().-]*\d)/u)
+   if(!matched||matched.index===undefined||matched.index===0)return [line]
+   const before=line.slice(0,matched.index).trim(),after=line.slice(matched.index+matched[0].length).trim()
+   // Keep existing labelled phone fields intact, including invalid suffix.
+   if(/^(?:ເບີໂທ|ເບີຕິດຕໍ່|ເບີ|เบอร์โทร|เบอร์|phone|tel)\s*[:：=]?$/iu.test(before))return [line]
+   if(after)return [line]
+   return [before,matched[1]!].filter(Boolean)
+  })
  }).filter(x=>x&&x.length<=250)
 }
 function contactLabel(lines:string[],labels:string){
@@ -136,12 +145,15 @@ export function chooseDraftBranch<T extends Branch>(branches:T[],hint:string,dis
  const best=scores[0],next=scores[1]
  return best&&(!next||best.d<next.d)?best.b:undefined
 }
+const contactCorrection=/^(?:ຂໍປ່ຽນ|ປ່ຽນ|ຂໍແກ້|ແກ້|ขอเปลี่ยน|เปลี่ยน|ขอแก้|แก้ไข|change|correct)\s*(?=(?:ເບີໂທ|ເບີຕິດຕໍ່|ທີ່ຢູ່|ສາຂາ|ບ້ານ|ຊື່|เบอร์โทร|ที่อยู่|สาขา|บ้าน|ชื่อ|phone\b|address\b|branch\b|name\b))/imu
+const stripContactCorrection=(message:string)=>message.split('\n').map(line=>line.replace(contactCorrection,'')).join('\n')
 export function suggestChatOrder(messages:DraftMessage[],products:CatalogProduct[],now=Date.now(),cutoff=0,contextProductId=""){
  const sorted=messages.filter(m=>Number.isFinite(time(m.timestamp))).slice().sort((a,b)=>time(a.timestamp)-time(b.timestamp))
  const priorOrder=sorted.filter(m=>m.platform==='system'&&m.type==='order_created').at(-1)
  const after=Math.max(cutoff,priorOrder?time(priorOrder.timestamp):0,now-2*3600000)
  const recent=sorted.filter(m=>m.inbound===true&&['facebook','instagram','whatsapp'].includes(m.platform)&&m.type==='text'&&time(m.timestamp)>after&&time(m.timestamp)<=now+60000).slice(-12)
- const lines=recent.flatMap(m=>contactLines(m.message)).filter(line=>!/[?？]/u.test(line))
+ if(recent.some(m=>/ບໍ່ເອົາ|ຍົກເລີກ|ไม่เอา|ยกเลิก|\bcancel\b/iu.test(m.message)))return null
+ const lines=recent.flatMap(m=>contactLines(stripContactCorrection(m.message))).filter(line=>!/[?？]/u.test(line))
  const text=normalize(lines.join(' '))
  // Questions, negative/correction wording and multiple conflicting facts are
  // not a confirmed selection. Keep manual entry available.
@@ -153,7 +165,7 @@ export function suggestChatOrder(messages:DraftMessage[],products:CatalogProduct
  const staffContactQuestion=sorted.filter(m=>m.inbound===false&&m.type==='text'&&time(m.timestamp)>after&&time(m.timestamp)<=now).at(-1)
  const askedPhone=!!staffContactQuestion&&/ເບີໂທ|ເບີຕິດຕໍ່|เบอร์โทร|เบอร์ติดต่อ|\b(?:phone|telephone|mobile number)\b/iu.test(staffContactQuestion.message)
  const askedBranch=!!staffContactQuestion&&/ສາຂາ|ທີ່ຢູ່|สาขา|ที่อยู่|\b(?:branch|address)\b/iu.test(staffContactQuestion.message)
- const name=contactLabel(lines,'ຊື່(?:ຜູ້ຮັບ)?|ชื่อ(?:ผู้รับ)?|receiver\\b|recipient\\b|name\\b')
+ const name=unique([...contactLabel(lines,'ຊື່(?:ຜູ້ຮັບ)?|ชื่อ(?:ผู้รับ)?|receiver\\b|recipient\\b|name\\b'),...lines.filter(line=>/^(?:ທ້າວ|ນາງ|นาย|นาง)\s*[^\d:：=]{2,60}$/u.test(line))])
  const phoneEvidence=parseDraftPhones(lines,name.length===1||purchaseRequested||askedPhone)
  const {phone,phoneUncertain}=phoneEvidence
  const address=contactLabel(lines,'ທີ່ຢູ່|ที่อยู่|address\\b')
@@ -186,14 +198,32 @@ export function suggestChatOrder(messages:DraftMessage[],products:CatalogProduct
  const size=product?pick(options(product.sizes),sizes):''
  const quantity=qty.length===1&&/^\d{1,3}$/.test(qty[0]!)&&Number(qty[0])>0?Number(qty[0]):0
  const hasEvidence=!!(product&&(found.length||color||size||quantity))||found.length>1||branch.length>0||address.length>0||!!phone||phoneUncertain||purchaseRequested||districts.length>0||provinces.length>0||name.length>0
- if(!hasEvidence)return null
- return {productId:product?.id||'',productName:product?.name||'',color,size,quantity,name:name.length===1?name[0]!:'',phone,branch:branch.length===1?branch[0]!:'',district:districts.length===1?districts[0]!:'',province:provinces.length===1?provinces[0]!:'',regionUncertain:districts.length>1||provinces.length>1,address:fullAddress,addressUncertain,branchUncertain:branch.length>1,phoneUncertain,nameUncertain:name.length>1,productUncertain:found.length>1||requested.length>1,sourceId:recent.at(-1)?.id||'',sourceTime:recent.length?time(recent.at(-1)!.timestamp):0}
+ const result={productId:product?.id||'',productName:product?.name||'',color,size,quantity,name:name.length===1?name[0]!:'',phone,branch:branch.length===1?branch[0]!:'',district:districts.length===1?districts[0]!:'',province:provinces.length===1?provinces[0]!:'',regionUncertain:districts.length>1||provinces.length>1,address:fullAddress,addressUncertain,branchUncertain:branch.length>1,phoneUncertain,nameUncertain:name.length>1,productUncertain:found.length>1||requested.length>1,sourceId:recent.at(-1)?.id||'',sourceTime:recent.length?time(recent.at(-1)!.timestamp):0}
+ // Separate explicit contact corrections from the old contact evidence.
+ // Parse each correction segment on its own, preserving the original cart.
+ // No new order draft solely for a contact change to a confirmed old bill.
+ const correctionIndexes=recent.flatMap((m,i)=>contactCorrection.test(m.message)?[i]:[])
+ if(correctionIndexes.length&&priorOrder&&!purchaseRequested&&!found.length)return null
+ let corrected=false
+ for(let n=0;n<correctionIndexes.length;n++){
+  const slice=recent.slice(correctionIndexes[n],correctionIndexes[n+1]??recent.length).map(m=>({...m,message:stripContactCorrection(m.message)}))
+  const d=suggestChatOrder(slice,[],now)
+  const target=contactLines(slice[0]?.message||'')[0]||''
+  const changePhone=/^(?:ເບີໂທ|ເບີຕິດຕໍ່|เบอร์โทร|phone\b)/iu.test(target)
+  const changeName=/^(?:ຊື່|ชื่อ|name\b)/iu.test(target)
+  const changeLocation=/^(?:ທີ່ຢູ່|ສາຂາ|ບ້ານ|ที่อยู่|สาขา|บ้าน|address\b|branch\b)/iu.test(target)
+  if(changePhone||d?.phone||d?.phoneUncertain){result.phone=d?.phone||'';result.phoneUncertain=!d?.phone||!!d.phoneUncertain;corrected=true}
+  if(changeName||d?.name||d?.nameUncertain){result.name=d?.name||'';result.nameUncertain=!d?.name||!!d.nameUncertain;corrected=true}
+  if(changeLocation||d?.address||d?.addressUncertain||d?.branch||d?.branchUncertain||d?.district||d?.province||d?.regionUncertain){
+   Object.assign(result,{address:d?.address||'',addressUncertain:!!d?.addressUncertain||!d?.address&&!d?.branch&&!d?.district&&!d?.province,branch:d?.branch||'',branchUncertain:!!d?.branchUncertain,district:d?.district||'',province:d?.province||'',regionUncertain:!!d?.regionUncertain});corrected=true
+  }
+ }
+ return hasEvidence||corrected?result:null
 }
 
 // Used only on the not-yet-reviewed inbound messages of an already-open
 // draft. Staff clicks Apply; no product/quantity or shipment is changed.
 export function suggestDraftContactUpdate(messages:DraftMessage[],now=Date.now()){
- const correction=/^(?:ຂໍປ່ຽນ|ປ່ຽນ|ຂໍແກ້|ແກ້|ขอเปลี่ยน|เปลี่ยน|ขอแก้|แก้ไข|change|correct)\s*(?=(?:ເບີໂທ|ເບີຕິດຕໍ່|ທີ່ຢູ່|ສາຂາ|ບ້ານ|ຊື່|เบอร์โทร|ที่อยู่|สาขา|บ้าน|ชื่อ|phone\b|address\b|branch\b|name\b))/iu
- const candidate=suggestChatOrder(messages.map(m=>m.type==='text'?{...m,message:m.message.replace(correction,'')}:m),[],now)
+ const candidate=suggestChatOrder(messages,[],now)
  return candidate&&(candidate.phone||candidate.phoneUncertain||candidate.name||candidate.nameUncertain||candidate.address||candidate.addressUncertain||candidate.branch||candidate.branchUncertain||candidate.district||candidate.province||candidate.regionUncertain)?candidate:null
 }
