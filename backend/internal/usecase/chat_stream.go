@@ -132,6 +132,42 @@ func (s *ChatStream) PersistWhatsAppOutboundOnce(ctx context.Context, event Chat
 	}
 	return true, inserted, e
 }
+
+type confirmedChatRepository interface {
+	SaveConfirmedOutbound(context.Context, ChatEvent) (ChatEvent, bool, error)
+	FindConfirmedOutbound(context.Context, ChatEvent) (ChatEvent, bool, error)
+}
+
+func (s *ChatStream) CanPersistConfirmedOutbound() bool {
+	if s == nil {
+		return false
+	}
+	_, ok := s.repo.(confirmedChatRepository)
+	return ok
+}
+
+// Provider acceptance must precede this call. Persist before notifying the UI;
+// a lost HTTP response can be recovered from a confirmed exact client receipt.
+func (s *ChatStream) PersistConfirmedOutbound(ctx context.Context, event ChatEvent) (ChatEvent, error) {
+	if !s.CanPersistConfirmedOutbound() {
+		return event, errors.New("chat persistence unavailable")
+	}
+	saved, inserted, err := s.repo.(confirmedChatRepository).SaveConfirmedOutbound(ctx, event)
+	if err != nil {
+		return event, err
+	}
+	if inserted {
+		s.publish(saved.AccountID, saved)
+	}
+	return saved, nil
+}
+func (s *ChatStream) FindConfirmedOutbound(ctx context.Context, event ChatEvent) (ChatEvent, bool, error) {
+	if !s.CanPersistConfirmedOutbound() {
+		return event, false, errors.New("chat persistence unavailable")
+	}
+	return s.repo.(confirmedChatRepository).FindConfirmedOutbound(ctx, event)
+}
+
 func (s *ChatStream) Broadcast(accountID string, event ChatEvent) {
 	// Save to DB first
 	if s.repo != nil && event.Type != "lead_alert" {

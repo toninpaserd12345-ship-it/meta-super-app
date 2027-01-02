@@ -222,6 +222,16 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 		return fail(c, 400, "page_required", "Select the exact Page or WhatsApp channel.")
 	}
 
+	if !h.Stream.CanPersistConfirmedOutbound() {
+		return fail(c, 503, "chat_storage_unavailable", "Chat storage unavailable. Nothing was sent.")
+	}
+	recordConfirmed := func(event usecase.ChatEvent) (usecase.ChatEvent, error) {
+		// The client may disconnect after Meta accepted the message. Give the
+		// isolated persistence operation a bounded independent context.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return h.Stream.PersistConfirmedOutbound(ctx, event)
+	}
 	if body.ButtonURL != "" || body.ButtonTitle != "" {
 		target, err := url.Parse(body.ButtonURL)
 		if err != nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil || len(body.ButtonURL) > 2048 || strings.ContainsAny(body.ButtonURL, "\r\n\x00") ||
@@ -239,7 +249,9 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 		if err = h.meta.SendNativeLinkButton(c.Context(), accountID, body.PageID, body.RecipientID, body.Platform, body.Message, body.ButtonTitle, body.ButtonURL); err != nil {
 			return fail(c, 502, "button_unconfirmed", "Button not confirmed. Check the customer chat before sending again.")
 		}
-		h.Stream.Broadcast(accountID, usecase.ChatEvent{AccountID: accountID, PageID: body.PageID, SenderID: body.RecipientID, Message: body.Message, Type: "text", Timestamp: fmt.Sprintf("%d", time.Now().UnixMilli()), Platform: "system"})
+		if _, err := recordConfirmed(usecase.ChatEvent{AccountID: accountID, PageID: body.PageID, SenderID: body.RecipientID, Message: body.Message, Type: "text", Timestamp: fmt.Sprintf("%d", time.Now().UnixMilli()), Platform: "system"}); err != nil {
+			return fail(c, 502, "chat_record_unconfirmed", "Provider accepted the message but local recording is unconfirmed. Check the customer chat before sending again.")
+		}
 		return c.JSON(fiber.Map{"status": "success", "button_sent": true})
 	}
 
@@ -338,8 +350,8 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 					return fail(c, fiber.StatusBadGateway, "reply_set_send_failed", fmt.Sprintf("Reply Set stopped at item %d of %d. Check the customer chat before another send.", index+1, len(activeItems)))
 				}
 				sentCount++
-				if h.Stream != nil {
-					h.Stream.Broadcast(accountID, usecase.ChatEvent{AccountID: accountID, PageID: body.PageID, SenderID: body.RecipientID, Message: step.Content, Type: step.Type, Timestamp: fmt.Sprintf("%d", time.Now().UnixMilli()), Platform: "system"})
+				if _, err := recordConfirmed(usecase.ChatEvent{AccountID: accountID, PageID: body.PageID, SenderID: body.RecipientID, Message: step.Content, Type: step.Type, Timestamp: fmt.Sprintf("%d", time.Now().UnixMilli()), Platform: "system"}); err != nil {
+					return fail(c, 502, "chat_record_unconfirmed", fmt.Sprintf("Reply Set stopped at item %d of %d. Check customer chat before sending again.", index+1, len(activeItems)))
 				}
 			}
 
@@ -368,16 +380,8 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 		if body.MediaID != "" {
 			h.ChatMedia.Touch(c.Context(), accountID, body.MediaID)
 		}
-		if h.Stream != nil {
-			h.Stream.Broadcast(accountID, usecase.ChatEvent{
-				AccountID: accountID,
-				PageID:    body.PageID,
-				SenderID:  body.RecipientID,
-				Message:   body.MediaURL,
-				Type:      mType,
-				Timestamp: fmt.Sprintf("%d", time.Now().UnixMilli()),
-				Platform:  "system",
-			})
+		if _, err := recordConfirmed(usecase.ChatEvent{AccountID: accountID, PageID: body.PageID, SenderID: body.RecipientID, Message: body.MediaURL, Type: mType, Timestamp: fmt.Sprintf("%d", time.Now().UnixMilli()), Platform: "system"}); err != nil {
+			return fail(c, 502, "chat_record_unconfirmed", "Provider accepted the message but local recording is unconfirmed. Check the customer chat before sending again.")
 		}
 		return c.JSON(fiber.Map{"status": "success"})
 	}
@@ -399,6 +403,13 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 			return fail(c, 503, "outbox_unavailable", "Message queue unavailable.")
 		}
 		if !claimed {
+			confirmed, found, e := h.Stream.FindConfirmedOutbound(c.Context(), usecase.ChatEvent{AccountID: accountID, PageID: body.PageID, SenderID: body.RecipientID, Message: body.Message, Type: "text", MID: "packdee-outbox:" + clientID})
+			if e != nil {
+				return fail(c, 503, "outbox_unavailable", "Cannot verify the earlier message.")
+			}
+			if found {
+				return c.JSON(fiber.Map{"status": "success", "message_event": confirmed, "replayed": true})
+			}
 			return fail(c, 409, "message_already_attempted", "This message was already attempted. Check the chat before another send.")
 		}
 	}
@@ -409,8 +420,9 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 	if clientID != "" {
 		event.MID = "packdee-outbox:" + clientID
 	}
-	if h.Stream != nil {
-		h.Stream.Broadcast(accountID, event)
+	confirmed, err := recordConfirmed(event)
+	if err != nil {
+		return fail(c, 502, "chat_record_unconfirmed", "Provider accepted the message but local recording is unconfirmed. Check the customer chat before sending again.")
 	}
-	return c.JSON(fiber.Map{"status": "success", "message_event": event})
+	return c.JSON(fiber.Map{"status": "success", "message_event": confirmed})
 }

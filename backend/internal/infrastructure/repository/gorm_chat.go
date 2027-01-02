@@ -91,6 +91,57 @@ func (r *GormChat) SaveWhatsAppOutboundOnce(ctx context.Context, msg usecase.Cha
 	return msg, true, nil
 }
 
+// A confirmed manual client UUID is scoped to the workspace, page and exact
+// conversation. A mismatching payload cannot recover another sent receipt.
+func (r *GormChat) FindConfirmedOutbound(ctx context.Context, msg usecase.ChatEvent) (usecase.ChatEvent, bool, error) {
+	if msg.AccountID == "" || msg.PageID == "" || msg.SenderID == "" || !strings.HasPrefix(msg.MID, "packdee-outbox:") || msg.Type != "text" {
+		return msg, false, nil
+	}
+	g := r.db.WithContext(ctx)
+	var row database.ChatMessageModel
+	err := g.Where("account_id=? AND page_id=? AND sender_id=? AND platform='system' AND inbound=false AND type=? AND message=?", msg.AccountID, msg.PageID, msg.SenderID, msg.Type, msg.Message).Where(clause.Eq{Column: clause.Column{Name: g.NamingStrategy.ColumnName("chat_message_models", "MID")}, Value: msg.MID}).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return msg, false, nil
+	}
+	if err != nil {
+		return msg, false, err
+	}
+	msg.SeqID = row.SeqID
+	msg.Timestamp = row.Timestamp
+	msg.Platform = row.Platform
+	msg.Inbound = false
+	return msg, true, nil
+}
+
+func (r *GormChat) SaveConfirmedOutbound(ctx context.Context, msg usecase.ChatEvent) (usecase.ChatEvent, bool, error) {
+	if msg.Inbound || msg.Platform != "system" || msg.AccountID == "" || msg.PageID == "" || msg.SenderID == "" || msg.Type == "" || msg.Message == "" {
+		return msg, false, errors.New("invalid confirmed outbound scope")
+	}
+	id := uuid.NewString()
+	if msg.MID != "" {
+		if _, err := uuid.Parse(strings.TrimPrefix(msg.MID, "packdee-outbox:")); !strings.HasPrefix(msg.MID, "packdee-outbox:") || err != nil {
+			return msg, false, errors.New("invalid manual client receipt")
+		}
+		if found, ok, err := r.FindConfirmedOutbound(ctx, msg); err != nil || ok {
+			return found, false, err
+		}
+		id = uuid.NewSHA1(uuid.NameSpaceOID, []byte(strings.Join([]string{"packdee-manual-outbound-v1", msg.AccountID, msg.MID}, "\x00"))).String()
+	}
+	row := database.ChatMessageModel{ID: id, MID: msg.MID, AccountID: msg.AccountID, PageID: msg.PageID, SenderID: msg.SenderID, Message: msg.Message, Type: msg.Type, Platform: msg.Platform, Timestamp: msg.Timestamp}
+	result := r.db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true}).Create(&row)
+	if result.Error != nil {
+		return msg, false, result.Error
+	}
+	if result.RowsAffected != 1 {
+		if found, ok, err := r.FindConfirmedOutbound(ctx, msg); err != nil || ok {
+			return found, false, err
+		}
+		return msg, false, errors.New("conflicting confirmed client receipt")
+	}
+	msg.SeqID = row.SeqID
+	return msg, true, nil
+}
+
 func (r *GormChat) GetRecentMessages(ctx context.Context, accountID string, limit int) ([]usecase.ChatEvent, error) {
 	var models []database.ChatMessageModel
 	err := r.db.WithContext(ctx).
