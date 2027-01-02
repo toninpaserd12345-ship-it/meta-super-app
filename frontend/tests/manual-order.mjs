@@ -3,7 +3,7 @@ import {ref,shallowRef} from 'vue'
 import ts from 'typescript'
 import assert from 'node:assert/strict'
 const source=readFileSync(new URL('../pages/orders/index.vue',import.meta.url),'utf8')
-const code=source.slice(source.indexOf('async function submitCreateOrder()'),source.indexOf('function openReceipt('))
+const code=source.slice(source.indexOf('async function submitCreateOrder()'),source.indexOf('async function openReceipt('))
 const js=ts.transpile(code,{target:ts.ScriptTarget.ES2022})
 const exports={}
 new Function('exports',ts.transpile(readFileSync(new URL('../utils/manual-order-recovery.ts',import.meta.url),'utf8'),{module:ts.ModuleKind.CommonJS}))(exports)

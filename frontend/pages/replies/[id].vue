@@ -7,6 +7,7 @@ definePageMeta({ middleware:'auth',key:route=>route.path })
 
 const route = useRoute()
 const router = useRouter()
+const {back}=useAppNavigation()
 const isNew=String(route.params.id)==='new'
 const createdSetId=ref('')
 const { can, activeAccount } = useAuth()
@@ -328,7 +329,7 @@ onBeforeUnmount(()=>{
 
 <template>
   <div class="reply-editor packdee-focus-editor" data-testid="reply-editor" :data-mode="isNew?'new':'edit'">
-    <div class="back-row"><v-btn variant="text" prepend-icon="mdi-arrow-left" :disabled="recordingIndex!==-1 || uploadingIndex!==-1 || saving" @click="router.push('/replies')">{{tr('ຊຸດຂໍ້ຄວາມ','ชุดข้อความ','Reply sets')}}</v-btn></div>
+    <div class="back-row"><v-btn variant="text" prepend-icon="mdi-arrow-left" :disabled="recordingIndex!==-1 || uploadingIndex!==-1 || saving" @click="back('/replies')">{{tr('ຊຸດຂໍ້ຄວາມ','ชุดข้อความ','Reply sets')}}</v-btn></div>
 
     <section v-if="replySet || isNew" class="page-head">
       <div>

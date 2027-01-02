@@ -20,7 +20,7 @@ definePageMeta({ middleware: 'auth' })
   <NuxtPage v-if="carrierFocus"/>
   <div v-else class="settings-page">
     <AppPageHeader :title="t('nav.settings')">
-      <v-btn v-if="!isIndex" to="/settings" variant="text" prepend-icon="mdi-arrow-left">{{ t('common.back') }}</v-btn>
+      <AppBackButton v-if="!isIndex" fallback="/settings"/>
     </AppPageHeader>
     <div class="settings-workspace" :class="{ 'settings-detail': !isIndex }">
       <nav class="settings-menu" :aria-label="t('nav.settings')">

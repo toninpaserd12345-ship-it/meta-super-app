@@ -6,7 +6,7 @@ const route = useRoute()
 const { can } = useAuth()
 const { t, l } = useLocale()
 const {isOpen, toggle,close}=useNavDrawer()
-const {tabTarget}=useAppNavigation()
+const {tabTarget,markTab}=useAppNavigation()
 const labels = computed(()=>[
   l({lo:'ໜ້າຫຼັກ',th:'หน้าหลัก',en:'Home'}),
   l({lo:'ແຊັດ',th:'แชท',en:'Chat'}),
@@ -19,13 +19,13 @@ const items = computed(() => {
   const paths=primaryRoutes.filter(p=>p!=='/auto-replies')
   return paths.map(path=>available.find(item=>item.to===path)).filter((item):item is NonNullable<typeof item>=>Boolean(item)).slice(0,4)
 })
-const isActive = (path: string) => navigationActive(path,route.path)
+const isActive = (path: string) => navigationActive(path,route.path,route.query)
 const moreActive = computed(()=>isOpen.value || !items.value.some(item=>isActive(item.to)))
 </script>
 
 <template>
   <nav class="mobile-navigation" :aria-label="t('common.allMenus')">
-    <NuxtLink v-for="item in items" :key="item.to" :to="tabTarget(item.to,isActive(item.to))" :class="{ active: !isOpen&&isActive(item.to) }" :aria-current="!isOpen&&isActive(item.to) ? 'page' : undefined" @click="close" :aria-label="t(item.labelKey)">
+    <NuxtLink v-for="item in items" :key="item.to" :to="tabTarget(item.to,isActive(item.to))" :class="{ active: !isOpen&&isActive(item.to) }" :aria-current="!isOpen&&isActive(item.to) ? 'page' : undefined" @click="markTab(tabTarget(item.to,isActive(item.to)));close()" :aria-label="t(item.labelKey)">
       <v-icon :icon="item.icon" size="21" />
       <span>{{ labels[primaryRoutes.indexOf(item.to)] }}</span>
     </NuxtLink>

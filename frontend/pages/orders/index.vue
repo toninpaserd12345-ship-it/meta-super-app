@@ -427,7 +427,7 @@ function printLabels(labels: ParcelLabel[], paper:'thermal'|'a4'='thermal') {
   notice.value=l({lo:'ເປີດໜ້າພິມບໍ່ໄດ້. ກວດ Tracking ແລ້ວລອງໃໝ່.',th:'เปิดหน้าพิมพ์ไม่ได้ ตรวจ Tracking แล้วลองใหม่',en:'Unable to open print preview. Check tracking and retry.'})
 }
 function openWaybill(order: Order) {
-  if(order.origin==='pos'){openReceipt(order);void printSalesReceipt();return}
+  if(order.origin==='pos'){void openReceipt(order).then(opened=>{if(opened)void printSalesReceipt()});return}
   if(!printableOrder(order))return
   if(requiresAnousithTracking(order.deliveryCourier)){printLabels([orderLabel(order)]);return}
   waybillOrder.value=order
@@ -493,10 +493,12 @@ watch(() => orderForm.paymentMethod, (method) => {
 
 // Metrics
 const route=useRoute()
-watch(()=>[route.query.report,route.query.from,route.query.through,route.query.currency,route.query.channel,route.query.warehouse,route.query.work,route.query.before],()=>{
- if(!reportMode.value&&!['packing','packed','handedOff','overdue'].includes(String(route.query.work||'')))return
- activeTab.value=reportMode.value?'all':String(route.query.work)
- dispatchFilter.value='';searchQuery.value='';selectedWarehouseFilter.value='all';orderPaymentFilter.value='all';orderChannelFilter.value='all';orderPageFilter.value='all';orderCarrierFilter.value='all';orderOriginFilter.value='all';advancedFilters.value=false
+watch(()=>[route.query.report,route.query.from,route.query.through,route.query.currency,route.query.channel,route.query.warehouse,route.query.work,route.query.before,route.query.followup],(_,prior)=>{
+ const work=['packing','packed','handedOff','overdue'].includes(String(route.query.work||''))
+ const wasScoped=!!prior&&(prior[0]==='1'||['packing','packed','handedOff','overdue'].includes(String(prior[6]||''))||prior[8]==='1')
+ if(!reportMode.value&&!work&&!wasScoped&&route.query.followup!=='1')return
+ activeTab.value=reportMode.value?'all':work?String(route.query.work):route.query.followup==='1'?'followup':'packing'
+ dispatchFilter.value=reportMode.value||work||route.query.followup==='1'?'':businessDateKey();searchQuery.value='';selectedWarehouseFilter.value='all';orderPaymentFilter.value='all';orderChannelFilter.value='all';orderPageFilter.value='all';orderCarrierFilter.value='all';orderOriginFilter.value='all';advancedFilters.value=false
 },{immediate:true})
 watch(()=>route.query.origin,value=>{orderOriginFilter.value=typeof value==='string'&&['manual','pos','live_chat','customer_checkout','carrier_import','unknown'].includes(value)?value:'all'},{immediate:true})
 watch(()=>route.query.carrier,value=>{orderCarrierFilter.value=typeof value==='string'&&(['manual','none',...shippingChoices.map(x=>x.value)].includes(value)||orders.value.some(o=>o.deliveryCourier===value))?value:'all'},{immediate:true})
@@ -550,11 +552,24 @@ function payment(o:Order){
   return statusNames.value[o.paymentStatus]||o.paymentStatus
 }
 let openedReceiptId=''
+const receiptParents=new Map<string,string>()
 watch([()=>route.query.order,orders],([id,list])=>{
-  if(typeof id!=='string'){openedReceiptId='';return}
+  if(typeof id!=='string'){if(openedReceiptId){openedReceiptId='';receiptDialog.value=false}return}
   const row=list.find(o=>o.id===id)
-  if(row&&openedReceiptId!==id){openedReceiptId=id;searchQuery.value=row.orderNumber;activeTab.value='all';openReceipt(row)}
+  if(row&&openedReceiptId!==id){openedReceiptId=id;showReceipt(row)}
+  else if(!row&&openedReceiptId){openedReceiptId='';receiptDialog.value=false}
 },{immediate:true})
+watch(receiptDialog,open=>{
+ if(!open&&openedReceiptId&&route.query.order===openedReceiptId){
+  const id=openedReceiptId;openedReceiptId=''
+  const parent=receiptParents.get(id)
+  // User closes a receipt opened in this list: consume its own history entry.
+  // Deep-linked receipts have no trusted list entry; replace only the order query.
+  if(parent&&billRouter.options.history.state.back===parent){billRouter.back();return}
+  const q={...route.query};delete q.order
+  void billRouter.replace({path:route.path,query:q})
+ }
+})
 
 const lanes=['packing','packed','handedOff'] as const
 const packingCounts=computed(()=>Object.fromEntries(lanes.map(lane=>[lane,orders.value.filter(o=>matchesOrderView(o,lane)).length])))
@@ -911,7 +926,19 @@ async function submitCreateOrder() {
   }
 }
 
-function openReceipt(order: Order) {
+async function openReceipt(order:Order):Promise<boolean>{
+ if(billRouter.currentRoute.value.query.order!==order.id){
+  const parent=route.fullPath
+  receiptParents.set(order.id,parent)
+  if(receiptParents.size>100)receiptParents.delete(receiptParents.keys().next().value!)
+  const failure=await billRouter.push({path:route.path,query:{...route.query,order:order.id}})
+  if(failure||billRouter.currentRoute.value.query.order!==order.id)return false
+ }
+ if(openedReceiptId!==order.id){openedReceiptId=order.id;showReceipt(order)}
+ await nextTick()
+ return receiptDialog.value&&selectedOrder.value?.id===order.id
+}
+function showReceipt(order: Order) {
   selectedOrder.value = order
   initSenderInfo(order)
   receiptDialog.value = true

@@ -5,6 +5,8 @@ const route = useRoute()
 const { can, logout } = useAuth()
 const { locale, setLocale, t } = useLocale()
 const { isOpen, close } = useNavDrawer()
+const {tabTarget,markTab}=useAppNavigation()
+const isActive=(path:string)=>navigationActive(path,route.path,route.query)
 
 const items = computed(() => visibleNavigation(can))
 
@@ -51,11 +53,11 @@ watch(() => route.path, () => {
           <NuxtLink 
             v-for="item in group.items" 
             :key="item.to" 
-            :to="item.to" 
-            :class="{ active: navigationActive(item.to, route.path) }"
+            :to="tabTarget(item.to,isActive(item.to))"
+            :class="{ active: isActive(item.to) }"
             :title="t(item.labelKey)"
-            :aria-current="navigationActive(item.to, route.path) ? 'page' : undefined"
-            @click="close"
+            :aria-current="isActive(item.to) ? 'page' : undefined"
+            @click="markTab(tabTarget(item.to,isActive(item.to)));close()"
           >
             <v-icon :icon="item.icon" size="22"/>
             <span>{{ t(item.labelKey) }}</span>

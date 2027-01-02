@@ -64,7 +64,7 @@ const progress=computed(()=>result.value&&result.value.total>=0?result.value.off
 </script>
 <template>
  <main class="carrier-history">
-  <header class="history-header"><NuxtLink :to="pickOrder?{path:'/orders/redispatch',query:{order:pickOrder}}:'/orders/carrier-inbox'" class="back-link"><v-icon icon="mdi-chevron-left" size="22"/> {{tr('ກັບຄືນ','ย้อนกลับ','Back')}}</NuxtLink><h1>{{tr('ປະຫວັດບິນອານຸສິດ','ประวัติบิลอานุสิทธิ์','Anousith bill history')}}</h1></header>
+  <header class="history-header"><AppBackButton :fallback="pickOrder?'/orders/redispatch?order='+encodeURIComponent(pickOrder):'/orders/carrier-inbox'"/><h1>{{tr('ປະຫວັດບິນອານຸສິດ','ประวัติบิลอานุสิทธิ์','Anousith bill history')}}</h1></header>
   <p v-if="pickOrder" class="selection-banner">{{tr('ເລືອກບິນຈິງເພື່ອເຊື່ອມກັບອໍເດີເດີມ','เลือกบิลจริงเพื่อจับคู่กับออเดอร์เดิม','Select parcel for original order')}} <strong>{{originalTracking}}</strong></p>
  <section class="scan-panel">
    <div class="scan-top"><div><h2>{{tr('ດຶງປະຫວັດບິນ','ดึงประวัติบิล','Fetch bill history')}}</h2><p>{{tr('ດຶງປະຫວັດຈາກອານຸສິດເພື່ອເບິ່ງເທົ່ານັ້ນ. ບໍ່ສ້າງ Order, ບໍ່ຕັດ Stock, ບໍ່ນັບລາຍຮັບ.','ดึงประวัติจากอานุสิทธิ์เพื่อดูเท่านั้น ไม่สร้างออเดอร์ ไม่ตัดสต็อก ไม่นับรายรับ','Fetch carrier history for reference only. No order, stock or revenue changes.')}}</p></div></div>

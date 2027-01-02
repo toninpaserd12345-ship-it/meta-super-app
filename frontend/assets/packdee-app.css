@@ -210,3 +210,12 @@ button.packdee-record-copy { appearance:none; border:0; background:transparent; 
 @media (max-width: 600px) {
   .packdee-number-entry, .packdee-number-field input { font-size: 16px !important; }
 }
+
+
+/* A single Back control belongs before the page title, consistently. */
+.packdee-page-header:has(>.packdee-page-actions>.packdee-back-button:only-child){justify-content:flex-start;flex-wrap:nowrap}
+.packdee-page-header:has(>.packdee-page-actions>.packdee-back-button:only-child)>.packdee-page-actions{order:-1;flex:0 0 auto}
+.packdee-page-header .packdee-back-button{min-height:44px;min-width:44px;padding-inline:8px;letter-spacing:normal;text-transform:none}
+@media(max-width:640px){
+ .packdee-page-header:has(>.packdee-page-actions>.packdee-back-button:only-child)>.packdee-page-title{flex:1 1 0}
+}

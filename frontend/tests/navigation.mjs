@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs'
 import ts from 'typescript'
 const exports={}
 new Function('exports',ts.transpile(readFileSync(new URL('../config/navigation.ts',import.meta.url),'utf8'),{module:ts.ModuleKind.CommonJS}))(exports)
-const {visibleNavigation,navigationActive,homeDestination,navigationParent,sameAppHistory}=exports
+const {visibleNavigation,navigationActive,homeDestination,navigationParent,sameAppHistory,safeBackTarget,navigationAllowed}=exports
 const paths=(claims)=>visibleNavigation(claim=>claims.includes(claim)).map(x=>x.to)
 assert.deepEqual(paths([]),[])
 assert.deepEqual(paths(['orders:create','orders:read']),['/orders','/pos','/warehouses','/orders/operations'])
@@ -45,3 +45,23 @@ assert.equal(sameAppHistory('/login','/login','/orders'),false)
 assert.equal(sameAppHistory('//elsewhere','//elsewhere','/orders'),false)
 assert.equal(sameAppHistory('/orders','/orders/operations','/orders/carrier-inbox'),false)
 console.log('PASS semantic Back destinations and scoped in-app history')
+
+assert.equal(navigationActive('/orders','/orders/carrier-history'),true)
+assert.equal(navigationActive('/orders','/orders/redispatch'),true)
+assert.equal(navigationActive('/orders/finance','/orders/cod-provider'),true)
+assert.equal(navigationActive('/pos','/orders',{view:'bills',origin:'pos'}),true)
+assert.equal(navigationActive('/orders','/orders',{view:'bills',origin:'pos'}),false)
+const cashier=claim=>['dashboard:read','orders:create','orders:read','customers:read'].includes(claim)
+assert.equal(safeBackTarget('/orders/operations',undefined,cashier),'/pos')
+assert.equal(safeBackTarget('/orders/operations','/orders/owner-overview',cashier),'/pos')
+assert.equal(navigationAllowed('/orders/owner-overview',cashier),false)
+assert.ok(!visibleNavigation(cashier).some(x=>x.to==='/'))
+assert.equal(navigationAllowed('/orders/cod-provider',cashier),false)
+assert.equal(navigationAllowed('/product-info#token',ownerClaims),false)
+assert.equal(safeBackTarget('/orders/carrier-history','/orders/redispatch?order=fixture',ownerClaims),'/orders/redispatch?order=fixture')
+console.log('PASS role-safe Back and complete carrier/finance tab ownership')
+
+assert.equal(navigationActive('/orders/operations','/ads-intelligence'),true)
+assert.equal(navigationActive('/auto-replies','/automation-guide'),true)
+assert.equal(navigationAllowed('/settings/notifications',cashier),true)
+assert.equal(navigationAllowed('/settings/billing',cashier),false)

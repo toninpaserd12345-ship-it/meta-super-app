@@ -42,7 +42,8 @@ export const appNavigation: NavigationItem[] = [
 
 // Use the same permission and active-route rules on compact and desktop navigation.
 export function visibleNavigation(can: (claim: Permission) => boolean) {
-  return appNavigation.filter(item => (!item.claim || can(item.claim)) &&
+  const home=homeDestination(can)
+  return appNavigation.filter(item => !(item.to==='/'&&(home==='/pos'||home==='/orders')) && (!item.claim || can(item.claim)) &&
     (!item.anyClaims || item.anyClaims.some(can)) && (!item.allClaims || item.allClaims.every(can)))
 }
 // The URL's historical /orders prefix does not determine which job owns a screen.
@@ -50,6 +51,9 @@ const orderRouteOwner: Record<string,string> = {
   '/orders/owner-overview':'/',
   '/orders/operations':'/orders/operations',
   '/orders/carrier-inbox':'/orders',
+  '/orders/carrier-history':'/orders',
+  '/orders/redispatch':'/orders',
+  '/orders/cod-provider':'/orders/finance',
   '/orders/returns':'/orders',
   '/orders/carrier-performance':'/orders',
   '/orders/customers':'/orders/customers',
@@ -63,8 +67,14 @@ const orderRouteOwner: Record<string,string> = {
   '/orders/profit-statement':'/orders/finance',
   '/orders/ad-profit':'/orders/finance',
   '/orders/staff-performance':'/orders/operations',
+  '/ads':'/orders/operations',
+  '/ads-intelligence':'/orders/operations',
+  '/ads-battle':'/orders/operations',
+  '/ads-playbook':'/orders/operations',
+  '/automation-guide':'/auto-replies',
 }
-export function navigationActive(path: string, current: string) {
+export function navigationActive(path: string, current: string, query?: {view?:unknown;origin?:unknown}) {
+  if(current==='/orders'&&query?.view==='bills'&&query.origin==='pos')return path==='/pos'
   if(orderRouteOwner[current])return path===orderRouteOwner[current]
   if(path==='/orders')return current==='/orders'
   return path === '/' ? current === '/' : current === path || current.startsWith(path + '/')
@@ -83,7 +93,15 @@ export function homeDestination(can:(claim:Permission)=>boolean,explicitSetup=fa
 // Semantic parent for cold deep links. Browser history is preferred only for
 // a verified in-app visit in the same workspace.
 const semanticParents:Record<string,string>={
- '/orders/operations':'/orders/owner-overview',
+ '/ads':'/orders/operations',
+ '/ads-intelligence':'/ads',
+ '/ads-battle':'/ads',
+ '/ads-playbook':'/ads',
+ '/automation-guide':'/auto-replies',
+ '/orders/carrier-history':'/orders/carrier-inbox',
+ '/orders/redispatch':'/orders',
+ '/orders/cod-provider':'/orders/finance',
+ '/orders/operations':'/',
  '/orders/carrier-inbox':'/orders',
  '/orders/returns':'/orders',
  '/orders/carrier-performance':'/orders/carrier-inbox',
@@ -93,7 +111,7 @@ const semanticParents:Record<string,string>={
  '/orders/stock-insights':'/warehouses',
  '/orders/stock-transfer':'/warehouses',
  '/orders/procurement':'/warehouses',
- '/orders/finance':'/orders/owner-overview',
+ '/orders/finance':'/',
  '/orders/cod-remittances':'/orders/finance',
  '/orders/profit-statement':'/orders/finance',
  '/orders/ad-profit':'/orders/finance',
@@ -108,5 +126,36 @@ export function navigationParent(path:string):string|null{
  return null
 }
 export function sameAppHistory(back:unknown,previous:string|null,current:string):boolean{
- return typeof back==='string'&&back===previous&&back!==current&&back.startsWith('/')&&!back.startsWith('//')&&!/^\/(login|register|onboarding|checkout|meta-oauth-complete)(?:[/?#]|$)/.test(back)
+ return typeof back==='string'&&back===previous&&back!==current&&back.startsWith('/')&&!back.startsWith('//')&&!/^\/(login|register|onboarding|checkout|product-info|meta-oauth-complete|meta-oauth-loading)(?:[/?#]|$)/.test(back)
+}
+
+// Cold deep links and historical paths must never redirect a staff member
+// to a screen they cannot use. Backend authorization remains authoritative.
+export function navigationAllowed(destination:string,can:(claim:Permission)=>boolean):boolean{
+ if(!sameAppHistory(destination,destination,'__current__'))return false
+ const path=destination.split(/[?#]/)[0]!
+ if(path==='/'||path==='/settings')return true
+ if(['/ads','/ads-intelligence','/ads-battle','/ads-playbook','/automation-guide'].includes(path))return can('pages:read')
+ if(path==='/settings/notifications')return can('dashboard:read')
+ if(path==='/settings/billing')return can('billing:read')
+ if(['/orders/owner-overview','/orders/finance','/orders/profit-statement','/orders/ad-profit','/orders/cod-provider','/orders/cod-remittances','/orders/stock-insights','/orders/staff-performance','/orders/carrier-performance','/orders/customer-insights'].includes(path))
+  return can('orders:read')&&can('analytics:read')&&can('settings:update')&&(path!=='/orders/customer-insights'||can('customers:read'))
+ if(['/orders/carrier-history','/orders/carrier-inbox'].includes(path))return can('orders:read')&&can('settings:update')
+ if(['/orders/redispatch','/orders/returns','/orders/customer-history'].includes(path))return can('orders:read')
+ if(path==='/orders/stock-transfer')return can('pages:connect')
+ if(path==='/orders/procurement')return can('settings:update')
+ if(path==='/settings/team'||path==='/settings/warehouse-access')return can('users:read')&&(path!=='/settings/warehouse-access'||can('users:update'))
+ if(path==='/settings/shipping'||path==='/settings/anousith')return can('orders:read')||can('settings:update')
+ if(path.startsWith('/settings/'))return can('settings:read')
+ const match=appNavigation.find(x=>x.to===path)||appNavigation.find(x=>x.to!=='/'&&path.startsWith(x.to+'/'))
+ return !!match&&visibleNavigation(can).some(x=>x.to===match.to)
+}
+export function safeBackTarget(current:string,fallback:string|undefined,can:(claim:Permission)=>boolean):string{
+ let parent=fallback||navigationParent(current)||'/'
+ const seen=new Set<string>()
+ while(parent&&!seen.has(parent)){
+  if(parent.split(/[?#]/)[0]!==current&&navigationAllowed(parent,can))return parent==='/'?homeDestination(can)||'/':parent
+  seen.add(parent);parent=navigationParent(parent.split(/[?#]/)[0]!)||'/'
+ }
+ return homeDestination(can)||'/'
 }

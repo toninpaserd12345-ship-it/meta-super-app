@@ -1,8 +1,8 @@
 <script setup lang="ts">
-const { activeAccount } = useAuth()
+const { activeAccount,user } = useAuth()
 const route=useRoute()
 const {observe}=useAppNavigation()
-watch(()=>[activeAccount.value?.id,route.fullPath],observe,{immediate:true})
+watch(()=>[activeAccount.value?.id,user.value?.id,route.fullPath],observe,{immediate:true})
 </script>
 
 <template>
