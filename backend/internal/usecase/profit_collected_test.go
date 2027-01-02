@@ -72,3 +72,18 @@ func TestDeliveredUnpaidRequiresReview(t *testing.T) {
 		t.Fatalf("unpaid physical pickup: %+v", actual)
 	}
 }
+
+func TestPendingReturnChargeIsNotSales(t *testing.T) {
+	o := db.OrderModel{Currency: "LAK", IsCOD: true, TotalAmount: 100, CODAmount: 100, FulfillmentStatus: "shipping", DeliveryCourier: "Anousith Express", ReturnFee: 9}
+	var a CollectedProfit
+	a.add(o, attributionCash{}, statementCOD{}, carrier.MerchantParcel{}, nil)
+	if a.Gross != 0 || a.ReturnFreight != 9 || a.KnownOrderContribution != -9 || a.Missing["return_cost_open"] != 1 {
+		t.Fatalf("pending return fee: %+v", a)
+	}
+	o.FulfillmentStatus = "returned"
+	var b CollectedProfit
+	b.add(o, attributionCash{receipt: 100, refund: 100}, statementCOD{}, carrier.MerchantParcel{}, nil)
+	if b.ReturnFreight != 9 || b.KnownOrderContribution != -9 || b.CompletedOrders != 0 {
+		t.Fatalf("known fee missing with partial evidence: %+v", b)
+	}
+}

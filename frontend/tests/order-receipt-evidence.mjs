@@ -170,3 +170,6 @@ const orderPage=readFileSync(new URL('../pages/orders/index.vue',import.meta.url
 const fulfillment=orderPage.slice(orderPage.indexOf('function visibleFulfillment'),orderPage.indexOf('const providerLocked'))
 assert.match(fulfillment,/o\.deliveryCourier==='Store Pickup'.*Picked up/)
 assert.match(fulfillment,/o\.origin==='pos'.*Counter sale fulfilled/)
+
+assert.equal(orderReceiptEvidence({...o,fulfillmentStatus:'returned',returnFee:0},true).returnFee,null)
+assert.equal(orderReceiptEvidence({...o,fulfillmentStatus:'returned',returnFee:9000},true).returnFee,9000)

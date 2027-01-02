@@ -1066,7 +1066,7 @@ function openStatusModal(order: Order) {
   editMode.value=needsCOD(order)?'payment':'tracking'
   shipmentOrder.value=order
   carrierNotice.value=''
-  Object.assign(shipment, {branch:order.branchId || '',category:order.carrierCategoryId || '',saved:[order.branchName,order.carrierCategoryTitle].filter(Boolean).join(' · '),labelUrl:order.labelUrl || '', actualShipping:order.actualShipping ?? '', fees:order.fees ?? '', returnFee:order.returnFee ?? '', codTransferStatus:order.isCod ? order.codTransferStatus || 'pending' : '', link:order.statusToken ? location.origin + '/api/status/' + order.statusToken : ''})
+  Object.assign(shipment, {branch:order.branchId || '',category:order.carrierCategoryId || '',saved:[order.branchName,order.carrierCategoryTitle].filter(Boolean).join(' · '),labelUrl:order.labelUrl || '', actualShipping:order.actualShipping ?? '', fees:order.fees ?? '', returnFee:Number(order.returnFee)>0?String(order.returnFee):'', codTransferStatus:order.isCod ? order.codTransferStatus || 'pending' : '', link:order.statusToken ? location.origin + '/api/status/' + order.statusToken : ''})
   statusForm.orderId = order.id
   statusForm.paymentStatus = order.paymentStatus
   statusForm.fulfillmentStatus = order.fulfillmentStatus
@@ -1809,7 +1809,7 @@ async function saveStatusUpdate() {
 
           <NumericField :suffix="shipmentOrder?.currency || 'LAK'" :step="shipmentOrder?.currency==='LAK'?1:0.01" as-string v-model="shipment.actualShipping"  min="0" :label="l({lo:'ຄ່າຂົນສົ່ງຈິງ ບໍ່ລວມຄ່າທຳນຽມ',th:'ค่าส่งจริงไม่รวมค่าธรรมเนียม',en:'Actual freight excluding fees'})" />
           <NumericField :suffix="shipmentOrder?.currency || 'LAK'" :step="shipmentOrder?.currency==='LAK'?1:0.01" as-string v-model="shipment.fees"  min="0" :label="l({lo:'ຄ່າທຳນຽມລວມ COD ບໍ່ລວມຕີກັບ',th:'ค่าธรรมเนียมรวม COD ไม่รวมตีกลับ',en:'All fees including COD, excluding returns'})" />
-          <NumericField :suffix="shipmentOrder?.currency || 'LAK'" :step="shipmentOrder?.currency==='LAK'?1:0.01" as-string v-model="shipment.returnFee"  min="0" :label="l({lo:'ຄ່າຕີກັບ',th:'ค่าตีกลับ',en:'Return fee'})" />
+          <NumericField :suffix="shipmentOrder?.currency || 'LAK'" :step="shipmentOrder?.currency==='LAK'?1:0.01" as-string v-model="shipment.returnFee"  min="0" :label="l({lo:'ຄ່າຕີກັບຈິງ (ຖ້າຮູ້)',th:'ค่าตีกลับจริง (ถ้าทราบ)',en:'Actual return fee (if known)'})" />
           <div v-if="shipmentOrder?.isCod && shipment.actualShipping!=='' && shipment.fees!=='' && Number.isFinite(Number(shipment.actualShipping)) && Number.isFinite(Number(shipment.fees)) && Number(shipment.actualShipping)>=0 && Number(shipment.fees)>=0" class="order-summary-box mb-3" aria-live="polite">
             <div class="summary-line"><span>{{l({lo:'ຍອດ COD ທີ່ຕ້ອງເກັບ',th:'ยอด COD ที่ต้องเก็บ',en:'COD to collect'})}}</span><strong>{{formatMoney(shipmentOrder.codAmount||0,shipmentOrder.currency)}}</strong></div>
             <div class="summary-line"><span>{{l({lo:'ຫັກຄ່າສົ່ງ ແລະ ທຳນຽມ',th:'หักค่าส่งและค่าธรรมเนียม',en:'Less freight and fees'})}}</span><strong>− {{formatMoney(Number(shipment.actualShipping)+Number(shipment.fees),shipmentOrder.currency)}}</strong></div>

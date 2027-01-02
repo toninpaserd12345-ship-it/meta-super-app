@@ -25,7 +25,7 @@ export function orderReceiptEvidence(order: Order, automaticCarrier: boolean) {
     cod, prepaid, carrierQuote, carrierPayer, amountAtDestinationEstimate, settled,
     actualFreight: money(order.actualShipping),
     fees: money(order.fees),
-    returnFee: money(order.returnFee),
+    returnFee: order.returnFee && order.returnFee > 0 ? money(order.returnFee) : null,
     recordedCODGross: order.isCod ? money(order.codRecordedGrossLak) : null,
     recordedCODNet: order.isCod ? money(order.codRecordedNetLak) : null,
     trackingVerified: automaticCarrier && order.carrierSyncState === 'synced' && typeof order.deliveryTracking === 'string' && /^\d{8,30}$/.test(order.deliveryTracking),

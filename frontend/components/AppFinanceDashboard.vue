@@ -84,7 +84,7 @@ const actualCosts=computed(()=>[
  {name:tr('ຕົ້ນທຶນສິນຄ້າ','ต้นทุนสินค้า','Product cost'),value:actual.value?.productCost},
  {name:tr('ຄ່າສົ່ງ','ค่าขนส่ง','Shipping'),value:actual.value?.shipping},
  {name:tr('ຄ່າທຳນຽມ','ค่าธรรมเนียม','Fees'),value:actual.value?.fees},
- {name:tr('ຄ່າຕີກັບ','ค่าตีกลับ','Return freight'),value:actual.value?.returnFreight},
+ {name:tr('ຄ່າຕີກັບ','ค่าตีกลับ','Return freight')+((actual.value?.missing?.return_freight_unconfirmed||0)>0?' · '+tr('ລໍກວດ','รอตรวจ','Review')+' '+actual.value?.missing?.return_freight_unconfirmed:''),value:actual.value?.returnFreight===0&&actual.value?.missing?.return_freight_unconfirmed?null:actual.value?.returnFreight},
  ...(actual.value?.redispatchFreight?[{name:tr('ຄ່າຝາກຕໍ່','ค่าฝากส่งต่อ','Redispatch freight'),value:actual.value.redispatchFreight}]:[]),
  ...(profit.value?.cash?.advanceCostAllocated?[{name:tr('ຄ່າຫັກ COD ເງິນຮ້ານ','ค่าหัก COD เงินร้าน','Merchant advance deductions'),value:profit.value.cash.advanceCostAllocated}]:[]),
  {name:tr('ຄ່າຫຸ້ມຫໍ່','ค่าบรรจุภัณฑ์','Packaging'),value:actual.value?.packaging},
@@ -96,7 +96,7 @@ const forecastCosts=computed(()=>[
  {name:tr('ຕົ້ນທຶນສິນຄ້າ','ต้นทุนสินค้า','Product cost'),value:forecast.value?.productCost},
  {name:tr('ຄ່າສົ່ງ','ค่าขนส่ง','Shipping'),value:forecast.value?.shipping},
  {name:tr('ຄ່າທຳນຽມ','ค่าธรรมเนียม','Fees'),value:forecast.value?.fees},
- {name:tr('ຄ່າຕີກັບ','ค่าตีกลับ','Return freight'),value:forecast.value?.returnFreight},
+ {name:tr('ຄ່າຕີກັບ','ค่าตีกลับ','Return freight')+((forecast.value?.missing?.return_freight||0)>0?' · '+tr('ລໍກວດ','รอตรวจ','Review')+' '+forecast.value?.missing?.return_freight:''),value:forecast.value?.returnFreight===0&&forecast.value?.missing?.return_freight?null:forecast.value?.returnFreight},
  ...(forecast.value?.redispatchFreight?[{name:tr('ຄ່າຝາກຕໍ່','ค่าฝากส่งต่อ','Redispatch freight'),value:forecast.value.redispatchFreight}]:[]),
  ...(profit.value?.cash?.advanceCostAllocated?[{name:tr('ຄ່າຫັກ COD ເງິນຮ້ານ','ค่าหัก COD เงินร้าน','Merchant advance deductions'),value:profit.value.cash.advanceCostAllocated}]:[]),
  {name:tr('ຄ່າຫຸ້ມຫໍ່','ค่าบรรจุภัณฑ์','Packaging'),value:forecast.value?.packaging},
@@ -149,6 +149,10 @@ const link=(path:string)=>({path,query:period.value||{}})
         <span>{{tr('COD ຮ້ານສຳຮອງຈ່າຍ','COD ร้านสำรองจ่าย','Merchant COD paid out')}}</span><b>− {{money(profit?.cash?.advancePaid)}}</b>
         <span>{{tr('ຄ່າຫັກຈາກ COD ເງິນສຳຮອງ','ค่าหักจาก COD เงินสำรอง','Deductions from advance recovery')}}</span><b>− {{money(profit?.cash?.advanceDeductions)}}</b>
         <small v-if="profit?.cash?.advanceDeductions" class="freight-note">{{tr('ຫັກແລ້ວໃນຍອດຄືນສຸດທິ · ກວດຄ່າຊ້ຳກ່ອນຄິດກຳໄລ','หักแล้วในยอดคืนสุทธิ · ตรวจต้นทุนซ้ำก่อนคิดกำไร','Already deducted from net recovery · check cost overlap before profit')}}</small>
+      </template>
+      <template v-if="profit?.cash?.returnShippingPayments">
+       <span>{{tr('ຈ່າຍຄ່າຕີກັບຈິງ · ຕາມວັນຈ່າຍ','จ่ายค่าตีกลับจริง · ตามวันจ่าย','Return freight cash paid · payment date')}}</span><b>− {{money(profit.cash.returnShippingPayments)}}</b>
+       <small class="freight-note">{{tr('ລວມໃນເງິນຈ່າຍແລ້ວ · ລໍກວດການຫັກຊ້ຳ','รวมในเงินจ่ายแล้ว · รอตรวจการหักซ้ำ','Included in cash outflow · review overlap')}}</small>
       </template>
       <span>{{tr('ເງິນໝູນວຽນສຸດທິ','กระแสเงินสดสุทธิ','Net cash flow')}}</span><b>{{money(cash?.netFlowMinor)}}</b>
     </div>

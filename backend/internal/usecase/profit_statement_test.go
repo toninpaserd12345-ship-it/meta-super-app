@@ -30,11 +30,11 @@ func TestProfitStatementCODAndSellableRecovery(t *testing.T) {
 }
 func TestProfitStatementCashExpenseSeparation(t *testing.T) {
 	statement := ProfitStatement{Missing: map[string]int{}, OverheadByCategory: map[string]int64{}}
-	for _, category := range []string{"rent", "equipment", "purchase_payment", "ads_payment", "shipping_payment", "other", "office_supplies", "maintenance", "general_operating"} {
+	for _, category := range []string{"rent", "equipment", "purchase_payment", "ads_payment", "shipping_payment", "return_shipping_payment", "other", "office_supplies", "maintenance", "general_operating"} {
 		statement.addCash(statementMoney{Kind: "expense", Category: category, Amount: 100})
 	}
 	c := statement.Cash
-	if c.Overhead != 400 || c.Capex != 100 || c.Inventory != 100 || c.AdsPayments != 100 || c.ShippingPayments != 100 || c.Unclassified != 100 || statement.Missing["unclassified_expense"] != 1 {
+	if c.Overhead != 400 || c.Capex != 100 || c.Inventory != 100 || c.AdsPayments != 100 || c.ShippingPayments != 200 || c.ReturnShippingPayments != 100 || c.Unclassified != 100 || statement.Missing["unclassified_expense"] != 1 {
 		t.Fatalf("cash categories: %+v", statement)
 	}
 }

@@ -111,6 +111,16 @@ func (out *CollectedProfit) add(o db.OrderModel, cash attributionCash, bank stat
 		}
 		if o.FulfillmentStatus == "returned" || o.FulfillmentStatus == "cancelled" && o.DeliveryTracking != "" {
 			out.addNonSaleCosts(o, inspected)
+		} else if o.ReturnFee != 0 {
+			// A real recorded return charge can occur while a parcel is still moving back.
+			// Include the known cost without inventing a sale or a completed return.
+			if n, ok := attributionAmount(o.ReturnFee, float64(monetaryScale(o.Currency))); ok {
+				out.ReturnFreight += n
+				out.KnownOrderContribution -= n
+				out.Missing["return_cost_open"]++
+			} else {
+				out.Missing["invalid_amount"]++
+			}
 		}
 		return
 	}
@@ -134,6 +144,12 @@ func (out *CollectedProfit) add(o db.OrderModel, cash attributionCash, bank stat
 	r := ProfitStatement{Missing: map[string]int{}}
 	r.addCohortOrder(o, cash, effective, inspected)
 	if r.Cohort.Finalized != 1 {
+		// Preserve known recorded return freight even if other order evidence is
+		// incomplete, unless the same charge may already be a COD deduction.
+		if r.Cohort.ReturnFreight > 0 && r.Missing["return_freight_overlap"] == 0 {
+			out.ReturnFreight += r.Cohort.ReturnFreight
+			out.KnownOrderContribution -= r.Cohort.ReturnFreight
+		}
 		for code, count := range r.Missing {
 			out.Missing[code] += count
 		}

@@ -50,11 +50,12 @@ const stages=computed(()=>data.value?[{label:tr('ຕົ້ນທາງ','ต้�
    <details v-if="data.destinationFees" class="report-stages-details" data-testid="destination-fee-evidence" open>
     <summary>{{tr('ຄ່າປາຍທາງແລະຍອດຫັກ COD','ค่าปลายทางและยอดหัก COD','Destination fees and COD reductions')}}</summary>
     <dl class="report-fees">
-     <dt>{{tr('COD ບໍ່ຖືກຫັກ','COD ไม่ถูกหัก','No COD reduction')}} · {{count(data.destinationFees.noCodReductionCount)}}</dt><dd>{{money(data.destinationFees.noCodReductionKip)}}</dd>
-     <dt>{{tr('ຍອດຫັກກົງຄ່າສົ່ງ · ລໍກວດ','ยอดหักตรงค่าส่ง · รอตรวจ','Reduction matches fee · review')}} · {{count(data.destinationFees.matchingReductionCount)}}</dt><dd>{{money(data.destinationFees.matchingReductionKip)}}</dd>
-     <dt>{{tr('ຍອດຫັກອື່ນ · ລໍກວດ','ยอดหักอื่น · รอตรวจ','Other reduction · review')}} · {{count(data.destinationFees.otherReductionCount)}}</dt><dd>{{money(data.destinationFees.otherReductionFeeKip)}}</dd>
+     <dt>{{tr('COD ບໍ່ຖືກຫັກ','COD ไม่ถูกหัก','No COD reduction')}} · {{count(data.destinationFees.noCodReductionCount)}}</dt><dd>{{money(data.destinationFees.knownDestinationCount?data.destinationFees.noCodReductionKip:null)}}</dd>
+     <dt>{{tr('ຍອດຫັກກົງຄ່າສົ່ງ · ລໍກວດ','ยอดหักตรงค่าส่ง · รอตรวจ','Reduction matches fee · review')}} · {{count(data.destinationFees.matchingReductionCount)}}</dt><dd>{{money(data.destinationFees.knownDestinationCount?data.destinationFees.matchingReductionKip:null)}}</dd>
+     <dt>{{tr('ຍອດຫັກອື່ນ · ລໍກວດ','ยอดหักอื่น · รอตรวจ','Other reduction · review')}} · {{count(data.destinationFees.otherReductionCount)}}</dt><dd>{{money(data.destinationFees.knownDestinationCount?data.destinationFees.otherReductionFeeKip:null)}}</dd>
     </dl>
     <small class="report-note">{{tr('ອ້າງອີງບິນ COD ສົ່ງສຳເລັດຕາມວັນຝາກ · ບໍ່ແມ່ນຄ່າໃຊ້ຈ່າຍເພີ່ມ','อ้างอิงบิล COD ส่งสำเร็จตามวันฝาก · ไม่ใช่รายจ่ายเพิ่ม','Completed COD parcel evidence by acceptance date · not additional expense')}} · {{data.destinationFees.completedCodCount}} {{tr('ບິນ','บิล','bills')}}</small>
+    <small v-if="data.destinationFees.fetchedAt" class="report-note">{{tr('Sync ຫຼ້າສຸດ','ซิงค์ล่าสุด','Last sync')}} · {{formatBusinessDateTime(data.destinationFees.fetchedAt)}}</small>
     <small v-if="data.destinationFees.partial||data.destinationFees.unknownCount" class="report-note">{{tr('ຫຼັກຖານຍັງບໍ່ຄົບ','หลักฐานยังไม่ครบ','Incomplete evidence')}} · {{count(data.destinationFees.unknownCount)}}</small>
    </details>
    <div class="report-metrics">
@@ -68,9 +69,10 @@ const stages=computed(()=>data.value?[{label:tr('ຕົ້ນທາງ','ต้�
    </div>
    <small v-else-if="data.codUnavailable">{{tr('ຍອດບິນ COD ຍັງດຶງບໍ່ໄດ້','ยอดบิล COD ยังดึงไม่ได้','COD statement breakdown unavailable.')}}</small>
    <details class="report-stages-details" open><summary>{{tr('ພັດສະດຸສົ່ງສຳເລັດ','พัสดุส่งสำเร็จ','Delivered parcels')}} <strong>{{count(data.report.completed)}}</strong></summary><div class="report-stages"><div v-for="stage in stages" :key="stage.icon"><v-icon :icon="stage.icon" size="18"/><strong>{{count(stage.count)}}</strong><small>{{stage.label}}</small></div></div></details>
-   <details v-if="data.returnedParcels" class="report-stages-details return-reference"><summary>{{tr('ບິນຕີກັບ · ອ້າງອີງ','บิลตีกลับ · อ้างอิง','Returns · bill reference')}} <strong>{{count(data.returnedParcels.count)}}</strong></summary>
+   <details v-if="data.returnedParcels" class="report-stages-details return-reference" open><summary>{{tr('ບິນຕີກັບ · ອ້າງອີງ','บิลตีกลับ · อ้างอิง','Returns · bill reference')}} <strong>{{count(data.returnedParcels.count)}}</strong></summary>
     <dl class="report-fees">
-     <dt>{{tr('ຄ່າບໍລິການໃນບິນ','ค่าบริการในบิล','Known bill service fees')}}</dt><dd>{{money(data.returnedParcels.knownFeeCount?data.returnedParcels.packageFeeKip:null)}}</dd>
+     <dt>{{tr('ຄ່າຝາກເດີມໃນບິນ','ค่าฝากเดิมในบิล','Original parcel fee')}}</dt><dd>{{money(data.returnedParcels.knownFeeCount?data.returnedParcels.packageFeeKip:null)}}</dd>
+     <dt>{{tr('ຄ່າຕີກັບເພີ່ມ','ค่าตีกลับเพิ่ม','Separate return surcharge')}}</dt><dd>{{tr('ລໍກວດ','รอตรวจ','Unverified')}}</dd>
      <dt>{{tr('ຮ້ານຮັບຜິດຊອບ','ร้านรับผิดชอบ','Shop payer')}}</dt><dd>{{money(data.returnedParcels.knownFeeCount?data.returnedParcels.shopPayerFeeKip:null)}}</dd>
      <dt>{{tr('ຜູ້ຮັບຮັບຜິດຊອບ','ผู้รับรับผิดชอบ','Receiver payer')}}</dt><dd>{{money(data.returnedParcels.knownFeeCount?data.returnedParcels.receiverPayerFeeKip:null)}}</dd>
      <dt v-if="data.returnedParcels.unknownPayerFeeKip">{{tr('ຜູ້ຈ່າຍບໍ່ຊັດ','ผู้จ่ายไม่ชัด','Payer unknown')}}</dt><dd v-if="data.returnedParcels.unknownPayerFeeKip">{{money(data.returnedParcels.unknownPayerFeeKip)}}</dd>

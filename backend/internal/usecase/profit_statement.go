@@ -15,25 +15,26 @@ import (
 type ProfitStatementFilter = AttributionFilter
 
 type ProfitStatementCash struct {
-	Receipts              int64 `json:"receipts"`
-	Refunds               int64 `json:"refunds"`
-	CODGross              int64 `json:"codGross"`
-	AdvancePaid           int64 `json:"advancePaid"`
-	AdvanceRecovery       int64 `json:"advanceRecovery"`
-	AdvanceGrossRecovered int64 `json:"advanceGrossRecovered"`
-	AdvanceCostAllocated  int64 `json:"advanceCostAllocated"`
-	TotalMoneyIn          int64 `json:"totalMoneyIn"`
-	AdvanceDeductions     int64 `json:"advanceDeductions"`
-	ExternalCOD           int64 `json:"externalCod"`
-	BankCOD               int64 `json:"bankCod"`
-	CODNet                int64 `json:"codNet"`
-	Overhead              int64 `json:"overhead"`
-	Inventory             int64 `json:"inventory"`
-	AdsPayments           int64 `json:"adsPayments"`
-	ShippingPayments      int64 `json:"shippingPayments"`
-	Capex                 int64 `json:"capex"`
-	Unclassified          int64 `json:"unclassified"`
-	Net                   int64 `json:"net"`
+	Receipts               int64 `json:"receipts"`
+	Refunds                int64 `json:"refunds"`
+	CODGross               int64 `json:"codGross"`
+	AdvancePaid            int64 `json:"advancePaid"`
+	AdvanceRecovery        int64 `json:"advanceRecovery"`
+	AdvanceGrossRecovered  int64 `json:"advanceGrossRecovered"`
+	AdvanceCostAllocated   int64 `json:"advanceCostAllocated"`
+	TotalMoneyIn           int64 `json:"totalMoneyIn"`
+	AdvanceDeductions      int64 `json:"advanceDeductions"`
+	ExternalCOD            int64 `json:"externalCod"`
+	BankCOD                int64 `json:"bankCod"`
+	CODNet                 int64 `json:"codNet"`
+	Overhead               int64 `json:"overhead"`
+	Inventory              int64 `json:"inventory"`
+	AdsPayments            int64 `json:"adsPayments"`
+	ReturnShippingPayments int64 `json:"returnShippingPayments"`
+	ShippingPayments       int64 `json:"shippingPayments"`
+	Capex                  int64 `json:"capex"`
+	Unclassified           int64 `json:"unclassified"`
+	Net                    int64 `json:"net"`
 }
 
 type ProfitStatementCohort struct {
@@ -195,7 +196,10 @@ func (out *ProfitStatement) addCash(event statementMoney) {
 			out.Cash.Inventory += event.Amount
 		case "ads_payment":
 			out.Cash.AdsPayments += event.Amount
-		case "shipping_payment", "return_shipping_payment", "insurance_payment":
+		case "return_shipping_payment":
+			out.Cash.ReturnShippingPayments += event.Amount
+			out.Cash.ShippingPayments += event.Amount
+		case "shipping_payment", "insurance_payment":
 			out.Cash.ShippingPayments += event.Amount
 		default:
 			out.Cash.Unclassified += event.Amount
