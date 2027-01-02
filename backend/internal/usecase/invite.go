@@ -2,9 +2,11 @@ package usecase
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/google/uuid"
 	db "github.com/meta-super-app/backend/internal/infrastructure/database"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"strconv"
 	"strings"
@@ -62,7 +64,7 @@ func (u *Orders) Invite(ctx context.Context, a, id, warehouse string, sender Che
 		return nil, unavailable
 	}
 	var wh db.WarehouseModel
-	if tx.Where("account_id=? AND id=?", a, warehouse).First(&wh).Error != nil {
+	if tx.Where("account_id=? AND id=? AND is_active=true", a, warehouse).First(&wh).Error != nil {
 		return nil, unavailable
 	}
 	history, e := u.stream.GetHistory(ctx, a)
@@ -98,6 +100,9 @@ func (u *Orders) Invite(ctx context.Context, a, id, warehouse string, sender Che
 		}
 		inv = old
 	}
+	if !time.Now().Before(inv.Expires) {
+		return nil, unavailable
+	}
 	if sender != nil {
 		claimed := tx.Model(&inv).Where("attempted=false AND expires>?", time.Now()).Update("attempted", true)
 		if claimed.Error != nil || claimed.RowsAffected != 1 {
@@ -121,6 +126,107 @@ func (u *Orders) Offer(ctx context.Context, token string) (db.CheckoutInvite, db
 		return i, p, unavailable
 	}
 	return i, p, nil
+}
+
+// CompletedCheckout resolves only the order created by the exact unexpired
+// invite. It returns the existing status capability, never customer details.
+func (u *Orders) CompletedCheckout(ctx context.Context, token string) (string, error) {
+	tx := u.db.WithContext(ctx)
+	var i db.CheckoutInvite
+	if _, e := uuid.Parse(token); e != nil {
+		return "", unavailable
+	}
+	if e := tx.Where("token=? AND expires>?", token, time.Now()).Take(&i).Error; e != nil {
+		return "", unavailable
+	}
+	var o db.OrderModel
+	e := tx.Select("status_token").Where("account_id=? AND request_key=? AND origin='customer_checkout' AND lead_id=? AND page_id=? AND sender_id=?", i.AccountID, i.AccountID+":"+i.Token, i.LeadID, i.PageID, i.SenderID).Take(&o).Error
+	if errors.Is(e, gorm.ErrRecordNotFound) {
+		return "", nil
+	}
+	if e != nil {
+		return "", e
+	}
+	if o.StatusToken == nil || *o.StatusToken == "" {
+		return "", unavailable
+	}
+	return *o.StatusToken, nil
+}
+
+// CheckoutOption contains only the public sale price and sellable quantity.
+// Catalog stock spans warehouses; active reservations are not sellable.
+type CheckoutOption struct {
+	Color, Size string
+	Price       *float64
+	Quantity    int64
+}
+
+func (u *Orders) CheckoutOptions(ctx context.Context, token string) (db.ProductModel, []CheckoutOption, error) {
+	i, p, e := u.Offer(ctx, token)
+	if e != nil {
+		return p, nil, e
+	}
+	tx := u.db.WithContext(ctx)
+	var wh db.WarehouseModel
+	if tx.Where("account_id=? AND id=? AND is_active=true", i.AccountID, i.WarehouseID).First(&wh).Error != nil {
+		return p, nil, unavailable
+	}
+	var row db.WarehouseStockModel
+	e = tx.Where("account_id=? AND warehouse_id=? AND product_id=?", i.AccountID, i.WarehouseID, p.ID).Take(&row).Error
+	if errors.Is(e, gorm.ErrRecordNotFound) {
+		return p, []CheckoutOption{}, nil
+	}
+	if e != nil {
+		return p, nil, e
+	}
+	catalog, _, e := catalogCounts(p)
+	if e != nil {
+		return p, nil, e
+	}
+	holds, e := reservedSKU(tx, i.AccountID, i.WarehouseID, p.ID)
+	if e != nil {
+		return p, nil, e
+	}
+	var options []CheckoutOption
+	if len(catalog) > 0 {
+		// The same conservative location mapping as stock deduction.
+		counts, e := locationSKU(tx, p, row, catalog)
+		if e != nil {
+			return p, nil, e
+		}
+		if e = json.Unmarshal([]byte(p.Variants), &options); e != nil {
+			return p, nil, e
+		}
+		for n := range options {
+			v := &options[n]
+			k := skuKey(v.Color, v.Size)
+			v.Quantity = max(0, min(catalog[k], counts[k]-holds[k]))
+		}
+	} else {
+		// Legacy products have one physical balance, shared across choices.
+		q := max(0, row.Quantity-countSum(holds))
+		if p.Quantity != nil {
+			q = min(q, *p.Quantity)
+		}
+		for _, color := range strings.Split(p.Colors, ",") {
+			for _, size := range strings.Split(p.Sizes, ",") {
+				options = append(options, CheckoutOption{strings.TrimSpace(color), strings.TrimSpace(size), p.SalePrice, q})
+			}
+		}
+	}
+	valid := []CheckoutOption{}
+	for _, v := range options {
+		if v.Price == nil {
+			v.Price = p.SalePrice
+		}
+		if v.Quantity > 0 && v.Price != nil && *v.Price > 0 {
+			valid = append(valid, v)
+		}
+	}
+	if p.Currency == "" {
+		p.Currency = "LAK"
+	}
+	return p, valid, nil
 }
 
 type Confirmation struct {

@@ -1,12 +1,10 @@
 package httpx
 
 import (
-	"encoding/json"
 	"github.com/gofiber/fiber/v3"
 	"github.com/meta-super-app/backend/internal/usecase"
 	"net/url"
 	"os"
-	"strings"
 )
 
 func (h *Handler) invite(c fiber.Ctx) error {
@@ -45,37 +43,16 @@ func (h *Handler) checkout(c fiber.Ctx) error {
 		}
 		return c.JSON(fiber.Map{"status": status})
 	}
-	_, p, e := h.Orders.Offer(c.Context(), token)
+	completed, e := h.Orders.CompletedCheckout(c.Context(), token)
 	if e != nil {
 		return c.SendStatus(404)
 	}
-	type option struct {
-		Color, Size string
-		Price       *float64
-		Quantity    int
+	if completed != "" {
+		return c.JSON(fiber.Map{"status": completed})
 	}
-	var options []option
-	if p.Variants != "" && json.Unmarshal([]byte(p.Variants), &options) != nil {
-		return c.SendStatus(409)
+	p, options, e := h.Orders.CheckoutOptions(c.Context(), token)
+	if e != nil {
+		return c.SendStatus(404)
 	}
-	if len(options) == 0 {
-		for _, color := range strings.Split(p.Colors, ",") {
-			for _, size := range strings.Split(p.Sizes, ",") {
-				options = append(options, option{strings.TrimSpace(color), strings.TrimSpace(size), p.SalePrice, 100})
-			}
-		}
-	}
-	valid := []option{}
-	for _, v := range options {
-		if v.Price == nil {
-			v.Price = p.SalePrice
-		}
-		if v.Quantity > 0 && v.Price != nil && *v.Price > 0 {
-			valid = append(valid, v)
-		}
-	}
-	if p.Currency == "" {
-		p.Currency = "LAK"
-	}
-	return c.JSON(fiber.Map{"name": p.Name, "currency": p.Currency, "options": valid})
+	return c.JSON(fiber.Map{"name": p.Name, "currency": p.Currency, "options": options})
 }

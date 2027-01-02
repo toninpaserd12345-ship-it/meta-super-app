@@ -130,6 +130,9 @@ func testInviteAndImport(t *testing.T, g *gorm.DB, a, p, w string) {
 	if status == nil || req("POST", path, c, 200)["status"] != status {
 		t.Fatal("duplicate confirmation")
 	}
+	if result := req("GET", path, nil, 200); len(result) != 1 || result["status"] != status {
+		t.Fatal("completed checkout refreshed as a new offer", result)
+	}
 	var confirmed db.OrderModel
 	check(g.Where("account_id=? AND status_token=?", a, status).First(&confirmed).Error)
 	if confirmed.CreatorID != "staff-fixture" || confirmed.CustomerPlatform != "whatsapp" || confirmed.Origin != "customer_checkout" {

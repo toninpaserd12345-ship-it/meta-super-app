@@ -231,7 +231,7 @@ func (h *Handler) App() *fiber.App {
 	auth.Delete("/api/v1/order-notifications", requireAccount(h.auth, "orders:read"), h.orderPushRevoke)
 	auth.Get("/api/v1/orders", requireAccount(h.auth, "orders:read"), h.warehouseOperation, h.listOrders)
 	auth.Post("/api/v1/orders", requireAccount(h.auth, "orders:create"), h.warehouseOperation, h.createOrder)
-	auth.Post("/api/v1/orders/invite", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, h.invite)
+	auth.Post("/api/v1/orders/invite", requireAccount(h.auth, domain.ClaimPagesConnect), requireAccount(h.auth, "orders:create"), h.unrestrictedWarehouse, h.invite)
 	auth.Get("/api/v1/orders/bound/:lead", requireAccount(h.auth, domain.ClaimPagesRead), h.unrestrictedWarehouse, func(c fiber.Ctx) error {
 		id, e := h.Orders.Bound(c.Context(), c.Locals("accountID").(string), c.Params("lead"))
 		if e != nil {

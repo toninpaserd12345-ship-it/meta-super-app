@@ -2320,6 +2320,13 @@ const formatTime = (ts: string) => {
             <small v-if="line.productId">Stock: {{quickStockLoading?'…':quickStock.available(line)??'—'}} · {{extraQuote(line)?(extraQuote(line)*line.quantity).toLocaleString():l({lo:'ກວດລາຄາ ແລະ Stock',th:'ตรวจราคาและสต็อก',en:'Check price and stock'})}} {{products.find(p=>p.id===line.productId)?.currency||'LAK'}}</small>
           </div>
           <button type="button" class="add-cart-line" :disabled="extraItems.length>=29" @click="addCartLine"><v-icon icon="mdi-plus" size="20"/> {{l({lo:'ເພີ່ມສິນຄ້າ',th:'เพิ่มสินค้า',en:'Add product'})}}</button>
+          <details v-if="boundId && boundId===quickOrderForm.productId && !extraItems.length" class="mb-3">
+            <summary>{{l({lo:'ສົ່ງລິ້ງໃຫ້ລູກຄ້າສັ່ງເອງ',th:'ส่งลิงก์ให้ลูกค้าสั่งเอง',en:'Customer self-checkout'})}}</summary>
+            <p class="text-caption">{{l({lo:"ລູກຄ້າເລືອກສີ ແລະ ຂະໜາດເອງ. ບໍ່ຈອງ Stock ຈົນກວ່າຢືນຢັນ.",th:"ลูกค้าเลือกสีและขนาดเอง ยังไม่จองสต็อกจนกว่าจะยืนยัน",en:"Customer chooses the variant. Stock is not reserved until confirmation."})}}</p>
+            <v-btn :disabled="preparing" @click="inviteCustomer(false)">{{l({lo:'ສ້າງລິ້ງ',th:'สร้างลิงก์',en:'Prepare link'})}}</v-btn>
+            <v-btn :disabled="preparing || invitation==='Sent'" @click="inviteCustomer(true)">{{l({lo:'ສົ່ງໃນແຊັດ',th:'ส่งในแชต',en:'Send in chat'})}}</v-btn>
+            <p v-if="invitation" style="overflow-wrap:anywhere;user-select:all">{{ invitation }}</p>
+          </details>
           </section>
           <section v-show="quickStep===2" data-testid="quick-order-delivery">
  <p v-if="quickOrderForm.reservationId" class="text-caption" role="status">{{l({lo:"ຈອງ Stock ໄວ້ຮອດ",th:"จองสต็อกถึง",en:"Stock held until"})}} {{new Date(quickOrderForm.reservationExpiresAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}}</p>
@@ -2349,12 +2356,7 @@ const formatTime = (ts: string) => {
             <label v-if="quickOrderForm.deliveryCourier!=='Store Pickup' && !supportsAutomaticShipping(quickOrderForm.deliveryCourier)">{{l({lo:'ເລກພັດສະດຸ',th:'เลขพัสดุ',en:'Tracking'})}}<input v-model.trim="quickOrderForm.deliveryTracking"></label>
             <label>{{l({lo:'ໝາຍເຫດ',th:'หมายเหตุ',en:'Notes'})}}<textarea rows="2" v-model="quickOrderForm.notes"/></label>
           </details>
-          <details v-if="boundId && boundId===quickOrderForm.productId && !extraItems.length" class="mb-3">
-            <summary>Customer checkout · COD, no delivery surcharge</summary>
-            <v-btn :disabled="preparing" @click="inviteCustomer(false)">Prepare link</v-btn>
-            <v-btn :disabled="preparing || invitation==='Sent'" @click="inviteCustomer(true)">Send in chat</v-btn>
-            <p v-if="invitation" style="overflow-wrap:anywhere;user-select:all">{{ invitation }}</p>
-          </details>
+
           </section>
         </fieldset></v-card-text>
         <div class="sale-footer">
