@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"math"
+	"sort"
 	"time"
 
 	carrier "github.com/meta-super-app/backend/internal/infrastructure/anousith"
@@ -16,13 +17,63 @@ type CarrierCODTotals struct {
 	USD   *float64 `json:"usd"`
 }
 type CarrierCODSummary struct {
-	Total            int              `json:"total"`
-	Covered          int              `json:"covered"`
-	Complete         bool             `json:"complete"`
-	Unconfirmed      CarrierCODTotals `json:"unconfirmed"`
-	AwaitingTransfer CarrierCODTotals `json:"awaitingTransfer"`
-	Transferred      CarrierCODTotals `json:"transferred"`
-	Unknown          int              `json:"unknown"`
+	Total            int                `json:"total"`
+	Covered          int                `json:"covered"`
+	Complete         bool               `json:"complete"`
+	Unconfirmed      CarrierCODTotals   `json:"unconfirmed"`
+	AwaitingTransfer CarrierCODTotals   `json:"awaitingTransfer"`
+	Transferred      CarrierCODTotals   `json:"transferred"`
+	Unknown          int                `json:"unknown"`
+	TransferMinutes  CODTransferMinutes `json:"transferMinutes"`
+}
+
+type CODTransferMinute struct {
+	Minute string `json:"minute"`
+	CarrierCODTotals
+}
+type CODTransferMinutes struct {
+	Groups      []CODTransferMinute `json:"groups"`
+	UnknownTime int                 `json:"unknownTime"`
+	Covered     int                 `json:"covered"`
+	Total       int                 `json:"total"`
+	Complete    bool                `json:"complete"`
+}
+
+// Group only mutually confirmed and transferred statements by the minute the
+// carrier reported, not by presumed bank transaction. The statement creation
+// or confirmation filter remains unchanged. Date-only values cannot prove time.
+func summarizeCODTransferMinutes(rows []carrier.CODBundle, total int) CODTransferMinutes {
+	out := CODTransferMinutes{Groups: []CODTransferMinute{}, Covered: len(rows), Total: total, Complete: len(rows) == total}
+	seen := map[string]bool{}
+	buckets := map[string]*CarrierCODTotals{}
+	for _, r := range rows {
+		if r.ID == "" || seen[r.ID] {
+			// An ambiguous list must not publish a potentially duplicated subtotal.
+			out.Complete = false
+			out.Groups = nil
+			return out
+		}
+		seen[r.ID] = true
+		if r.Confirmed == nil || r.Transferred == nil || *r.Confirmed != 1 || *r.Transferred != 1 {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339Nano, r.TransferDate)
+		if err != nil {
+			out.UnknownTime++
+			continue
+		}
+		key := t.UTC().Truncate(time.Minute).Format(time.RFC3339)
+		if buckets[key] == nil {
+			v := codTotals()
+			buckets[key] = &v
+		}
+		addCODTotals(buckets[key], r)
+	}
+	for key, totals := range buckets {
+		out.Groups = append(out.Groups, CODTransferMinute{Minute: key, CarrierCODTotals: *totals})
+	}
+	sort.Slice(out.Groups, func(i, j int) bool { return out.Groups[i].Minute > out.Groups[j].Minute })
+	return out
 }
 
 func codTotals() CarrierCODTotals {
@@ -50,7 +101,7 @@ func addCODTotals(dst *CarrierCODTotals, b carrier.CODBundle) {
 // A carrier-wide, creation-date cohort. These totals are not cash in the bank
 // and are never added to Packdee revenue. Publish sums only for a complete scan.
 func summarizeCarrierCOD(rows []carrier.CODBundle, total int) CarrierCODSummary {
-	out := CarrierCODSummary{Total: total, Covered: len(rows), Complete: len(rows) == total, Unconfirmed: codTotals(), AwaitingTransfer: codTotals(), Transferred: codTotals()}
+	out := CarrierCODSummary{Total: total, Covered: len(rows), Complete: len(rows) == total, Unconfirmed: codTotals(), AwaitingTransfer: codTotals(), Transferred: codTotals(), TransferMinutes: summarizeCODTransferMinutes(rows, total)}
 	for _, r := range rows {
 		if r.Confirmed == nil || r.Transferred == nil {
 			out.Unknown++

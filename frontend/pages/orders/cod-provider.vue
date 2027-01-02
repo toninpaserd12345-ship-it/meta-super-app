@@ -5,7 +5,8 @@ const {can,activeAccount}=useAuth(),{l}=useLocale()
 if(!can('analytics:read')||!can('settings:update'))throw createError({statusCode:403})
 type Bundle={id:string;reference:string;itemCount:number|null;reportedKip:number|null;reportedThb:number|null;reportedUsd:number|null;reportedFee:number|null;reportedCodFee:number|null;confirmed:number|null;transferred:number|null;consolidatedDate:string;confirmDate:string;transferDate:string}
 type Item={id:string;tracking:string;itemName:string;valueKip:number|null;realKip:number|null;valueThb:number|null;realThb:number|null;valueUsd:number|null;realUsd:number|null;packagePrice:number|null;chargeOnShop?:number|null;feePayerSource?:string;feePayerObservedAt?:string;servicePaymentStatus?:string;originReceiveDate:string;sendCompleteDate:string}
-type Evidence={batches:{total:number;rows:Bundle[]};batch?:Bundle;items?:{total:number;rows:Item[]};references?:Record<string,{orderId?:string;orderNumber?:string;kind:string}>;checkedAt:string;detailSource?:string;detailObservedAt?:string}
+type TransferMinuteEvidence={groups:({minute:string;count:number;kip:number|null;thb:number|null;usd:number|null})[]|null;unknownTime:number;covered:number;total:number;complete:boolean}
+type Evidence={transferMinutes?:TransferMinuteEvidence;batches:{total:number;rows:Bundle[]};batch?:Bundle;items?:{total:number;rows:Item[]};references?:Record<string,{orderId?:string;orderNumber?:string;kind:string}>;checkedAt:string;detailSource?:string;detailObservedAt?:string}
 const today=businessDateKey(),route=useRoute()
 const start=businessDateKey(new Date(today+'T00:00:00+07:00').getTime()-30*86400000)
 const from=ref(typeof route.query.from==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(route.query.from)?route.query.from:start),through=ref(typeof route.query.through==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(route.query.through)?route.query.through:today),mode=ref<'all'|'unconfirmed'|'confirmed'|'transferred'>('all')
@@ -22,21 +23,21 @@ const modes=computed(()=>[{value:'all',text:tr('ທັງໝົດ','ทั้�
 const money=(n:number|null|undefined,c='LAK')=>n==null?'—':n.toLocaleString('en-US',{maximumFractionDigits:c==='LAK'?0:2})+' '+c
 const codReduction=(item:Item)=>typeof item.valueKip==='number'&&typeof item.realKip==='number'&&Number.isSafeInteger(item.valueKip)&&Number.isSafeInteger(item.realKip)&&item.valueKip>0&&item.realKip>=0&&item.valueKip>=item.realKip?item.valueKip-item.realKip:null
 const reductionLabel=(item:Item)=>{const n=codReduction(item);return n==null?tr('ຍອດຫັກລໍກວດ','ยอดหักรอตรวจ','Reduction unverified'):n===0?tr('COD ບໍ່ຖືກຫັກ','COD ไม่ถูกหัก','No COD reduction'):n===item.packagePrice?tr('ຍອດຫັກກົງຄ່າຝາກ · ລໍກວດ','ยอดหักตรงค่าฝาก · รอตรวจ','Reduction matches parcel fee · review'):tr('ຍອດຫັກອື່ນ · ລໍກວດ','ยอดหักอื่น · รอตรวจ','Other reduction · review')}
-const status=(b:Bundle)=>b.confirmed===null||b.transferred===null?tr('ລໍກວດສະຖານະ','รอตรวจสถานะ','Status unverified'):b.transferred===1?tr('ໂອນແລ້ວ','โอนแล้ว','Transferred'):b.confirmed===1?tr('ລໍໂອນ','รอโอน','Awaiting transfer'):tr('ລໍຢືນຢັນ','รอยืนยัน','Awaiting confirmation')
+const status=(b:Bundle)=>!([0,1].includes(b.confirmed??-1)&&[0,1].includes(b.transferred??-1))||b.transferred===1&&b.confirmed!==1?tr('ລໍກວດສະຖານະ','รอตรวจสถานะ','Status unverified'):b.transferred===1?tr('ໂອນແລ້ວ','โอนแล้ว','Transferred'):b.confirmed===1?tr('ລໍໂອນ','รอโอน','Awaiting transfer'):tr('ລໍຢືນຢັນ','รอยืนยัน','Awaiting confirmation')
 const displayDate=(value:string)=>/^\d{4}-\d{2}-\d{2}$/.test(value)?formatBusinessDate(value):formatBusinessDateTime(value)
-const statusDate=(b:Bundle)=>b.transferred===1?b.transferDate:b.confirmed===1?b.confirmDate:b.consolidatedDate
+const statusDate=(b:Bundle)=>b.transferred===1&&b.confirmed===1?b.transferDate:b.confirmed===1&&b.transferred===0?b.confirmDate:b.confirmed===0&&b.transferred===0?b.consolidatedDate:''
 const groups=computed(()=>{
  const rows=list.value?.batches.rows||[]
  const kinds=['unconfirmed','confirmed','transferred'] as const
  return kinds.map(kind=>{
-  const matching=rows.filter(row=>row.confirmed!==null&&row.transferred!==null&&(kind==='transferred'?row.transferred===1:kind==='confirmed'?row.confirmed===1&&row.transferred===0:row.confirmed===0&&row.transferred===0))
+  const matching=rows.filter(row=>row.confirmed!==null&&row.transferred!==null&&(kind==='transferred'?row.transferred===1&&row.confirmed===1:kind==='confirmed'?row.confirmed===1&&row.transferred===0:row.confirmed===0&&row.transferred===0))
   const total=(field:'reportedKip'|'reportedThb'|'reportedUsd')=>matching.every(row=>row[field]!==null)?matching.reduce((sum,row)=>sum+(row[field]||0),0):null
   return {kind,count:matching.length,kip:total('reportedKip'),thb:total('reportedThb'),usd:total('reportedUsd')}
  })
 })
 const unknownCount=computed(()=>Math.max(0,(list.value?.batches.rows.length||0)-groups.value.reduce((sum,g)=>sum+g.count,0)))
 const groupName=(kind:string)=>kind==='unconfirmed'?tr('ລໍຢືນຢັນ','รอยืนยัน','Awaiting confirmation'):kind==='confirmed'?tr('ລໍໂອນ','รอโอน','Awaiting transfer'):tr('ໂອນແລ້ວ','โอนแล้ว','Transferred')
-const tone=(b:Bundle)=>b.transferred===1?'success':b.confirmed===1?'warning':'neutral'
+const tone=(b:Bundle)=>b.transferred===1&&b.confirmed===1?'success':b.confirmed===1&&b.transferred===0?'warning':'neutral'
 function reset(){revision++;confirmOpen.value=false;confirmationNotice.value="";confirmationAttempted.value=false;list.value=undefined;detail.value=undefined;selected.value=undefined;offset.value=0;detailOffset.value=0;busy.value=false;problem.value=''}
 watch([from,through,mode,()=>activeAccount.value?.id],reset)
 async function selectMode(value:typeof mode.value){
@@ -97,6 +98,7 @@ function referenceLabel(kind?:string){
     <small class="provider-summary-label">{{tr('ສະຫຼຸບບິນໜ້ານີ້','สรุปบิลหน้านี้','Visible page totals')}}</small>
     <div v-for="g in groups" :key="g.kind" class="provider-summary-card"><small>{{groupName(g.kind)}} · {{g.count}}</small><strong>{{money(g.kip)}}</strong><small v-if="g.thb">{{money(g.thb,'THB')}}</small><small v-if="g.usd">{{money(g.usd,'USD')}}</small></div>
    </div>
+   <AppCODTransferGroups v-if="list.transferMinutes" :evidence="list.transferMinutes"/>
    <small v-if="mode==='all'&&unknownCount">{{tr('ສະຖານະລໍກວດ','สถานะรอตรวจ','Status unverified')}}: {{unknownCount}}</small>
    <p v-if="!list.batches.rows.length" class="provider-empty">{{tr('ບໍ່ມີບິນໃນຊ່ວງນີ້','ไม่มีบิลในช่วงนี้','No statements in this period.')}}</p>
    <button v-for="b in list.batches.rows" :key="b.id" class="provider-row" type="button" @click="fetchEvidence(b)">

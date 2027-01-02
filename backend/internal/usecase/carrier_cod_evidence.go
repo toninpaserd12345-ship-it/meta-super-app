@@ -27,6 +27,7 @@ type CarrierCODEvidence struct {
 	DetailSource     string                     `json:"detailSource,omitempty"`
 	DetailObservedAt *time.Time                 `json:"detailObservedAt,omitempty"`
 	CheckedAt        time.Time                  `json:"checkedAt"`
+	TransferMinutes  *CODTransferMinutes        `json:"transferMinutes,omitempty"`
 }
 
 func (u *Anousith) CODEvidence(ctx context.Context, a, mode, batchID string, from, through time.Time, offset int) (CarrierCODEvidence, error) {
@@ -65,6 +66,10 @@ func (u *Anousith) CODEvidence(ctx context.Context, a, mode, batchID string, fro
 			return out, e
 		}
 		out.Batches = batches
+		if batchID == "" {
+			v := summarizeCODTransferMinutes(batches.Rows, batches.Total)
+			out.TransferMinutes = &v
+		}
 		if batchID != "" {
 			if batches.Total != 1 || len(batches.Rows) != 1 || batches.Rows[0].ID != batchID {
 				return out, carrier.Missing

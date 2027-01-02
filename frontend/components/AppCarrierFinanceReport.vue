@@ -5,7 +5,8 @@ const {activeAccount}=useAuth(),{l}=useLocale()
 const tr=(lo:string,th:string,en:string)=>l({lo,th,en})
 type Report={origin:number|null;transit:number|null;destination:number|null;completed:number|null;originFeeKip:number|null;destinationFeeKip:number|null;outstandingKip:number|null;outstandingThb:number|null;outstandingUsd:number|null;collectedKip:number|null;collectedThb:number|null;collectedUsd:number|null}
 type CODGroup={count:number;kip:number|null;thb:number|null;usd:number|null}
-type CODSummary={total:number;covered:number;complete:boolean;unconfirmed:CODGroup;awaitingTransfer:CODGroup;transferred:CODGroup;unknown:number}
+type TransferMinuteEvidence={groups:({minute:string;count:number;kip:number|null;thb:number|null;usd:number|null})[]|null;unknownTime:number;covered:number;total:number;complete:boolean}
+type CODSummary={transferMinutes?:TransferMinuteEvidence;total:number;covered:number;complete:boolean;unconfirmed:CODGroup;awaitingTransfer:CODGroup;transferred:CODGroup;unknown:number}
 type ReturnReference={count:number;knownFeeCount:number;unknownFeeCount:number;packageFeeKip:number;shopPayerFeeKip:number;receiverPayerFeeKip:number;unknownPayerFeeKip:number;partial:boolean;fetchedAt?:string}
 type DestinationFees={completedCodCount:number;knownDestinationCount:number;noCodReductionCount:number;noCodReductionKip:number;matchingReductionCount:number;matchingReductionKip:number;otherReductionCount:number;otherReductionFeeKip:number;unknownCount:number;partial:boolean;fetchedAt?:string}
 type NonCODFees={codCount:number;codKnownFeeCount:number;codPackageFeeKip:number;count:number;knownFeeCount:number;unknownFeeCount:number;packageFeeKip:number;originFeeKip:number;destinationFeeKip:number;unknownPayerFeeKip:number;partial:boolean;fetchedAt?:string}
@@ -78,6 +79,7 @@ const stages=computed(()=>data.value?[{label:tr('ຕົ້ນທາງ','ต้�
    </div>
    <div v-if="data.cod" class="cod-overview"><div class="cod-overview-title"><strong>{{tr('ບິນ COD','บิล COD','COD statements')}} · {{count(data.cod.total)}}</strong><small>{{tr('ຕາມວັນສ້າງບິນ','ตามวันที่สร้างบิล','By statement creation date')}}</small></div>
     <div class="cod-groups"><div v-for="g in codGroups" :key="g.label"><small>{{g.label}} · {{g.value.count}}</small><strong>{{money(g.value.kip)}}</strong><small v-if="g.value.thb">{{money(g.value.thb,'THB')}}</small><small v-if="g.value.usd">{{money(g.value.usd,'USD')}}</small></div></div>
+    <AppCODTransferGroups v-if="data.cod.transferMinutes" :evidence="data.cod.transferMinutes"/>
     <small v-if="!data.cod.complete||data.cod.unknown">{{tr('ຍອດຍັງກວດບໍ່ຄົບ','ยอดยังตรวจไม่ครบ','Incomplete evidence')}} · {{data.cod.covered}} / {{data.cod.total}}</small>
     <small>{{tr('ຍອດໂອນຈາກຂົນສົ່ງ ບໍ່ແມ່ນຍອດທະນາຄານ','ยอดโอนจากขนส่ง ไม่ใช่ยอดธนาคาร','Carrier transfer status, not bank receipts.')}}</small>
    </div>

@@ -28,3 +28,31 @@ func TestCarrierFinanceCODSummaryCompleteAndIncomplete(t *testing.T) {
 		t.Fatalf("unverified group published: %+v", out)
 	}
 }
+
+func TestCarrierTransferMinuteGroups(t *testing.T) {
+	zero, one := 0, 1
+	k1, k2, k3 := int64(290000), int64(580000), int64(2699000)
+	f := 0.0
+	rows := []carrier.CODBundle{
+		{ID: "1", Confirmed: &one, Transferred: &one, TransferDate: "2026-12-28T02:08:00Z", ReportedKIP: &k1, ReportedTHB: &f, ReportedUSD: &f},
+		{ID: "2", Confirmed: &one, Transferred: &one, TransferDate: "2026-12-28T09:08:43+07:00", ReportedKIP: &k2, ReportedTHB: &f, ReportedUSD: &f},
+		{ID: "3", Confirmed: &one, Transferred: &one, TransferDate: "2026-12-08T03:31:00Z", ReportedKIP: &k3, ReportedTHB: &f, ReportedUSD: &f},
+		{ID: "4", Confirmed: &one, Transferred: &one, TransferDate: "2026-12-08", ReportedKIP: &k1},
+		{ID: "5", Confirmed: &zero, Transferred: &one, TransferDate: "2026-12-28T02:08:00Z", ReportedKIP: &k1},
+		{ID: "6", Confirmed: &one, Transferred: &zero, TransferDate: "2026-12-28T02:08:00Z", ReportedKIP: &k1},
+	}
+	out := summarizeCODTransferMinutes(rows, 6)
+	if !out.Complete || out.UnknownTime != 1 || len(out.Groups) != 2 || out.Groups[0].Count != 2 || *out.Groups[0].KIP != 870000 || out.Groups[0].Minute != "2026-12-28T02:08:00Z" || *out.Groups[1].KIP != 2699000 {
+		t.Fatalf("group evidence: %+v", out)
+	}
+	rows[1].ReportedKIP = nil
+	out = summarizeCODTransferMinutes(rows, 7)
+	if out.Complete || out.Groups[0].KIP != nil || out.Covered != 6 || out.Total != 7 {
+		t.Fatalf("partial or unknown: %+v", out)
+	}
+	rows[1].ID = rows[0].ID
+	out = summarizeCODTransferMinutes(rows, 6)
+	if out.Complete || out.Groups != nil {
+		t.Fatalf("duplicate: %+v", out)
+	}
+}
