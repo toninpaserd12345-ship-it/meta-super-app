@@ -184,7 +184,8 @@ async function refreshStockHistory(){
 const detailDialog = ref(false)
 const shareDialog = ref(false)
 const shareProduct = shallowRef<Product|null>(null)
-function openProductShare(product: Product){if(!canCatalogWrite.value)return;detailDialog.value=false;shareProduct.value=product;shareDialog.value=true}
+const shareEditor=ref<{canLeave:()=>boolean}|null>(null)
+function openProductShare(product: Product){if(canCatalogWrite.value)void openProductPanel('share:'+product.id)}
 const selectedProductForDetail = ref<Product | null>(null)
 // The detail is a real history entry. Browser Back/Forward must close/reopen
 // it without leaving the catalog or losing the current list position.
@@ -752,6 +753,7 @@ const editorSnapshot=()=>JSON.stringify([form,variantsList.value])
 const stockSnapshot=()=>JSON.stringify([stockForm.quantity,stockCounts.value,stockNote.value])
 const panelName=(value:unknown)=>typeof value==='string'?value:''
 function permitPanelExit(){
+ if(shareDialog.value&&shareEditor.value&&!shareEditor.value.canLeave())return false
  if(dialog.value&&(saving.value||uploading.value)||stockDialog.value&&adjustmentLocked.value)return false
  const changed=dialog.value&&editorSnapshot()!==editorBaseline || stockDialog.value&&!stockLoading.value&&!stockError.value&&stockSnapshot()!==stockBaseline
  return !changed || !import.meta.client || confirm(l({lo:'ອອກໂດຍບໍ່ບັນທຶກການແກ້ໄຂ?',th:'ออกโดยไม่บันทึกการแก้ไข?',en:'Leave without saving changes?'}))
@@ -791,15 +793,16 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
  if(panel===activeProductPanel||loading)return
  if(panel.startsWith('stock:')&&import.meta.client)readStoredAdjustment()
  const row=list.find(p=>p.id===panel.slice(panel.indexOf(':')+1))
- const allowed=panel==='create'&&write||panel.startsWith('edit:')&&write&&!!row||panel.startsWith('stock:')&&!!row&&(!storedAdjustment.value||storedAdjustment.value.productId===row.id)
+ const allowed=panel==='create'&&write||(panel.startsWith('edit:')||panel.startsWith('share:'))&&write&&!!row||panel.startsWith('stock:')&&!!row&&(!storedAdjustment.value||storedAdjustment.value.productId===row.id)
  // Clear stale or unauthorized panels without exposing another record.
  activeProductPanel=panel
- dialog.value=false;stockDialog.value=false;stockLoadGeneration++;selectedProductForStock.value=null
+ dialog.value=false;stockDialog.value=false;shareDialog.value=false;shareProduct.value=null;stockLoadGeneration++;selectedProductForStock.value=null
  if(!panel)return
  if(!allowed){closeProductPanel();return}
  if(panel==='create')showCreate()
  else if(panel.startsWith('edit:')&&row)showEdit(row)
  else if(panel.startsWith('stock:')&&row)void showWarehouseStock(row)
+ else if(panel.startsWith('share:')&&row){shareProduct.value=row;shareDialog.value=true}
 },{immediate:true})
 </script>
 
@@ -1144,14 +1147,14 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
     </AppEditorDialog>
 
     <!-- Product Detail Modal -->
-    <AppEditorDialog v-model="shareDialog" max-width="560">
+    <AppEditorDialog :model-value="shareDialog" :close-on-back="false" @update:model-value="value=>{if(!value)closeProductPanel()}" max-width="560">
       <v-card v-if="shareProduct">
         <v-card-title>{{l({lo:'Link ສິນຄ້າ',th:'ลิงก์สินค้า',en:'Product link'})}}</v-card-title>
-        <v-card-text><ProductShareEditor v-if="shareDialog" :key="shareProduct.id" :product="shareProduct" @close="shareDialog=false"/></v-card-text>
-        <v-card-actions><v-spacer/><v-btn @click="shareDialog=false">{{l({lo:'ປິດ',th:'ปิด',en:'Close'})}}</v-btn></v-card-actions>
+        <v-card-text><ProductShareEditor v-if="shareDialog" ref="shareEditor" :key="shareProduct.id" :product="shareProduct" @close="closeProductPanel"/></v-card-text>
+        <v-card-actions><v-spacer/><v-btn @click="closeProductPanel">{{l({lo:'ປິດ',th:'ปิด',en:'Close'})}}</v-btn></v-card-actions>
       </v-card>
     </AppEditorDialog>
-    <AppEditorDialog v-model="detailDialog" :close-on-back="false" scrollable max-width="560">
+    <AppEditorDialog :model-value="detailDialog&&!shareDialog" :close-on-back="false" @update:model-value="value=>{if(!shareDialog)detailDialog=value}" scrollable max-width="560">
       <v-card v-if="selectedProductForDetail" class="dialog-card">
         <v-card-title class="dialog-title">
           <v-icon icon="mdi-information-outline" class="mr-2" color="teal"/>

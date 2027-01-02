@@ -14,6 +14,13 @@ const form=reactive({title:props.product.name,priceText:'',description:'',imageU
 if((!props.product.variants||props.product.variants==='[]') && typeof props.product.salePrice==='number' && Number.isFinite(props.product.salePrice) && props.product.salePrice>=0 && ['LAK','THB','USD'].includes(props.product.currency||'')){
   form.priceText=props.product.salePrice.toLocaleString('en-US')+' '+props.product.currency
 }
+const initialForm=JSON.stringify(form)
+const mutationBusy=ref(false)
+defineExpose({canLeave:()=>{
+ if(mutationBusy.value)return false
+ if(state.value?.token||(!approved.value&&JSON.stringify(form)===initialForm))return true
+ return !import.meta.client||confirm(l({lo:'ອອກໂດຍບໍ່ສ້າງ Link?',th:'ออกโดยไม่สร้างลิงก์?',en:'Leave without creating the link?'}))
+}})
 const valid=computed(()=>!!form.title.trim()&&new TextEncoder().encode(form.title.trim()).length<=120&&new TextEncoder().encode(form.priceText.trim()).length<=80&&new TextEncoder().encode(form.description.trim()).length<=1000)
 const link=computed(()=>state.value?.active&&state.value.token&&import.meta.client?location.origin+'/product-info#'+state.value.token:'')
 const options={headers:{'X-Packdee-Workspace':workspace||''},retry:0 as const}
@@ -27,17 +34,17 @@ async function reload(){
 }
 async function publish(){
   if(busy.value||!approved.value||!valid.value||!state.value?.canPublish||state.value.token||workspace!==activeAccount.value?.id)return
-  busy.value=true;failed.value=false;const seq=++generation
+  mutationBusy.value=true;busy.value=true;failed.value=false;const seq=++generation
   try{const r=await $fetch<ProductShareState>(path,{...options,method:'POST',body:{...form}});if(seq===generation&&workspace===activeAccount.value?.id)state.value=r}
   catch{if(seq===generation){await reload();failed.value=true}}
-  finally{if(seq===generation)busy.value=false}
+  finally{mutationBusy.value=false;if(seq===generation)busy.value=false}
 }
 async function revoke(){
   const token=state.value?.token;if(!token||busy.value||workspace!==activeAccount.value?.id)return
-  busy.value=true;failed.value=false;const seq=++generation;let uncertain=false
+  mutationBusy.value=true;busy.value=true;failed.value=false;const seq=++generation;let uncertain=false
   try{await $fetch(path+'/revoke',{...options,method:'POST',body:{token}})}
   catch{uncertain=true}
-  finally{if(seq===generation){await reload();if(uncertain&&state.value?.token)failed.value=true}}
+  finally{if(seq===generation){await reload();if(uncertain&&state.value?.token)failed.value=true}mutationBusy.value=false}
 }
 async function copy(){if(!link.value)return;try{await navigator.clipboard.writeText(link.value);copied.value=true}catch{copied.value=false}}
 watch(()=>activeAccount.value?.id,()=>{generation++;emit('close')})

@@ -2,6 +2,7 @@
 import type { ReplyItem, ReplyItemType, ReplySet } from '~/types/automation'
 import { normalizeMediaFile } from '~/composables/useMediaUpload'
 import { onBeforeRouteLeave } from 'vue-router'
+import { detailHistoryMarker, detailHistoryBack } from '~/config/navigation'
 
 definePageMeta({ middleware:'auth',key:route=>route.path })
 
@@ -10,7 +11,7 @@ const router = useRouter()
 const {back}=useAppNavigation()
 const isNew=String(route.params.id)==='new'
 const createdSetId=ref('')
-const { can, activeAccount } = useAuth()
+const { can, activeAccount, user } = useAuth()
 const editorAccountId = activeAccount.value?.id
 const { locale, l } = useLocale()
 const tr = (lo:string, th:string, en:string) => l({lo,th,en})
@@ -27,7 +28,21 @@ const saving = ref(false)
 const uploadingIndex = ref(-1)
 const notice = ref('')
 const noticeType = ref<'success' | 'error'>('success')
-const previewOpen = ref(false)
+const previewOpen = computed(()=>route.query.preview==='1')
+const replyPreviewScope=()=>editorAccountId&&user.value?.id!=null?editorAccountId+':'+user.value.id:''
+async function openReplyPreview(){
+ const current=router.currentRoute.value
+ if(current.query.preview==='1')return
+ await router.push({path:current.path,query:{...current.query,preview:'1'},state:{packdeeReplyPreview:detailHistoryMarker(replyPreviewScope(),String(route.params.id),current.fullPath)}})
+}
+function closeReplyPreview(){
+ const current=router.currentRoute.value
+ if(current.query.preview!=='1')return
+ const state=router.options.history.state
+ if(detailHistoryBack(state.packdeeReplyPreview,state.back,replyPreviewScope(),String(route.params.id),current.fullPath)){router.back();return}
+ const query={...current.query};delete query.preview
+ void router.replace({path:current.path,query})
+}
 const requestingMic = ref(false)
 type SavedReplyMedia={id:string;kind:'image'|'video'|'audio';url:string}
 const libraryOpen=ref(false)
@@ -505,14 +520,14 @@ onBeforeUnmount(()=>{
       <p v-if="canEdit && changed && !canSave" class="reply-help" role="status">{{tr('ກວດຊື່ ແລະຂໍ້ຄວາມທີ່ເປີດໃຊ້. ສື່ຕ້ອງເປັນ HTTPS.','ตรวจชื่อและข้อความที่เปิดใช้ สื่อต้องเป็น HTTPS','Check the name and enabled messages; media must have valid HTTPS URLs.')}}</p>
       <v-alert v-if="createdSetId" type="info" variant="tonal"><NuxtLink :to="'/replies/'+createdSetId">{{tr('ເປີດຊຸດທີ່ສ້າງແລ້ວ','เปิดชุดที่สร้างแล้ว','Open created reply set')}}</NuxtLink></v-alert>
       <footer class="editor-actions reply-editor-actions">
-        <v-btn variant="outlined" prepend-icon="mdi-eye-outline" @click="previewOpen=true">{{tr('ຕົວຢ່າງ','ตัวอย่าง','Preview')}}</v-btn>
+        <v-btn variant="outlined" prepend-icon="mdi-eye-outline" @click="openReplyPreview">{{tr('ຕົວຢ່າງ','ตัวอย่าง','Preview')}}</v-btn>
         <v-btn v-if="canEdit" color="primary" variant="flat" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="actionsLocked || !canSave || !changed" @click="saveChanges">{{isNew?tr('ສ້າງຊຸດ','สร้างชุด','Create set'):tr('ບັນທຶກ','บันทึก','Save')}}</v-btn>
       </footer>
       <NuxtLink v-if="!isNew && !changed && canSave && canEdit" class="reply-automation-link"  :to="{path:'/auto-replies',query:{replySet:replySet?.id}}">{{tr('ນຳໄປໃຊ້ໃນ Automation','ใช้ใน Automation','Use in automation')}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
 
       <ChatMediaLibrary v-if="libraryOpen && editorAccountId" v-model="libraryOpen" :workspace="editorAccountId" :choose="chooseReplyMedia" :kind="libraryKind"/>
       <!-- Live Preview Dialog -->
-      <AppEditorDialog v-model="previewOpen" max-width="480" scrollable>
+      <AppEditorDialog :model-value="previewOpen" :close-on-back="false" @update:model-value="value=>{if(!value)closeReplyPreview()}" max-width="480" scrollable>
         <v-card rounded="xl" class="pa-4">
           <div class="d-flex align-center justify-between mb-3">
             <div class="d-flex align-center gap-2">
@@ -523,7 +538,7 @@ onBeforeUnmount(()=>{
               </div>
             </div>
             <v-spacer/>
-            <v-btn icon="mdi-close" variant="text" size="small" aria-label="Close reply preview" @click="previewOpen=false"/>
+            <v-btn icon="mdi-close" variant="text" size="small" aria-label="Close reply preview" @click="closeReplyPreview"/>
           </div>
           <v-card-text class="pa-0"><div class="chat-preview">
             <div v-for="(item, idx) in items.filter(i => i.isEnabled)" :key="idx" class="chat-preview-item">
