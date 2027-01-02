@@ -497,3 +497,8 @@ Use real Web for read-only observation; exercise destructive/money/shipment/mess
 - Removed Packdee's arbitrary 31-day restrictions for read-only finance/COD queries end-to-end, and aligned the linked COD statement exact-ID confirmation range without changing permission, confirmation, identity, or money safeguards. Reversed/future ranges remain rejected at the request boundary. No extra financial mutation performed.
 - Carrier API receives the selected range with exclusive end date, no split or double counting. Contract tests exercise the user's exact cross-year 33-day period; Meta refresh follows the same date Apply and retries only transient 502/503/504 once, not auth or rate limits. Existing unrelated report record-count safety bounds remain.
 - Final QA and production release pending.
+
+### Stage 90 — Finance dashboard distillation
+- Owner asked to stop presenting Finance as a long ledger. One divided KPI strip (profit/loss and actual cash received), two charts using exact live period totals (collected sales versus forecast; main forecast cost comparison), plus explicitly labeled actual/forecast/timing and unverified values. No fabricated time series, unknown amount is a dash with no bar, a known zero is 0, no cross-currency conversion.
+- Source account totals remain directly visible, Anousith/Ads data still auto-load while their evidence is collapsed; actual/estimated detail, source channels, recorded receipts and CSV, record cash and close day all remain available. No accounting formula, authority, or data change.
+- Chart scaling and existing freight forecast regression passed. Full QA and responsive Web validation pending.

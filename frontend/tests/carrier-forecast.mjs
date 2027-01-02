@@ -26,3 +26,16 @@ assert.match(report,/detailSnapshot.value.report,data.value.cod|detailSnapshot.v
 assert.match(report,/class="carrier-date-range"[^>]*>\{\{data.from\}\} – \{\{data.through\}\}/)
 assert.match(dash,/:refresh-key="props.period"/)
 console.log('PASS single global period search, live summary and timed detail refresh, source range visible')
+
+const chart={}
+new Function('exports',ts.transpile(readFileSync(new URL('../utils/finance-chart.ts',import.meta.url),'utf8'),{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}))(chart)
+assert.equal(chart.financeChartMax([{value:0},{value:983000},{value:10772212},{value:null},{value:NaN}]),10772212)
+assert.equal(chart.financeBarWidth(220000,652000),'33.74233128834356%')
+assert.equal(chart.financeBarWidth(0,652000),'0%')
+assert.equal(chart.financeBarWidth(null,652000),'0%')
+assert.equal(chart.financeBarWidth(-10,10),'100%')
+assert.match(dash,/v-if="valid\(row.value\)" class="chart-fill"/)
+assert.match(dash,/money\(row.value\)/)
+assert.match(dash,/currency.value==='LAK'\?adEstimate.value:null/)
+assert.match(dash,/<details class="report-disclosure"/)
+console.log('PASS real amount charts, missing data distinguished, currency scope and progressive disclosure')
