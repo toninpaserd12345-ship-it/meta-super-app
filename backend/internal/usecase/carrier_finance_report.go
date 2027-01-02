@@ -23,6 +23,15 @@ type CarrierFinanceReport struct {
 	CheckedAt       time.Time                  `json:"checkedAt"`
 }
 
+// Optional detail must not consume the entire handler deadline after the
+// primary carrier summary already succeeded. Reserve time for session validation.
+func financeOptionalContext(ctx context.Context, maxTime, reserve time.Duration) (context.Context, context.CancelFunc) {
+	if deadline, ok := ctx.Deadline(); ok {
+		maxTime = min(maxTime, time.Until(deadline)-reserve)
+	}
+	return context.WithTimeout(ctx, maxTime)
+}
+
 func (u *Anousith) FinanceReport(ctx context.Context, a string, from, through time.Time) (CarrierFinanceReport, error) {
 	g := u.db.WithContext(ctx).Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
 	c, token, e := u.session(g, a)
@@ -50,19 +59,27 @@ func (u *Anousith) FinanceReport(ctx context.Context, a string, from, through ti
 		if e != nil {
 			return nil, e
 		}
-		cod, codErr := u.financeCODSummary(ctx, g, a, token, c.Merchant, from, through)
+		codCtx, cancelCOD := financeOptionalContext(ctx, 6*time.Second, 3*time.Second)
+		var cod *CarrierCODSummary
+		codErr := codCtx.Err()
+		if codErr == nil {
+			cod, codErr = u.financeCODSummary(codCtx, g, a, token, c.Merchant, from, through)
+		}
+		cancelCOD()
 		if errors.Is(codErr, carrier.Unauthorized) {
 			g.Model(&db.AnousithConnection{}).Where("account_id=? AND revision=?", a, c.Revision).Update("ciphertext", nil)
 		}
 		// Cached verified carrier bills are reference evidence, not an additional expense.
 		var returns *CarrierReturnFeeReference
 		var destinationFees *DestinationFeeEvidence
-		if register, err := u.CarrierRegister(ctx, a); err == nil {
+		registerCtx, cancelRegister := financeOptionalContext(ctx, 2*time.Second, time.Second)
+		if register, err := u.CarrierRegister(registerCtx, a); err == nil {
 			v := summarizeCarrierReturnFees(register, from, through)
 			returns = &v
 			fees := summarizeDestinationFees(register, from, through)
 			destinationFees = &fees
 		}
+		cancelRegister()
 		var current db.AnousithConnection
 		if e := g.Where("account_id=? AND revision=? AND merchant=? AND ciphertext IS NOT NULL", a, c.Revision, c.Merchant).Take(&current).Error; e != nil {
 			return nil, carrier.Unauthorized
