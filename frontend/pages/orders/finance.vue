@@ -87,6 +87,13 @@ async function save(){
 }
 watch(()=>activeAccount.value?.id,()=>{seq++;previewSeq++;ledgerReady.value=false;overview.value=undefined;orders.value=[];closes.value=[];closePreview.value=undefined;previewBusy.value=false;previewError.value=false;closeDate.value=today;closeNote.value='';closeConfirm.value=false;reference.value='';orderID.value='';amount.value='';note.value='';confirmed.value=false;done.value='';problem.value='';void load()})
 onMounted(()=>void load())
+watch(()=>[route.query.from,route.query.through],()=>{
+ if(route.path!=='/orders/finance')return
+ const end=dateParam(route.query.through,today),start=dateParam(route.query.from,today.slice(0,8)+'01')
+ const first=start>end?end:start
+ if(first===from.value&&end===through.value)return
+ from.value=first;through.value=end;void load()
+})
 </script>
 <template>
  <section class="finance">

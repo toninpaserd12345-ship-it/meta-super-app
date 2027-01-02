@@ -47,3 +47,12 @@ assert.match(finance,/ledgerReady.value=false;overview.value=undefined;orders.va
 assert.match(finance,/result.from!==day\|\|result.through!==day/)
 assert.match(finance,/data-testid="close-preview"/)
 console.log('PASS cash close requires a valid selected date, fresh exact-day preview and no prior close; records and exports are blocked on failed ledger reads')
+
+const helpers={}
+new Function('exports',source)(helpers)
+assert.equal(helpers.dashboardPreset({from:'2026-12-27',through:'2027-01-02',preset:'week'},'2027-01-02'),'week')
+assert.equal(helpers.dashboardPreset({from:'2027-01-01',through:'2027-01-02'},'2027-01-02'),'month')
+assert.equal(helpers.dashboardPreset({from:'2027-01-01',through:'2027-01-01',preset:'today'},'2027-01-02'),'custom')
+assert.equal(helpers.dashboardPreset({from:'2027-01-01',through:'2027-01-01',preset:'today'},'2027-01-01'),'today')
+assert.equal(helpers.dashboardPreset({from:'2027-02-30',through:'2027-02-30'},'2027-01-02'),'month')
+console.log('PASS dashboard period route restores real ICT dates and explicit preset')

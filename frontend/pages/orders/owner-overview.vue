@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { businessDateKey } from "~/utils/business-time"
+import { businessDateKey, reportDateRange, dashboardPreset } from "~/utils/business-time"
 definePageMeta({ middleware: 'auth' })
 const { activeAccount, can } = useAuth()
 const { l, t, locale } = useLocale()
 if (!can('orders:read') || !can('analytics:read') || !can('settings:update')) throw createError({ statusCode: 403 })
 
 const tr = (lo: string, th: string, en: string) => l({ lo, th, en })
-const today = businessDateKey()
-const filters = reactive({ from: today.slice(0, 8) + '01', through: today, currency: 'LAK', channel: '', warehouse: '' })
+const today = businessDateKey(),route=useRoute(),router=useRouter()
+function readFilters(){
+ return {...reportDateRange(route.query,today),currency:['LAK','THB','USD'].includes(String(route.query.currency))?String(route.query.currency):'LAK',channel:['facebook','whatsapp','instagram','unknown'].includes(String(route.query.channel))?String(route.query.channel):'',warehouse:typeof route.query.warehouse==='string'&&/^[a-f0-9-]{36}$/i.test(route.query.warehouse)?route.query.warehouse:''}
+}
+const filters = reactive(readFilters())
 const snapshot = shallowRef<Overview>()
 type OwnerProfit={operatingContribution:number|null;missing:Record<string,number>;collected?:{gross:number;refunds:number;netProfit:number|null};cash?:{totalMoneyIn:number}}
 const profit = shallowRef<OwnerProfit>()
@@ -35,7 +38,7 @@ const profitLink=computed(()=>({path:'/orders/profit-statement',query:snapshot.v
 
 const loading = ref(false)
 const advancedFilters = ref(false)
-const preset = ref<'today'|'week'|'month'|'custom'>('month')
+const preset = ref(dashboardPreset(route.query,today))
 function choosePeriod(value:'today'|'week'|'month') {
   if(loading.value)return
   const end=new Date(today+'T00:00:00Z')
@@ -84,15 +87,23 @@ const money = (value: number, currency: string, minor = true) =>
   new Intl.NumberFormat(locale.value, { style: 'currency', currency, maximumFractionDigits: currency === 'LAK' ? 0 : 2 })
     .format(value / (minor && currency !== 'LAK' ? 100 : 1))
 
-async function loadOverview() {
+async function loadOverview(persist=true,force=false) {
   const account = activeAccount.value?.id
-  if (!account || loading.value) return
+  if (!account || loading.value&&!force) return
   const version = ++requestVersion
+  const requested={...filters},requestedPreset=preset.value
   loading.value = true
   problem.value = ''
   try {
-    const data = await $fetch<Overview>('/api/proxy/api/v1/orders/owner-overview', { query: { ...filters } })
-    if (version === requestVersion && account === activeAccount.value?.id) snapshot.value = data
+    const data = await $fetch<Overview>('/api/proxy/api/v1/orders/owner-overview', { query: requested,headers:{'X-Packdee-Workspace':account},retry:0 })
+    if (version === requestVersion && account === activeAccount.value?.id){
+      if(!data.filter||Object.entries(requested).some(([k,v])=>(data.filter[k as keyof typeof requested]||'')!==v))throw new Error('Report scope mismatch')
+      snapshot.value = data
+      if(persist&&router.currentRoute.value.path==='/orders/owner-overview'){
+        const query={from:requested.from,through:requested.through,currency:requested.currency,channel:requested.channel||undefined,warehouse:requested.warehouse||undefined,preset:requestedPreset}
+        void router.replace({path:route.path,query})
+      }
+    }
   } catch (error) {
     if (version !== requestVersion || account !== activeAccount.value?.id) return
     const status = (error as { statusCode?: number })?.statusCode
@@ -103,7 +114,13 @@ async function loadOverview() {
     if (version === requestVersion) loading.value = false
   }
 }
-onMounted(loadOverview)
+onMounted(()=>void loadOverview(false))
+watch(()=>route.fullPath,()=>{
+ if(route.path!=='/orders/owner-overview')return
+ const next=readFilters(),nextPreset=dashboardPreset(route.query,today)
+ if(Object.entries(next).every(([k,v])=>filters[k as keyof typeof next]===v)&&preset.value===nextPreset)return
+ Object.assign(filters,next);preset.value=nextPreset;void loadOverview(false,true)
+})
 onUnmounted(() => { requestVersion++; profitVersion++ })
 </script>
 

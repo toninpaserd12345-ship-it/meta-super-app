@@ -1,8 +1,17 @@
 <script setup lang="ts">
 const props=defineProps<{overview?:{from:string;through:string;totals:{currency:string;receiptsMinor:number;refundsMinor:number;expenseMinor:number;codNetMinor:number;netFlowMinor:number;advanceRecoveryMinor?:number;bankCodMinor?:number;externalCodMinor?:number}[]};period?:{from:string;through:string};loading:boolean}>()
-const {activeAccount,can}=useAuth(),{l}=useLocale(),route=useRoute()
+const {activeAccount,can}=useAuth(),{l}=useLocale(),route=useRoute(),router=useRouter()
 const tr=(lo:string,th:string,en:string)=>l({lo,th,en})
 const currency=ref(['LAK','THB','USD'].includes(String(route.query.currency))?String(route.query.currency):'LAK')
+watch(()=>route.query.currency,value=>{
+ const next=['LAK','THB','USD'].includes(String(value))?String(value):'LAK'
+ if(route.path==='/orders/finance'&&next!==currency.value)currency.value=next
+})
+watch(currency,value=>{
+ if(router.currentRoute.value.path!=='/orders/finance'||String(route.query.currency||'LAK')===value)return
+ void router.replace({path:route.path,query:{...route.query,currency:value}})
+})
+
 type ActualProfit={gross:number;refunds:number;directReceipts:number;bankCodGross:number;carrierCollectedAwaitingBank:number;productCost:number;shipping:number;fees:number;returnFreight:number;redispatchFreight?:number;packaging:number;knownOrderContribution:number;completedOrders:number;collectedOrders:number;missing:Record<string,number>;sources?:Record<string,number>;netProfit:number|null}
 type Forecast={orders:number;gross:number;productCost:number;shipping:number;fees:number;returnFreight:number;redispatchFreight?:number;packaging:number;missing:Record<string,number>}
 type CarrierFreight={knownParcels:number;originKip:number;destinationKip:number;merchantKip:number;originShopKip?:number;codDeductedKip?:number;receiverSeparateKip:number;pendingAllocationKip:number;unknownOrders:number;redispatchKip?:number;redispatchShopKip?:number;redispatchPending?:number;redispatchKnown?:number;redispatchAllocatedKip?:number}

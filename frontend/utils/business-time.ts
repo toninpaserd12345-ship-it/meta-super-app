@@ -42,3 +42,17 @@ export function reportDateRange(query:{from?:unknown;through?:unknown},today:str
   const from=reportDateParam(query.from,defaultFrom,today)
   return {from:from>through?through:from,through}
 }
+
+export type DashboardPreset='today'|'week'|'month'|'custom'
+export function dashboardPreset(query:{from?:unknown;through?:unknown;preset?:unknown},today:string):DashboardPreset{
+ const range=reportDateRange(query,today)
+ if(range.through!==today)return 'custom'
+ const week=new Date(today+'T00:00:00Z');week.setUTCDate(week.getUTCDate()-6)
+ const matches:DashboardPreset[]=[]
+ if(range.from===today)matches.push('today')
+ if(range.from===week.toISOString().slice(0,10))matches.push('week')
+ if(range.from===today.slice(0,8)+'01')matches.push('month')
+ if(query.preset==='custom')return 'custom'
+ if(matches.includes(query.preset as DashboardPreset))return query.preset as DashboardPreset
+ return matches.includes('month')?'month':matches[0]||'custom'
+}
