@@ -1,6 +1,6 @@
-# Packdee release readiness — 2027-01-02 13:44 ICT
+# Packdee release readiness — 2027-01-02 13:48 ICT
 
-**Current candidate:** app candidate through Stage61, procurement commit 264d17c and encrypted restore/backup guard d665ef7; local branch, not deployed. Exact full app gate 52/52 (Stage61), separate Stage 54 shell/isolated CMS recovery passed. Production remains FE 20753d8 / BE a4cb46c. **10 of 48 original production acceptance checks were previously verified; 38 remain open.** The gate is not the acceptance count. This matrix consolidates actual evidence and remaining scope rather than treating repeated bug fixes as new acceptance checkpoints. Source: OWNER_RELEASE_CHECKLIST.md, OWNER_LOCAL_QA.md, PACKDEE_SYSTEM_REVIEW_20270102.md stages 1–61. No new production acceptance is asserted.
+**Current candidate:** app candidate through Stage62, procurement commit 264d17c and encrypted restore/backup guard d665ef7; local branch, not deployed. Exact full app gate 52/52 (Stage62), separate Stage 54 shell/isolated CMS recovery passed. Production remains FE 20753d8 / BE a4cb46c. **10 of 48 original production acceptance checks were previously verified; 38 remain open.** The gate is not the acceptance count. This matrix consolidates actual evidence and remaining scope rather than treating repeated bug fixes as new acceptance checkpoints. Source: OWNER_RELEASE_CHECKLIST.md, OWNER_LOCAL_QA.md, PACKDEE_SYSTEM_REVIEW_20270102.md stages 1–62. No new production acceptance is asserted.
 
 Legend: P = previous verified Production checkpoint; D = substantial local Dev or read-only provider evidence, final actual workflow acceptance pending; B = material provider/device/access dependency remains. D does not imply all subcriteria have passed.
 
@@ -47,7 +47,7 @@ Legend: P = previous verified Production checkpoint; D = substantial local Dev o
 | 10.3 Audit | D | Local order, stock, receipt, team role, reservation audit evidence; check role/automation and all actions on current candidate. |
 | 10.4 Actual staff POS | D | Actual isolated owner/cashier POS, PDF receipt and denied finance/foreign warehouse; production role acceptance and print pending. |
 | 11.1 Actual/provisional margin | B | Detailed income/cost evidence modeled; live positive Meta VAT/FX and bank/return cost remain. |
-| 11.2 Carrier performance | D | Actual carrier statuses, branch receipt counts, return source; real complete fees/remittance and drilldown validation. |
+| 11.2 Carrier performance | D | Stage62 actual Dev local cohort 1/3, freight9k, outstanding110k, provider unknown explicit; DB mean only valid duration, excludes invalid/foreign. Actual real complete fees/remittance and drilldown validation remain. |
 | 11.3 Stock forecast | D | Stage60 actual Dev forecast horizon and stock/hold separation; inactive stock retains valuation without reorder recommendation. Real supplier lead times and velocity remain. |
 | 11.4 Exports/alerts | D | Stage57 exact CSV signed ledger and bank-inclusive columns, actual Dev export request 200, closed-day workflow. Stage59 in-app attention counts verified; downloaded file visual and physical OS notifications/real customer alerts remain. |
 | 12.1 Live access | P | Prior authorized Packdee and Anousith Web session reused; current source read-only checks. |

@@ -2,7 +2,10 @@ package usecase
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"gorm.io/gorm"
 	"sort"
 	"time"
 
@@ -25,20 +28,23 @@ type CarrierPerformanceRow struct {
 	ReturnRate         *float64 `json:"returnRate,omitempty"`
 }
 type CarrierObservationSummary struct {
-	Provider            string     `json:"provider"`
-	Observations        int        `json:"observations"`
-	Delivered           int        `json:"delivered"`
-	Returned            int        `json:"returned"`
-	Unlinked            int        `json:"unlinked"`
-	AverageDeliveryDays *float64   `json:"averageDeliveryDays,omitempty"`
-	DeliveryTimesKnown  int        `json:"deliveryTimesKnown"`
-	LastSync            *time.Time `json:"lastSync,omitempty"`
+	Provider              string     `json:"provider"`
+	Observations          int        `json:"observations"`
+	Delivered             int        `json:"delivered"`
+	Returned              int        `json:"returned"`
+	Unlinked              int        `json:"unlinked"`
+	AverageDeliveryDays   *float64   `json:"averageDeliveryDays,omitempty"`
+	DeliveryTimesKnown    int        `json:"deliveryTimesKnown"`
+	LastSync              *time.Time `json:"lastSync,omitempty"`
+	MissingAcceptanceDate int        `json:"missingAcceptanceDate"`
+	InvalidRows           int        `json:"invalidRows"`
 }
 type CarrierPerformanceResult struct {
-	Rows         []CarrierPerformanceRow     `json:"rows"`
-	Observations []CarrierObservationSummary `json:"observations"`
-	From         string                      `json:"from"`
-	Through      string                      `json:"through"`
+	Rows              []CarrierPerformanceRow     `json:"rows"`
+	Observations      []CarrierObservationSummary `json:"observations"`
+	From              string                      `json:"from"`
+	Through           string                      `json:"through"`
+	ObservationStatus string                      `json:"observationStatus"`
 }
 
 func parseCarrierDate(p *string) (time.Time, bool) {
@@ -57,20 +63,28 @@ func parseCarrierDate(p *string) (time.Time, bool) {
 // Local sale cohort and provider observations use different dates; report
 // separately and never sum carrier observations as additional sales.
 func (u *Orders) CarrierPerformance(ctx context.Context, a, from, through string) (CarrierPerformanceResult, error) {
-	out := CarrierPerformanceResult{Rows: []CarrierPerformanceRow{}, Observations: []CarrierObservationSummary{}, From: from, Through: through}
+	var out CarrierPerformanceResult
+	err := u.db.WithContext(ctx).Transaction(func(g *gorm.DB) error {
+		var e error
+		out, e = carrierPerformanceSnapshot(g, a, from, through, time.Now())
+		return e
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	return out, err
+}
+func carrierPerformanceSnapshot(g *gorm.DB, a, from, through string, now time.Time) (CarrierPerformanceResult, error) {
+	out := CarrierPerformanceResult{Rows: []CarrierPerformanceRow{}, Observations: []CarrierObservationSummary{}, From: from, Through: through, ObservationStatus: "not_connected"}
 	zone := time.FixedZone("ICT", 7*3600)
 	st, e := time.ParseInLocation(time.DateOnly, from, zone)
 	if e != nil {
 		return out, ErrMoneyEvidence
 	}
 	end, e := time.ParseInLocation(time.DateOnly, through, zone)
-	if e != nil || end.Before(st) || end.After(st.AddDate(0, 0, 365)) {
+	if e != nil || end.Before(st) || end.After(st.AddDate(0, 0, 365)) || through > now.In(zone).Format(time.DateOnly) {
 		return out, ErrMoneyEvidence
 	}
 	end = end.AddDate(0, 0, 1)
-	g := u.db.WithContext(ctx)
 	var orders []db.OrderModel
-	if e = g.Where("account_id=? AND created_at>=? AND created_at<?", a, st, end).Limit(10001).Find(&orders).Error; e != nil {
+	if e = g.Where("account_id=? AND created_at>=? AND created_at<?", a, st, end).Where(customerInsightOwnedSQL).Limit(10001).Find(&orders).Error; e != nil {
 		return out, e
 	}
 	if len(orders) > 10000 {
@@ -124,7 +138,15 @@ func (u *Orders) CarrierPerformance(ctx context.Context, a, from, through string
 	// Carrier snapshots can include past synced windows. Merchant isolation is
 	// based on current valid connection, not all historical merchant records.
 	var session db.AnousithConnection
-	if err := g.Where("account_id=? AND ciphertext IS NOT NULL", a).Take(&session).Error; err == nil && (session.ExpiresAt.IsZero() || session.ExpiresAt.After(time.Now())) {
+	err := g.Where("account_id=? AND ciphertext IS NOT NULL", a).Take(&session).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return out, err
+	}
+	if err == nil && !session.ExpiresAt.IsZero() && !session.ExpiresAt.After(now) {
+		out.ObservationStatus = "expired"
+	}
+	if err == nil && (session.ExpiresAt.IsZero() || session.ExpiresAt.After(now)) {
+		out.ObservationStatus = "observed"
 		var parcels []db.CarrierParcelSnapshot
 		if e = g.Where("account_id=? AND provider=? AND merchant=?", a, "Anousith Express", session.Merchant).Limit(10001).Find(&parcels).Error; e != nil {
 			return out, e
@@ -144,11 +166,16 @@ func (u *Orders) CarrierPerformance(ctx context.Context, a, from, through string
 		var totalDays float64
 		for _, p := range parcels {
 			var row carrier.MerchantParcel
-			if e = json.Unmarshal(p.Data, &row); e != nil || row.Customer.ID.String() != session.Merchant {
-				return out, carrier.Unavailable
+			if e = json.Unmarshal(p.Data, &row); e != nil || row.Customer.ID.String() != session.Merchant || row.TrackingID != p.Tracking {
+				obs.InvalidRows++
+				continue
 			}
 			origin, ok := parseCarrierDate(row.OriginReceiveDate)
-			if !ok || origin.Before(st) || !origin.Before(end) {
+			if !ok || origin.After(now) {
+				obs.MissingAcceptanceDate++
+				continue
+			}
+			if origin.Before(st) || !origin.Before(end) {
 				continue
 			}
 			obs.Observations++
@@ -164,7 +191,7 @@ func (u *Orders) CarrierPerformance(ctx context.Context, a, from, through string
 				obs.Returned++
 			case "delivered":
 				obs.Delivered++
-				if d, ok := parseCarrierDate(row.SendCompleteDate); ok && !d.Before(origin) {
+				if d, ok := parseCarrierDate(row.SendCompleteDate); ok && !d.Before(origin) && !d.After(now) {
 					totalDays += d.Sub(origin).Hours() / 24
 					obs.DeliveryTimesKnown++
 				}
@@ -173,6 +200,9 @@ func (u *Orders) CarrierPerformance(ctx context.Context, a, from, through string
 		if obs.DeliveryTimesKnown > 0 {
 			v := totalDays / float64(obs.DeliveryTimesKnown)
 			obs.AverageDeliveryDays = &v
+		}
+		if obs.InvalidRows > 0 || obs.MissingAcceptanceDate > 0 {
+			out.ObservationStatus = "partial"
 		}
 		out.Observations = append(out.Observations, obs)
 	}
