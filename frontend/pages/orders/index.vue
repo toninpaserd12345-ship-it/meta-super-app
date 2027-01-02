@@ -9,7 +9,7 @@ import { validOrderPhone } from "~/utils/order-phone"
 import { compactAddress, addressAfterRoute, openParcelLabels, closeParcelLabels, validCarrierTracking, requiresAnousithTracking, type ParcelLabel } from '~/utils/parcel-label'
 import { customerNotice, officialNoticeBill } from '~/utils/customer-notice'
 import { cancellationBlock } from '~/utils/order-cancellation'
-import { orderReceiptEvidence } from "~/utils/order-receipt-evidence"
+import { orderReceiptEvidence, receiptShowSubtotal, receiptMethodLabel, receiptCashTender } from "~/utils/order-receipt-evidence"
 import { conversationKey, platformLabel } from "~/utils/chat-channel"
 import { supportsAutomaticShipping, shippingChoices } from "~/utils/shipping-providers"
 import {carrierStatusKey,carrierStatusLabels} from "~/utils/carrier-status"
@@ -368,7 +368,6 @@ const printingReceipt=ref(false)
 const receiptPDFUrl=ref('')
 const receiptPDFFilename=ref('')
 function clearReceiptPDF(){if(receiptPDFUrl.value)URL.revokeObjectURL(receiptPDFUrl.value);receiptPDFUrl.value=''}
-watch(()=>[selectedOrder.value?.id,activeAccount.value?.id,receiptDialog.value],clearReceiptPDF)
 onBeforeUnmount(clearReceiptPDF)
 
 // Shop / Sender Information for Waybill & Receipt Printing
@@ -376,6 +375,9 @@ const senderShopName = ref('')
 const senderShopPhone = ref('')
 const senderShopAddress = ref('')
 const senderSavedNotice = ref(false)
+const pdfReceiptRevision=computed(()=>JSON.stringify([selectedOrder.value,activeAccount.value?.id,user.value?.id,locale.value,receiptDialog.value,senderShopName.value,senderShopPhone.value,senderShopAddress.value]))
+watch(pdfReceiptRevision,clearReceiptPDF)
+const receiptCash=computed(()=>selectedOrder.value?receiptCashTender(selectedOrder.value):null)
 
 function senderKey(o?:Order|null){return ['packdee:receipt',activeAccount.value?.id||'',o?.warehouseId||'',o?.pageId||''].join(':')}
 function initSenderInfo(order?: Order | null) {
@@ -946,7 +948,7 @@ function showReceipt(order: Order) {
 
 async function printSalesReceipt(){
   if(!selectedOrder.value||!import.meta.client||printingReceipt.value)return
-  const order=selectedOrder.value,workspace=activeAccount.value?.id
+  const order=selectedOrder.value,revision=pdfReceiptRevision.value
   clearReceiptPDF()
   printingReceipt.value=true
   await nextTick()
@@ -955,7 +957,7 @@ async function printSalesReceipt(){
     if(!article)throw new Error('Receipt unavailable')
     const {makeSalesReceiptPDF}=await import('~/utils/sales-receipt-pdf')
     const bytes=await makeSalesReceiptPDF(article)
-    if(selectedOrder.value?.id!==order.id||activeAccount.value?.id!==workspace||!receiptDialog.value)return
+    if(pdfReceiptRevision.value!==revision||!receiptDialog.value)return
     receiptPDFUrl.value=URL.createObjectURL(new Blob([new Uint8Array(bytes)],{type:'application/pdf'}))
     receiptPDFFilename.value=order.orderNumber+'.pdf'
   }catch{noticeType.value='error';notice.value=l({lo:'ສ້າງ PDF ບິນບໍ່ສຳເລັດ',th:'สร้าง PDF บิลไม่สำเร็จ',en:'Could not create sales bill PDF'})}
@@ -1627,11 +1629,11 @@ async function saveStatusUpdate() {
             </form>
           </div>
           <div class="receipt-calculations">
-            <div class="rc-line">
+            <div v-if="receiptShowSubtotal(selectedOrder)" class="rc-line">
               <span>{{ l({ lo: 'ລວມສິນຄ້າ:', th: 'รวมสินค้า:', en: 'Subtotal:' }) }}</span>
               <span>{{ formatMoney(selectedOrder.subtotal, selectedOrder.currency) }}</span>
             </div>
-            <div v-if="selectedOrder.origin!=='pos'||selectedOrder.shippingFee>0" class="rc-line">
+            <div v-if="selectedOrder.shippingFee>0" class="rc-line">
               <span>{{ l({ lo: 'ຄ່າສົ່ງໃນອໍເດີ:', th: 'ค่าส่งในออเดอร์:', en: 'Order shipping charge:' }) }}</span>
               <span>{{ formatMoney(selectedOrder.shippingFee, selectedOrder.currency) }}</span>
             </div>
@@ -1643,7 +1645,7 @@ async function saveStatusUpdate() {
               <strong>{{ l({ lo: 'ຍອດອໍເດີ:', th: 'ยอดออเดอร์:', en: 'Order total:' }) }}</strong>
               <strong>{{ formatMoney(selectedOrder.totalAmount, selectedOrder.currency) }}</strong>
             </div>
-            <template v-if="selectedOrder.cashReceived != null"><div class="rc-line"><span>{{l({lo:'ຮັບເງິນສົດ',th:'รับเงินสด',en:'Cash received'})}}</span><span>{{formatMoney(selectedOrder.cashReceived,selectedOrder.currency)}}</span></div><div class="rc-line"><span>{{l({lo:'ເງິນທອນ',th:'เงินทอน',en:'Change'})}}</span><span>{{formatMoney(selectedOrder.changeAmount,selectedOrder.currency)}}</span></div></template>
+            <template v-if="receiptCash"><div class="rc-line"><span>{{l({lo:'ຮັບເງິນສົດ',th:'รับเงินสด',en:'Cash received'})}}</span><span>{{formatMoney(receiptCash!.received,selectedOrder.currency)}}</span></div><div v-if="receiptCash.change!==null" class="rc-line"><span>{{l({lo:'ເງິນທອນ',th:'เงินทอน',en:'Change'})}}</span><span>{{formatMoney(receiptCash!.change,selectedOrder.currency)}}</span></div></template>
           </div>
 
           <section v-if="receiptEvidence && can('analytics:read') && can('settings:update')" class="receipt-evidence">
@@ -1716,15 +1718,17 @@ async function saveStatusUpdate() {
       <section v-if="printingReceipt&&selectedOrder" id="pos-receipt-print">
         <h2>{{senderShopName}}</h2>
         <p v-if="senderShopPhone">{{senderShopPhone}}</p><p v-if="senderShopAddress">{{senderShopAddress}}</p>
-        <h3>{{l({lo:'ໃບບິນຂາຍ',th:'บิลขาย',en:'Sales bill'})}}</h3><p>{{selectedOrder.orderNumber}} · {{formatDate(selectedOrder.createdAt)}}</p>
-        <p>{{selectedOrder.customerName}}</p>
+        <h3>{{selectedOrder.origin==='pos'?l({lo:'ໃບບິນຂາຍ',th:'บิลขาย',en:'Sales bill'}):l({lo:'ໃບບິນສັ່ງຊື້',th:'ใบสั่งซื้อ',en:'Order bill'})}}</h3><p class="pos-print-id">{{selectedOrder.orderNumber}}</p><p>{{formatDate(selectedOrder.createdAt)}}</p>
+        <p>{{selectedOrder.origin==='pos'&&selectedOrder.customerName==='Walk-in'?l({lo:'ລູກຄ້າໜ້າຮ້ານ',th:'ลูกค้าหน้าร้าน',en:'Walk-in'}):selectedOrder.customerName}}</p>
         <div v-for="line in selectedOrder.items" :key="line.id" class="pos-print-line"><div>{{line.productName}} <span>{{[line.color,line.size].filter(Boolean).join(' · ')}}</span><small>{{line.quantity}} × {{formatMoney(line.unitPrice,selectedOrder.currency)}}</small></div><strong>{{formatMoney(line.totalPrice,selectedOrder.currency)}}</strong></div>
-        <div class="pos-print-total"><span>{{l({lo:'ລວມ',th:'รวม',en:'Subtotal'})}}</span><strong>{{formatMoney(selectedOrder.subtotal,selectedOrder.currency)}}</strong></div>
+        <div v-if="receiptShowSubtotal(selectedOrder)" class="pos-print-total"><span>{{l({lo:'ລວມສິນຄ້າ',th:'รวมสินค้า',en:'Subtotal'})}}</span><strong>{{formatMoney(selectedOrder.subtotal,selectedOrder.currency)}}</strong></div>
         <div v-if="selectedOrder.discount" class="pos-print-total"><span>{{l({lo:'ສ່ວນຫຼຸດ',th:'ส่วนลด',en:'Discount'})}}</span><strong>-{{formatMoney(selectedOrder.discount,selectedOrder.currency)}}</strong></div>
         <div v-if="selectedOrder.shippingFee" class="pos-print-total"><span>{{l({lo:'ຄ່າສົ່ງ',th:'ค่าจัดส่ง',en:'Shipping'})}}</span><strong>{{formatMoney(selectedOrder.shippingFee,selectedOrder.currency)}}</strong></div>
         <div class="pos-print-total"><b>{{l({lo:'ຍອດລວມ',th:'ยอดรวม',en:'Total'})}}</b><b>{{formatMoney(selectedOrder.totalAmount,selectedOrder.currency)}}</b></div>
-        <template v-if="selectedOrder.cashReceived!=null"><div class="pos-print-total"><span>{{l({lo:'ຮັບເງິນສົດ',th:'รับเงินสด',en:'Cash received'})}}</span><span>{{formatMoney(selectedOrder.cashReceived,selectedOrder.currency)}}</span></div><div class="pos-print-total"><span>{{l({lo:'ເງິນທອນ',th:'เงินทอน',en:'Change'})}}</span><span>{{formatMoney(selectedOrder.changeAmount,selectedOrder.currency)}}</span></div></template>
-        <p>{{payment(selectedOrder)}} · {{selectedOrder.paymentMethod}}</p>
+        <template v-if="receiptCash"><div class="pos-print-total"><span>{{l({lo:'ຮັບເງິນສົດ',th:'รับเงินสด',en:'Cash received'})}}</span><span>{{formatMoney(receiptCash!.received,selectedOrder.currency)}}</span></div><div v-if="receiptCash.change!==null&&receiptCash.change>0" class="pos-print-total"><span>{{l({lo:'ເງິນທອນ',th:'เงินทอน',en:'Change'})}}</span><span>{{formatMoney(receiptCash!.change,selectedOrder.currency)}}</span></div></template>
+        <template v-if="selectedOrder.isCod&&receiptEvidence"><div class="pos-print-total"><span>{{l({lo:'ຍອດ COD',th:'ยอด COD',en:'COD amount'})}}</span><strong>{{receiptEvidence.cod===null?'—':formatMoney(receiptEvidence.cod,selectedOrder.currency)}}</strong></div><div v-if="(receiptEvidence.prepaid??0)>0" class="pos-print-total"><span>{{l({lo:'ຈ່າຍລ່ວງໜ້າ',th:'จ่ายล่วงหน้า',en:'Prepaid'})}}</span><strong>{{formatMoney(receiptEvidence.prepaid,selectedOrder.currency)}}</strong></div></template>
+        <p class="pos-print-payment">{{payment(selectedOrder)}}<template v-if="!selectedOrder.isCod"> · {{l(receiptMethodLabel(selectedOrder.paymentMethod))}}</template></p>
+        <p v-if="selectedOrder.fulfillmentStatus==='cancelled'||selectedOrder.fulfillmentStatus==='returned'">{{visibleFulfillment(selectedOrder)}}</p>
       </section>
     </Teleport>
 
@@ -2925,6 +2929,8 @@ async function saveStatusUpdate() {
 #pos-receipt-print h2,#pos-receipt-print h3{text-align:center}
 #pos-receipt-print .pos-print-line,#pos-receipt-print .pos-print-total{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px dashed #999}
 #pos-receipt-print .pos-print-line small{display:block}
+#pos-receipt-print .pos-print-line>strong,#pos-receipt-print .pos-print-total>strong,#pos-receipt-print .pos-print-total>b:last-child{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
+#pos-receipt-print .pos-print-id{font-size:11px;overflow-wrap:anywhere}#pos-receipt-print .pos-print-payment{font-weight:700;margin-top:8px}
 @media print{
  @page sales-receipt{size:auto;margin:3mm}
  body:has(#pos-receipt-print)>*:not(#pos-receipt-print){display:none!important}

@@ -173,3 +173,19 @@ assert.match(fulfillment,/o\.origin==='pos'.*Counter sale fulfilled/)
 
 assert.equal(orderReceiptEvidence({...o,fulfillmentStatus:'returned',returnFee:0},true).returnFee,null)
 assert.equal(orderReceiptEvidence({...o,fulfillmentStatus:'returned',returnFee:9000},true).returnFee,9000)
+
+const {receiptShowSubtotal,receiptMethodLabel,receiptCashTender}=exports
+const simple={subtotal:100000,totalAmount:100000,discount:0,shippingFee:0}
+assert.equal(receiptShowSubtotal(simple),false)
+for(const patch of [{discount:1000,totalAmount:99000},{shippingFee:8000,totalAmount:108000},{totalAmount:90000}])assert.equal(receiptShowSubtotal({...simple,...patch}),true)
+assert.equal(receiptMethodLabel('cash').lo,'ເງິນສົດ')
+assert.equal(receiptMethodLabel('Bank Transfer').en,'Bank transfer')
+assert.equal(receiptMethodLabel('transfer').en,'Bank transfer')
+assert.equal(receiptMethodLabel('unknown').en,'Method unspecified')
+const cash={paymentStatus:'paid',paymentMethod:'cash',cashReceived:100000,changeAmount:0}
+assert.deepEqual(receiptCashTender(cash),{received:100000,change:0})
+assert.deepEqual(receiptCashTender({...cash,changeAmount:undefined}),{received:100000,change:null})
+for(const patch of [{paymentStatus:'refunded'},{paymentStatus:'unpaid'},{paymentMethod:'transfer'},{cashReceived:undefined}])assert.equal(receiptCashTender({...cash,...patch}),null)
+assert.match(source,/pdfReceiptRevision.value!==revision/)
+assert.match(source,/v-if="receiptShowSubtotal\(selectedOrder\)" class="pos-print-total"/)
+console.log('PASS receipt total shown once, localized payment method and recorded cash tender only')

@@ -45,3 +45,23 @@ export function packingPaymentEvidence(order: Order, automaticCarrier: boolean) 
     ?e.recordedCODGross-e.recordedCODNet:null
   return {...e,payment,freightMode,orderFreight,includesOrderShipping,actualDeductions}
 }
+
+// A plain sale needs one total, while a discount/freight adjustment needs a breakdown.
+export function receiptShowSubtotal(order: Pick<Order,'subtotal'|'totalAmount'|'shippingFee'|'discount'>) {
+  return order.subtotal!==order.totalAmount || !!order.shippingFee || !!order.discount
+}
+export function receiptMethodLabel(method?: string) {
+  switch (method?.trim().toLowerCase()) {
+    case 'cash': return {lo:'ເງິນສົດ',th:'เงินสด',en:'Cash'}
+    case 'transfer': case 'bank transfer': return {lo:'ໂອນທະນາຄານ',th:'โอนธนาคาร',en:'Bank transfer'}
+    case 'cod': return {lo:'ເກັບເງິນປາຍທາງ',th:'เก็บเงินปลายทาง',en:'Cash on delivery'}
+    case 'promptpay': return {lo:'PromptPay',th:'PromptPay',en:'PromptPay'}
+    case 'other': return {lo:'ອື່ນໆ',th:'อื่น ๆ',en:'Other'}
+    default: return {lo:'ບໍ່ລະບຸວິທີຊຳລະ',th:'ไม่ระบุวิธีชำระ',en:'Method unspecified'}
+  }
+}
+export function receiptCashTender(order: Pick<Order,'paymentMethod'|'paymentStatus'|'cashReceived'|'changeAmount'>) {
+  if (order.paymentStatus!=='paid' || order.paymentMethod?.trim().toLowerCase()!=='cash') return null
+  const received=money(order.cashReceived), change=money(order.changeAmount)
+  return received===null ? null : {received,change}
+}
