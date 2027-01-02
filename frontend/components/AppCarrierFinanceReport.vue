@@ -7,7 +7,8 @@ type Report={origin:number|null;transit:number|null;destination:number|null;comp
 type CODGroup={count:number;kip:number|null;thb:number|null;usd:number|null}
 type CODSummary={total:number;covered:number;complete:boolean;unconfirmed:CODGroup;awaitingTransfer:CODGroup;transferred:CODGroup;unknown:number}
 type ReturnReference={count:number;knownFeeCount:number;unknownFeeCount:number;packageFeeKip:number;shopPayerFeeKip:number;receiverPayerFeeKip:number;unknownPayerFeeKip:number;partial:boolean;fetchedAt?:string}
-type Evidence={returnedParcels?:ReturnReference;report:Report;cod?:CODSummary;codUnavailable?:boolean;from:string;through:string;checkedAt:string}
+type DestinationFees={completedCodCount:number;knownDestinationCount:number;noCodReductionCount:number;noCodReductionKip:number;matchingReductionCount:number;matchingReductionKip:number;otherReductionCount:number;otherReductionFeeKip:number;unknownCount:number;partial:boolean;fetchedAt?:string}
+type Evidence={destinationFees?:DestinationFees;returnedParcels?:ReturnReference;report:Report;cod?:CODSummary;codUnavailable?:boolean;from:string;through:string;checkedAt:string}
 const data=shallowRef<Evidence>(),busy=ref(false),error=ref('')
 let epoch=0
 type Cached={at:number;value:Evidence}
@@ -46,6 +47,16 @@ const stages=computed(()=>data.value?[{label:tr('ຕົ້ນທາງ','ต้�
   <template v-if="data">
    <div class="report-fee-total" data-testid="carrier-freight-total"><small>{{tr('ຄ່າຂົນສົ່ງລວມຈາກ Anousith','ค่าขนส่งรวมจาก Anousith','Total carrier freight')}}</small><strong>{{money(data.report.originFeeKip==null||data.report.destinationFeeKip==null?null:data.report.originFeeKip+data.report.destinationFeeKip)}}</strong><small>{{tr('ຕາມລາຍງານ Anousith · ບໍ່ແມ່ນລາຍຈ່າຍຮ້ານທັງໝົດ','ตามรายงาน Anousith · ไม่ใช่ต้นทุนร้านทั้งหมด','From the carrier report · not all shop expense')}}</small></div>
    <dl class="report-fees"><dt>{{tr('ຄ່າບໍລິການຕົ້ນທາງ','ค่าบริการต้นทาง','Origin service fee')}}</dt><dd>{{money(data.report.originFeeKip)}}</dd><dt>{{tr('ຄ່າບໍລິການປາຍທາງ','ค่าบริการปลายทาง','Destination service fee')}}</dt><dd>{{money(data.report.destinationFeeKip)}}</dd></dl>
+   <details v-if="data.destinationFees" class="report-stages-details" data-testid="destination-fee-evidence" open>
+    <summary>{{tr('ຄ່າປາຍທາງແລະຍອດຫັກ COD','ค่าปลายทางและยอดหัก COD','Destination fees and COD reductions')}}</summary>
+    <dl class="report-fees">
+     <dt>{{tr('COD ບໍ່ຖືກຫັກ','COD ไม่ถูกหัก','No COD reduction')}} · {{count(data.destinationFees.noCodReductionCount)}}</dt><dd>{{money(data.destinationFees.noCodReductionKip)}}</dd>
+     <dt>{{tr('ຍອດຫັກກົງຄ່າສົ່ງ · ລໍກວດ','ยอดหักตรงค่าส่ง · รอตรวจ','Reduction matches fee · review')}} · {{count(data.destinationFees.matchingReductionCount)}}</dt><dd>{{money(data.destinationFees.matchingReductionKip)}}</dd>
+     <dt>{{tr('ຍອດຫັກອື່ນ · ລໍກວດ','ยอดหักอื่น · รอตรวจ','Other reduction · review')}} · {{count(data.destinationFees.otherReductionCount)}}</dt><dd>{{money(data.destinationFees.otherReductionFeeKip)}}</dd>
+    </dl>
+    <small class="report-note">{{tr('ອ້າງອີງບິນ COD ສົ່ງສຳເລັດຕາມວັນຝາກ · ບໍ່ແມ່ນຄ່າໃຊ້ຈ່າຍເພີ່ມ','อ้างอิงบิล COD ส่งสำเร็จตามวันฝาก · ไม่ใช่รายจ่ายเพิ่ม','Completed COD parcel evidence by acceptance date · not additional expense')}} · {{data.destinationFees.completedCodCount}} {{tr('ບິນ','บิล','bills')}}</small>
+    <small v-if="data.destinationFees.partial||data.destinationFees.unknownCount" class="report-note">{{tr('ຫຼັກຖານຍັງບໍ່ຄົບ','หลักฐานยังไม่ครบ','Incomplete evidence')}} · {{count(data.destinationFees.unknownCount)}}</small>
+   </details>
    <div class="report-metrics">
     <div><small>{{tr('COD ເກັບໄດ້ຈິງ','COD เก็บได้จริง','Carrier collected COD')}}</small><strong>{{money(data.report.collectedKip)}}</strong><small v-if="data.report.collectedThb">{{money(data.report.collectedThb,'THB')}}</small><small v-if="data.report.collectedUsd">{{money(data.report.collectedUsd,'USD')}}</small></div>
     <div><small>{{tr('COD ຍັງບໍ່ສຳເລັດ','COD ยังไม่ส่งสำเร็จ','Undelivered COD')}}</small><strong>{{money(data.report.outstandingKip)}}</strong><small v-if="data.report.outstandingThb">{{money(data.report.outstandingThb,'THB')}}</small><small v-if="data.report.outstandingUsd">{{money(data.report.outstandingUsd,'USD')}}</small></div>

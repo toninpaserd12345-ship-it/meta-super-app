@@ -16,6 +16,7 @@ type CarrierFinanceReport struct {
 	Report          carrier.FinanceReport      `json:"report"`
 	COD             *CarrierCODSummary         `json:"cod,omitempty"`
 	CODUnavailable  bool                       `json:"codUnavailable,omitempty"`
+	DestinationFees *DestinationFeeEvidence    `json:"destinationFees,omitempty"`
 	ReturnedParcels *CarrierReturnFeeReference `json:"returnedParcels,omitempty"`
 	From            string                     `json:"from"`
 	Through         string                     `json:"through"`
@@ -55,15 +56,18 @@ func (u *Anousith) FinanceReport(ctx context.Context, a string, from, through ti
 		}
 		// Cached verified carrier bills are reference evidence, not an additional expense.
 		var returns *CarrierReturnFeeReference
+		var destinationFees *DestinationFeeEvidence
 		if register, err := u.CarrierRegister(ctx, a); err == nil {
 			v := summarizeCarrierReturnFees(register, from, through)
 			returns = &v
+			fees := summarizeDestinationFees(register, from, through)
+			destinationFees = &fees
 		}
 		var current db.AnousithConnection
 		if e := g.Where("account_id=? AND revision=? AND merchant=? AND ciphertext IS NOT NULL", a, c.Revision, c.Merchant).Take(&current).Error; e != nil {
 			return nil, carrier.Unauthorized
 		}
-		return CarrierFinanceReport{Report: report, COD: cod, CODUnavailable: codErr != nil, ReturnedParcels: returns, From: from.Format(time.DateOnly), Through: through.Format(time.DateOnly), CheckedAt: time.Now()}, nil
+		return CarrierFinanceReport{Report: report, COD: cod, CODUnavailable: codErr != nil, ReturnedParcels: returns, DestinationFees: destinationFees, From: from.Format(time.DateOnly), Through: through.Format(time.DateOnly), CheckedAt: time.Now()}, nil
 	})
 	if e != nil {
 		return CarrierFinanceReport{}, e
