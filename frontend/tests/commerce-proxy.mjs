@@ -52,6 +52,8 @@ const mock=createServer(async(req,res)=>{
       for await(const chunk of req)body+=chunk
       const payload=JSON.parse(body)
       if(payload.qaCode==='reservation_unavailable'||payload.qaCode==='order_rejected'){res.statusCode=400;return send({error:'fixture',code:payload.qaCode})}
+      if(payload.qaCode==='chat_changed'){res.statusCode=409;return send({error:'fixture',code:payload.qaCode,reason:'chat'})}
+      if(payload.qaCode==='chat_review_unavailable'){res.statusCode=503;return send({error:{code:payload.qaCode,message:'fixture'}})}
       if(payload.qaCode==='order_outcome_unknown'){res.statusCode=503;return send({error:{code:payload.qaCode,message:'fixture'}})}
       return send({confirmed:payload.confirmed})
     }
@@ -117,10 +119,10 @@ try{
   assert.equal((await call('/api/auth/account',{accountId:'foreign'})).status,403)
   assert.equal((await (await call('/api/proxy/api/v1/orders/bound/test')).json()).productId,'synthetic')
   assert.equal((await (await call('/api/proxy/api/v1/orders',{confirmed:true})).json()).confirmed,true)
-  for(const [code,status] of [['reservation_unavailable',400],['order_rejected',400],['order_outcome_unknown',503]]){
+  for(const [code,status] of [['reservation_unavailable',400],['order_rejected',400],['order_outcome_unknown',503],['chat_changed',409],['chat_review_unavailable',503]]){
     const r=await call('/api/proxy/api/v1/orders',{qaCode:code})
     assert.equal(r.status,status)
-    assert.equal((await r.json()).data.code,code)
+    const failure=await r.json();assert.equal(failure.data.code,code);if(code==='chat_changed')assert.equal(failure.data.reason,'chat')
   }
   assert.equal((await (await call('/api/proxy/api/v1/orders/profit')).json())[0].Spend,6)
   assert.equal((await (await call('/api/checkout/'+token)).json()).name,'Synthetic')

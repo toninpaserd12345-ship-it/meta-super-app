@@ -10,9 +10,10 @@ export function restoreChatOrder(raw:string|null,workspace:string,actor:string):
 export function chatOrderRejectionReason(error:unknown):string {
  const e=error as {data?:{reason?:unknown;data?:{reason?:unknown}}}
  const reason=e?.data?.data?.reason??e?.data?.reason
- return typeof reason==='string'&&['phone','stock','price','channel','delivery','validate'].includes(reason)?reason:'unknown'
+ return typeof reason==='string'&&['phone','stock','price','channel','delivery','validate','chat'].includes(reason)?reason:'unknown'
 }
 export const chatOrderRejectionLabels={
+ chat:{lo:'ມີຂໍ້ຄວາມໃໝ່ · ກວດກ່ອນຢືນຢັນ',th:'มีข้อความใหม่ · ตรวจก่อนยืนยัน',en:'New customer messages. Review before confirming.'},
  phone:{lo:'ກວດເບີໂທຜູ້ຮັບຄືນໃໝ່',th:'ตรวจเบอร์โทรผู้รับ',en:'Check recipient phone.'},
  stock:{lo:'Stock ຫຼືສາງປ່ຽນແລ້ວ. ກວດຈຳນວນຄືນ.',th:'สต็อกหรือคลังเปลี่ยน ตรวจจำนวนอีกครั้ง',en:'Stock or warehouse changed. Review quantity.'},
  price:{lo:'ກວດລາຄາ, ສະກຸນເງິນ ແລະສີ/ຂະໜາດ',th:'ตรวจราคา สกุลเงิน สี/ขนาด',en:'Review price, currency and SKU.'},

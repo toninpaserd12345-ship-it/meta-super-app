@@ -104,16 +104,39 @@ func TestMultiChannelCartDB(t *testing.T) {
 		}
 		return result
 	}
+	// An inbound written after staff reviewed the cart must prevent creation.
+	if in.ChatReviewedSeq == nil || *in.ChatReviewedSeq != 0 {
+		t.Fatal("UI did not submit reviewed chat sequence")
+	}
+	check(repo.SaveMessage(ctx, usecase.ChatEvent{AccountID: a, PageID: "page", SenderID: "test", Inbound: true, Platform: "facebook", MID: "qa-unseen", Type: "text", Message: "Change size"}))
+	post(in, 409)
+	var before db.WarehouseStockModel
+	check(g.Where("account_id=? AND warehouse_id=? AND product_id=?", a, w, p).Take(&before).Error)
+	if before.Quantity != 10 {
+		t.Fatalf("unreviewed chat changed stock: %d", before.Quantity)
+	}
+	latest, err := repo.LatestInboundSequence(ctx, a, "page", "test")
+	check(err)
+	if latest == 0 {
+		t.Fatal("missing persisted inbound")
+	}
+	in.ChatReviewedSeq = &latest
+	// Foreign tenant, page and recipient must not affect this conversation.
+	check(repo.SaveMessage(ctx, usecase.ChatEvent{AccountID: uuid.NewString(), PageID: "page", SenderID: "test", Inbound: true, Platform: "facebook", MID: "qa-other-tenant", Type: "text", Message: "Foreign"}))
+	check(repo.SaveMessage(ctx, usecase.ChatEvent{AccountID: a, PageID: "page", SenderID: "other", Inbound: true, Platform: "facebook", MID: "qa-other-sender", Type: "text", Message: "Foreign"}))
 	fbOrder := post(in, 201)
 	if len(fbOrder.Items) != 2 || fbOrder.TotalAmount != 505 || fbOrder.PageID != "page" || fbOrder.CustomerPlatform != "facebook" || fbOrder.VerifiedAd != "ad-fb" || fbOrder.CreatorID != staff {
 		t.Fatalf("FB cart invalid: total=%v items=%d channel=%s ad=%s", fbOrder.TotalAmount, len(fbOrder.Items), fbOrder.CustomerPlatform, fbOrder.VerifiedAd)
 	}
+	check(repo.SaveMessage(ctx, usecase.ChatEvent{AccountID: a, PageID: "page", SenderID: "test", Inbound: true, Platform: "facebook", MID: "qa-after-order", Type: "text", Message: "Later update"}))
 	if post(in, 201).ID != fbOrder.ID {
 		t.Fatal("duplicate order")
 	}
 	in.Key = uuid.NewString()
 	in.PageID = "wa"
 	in.LeadID = wa
+	waReviewed := uint64(0)
+	in.ChatReviewedSeq = &waReviewed
 	waOrder := post(in, 201)
 	if waOrder.CustomerPlatform != "whatsapp" || waOrder.PageID != "wa" || waOrder.SenderID != "test" || waOrder.VerifiedAd != "" {
 		t.Fatal("wrong WA source")

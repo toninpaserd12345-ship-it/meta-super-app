@@ -10,7 +10,7 @@ import {suggestChatOrder} from '~/utils/chat-order-suggestion'
 import {extractChatCart,type CartDraft} from '~/utils/chat-cart-draft'
 import {classifyChatIntent,type ChatIntentKind} from '~/utils/chat-intent'
 import {createScopedComposerDrafts} from '~/utils/chat-draft-scope'
-import {snapshotChatOrderReview,newChatOrderMessages,type ChatOrderReview} from '~/utils/chat-order-review'
+import {snapshotChatOrderReview,newChatOrderMessages,reviewedInboundSequence,type ChatOrderReview} from '~/utils/chat-order-review'
 import {initialCheckoutVariant} from '~/utils/checkout-variant'
 import {checkoutErrorCode} from '~/utils/pos-recovery'
 import {clearRejectedManual} from '~/utils/manual-order-recovery'
@@ -892,6 +892,8 @@ async function closeQuickReservation(){
 const orderReviewScope=computed(()=>JSON.stringify([activeAccount.value?.id,user.value?.id,activeSender.value]))
 const orderReview=ref<ChatOrderReview|null>(null)
 const unreadDraftMessages=computed(()=>quickOrderDialog.value?newChatOrderMessages(orderReview.value,orderReviewScope.value,activeChatMessages.value):[])
+const reviewedChatSeq=computed(()=>reviewedInboundSequence(orderReview.value,orderReviewScope.value,activeChatMessages.value))
+const needsDraftHistoryRefresh=computed(()=>activeChatMessages.value.some(m=>isInbound(m)&&!m.seq_id))
 const newDraftMessageLabel=computed(()=>l({lo:'ມີຂໍ້ຄວາມໃໝ່ · ກວດກ່ອນຢືນຢັນ',th:'มีข้อความใหม่ · ตรวจสอบก่อนยืนยัน',en:'New customer messages · review before confirming'}))
 function acknowledgeDraftMessages(){if(!quickOrderDialog.value||!activeSender.value||pendingQuickOrder.value)return;orderReview.value=snapshotChatOrderReview(orderReviewScope.value,activeChatMessages.value);orderError.value=''}
 const quickStep=ref<1|2>(1)
@@ -1294,6 +1296,8 @@ const submitQuickOrder = async () => {
     if(!request){
       if(quickOrderForm.reservationId){if(Date.parse(quickOrderForm.reservationExpiresAt)<=Date.now()){orderError.value=l({lo:"ການຈອງໝົດເວລາ. ກົດແກ້ສິນຄ້າເພື່ອຈອງໃໝ່.",th:"การจองหมดเวลา กลับไปแก้สินค้าเพื่อจองใหม่",en:"Draft expired. Edit items to reserve again."});return}}else await quickStock.refresh(quickIds.value,quickWarehouse.value)
       if(!sameScope()||key!==activeSender.value)return
+      if(needsDraftHistoryRefresh.value)await fetchHistoryAndLeads(true)
+      if(!sameScope()||key!==activeSender.value)return
       if(quickOrderIssue.value){orderError.value=quickOrderIssue.value;return}
       const prod=products.value.find(p=>p.id===quickOrderForm.productId)
       if(!prod)return
@@ -1308,6 +1312,7 @@ const submitQuickOrder = async () => {
       const payload={
        senderId,leadId:lead?.id||undefined,pageId,warehouseId:whId,requestKey,confirmed:true,reservationId:quickOrderForm.reservationId||undefined,
        autoSendConfirmation:sendConfirmation.value && (channel.platform==='facebook'||channel.platform==='whatsapp'),
+       chatReviewedSeq:reviewedChatSeq.value,
        customerName:recipient.name.trim(),customerPhone:recipient.phone.trim(),customerAddress:quickDeliveryAddress.value,
        shippingFee:Number(quickOrderForm.shippingFee||0),currency:prod.currency||'LAK',
        paymentStatus:recipient.method==='transfer'?'paid':'unpaid',paymentMethod:recipient.method,fulfillmentStatus:'confirmed',
@@ -1350,13 +1355,15 @@ const submitQuickOrder = async () => {
   }catch(err:any){
     if(!sameScope())return
     const status=err?.statusCode||err?.response?.status
-    if(request&&(clearRejectedManual(status,checkoutErrorCode(err),wasPending,!!request.reservationClosed)||!wasPending&&status===400&&checkoutErrorCode(err)==='reservation_unavailable')){
+    if(request&&(clearRejectedManual(status,checkoutErrorCode(err),wasPending,!!request.reservationClosed)||status===409&&checkoutErrorCode(err)==='chat_changed'||!wasPending&&status===400&&checkoutErrorCode(err)==='reservation_unavailable')){
       clearQuick(request)
       if(!request.reservationClosed&&request.payload.reservationId){
         try{await $fetch('/api/proxy/api/v1/stock-reservations/'+encodeURIComponent(String(request.payload.reservationId)),{method:'DELETE',retry:0,headers:{'X-Packdee-Workspace':workspace}})}catch{}
       }
       if(!sameScope())return
       if(!wasPending&&activeSender.value===key){
+        if(checkoutErrorCode(err)==='chat_changed')await fetchHistoryAndLeads(true)
+        if(!sameScope()||activeSender.value!==key)return
         quickOrderForm.reservationId='';quickOrderForm.reservationExpiresAt=''
         requestKey=crypto.randomUUID()
         orderError.value=l(chatOrderRejectionLabels[chatOrderRejectionReason(err) as keyof typeof chatOrderRejectionLabels])

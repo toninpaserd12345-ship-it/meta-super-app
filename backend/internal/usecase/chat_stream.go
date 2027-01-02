@@ -204,6 +204,28 @@ func (s *ChatStream) GetHistory(ctx context.Context, accountID string) ([]ChatEv
 	return []ChatEvent{}, nil
 }
 
+// Check the exact conversation's durable inbound sequence before a new order.
+// A missing repository or read failure must not be mistaken for no new messages.
+func (s *ChatStream) checkOrderReview(ctx context.Context, account, page, sender string, reviewed uint64) error {
+	if s == nil || account == "" || page == "" || sender == "" {
+		return ErrChatReviewUnavailable
+	}
+	r, ok := s.repo.(interface {
+		LatestInboundSequence(context.Context, string, string, string) (uint64, error)
+	})
+	if !ok {
+		return ErrChatReviewUnavailable
+	}
+	latest, err := r.LatestInboundSequence(ctx, account, page, sender)
+	if err != nil {
+		return ErrChatReviewUnavailable
+	}
+	if latest != reviewed {
+		return ErrChatReviewChanged
+	}
+	return nil
+}
+
 // Only persisted channel evidence can identify a platform. A lead relation
 // remains authoritative when there is no unique platform in chat storage.
 func (s *ChatStream) customerPlatform(ctx context.Context, workspace, page, sender string) string {

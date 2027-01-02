@@ -56,6 +56,12 @@ func (h *Handler) createOrder(c fiber.Ctx) error {
 	}
 	order, err := h.Orders.CreateOrder(c.Context(), accountID, in)
 	if err != nil {
+		if errors.Is(err, usecase.ErrChatReviewChanged) {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "Customer chat changed. Review the latest messages.", "code": "chat_changed", "reason": "chat"})
+		}
+		if errors.Is(err, usecase.ErrChatReviewUnavailable) {
+			return fail(c, fiber.StatusServiceUnavailable, "chat_review_unavailable", "Customer chat review could not be verified. Retry the same request.")
+		}
 		if errors.Is(err, usecase.ErrOrderOutcomeUnknown) {
 			return fail(c, fiber.StatusServiceUnavailable, "order_outcome_unknown", "Order outcome unconfirmed. Retry the same request.")
 		}

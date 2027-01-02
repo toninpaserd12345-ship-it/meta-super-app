@@ -239,6 +239,16 @@ func (r *GormChat) GetRecentMessages(ctx context.Context, accountID string, limi
 	return events, nil
 }
 
+// LatestInboundSequence is a small scoped query against the authoritative chat DB.
+// No message contents are read or returned.
+func (r *GormChat) LatestInboundSequence(ctx context.Context, workspace, page, sender string) (uint64, error) {
+	var latest uint64
+	e := r.db.WithContext(ctx).Model(&database.ChatMessageModel{}).
+		Where("account_id=? AND page_id=? AND sender_id=? AND inbound=true AND platform IN ?", workspace, page, sender, []string{"facebook", "instagram", "whatsapp"}).
+		Select("COALESCE(MAX(seq_id),0)").Scan(&latest).Error
+	return latest, e
+}
+
 func (r *GormChat) CustomerPlatform(ctx context.Context, workspace, page, sender string) string {
 	var platforms []string
 	err := r.db.WithContext(ctx).Model(&database.ChatMessageModel{}).

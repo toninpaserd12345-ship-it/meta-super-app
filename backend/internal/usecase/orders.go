@@ -55,10 +55,11 @@ type CreateOrderInput struct {
 	BranchID               string `json:"branchId"`
 	CreatorID              string `json:"-"`
 	invite                 *database.CheckoutInvite
-	Key                    string `json:"requestKey"`
-	Confirmed              bool   `json:"confirmed"`
-	AutoSendConfirmation   bool   `json:"autoSendConfirmation,omitempty"`
-	POS                    bool   `json:"pos"`
+	Key                    string  `json:"requestKey"`
+	Confirmed              bool    `json:"confirmed"`
+	AutoSendConfirmation   bool    `json:"autoSendConfirmation,omitempty"`
+	ChatReviewedSeq        *uint64 `json:"chatReviewedSeq,omitempty"`
+	POS                    bool    `json:"pos"`
 
 	WarehouseID       string                 `json:"warehouseId"`
 	CustomerName      string                 `json:"customerName"`
@@ -146,6 +147,8 @@ func (u *Orders) GetOrder(ctx context.Context, accountID, id string) (*database.
 }
 
 var ErrOrderOutcomeUnknown = errors.New("order outcome unconfirmed; retry the same request")
+var ErrChatReviewChanged = errors.New("customer chat changed; review new messages")
+var ErrChatReviewUnavailable = errors.New("customer chat review could not be verified")
 
 func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrderInput) (*database.OrderModel, error) {
 	if strings.TrimSpace(in.DeliveryCourier) == "Anousith Express" && anousithSubscriber(in.CustomerPhone) == "" {
@@ -296,6 +299,16 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 				callbackCompleted = true
 				return nil
 			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+		}
+		// Stored idempotent replays returned above. Check a new chat order before
+		// consuming its stock reservation or writing any order changes.
+		if in.ChatReviewedSeq != nil {
+			if !quick || in.invite != nil {
+				return ErrChatReviewChanged
+			}
+			if err := u.stream.checkOrderReview(ctx, accountID, in.PageID, in.SenderID, *in.ChatReviewedSeq); err != nil {
 				return err
 			}
 		}
@@ -783,6 +796,13 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 			}
 		}
 
+		// Recheck after all order work, just before committing. Any newer
+		// durable inbound causes the transaction (including stock) to roll back.
+		if in.ChatReviewedSeq != nil {
+			if err := u.stream.checkOrderReview(ctx, accountID, in.PageID, in.SenderID, *in.ChatReviewedSeq); err != nil {
+				return err
+			}
+		}
 		callbackCompleted = true
 		return nil
 	})

@@ -132,6 +132,10 @@ export default defineEventHandler(async (event) => {
       const code=failure.data?.code||failure.data?.error?.code
       if(status===400&&(code==='order_rejected'||code==='reservation_unavailable'))
         {const known=['phone','stock','price','channel','delivery','validate','unknown'];const reason=typeof failure.data?.reason==='string'&&known.includes(failure.data.reason)?failure.data.reason:'unknown';throw createError({statusCode:400,statusMessage:code==='reservation_unavailable'?'Draft reservation unavailable.':'Order rejected.',data:{code,reason}})}
+      if(status===409&&code==='chat_changed')
+        throw createError({statusCode:409,statusMessage:'Customer chat changed. Review the latest messages.',data:{code,reason:'chat'}})
+      if(status===503&&code==='chat_review_unavailable')
+        throw createError({statusCode:503,statusMessage:'Customer chat review unavailable. Retry the same request.',data:{code}})
       if(status===503&&code==='order_outcome_unknown')
         throw createError({statusCode:503,statusMessage:'Order outcome unconfirmed. Retry the same request.',data:{code}})
     }
