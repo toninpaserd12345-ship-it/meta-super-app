@@ -22,14 +22,14 @@ export function normalizedAdAccount(value:string|undefined){
  const id=(value||'').trim().replace(/^act_/,'')
  return /^\d+$/.test(id)?id:null
 }
-type Buyer={id:string;adAccount?:string;adId?:string;campaignId?:string;paymentStatus?:string;fulfillmentStatus?:string;items?:{productId?:string}[]}
+type Buyer={id:string;adAccount?:string;adId?:string;verifiedAd?:string;campaignId?:string;paymentStatus?:string;fulfillmentStatus?:string;items?:{productId?:string}[]}
 export function eligibleBuyer(order:Buyer,account:string,product:string,entityIds:Set<string>,level:string){
  const target=normalizedAdAccount(account)
- if(!target||normalizedAdAccount(order.adAccount)!==target||order.paymentStatus!=='paid'||order.fulfillmentStatus!=='delivered')return false
+ if(!target||!order.verifiedAd||order.adId&&order.adId!==order.verifiedAd||normalizedAdAccount(order.adAccount)!==target||order.paymentStatus!=='paid'||order.fulfillmentStatus!=='delivered')return false
  if(product==='unlinked'||product!=='all'&&!order.items?.some(item=>item.productId===product))return false
  // No ad-set attribution on order; don't claim matched buyers at that level.
  if(level==='adset')return false
- const key=level==='campaign'?order.campaignId:order.adId
+ const key=level==='campaign'?order.campaignId:order.verifiedAd
  return !!key&&entityIds.has(key)
 }
 export function csvCell(value:unknown){

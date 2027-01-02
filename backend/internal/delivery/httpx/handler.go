@@ -179,7 +179,7 @@ func (h *Handler) App() *fiber.App {
 	auth.Get("/api/v1/meta/ad-accounts/:adAccountID/strategy-settings", requireAccount(h.auth, domain.ClaimPagesRead), h.getAdStrategySettings)
 	auth.Post("/api/v1/meta/ad-accounts/:adAccountID/strategy-settings", requireAccount(h.auth, domain.ClaimPagesConnect), h.saveAdStrategySettings)
 	auth.Get("/api/v1/meta/ad-accounts/:adAccountID/strategy-settings/history", requireAccount(h.auth, domain.ClaimPagesRead), h.getAdStrategySettingsHistory)
-	auth.Get("/api/v1/meta/ad-accounts/:adAccountID/performance-analysis", requireAccount(h.auth, domain.ClaimPagesRead), h.getAdPerformanceAnalysis)
+	auth.Get("/api/v1/meta/ad-accounts/:adAccountID/performance-analysis", requireAccount(h.auth, "analytics:read"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.getAdPerformanceAnalysis)
 	auth.Get("/api/v1/products", requireAccount(h.auth, domain.ClaimPagesRead, "orders:create"), h.products)
 	auth.Post("/api/v1/products", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, h.saveProduct)
 	auth.Delete("/api/v1/products/:id", requireAccount(h.auth, domain.ClaimPagesConnect), h.unrestrictedWarehouse, h.deleteProduct)
@@ -880,25 +880,9 @@ func (h *Handler) getAdStrategySettingsHistory(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{"items": history})
 }
 
+// The old analysis combined unverified order attribution, guessed cost and
+// cross-currency spend. The shared commerce attribution report supersedes it.
 func (h *Handler) getAdPerformanceAnalysis(c fiber.Ctx) error {
-	ctx, cancel := context.WithTimeout(c.Context(), 60*time.Second)
-	defer cancel()
-	report, err := h.AdAnalyzer.AnalyzePerformance(
-		ctx,
-		userID(c),
-		c.Locals("accountID").(string),
-		c.Params("adAccountID"),
-		c.Query("level", "campaign"),
-		c.Query("since"),
-		c.Query("until"),
-	)
-	if err != nil {
-		if errors.Is(err, domain.ErrMetaReconnectRequired) {
-			return usecaseError(c, err)
-		}
-		slog.Warn("Ad performance analysis failed", "ad_account_id", c.Params("adAccountID"), "error", err)
-		return fail(c, fiber.StatusBadGateway, "analysis_failed", err.Error())
-	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(report)
+	return fail(c, fiber.StatusGone, "analysis_replaced", "Use /api/v1/orders/ad-profit with from, through and currency for evidence-backed financial attribution")
 }

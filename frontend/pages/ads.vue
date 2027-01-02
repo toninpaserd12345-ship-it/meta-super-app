@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { AutomationFlow, ItemsResponse, MetaAdAccount, MetaAudienceAnalysis, MetaCampaign, MetaInsightItem, MetaInsightsReport, Product } from '~/types/automation'
 import {verifiedCatalogPrice,sameKnownCurrency,scopedAdKey,verifiedBudgetTarget} from '~/utils/ad-strategy-evidence'
-import { useAdVat } from '~/composables/useAdVat'
 import { useProductAdStrategy, type ProductAdStrategy } from '~/composables/useProductAdStrategy'
 
 definePageMeta({ middleware: 'auth' })
@@ -204,9 +203,6 @@ const minimumPlanSpend = ref<number | null>(null)
 const sortBy = ref<'spend' | 'purchases' | 'messages' | 'roas' | 'newest' | 'name'>('spend')
 
 const selectedAccount = computed(() => adAccounts.value.find(item => item.id === adAccountId.value))
-const { detectVatRate, computeVat } = useAdVat()
-const vatDetails = computed(() => detectVatRate(selectedAccount.value))
-const vatComputation = computed(() => computeVat(summary.value?.spend, vatDetails.value.rate))
 
 async function loadAutomationsAndProducts() {
   loadingAutomations.value = true
@@ -1820,7 +1816,7 @@ onMounted(async () => {
       <!-- Auto VAT indicator pill -->
       <v-chip size="small" variant="tonal" color="primary" class="font-weight-medium">
         <v-icon icon="mdi-receipt-text-outline" start size="14" />
-        VAT {{ vatDetails.flag }} {{ vatDetails.rate }}% (Auto)
+        {{ l({lo:"Meta Spend · ກ່ອນ VAT",th:"Meta Spend · ก่อน VAT",en:"Meta spend · before VAT"}) }}
       </v-chip>
       <v-btn color="primary" variant="tonal" height="40" :loading="loadingReport" @click="loadPerformance">
         {{ l({ lo: 'ນຳໃຊ້', th: 'ใช้ช่วงเวลา', en: 'Apply' }) }}
@@ -1946,13 +1942,12 @@ onMounted(async () => {
     <section class="app-kpi-grid" id="tour-kpi-summary" :class="{ 'tour-spotlight-active': isLiveTourActive && liveTourStep === 3 }" aria-label="Ads summary">
       <article class="app-kpi-card accent-primary">
         <div class="kpi-header">
-          <span class="kpi-label">{{ l({ lo: 'ຍອດຈ່າຍຄ່າແອດຕົວຈິງ (Gross)', th: 'ยอดใช้จ่ายจริงรวม VAT', en: 'Total Gross Spend' }) }}</span>
+          <span class="kpi-label">{{ l({ lo: 'ຄ່າ Ads ຈາກ Meta (ກ່ອນ VAT)', th: 'ค่า Ads จาก Meta ก่อน VAT', en: 'Meta spend before VAT' }) }}</span>
           <span class="kpi-icon"><v-icon icon="mdi-cash" size="16" /></span>
         </div>
-        <strong class="kpi-value">{{ money(vatComputation.grossSpend) }}</strong>
+        <strong class="kpi-value">{{ money(summary?.spend) }}</strong>
         <div class="kpi-sub">
-          <span>Net: {{ money(vatComputation.netSpend) }}</span>
-          <span class="text-primary font-weight-bold">+ VAT {{ vatDetails.rate }}% ({{ money(vatComputation.vatAmount) }})</span>
+          <NuxtLink v-if="can('settings:update')" to="/orders/ad-profit">{{ l({lo:"ຄ່າ VAT ແລະ FX ຕາມບັນຊີ",th:"VAT และ FX ตามบัญชี",en:"Account VAT and FX in Finance"}) }}</NuxtLink>
         </div>
       </article>
 
