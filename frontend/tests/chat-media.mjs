@@ -16,3 +16,12 @@ await select();assert.equal(state.chooses,1);assert.equal(state.sends,0);assert.
 state.open.value=true;state.selected.value.kind='audio';await select();assert.equal(state.chooses,1);assert.equal(state.sends,0)
 state.selected.value.kind='image';delete state.props.choose;await select();assert.equal(state.sends,1)
 console.log('PASS media library selection is separate from chat sending and filters by requested kind')
+
+const closeCode=lib.slice(lib.indexOf('function requestClose(){'),lib.indexOf('onBeforeRouteLeave(interceptNavigation)')).replace('defineExpose({requestClose})','')
+const closable=ref(true),uploadPending=ref(false),sendPending=ref(false)
+const testClose=Function('open','uploading','sending',ts.transpile(closeCode,{target:ts.ScriptTarget.ES2022})+';return {requestClose,interceptNavigation}')(closable,uploadPending,sendPending)
+uploadPending.value=true;assert.equal(testClose.interceptNavigation(),false);assert.equal(closable.value,true)
+uploadPending.value=false;sendPending.value=true;assert.equal(testClose.interceptNavigation(),false);assert.equal(closable.value,true)
+sendPending.value=false;assert.equal(testClose.interceptNavigation(),false);assert.equal(closable.value,false)
+assert.equal(testClose.interceptNavigation(),true)
+console.log('PASS media Back closes transient library and blocks pending upload/send')

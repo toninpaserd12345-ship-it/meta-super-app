@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {onBeforeRouteLeave,onBeforeRouteUpdate} from 'vue-router'
 import {normalizeMediaFile} from '~/composables/useMediaUpload'
 interface Media {id:string;name:string;kind:'image'|'video'|'audio';url:string;size:number}
 const props=defineProps<{workspace:string;send?:(id:string)=>Promise<void>;choose?:(asset:Media)=>Promise<void>|void;kind?:Media['kind']}>()
@@ -6,6 +7,17 @@ const open=defineModel<boolean>({required:true})
 const {activeAccount}=useAuth();const {l}=useLocale()
 const items=ref<Media[]>([]),selected=ref<Media>(),search=ref(''),offset=ref(0),more=ref(false),loading=ref(false),uploading=ref(false),sending=ref(false),notice=ref(''),error=ref(''),picker=ref<HTMLInputElement>()
 const api='/api/proxy/api/v1/chat/media';let generation=0
+// This is a transient target-specific selector, not a restorable data route.
+// A device Back closes it without changing the conversation or reply item.
+function requestClose(){
+ if(uploading.value||sending.value)return false
+ open.value=false
+ return true
+}
+defineExpose({requestClose})
+function interceptNavigation(){if(!open.value)return true;requestClose();return false}
+onBeforeRouteLeave(interceptNavigation)
+onBeforeRouteUpdate(interceptNavigation)
 const stable=()=>open.value&&activeAccount.value?.id===props.workspace
 const matchingItems=computed(()=>items.value.filter(item=>!props.kind||item.kind===props.kind))
 const acceptMedia=computed(()=>props.kind?props.kind+'/*':'image/*,audio/*,video/*')
@@ -32,8 +44,8 @@ async function send(){
 }
 </script>
 <template>
- <AppEditorDialog v-model="open" max-width="600" :persistent="uploading||sending">
-  <v-card class="library-card"><v-card-title class="d-flex justify-space-between align-center">Media Library<v-btn icon="mdi-close" variant="text" :aria-label="l({lo:'ປິດ',th:'ปิด',en:'Close'})" :disabled="uploading||sending" @click="open=false"/></v-card-title>
+ <AppEditorDialog v-model="open" :close-on-back="false" max-width="600" :persistent="uploading||sending">
+  <v-card class="library-card"><v-card-title class="d-flex justify-space-between align-center">Media Library<v-btn icon="mdi-close" variant="text" :aria-label="l({lo:'ປິດ',th:'ปิด',en:'Close'})" :disabled="uploading||sending" @click="requestClose"/></v-card-title>
    <v-card-text class="library-body">
     <div class="search"><input v-model.trim="search" :placeholder="l({lo:'ຄົ້ນຫາຊື່ໄຟລ໌',th:'ค้นหาชื่อไฟล์',en:'Search filenames'})" @keyup.enter="load()"><v-btn icon="mdi-magnify" variant="text" :aria-label="l({lo:'ຄົ້ນຫາ',th:'ค้นหา',en:'Search'})" :disabled="loading||uploading" @click="load()"/></div>
     <input ref="picker" type="file" :accept="acceptMedia" hidden @change="upload">

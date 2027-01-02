@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ReplyItem, ReplyItemType, ReplySet } from '~/types/automation'
 import { normalizeMediaFile } from '~/composables/useMediaUpload'
-import { onBeforeRouteLeave } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { detailHistoryMarker, detailHistoryBack } from '~/config/navigation'
 
 definePageMeta({ middleware:'auth',key:route=>route.path })
@@ -46,6 +46,7 @@ function closeReplyPreview(){
 const requestingMic = ref(false)
 type SavedReplyMedia={id:string;kind:'image'|'video'|'audio';url:string}
 const libraryOpen=ref(false)
+const libraryRef=ref<{requestClose:()=>boolean}|null>(null)
 const libraryTarget=ref('')
 const libraryKind=ref<SavedReplyMedia['kind']>()
 
@@ -329,7 +330,14 @@ async function saveChanges() {
     saving.value = false
   }
 }
+function closeTransientReplyOverlay(){
+  if(libraryOpen.value){libraryRef.value?.requestClose();return false}
+  if(viewerOpen.value){viewerOpen.value=false;return false}
+  return true
+}
+onBeforeRouteUpdate(()=>closeTransientReplyOverlay())
 onBeforeRouteLeave(()=>{
+  if(!closeTransientReplyOverlay())return false
   if(createdSetId.value)return true
   if(saving.value || uploadingIndex.value!==-1 || recordingIndex.value!==-1 || requestingMic.value || libraryOpen.value)return false
   return !changed.value || confirm(tr('ອອກຈາກໜ້ານີ້ໂດຍບໍ່ບັນທຶກ?','ออกโดยไม่บันทึก?','Leave without saving changes?'))
@@ -525,7 +533,7 @@ onBeforeUnmount(()=>{
       </footer>
       <NuxtLink v-if="!isNew && !changed && canSave && canEdit" class="reply-automation-link"  :to="{path:'/auto-replies',query:{replySet:replySet?.id}}">{{tr('ນຳໄປໃຊ້ໃນ Automation','ใช้ใน Automation','Use in automation')}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
 
-      <ChatMediaLibrary v-if="libraryOpen && editorAccountId" v-model="libraryOpen" :workspace="editorAccountId" :choose="chooseReplyMedia" :kind="libraryKind"/>
+      <ChatMediaLibrary v-if="libraryOpen && editorAccountId" ref="libraryRef" v-model="libraryOpen" :workspace="editorAccountId" :choose="chooseReplyMedia" :kind="libraryKind"/>
       <!-- Live Preview Dialog -->
       <AppEditorDialog :model-value="previewOpen" :close-on-back="false" @update:model-value="value=>{if(!value)closeReplyPreview()}" max-width="480" scrollable>
         <v-card rounded="xl" class="pa-4">

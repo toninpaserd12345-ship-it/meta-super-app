@@ -32,7 +32,7 @@ const newScope={...scope,isNew:true,createdSetId:createID,items:newItems,name:ne
  router:{replace:async path=>routes.push(path)},refresh:async()=>{throw Error('new create must not use old refresh')},
  $fetch:async(path,options)=>{requests.push({path,options});if(failCreate)throw Error('fixture failure');return {id:'new-set',items:options.body.items}},
 }
-const createJs=ts.transpile((piece('const validMediaUrl','function acceptFor')+piece('async function saveChanges','onBeforeRouteLeave')).replaceAll('import.meta.client','false'),{target:ts.ScriptTarget.ES2022})
+const createJs=ts.transpile((piece('const validMediaUrl','function acceptFor')+piece('async function saveChanges','function closeTransientReplyOverlay')).replaceAll('import.meta.client','false'),{target:ts.ScriptTarget.ES2022})
 const create=Function(...Object.keys(newScope),createJs+';return {addItem,canSave,saveChanges,changed}')(...Object.values(newScope))
 assert.equal(create.changed.value,false)
 create.addItem('image');assert.equal(newItems.value.length,1);assert.equal(newItems.value[0].type,'image')
@@ -44,3 +44,12 @@ failCreate=false;await create.saveChanges();assert.equal(createID.value,'new-set
 assert.equal(requests.length,2);for(const request of requests){assert.equal(request.path,'/api/proxy/api/v1/replies');assert.equal(request.options.method,'POST');assert.equal(request.options.retry,0);assert.equal(request.options.headers['X-Packdee-Workspace'],'fixture-shop');assert.deepEqual(request.options.body.items.map(x=>x.type),['image','text'])}
 await create.saveChanges();assert.equal(requests.length,2)
 console.log('PASS single-page create validates all content, one POST, retains failed draft, avoids duplicate after success')
+
+const transientLibraryOpen=ref(true),transientViewerOpen=ref(false)
+let closeRequests=0
+const libraryRef=ref({requestClose:()=>{closeRequests++;transientLibraryOpen.value=false;return true}})
+const transient=Function('libraryOpen','viewerOpen','libraryRef',ts.transpile(piece('function closeTransientReplyOverlay','onBeforeRouteUpdate'),{target:ts.ScriptTarget.ES2022})+';return closeTransientReplyOverlay')(transientLibraryOpen,transientViewerOpen,libraryRef)
+assert.equal(transient(),false);assert.equal(closeRequests,1);assert.equal(transientLibraryOpen.value,false)
+transientViewerOpen.value=true;assert.equal(transient(),false);assert.equal(transientViewerOpen.value,false)
+assert.equal(transient(),true)
+console.log('PASS temporary media overlays close before leaving reply editor')
