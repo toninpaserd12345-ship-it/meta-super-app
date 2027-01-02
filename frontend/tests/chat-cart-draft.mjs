@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import ts from 'typescript'
+const src=ts.transpile(readFileSync(new URL('../utils/chat-cart-draft.ts',import.meta.url),'utf8'),{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022})
+const exports={};new Function('exports',src)(exports)
+const {extractChatCart}=exports
+const now=Date.parse('2027-01-02T11:00:00Z')
+const m=(message,extra={})=>({id:'msg',platform:'facebook',type:'text',inbound:true,timestamp:String(now-1000),message,...extra})
+const products=[{id:'shirt',name:'ເສື້ອ',code:'SH001',colors:'ດຳ,ຂາວ',sizes:'S,M,L'},{id:'pants',name:'ໂສ້ງ',code:'P002',colors:'ດຳ,ຂາວ',sizes:'M,L'}]
+let d=extractChatCart([m('SH001 ດຳ M 2 ໂຕ\nP002 ຂາວ L 1 ໂຕ\nຊື່: Test')],products,now)
+assert.equal(d.reason,'review')
+assert.deepEqual(d.items.map(i=>[i.productId,i.color,i.size,i.quantity]),[['shirt','ດຳ','M',2],['pants','ຂາວ','L',1]])
+d=extractChatCart([m('SH001\nສີ: ດຳ\nໄຊ: M\nຈຳນວນ: 2\nP002\nສີ: ຂາວ\nໄຊ: L\nຈຳນວນ: 1')],products,now)
+assert.equal(d.reason,'review')
+assert.equal(d.items[1].quantity,1)
+d=extractChatCart([m('SH001 ດຳ M 2 ໂຕ\nSH001 ຂາວ L 1 ໂຕ')],products,now)
+assert.equal(d.reason,'review')
+assert.equal(d.items.length,2)
+d=extractChatCart([m('SH001 ດຳ M 2 ໂຕ\nP002 ຂາວ L')],products,now)
+assert.equal(d.reason,'ambiguous')
+assert.equal(d.items[1].quantity,0)
+d=extractChatCart([m('SH001 ດຳ M 2 ໂຕ\nSH001 ດຳ M 2 ໂຕ')],products,now)
+assert.equal(d.reason,'ambiguous')
+assert.equal(d.items.length,2)
+for(const phrase of ['SH001 ດຳ M 2 ໂຕ\nP002 L 1 ໂຕ?','SH001 ດຳ M 2 ໂຕ\nຍົກເລີກ','SH001 ດຳ M 2 ໂຕ\nสินค้า: ไม่รู้จัก'])assert.equal(extractChatCart([m(phrase)],products,now).reason,'ambiguous')
+assert.equal(extractChatCart([m('SH001 M 2 ໂຕ P002 L 1 ໂຕ')],products,now).reason,'ambiguous')
+assert.equal(extractChatCart([m('SH001 M 2 ໂຕ\nP002 L 1 ໂຕ',{inbound:false})],products,now).reason,'none')
+assert.equal(extractChatCart([m('SH001 M 2 ໂຕ\nP002 L 1 ໂຕ',{timestamp:String(now-3*3600000)})],products,now).reason,'none')
+assert.equal(extractChatCart([m('SH001 M 2 ໂຕ\nP002 L 1 ໂຕ'),m('order',{platform:'system',type:'order_created',timestamp:String(now)})],products,now).reason,'none')
+console.log('PASS 10 synthetic multi-SKU draft cases, scoped variants/quantities, duplicate review, correction and question exclusion, old/outgoing replay prevention')

@@ -7,6 +7,7 @@ import {canSubmitComposer,createConversationSendQueue} from '~/utils/chat-compos
 import {verifiedChatCatalog,explicitChatCode} from '~/utils/chat-catalog'
 import {businessDateKey,formatBusinessTime} from '~/utils/business-time'
 import {suggestChatOrder} from '~/utils/chat-order-suggestion'
+import {extractChatCart,type CartDraft} from '~/utils/chat-cart-draft'
 import {initialCheckoutVariant} from '~/utils/checkout-variant'
 import {checkoutErrorCode} from '~/utils/pos-recovery'
 import {clearRejectedManual} from '~/utils/manual-order-recovery'
@@ -592,6 +593,8 @@ const joinsMessage = (a?:ChatMessage,b?:ChatMessage) => {
 }
 const draftConsumed=ref<Record<string,number>>({})
 const chatOrderSuggestion=computed(()=>activeSender.value&&verifiedProducts.value?suggestChatOrder(activeChatMessages.value,verifiedProducts.value,Date.now(),draftConsumed.value[activeSender.value]||0,leads.value[activeSender.value]?.sourceType==="ad"?leads.value[activeSender.value]?.productId||"":""):null)
+const chatCartSuggestion=computed(()=>activeSender.value&&verifiedProducts.value&&chatOrderSuggestion.value?extractChatCart(activeChatMessages.value,verifiedProducts.value,Date.now(),draftConsumed.value[activeSender.value]||0):null)
+const appliedChatCart=ref<CartDraft|null>(null)
 const appliedChatSuggestion=ref<ReturnType<typeof suggestChatOrder>>(null)
 const chatDraftBranch=ref('')
 const messageGroups = computed(()=>activeChatMessages.value.map((msg,i,list)=>({msg,joinsPrevious:joinsMessage(list[i-1],msg),joinsNext:joinsMessage(msg,list[i+1])})))
@@ -898,14 +901,14 @@ async function inviteCustomer(send:boolean){
 }
 watch(()=>[quickOrderForm.warehouseId,quickOrderForm.productId,extraItems.value.length],()=>{invitation.value=''})
 watch(activeSender, () => { shippingOrder.value=undefined; quickOrderDialog.value = false; pancakeDrawerOpen.value=false })
-watch(()=>activeAccount.value?.id,()=>{draftConsumed.value={};appliedChatSuggestion.value=null;chatDraftBranch.value='';linkedOrder.value=undefined;shippingOrder.value=undefined;quickOrderDialog.value=false;leads.value={};conversations.value={};activeSender.value=null;inboxPhase.value='loading';inboxProblem.value=false;conversationLimit.value=60;historyRefreshAt=0;historyTask=undefined;evtSource.value?.close();if(import.meta.client){connectLiveChat();void fetchHistoryAndLeads()}})
+watch(()=>activeAccount.value?.id,()=>{draftConsumed.value={};appliedChatSuggestion.value=null;appliedChatCart.value=null;chatDraftBranch.value='';linkedOrder.value=undefined;shippingOrder.value=undefined;quickOrderDialog.value=false;leads.value={};conversations.value={};activeSender.value=null;inboxPhase.value='loading';inboxProblem.value=false;conversationLimit.value=60;historyRefreshAt=0;historyTask=undefined;evtSource.value?.close();if(import.meta.client){connectLiveChat();void fetchHistoryAndLeads()}})
 watch(quickOrderDialog, async (open, _, cleanup) => {
   if (!open || !activeSender.value || pendingQuickOrder.value) return
   if(resumeRejectedQuick.value){quickStep.value=1;return}
   let stale = false
   cleanup(() => { stale = true })
   const lead = leads.value[activeSender.value]
-  const suggestion=chatOrderSuggestion.value;appliedChatSuggestion.value=suggestion;chatDraftBranch.value=suggestion?.branch||''
+  const suggestion=chatOrderSuggestion.value;const suggestedCart=chatCartSuggestion.value;appliedChatCart.value=suggestedCart;appliedChatSuggestion.value=suggestion;chatDraftBranch.value=suggestion?.branch||''
   orderError.value=''
   quickStep.value=1
   sendConfirmation.value=true
@@ -924,16 +927,24 @@ watch(quickOrderDialog, async (open, _, cleanup) => {
     if(suggestion.phone||suggestion.phoneUncertain)recipient.phone=suggestion.phone
     if(suggestion.address)recipient.address=suggestion.address
     if(suggestion.branch||suggestion.branchUncertain)quickOrderForm.deliveryCourier='Anousith Express'
-    quickOrderForm.productId=suggestion.productId;quickOrderForm.quantity=suggestion.quantity
+    const multi=suggestedCart?.reason==='review'?suggestedCart.items:undefined
+    const first=multi?.[0]
+    const ambiguous=suggestedCart?.reason==='ambiguous'
+    quickOrderForm.productId=ambiguous?'':first?.productId||suggestion.productId
+    quickOrderForm.quantity=ambiguous?0:first?.quantity??suggestion.quantity
     await nextTick();if(stale)return
-    quickOrderForm.color=suggestion.color;quickOrderForm.size=suggestion.size
+    quickOrderForm.color=ambiguous?'':first?.color??suggestion.color;quickOrderForm.size=ambiguous?'':first?.size??suggestion.size
     userVariantKeys.add('primary')
+    if(multi)extraItems.value=multi.slice(1).map(item=>{
+      const key=crypto.randomUUID();userVariantKeys.add(key)
+      return {key,productId:item.productId,color:item.color,size:item.size,quantity:item.quantity}
+    })
   }
   if (lead?.id && lead.sourceType === 'ad') {
     const result = await $fetch<{productId:string}>('/api/proxy/api/v1/orders/bound/' + encodeURIComponent(lead.id)).catch(() => null)
     if (!stale && result) {
       boundId.value = result.productId
-      if (!quickOrderForm.productId&&!suggestion?.productUncertain) quickOrderForm.productId = result.productId
+      if (!quickOrderForm.productId&&!suggestion?.productUncertain&&suggestedCart?.reason!=='ambiguous') quickOrderForm.productId = result.productId
     }
   }
 })
@@ -1854,7 +1865,7 @@ const formatTime = (ts: string) => {
         <span class="bill-link-label">{{l({lo:'ເບິ່ງບິນ',th:'ดูบิล',en:'View bill'})}}</span><v-icon icon="mdi-chevron-right" size="17"/>
       </NuxtLink>
       <button v-if="canOrder&&chatOrderSuggestion&&!pendingQuickOrder&&quickRecoveryReady&&!submittingOrder" type="button" data-testid="chat-order-suggestion" class="linked-order chat-order-suggestion" @click="quickOrderDialog=true">
-        <v-icon icon="mdi-clipboard-text-outline" size="20"/><span><strong>{{l({lo:'ຮ່າງອໍເດີຈາກແຊັດ',th:'ร่างออเดอร์จากแชต',en:'Order draft from chat'})}}</strong><small>{{[chatOrderSuggestion.productName,chatOrderSuggestion.color,chatOrderSuggestion.size,chatOrderSuggestion.quantity?'× '+chatOrderSuggestion.quantity:''].filter(Boolean).join(' · ')||l({lo:'ຂໍ້ມູນຜູ້ຮັບ',th:'ข้อมูลผู้รับ',en:'Recipient details'})}}</small></span><span class="bill-link-label">{{l({lo:'ກວດ',th:'ตรวจสอบ',en:'Review'})}}</span><v-icon icon="mdi-chevron-right" size="18"/>
+        <v-icon icon="mdi-clipboard-text-outline" size="20"/><span><strong>{{l({lo:'ຮ່າງອໍເດີຈາກແຊັດ',th:'ร่างออเดอร์จากแชต',en:'Order draft from chat'})}}</strong><small>{{chatCartSuggestion?.reason==='review'?chatCartSuggestion.items.length+' '+l({lo:'ລາຍການ',th:'รายการ',en:'items'})+' · '+chatCartSuggestion.items.reduce((n,item)=>n+item.quantity,0)+' '+l({lo:'ຊິ້ນ',th:'ชิ้น',en:'pieces'}):chatCartSuggestion?.reason==='ambiguous'?l({lo:'ກວດລາຍການຈາກແຊັດ',th:'ตรวจรายการจากแชต',en:'Review chat items'}):[chatOrderSuggestion.productName,chatOrderSuggestion.color,chatOrderSuggestion.size,chatOrderSuggestion.quantity?'× '+chatOrderSuggestion.quantity:''].filter(Boolean).join(' · ')||l({lo:'ຂໍ້ມູນຜູ້ຮັບ',th:'ข้อมูลผู้รับ',en:'Recipient details'})}}</small></span><span class="bill-link-label">{{l({lo:'ກວດ',th:'ตรวจสอบ',en:'Review'})}}</span><v-icon icon="mdi-chevron-right" size="18"/>
       </button>
       <div v-if="statusNotice" class="status-notice-bar">
         <v-icon icon="mdi-check-circle" size="15"/>
@@ -2373,7 +2384,8 @@ const formatTime = (ts: string) => {
         </v-card-title>
         <v-card-text class="sale-fields"><fieldset :disabled="submittingOrder||!!pendingQuickOrder" class="quick-fields">
           <p class="step-progress" ref="quickStepTitle" tabindex="-1">{{quickStep}} / 2 · {{quickStep===1?l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Products'}):l({lo:'ຂົນສົ່ງ & ຊຳລະ',th:'จัดส่งและชำระเงิน',en:'Delivery & payment'})}}</p>
-          <p v-if="appliedChatSuggestion" class="text-caption" data-testid="chat-draft-review">{{l({lo:'ດຶງຈາກແຊັດແລ້ວ · ກວດສິນຄ້າ ແລະຂໍ້ມູນກ່ອນຢືນຢັນ',th:'ดึงจากแชตแล้ว · ตรวจสินค้าและข้อมูลก่อนยืนยัน',en:'Filled from chat · review items and details before confirming'})}}</p>
+          <p v-if="appliedChatCart?.reason==='ambiguous'" role="status" class="text-caption" data-testid="chat-cart-review-needed">{{l({lo:'ລາຍການຊ້ຳ ຫຼື ຂໍ້ມູນບໍ່ຊັດ · ກວດສິນຄ້າຈາກແຊັດກ່ອນ',th:'รายการซ้ำหรือข้อมูลไม่ชัดเจน · ตรวจสอบสินค้าจากแชตก่อน',en:'Duplicate or unclear items · check the chat before selecting'})}}</p>
+          <p v-else-if="appliedChatSuggestion" class="text-caption" data-testid="chat-draft-review">{{l({lo:'ດຶງຈາກແຊັດແລ້ວ · ກວດສິນຄ້າ ແລະຂໍ້ມູນກ່ອນຢືນຢັນ',th:'ดึงจากแชตแล้ว · ตรวจสินค้าและข้อมูลก่อนยืนยัน',en:'Filled from chat · review items and details before confirming'})}}</p>
           <section v-show="quickStep===1" data-testid="quick-order-products">
           <h3>{{l({lo:'ລາຍການຂາຍ',th:'รายการขาย',en:'Order items'})}}</h3>
           <label>{{l({lo:'ສາງຕັດ Stock',th:'คลังตัดสต็อก',en:'Stock location'})}}<select v-model="quickOrderForm.warehouseId"><option value="">{{l({lo:'ສາງຫຼັກ',th:'คลังหลัก',en:'Default warehouse'})}}</option><option v-for="w in warehouses" :key="w.id" :value="w.id">{{w.name}}</option></select></label>
