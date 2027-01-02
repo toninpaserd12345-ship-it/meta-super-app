@@ -16,7 +16,7 @@ const mounted=ref(false)
 const confirmOpen=ref(false),confirming=ref(false),confirmationNotice=ref(""),confirmationAttempted=ref(false)
 onMounted(()=>{mounted.value=true})
 let revision=0
-const rangeValid=computed(()=>!!from.value&&!!through.value&&from.value<=through.value&&through.value<=today&&(Date.parse(through.value)-Date.parse(from.value))<=30*86400000)
+const rangeValid=computed(()=>!!from.value&&!!through.value&&from.value<=through.value&&through.value<=today)
 const label=l
 const tr=(lo:string,th:string,en:string)=>label({lo,th,en})
 const modes=computed(()=>[{value:'all',text:tr('ທັງໝົດ','ทั้งหมด','All')},{value:'unconfirmed',text:tr('ລໍຢືນຢັນ','รอยืนยัน','Awaiting confirmation')},{value:'confirmed',text:tr('ລໍໂອນ','รอโอน','Awaiting transfer')},{value:'transferred',text:tr('ໂອນແລ້ວ','โอนแล้ว','Transferred')}])
@@ -87,7 +87,7 @@ function referenceLabel(kind?:string){
   <div v-if="!selected" class="provider-controls">
    <div class="provider-segment" role="group" :aria-label="tr('ສະຖານະ','สถานะ','Status')"><button v-for="m in modes" :key="m.value" type="button" :aria-pressed="mode===m.value" :class="{active:mode===m.value}" :disabled="!mounted||busy" @click="selectMode(m.value as typeof mode)">{{m.text}}</button></div>
    <div class="provider-dates"><label>{{tr('ຈາກ','จาก','From')}}<input v-model="from" type="date" :max="through" :disabled="busy"/></label><label>{{tr('ເຖິງ','ถึง','Through')}}<input v-model="through" type="date" :max="today" :disabled="busy"/></label></div>
-   <small>{{(mode==='all'||mode==='unconfirmed')?tr('ວັນສ້າງບິນ','วันที่สร้างบิล','Statement creation date'):tr('ວັນຢືນຢັນບິນ (ຕາມ Anousith)','วันที่ยืนยันบิล (ตาม Anousith)','Confirmation date (Anousith filter)')}} · {{tr('ສູງສຸດ 31 ມື້','สูงสุด 31 วัน','Up to 31 days')}}</small>
+   <small>{{(mode==='all'||mode==='unconfirmed')?tr('ວັນສ້າງບິນ','วันที่สร้างบิล','Statement creation date'):tr('ວັນຢືນຢັນບິນ (ຕາມ Anousith)','วันที่ยืนยันบิล (ตาม Anousith)','Confirmation date (Anousith filter)')}}</small>
    <v-btn color="primary" prepend-icon="mdi-sync" :loading="busy" :disabled="!mounted||!rangeValid||!activeAccount?.id||busy" @click="fetchEvidence()">{{tr('ດຶງບິນ COD','ดึงบิล COD','Load COD statements')}}</v-btn>
   </div>
   <v-alert v-if="problem" type="warning" density="compact">{{problem}}</v-alert>

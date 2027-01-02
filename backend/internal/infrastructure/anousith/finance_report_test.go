@@ -23,7 +23,7 @@ func TestFinanceReportContract(t *testing.T) {
 				t.Fatal(e)
 			}
 			w := req.Variables.Where
-			if req.OperationName != "SummaryItemOfCustomers" || req.Query != financeReportQuery || w["customerId"] != float64(123) || w["startDate"] != "2026-12-02" || w["endDate"] != "2027-01-02" || len(w) != 3 {
+			if req.OperationName != "SummaryItemOfCustomers" || req.Query != financeReportQuery || w["customerId"] != float64(123) || w["startDate"] != "2026-12-01" || w["endDate"] != "2027-01-03" || len(w) != 3 {
 				t.Fatal("wrong merchant/date contract")
 			}
 			body := `{"data":{"summaryItemOfCustomers":{"totalOrigin":0,"totalTransit":1,"totalDest":0,"totalCompleted":18,"sumPackagePriceOrigin":0,"sumPackagePriceDest":99000,"summaryValueKIP":1000,"summaryValueTHB":null,"summaryValueUSD":0,"summaryRealValueKIP":"2456000","summaryRealValueTHB":0.25,"summaryRealValueUSD":0}}}`
@@ -32,8 +32,8 @@ func TestFinanceReportContract(t *testing.T) {
 			}
 			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 		})}
-		start := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
-		end := start.AddDate(0, 0, 30)
+		start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+		end := start.AddDate(0, 0, 32)
 		result, e := c.FinanceReport(context.Background(), "fixture", "123", start, end)
 		if broken {
 			if e == nil || result.CollectedKIP != nil {
@@ -44,7 +44,7 @@ func TestFinanceReportContract(t *testing.T) {
 		if e != nil || calls != 1 || result.Completed == nil || *result.Completed != 18 || result.CollectedKIP == nil || *result.CollectedKIP != 2456000 || result.DestinationFeeKIP == nil || *result.DestinationFeeKIP != 99000 || result.OutstandingTHB != nil {
 			t.Fatalf("report: %+v %v", result, e)
 		}
-		if _, e = c.FinanceReport(context.Background(), "fixture", "123", start, end.AddDate(0, 0, 1)); e == nil || calls != 1 {
+		if _, e = c.FinanceReport(context.Background(), "fixture", "123", end, start); e == nil || calls != 1 {
 			t.Fatal("unvalidated range reached upstream")
 		}
 	}

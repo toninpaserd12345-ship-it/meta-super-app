@@ -42,7 +42,7 @@ func codInputMatches(in CODConfirmInput, b carrier.CODBundle) bool {
 // Explicit staff action only. No bank ledger, receipt, sales or stock changes.
 func (u *Anousith) ConfirmCarrierCOD(ctx context.Context, a, actor, batchID string, from, through time.Time, expected CODConfirmInput) (CODConfirmResult, error) {
 	var result CODConfirmResult
-	if actor == "" || strings.TrimSpace(expected.Reference) == "" || len(expected.Reference) > 120 || through.Before(from) || through.After(from.AddDate(0, 0, 30)) {
+	if actor == "" || strings.TrimSpace(expected.Reference) == "" || len(expected.Reference) > 120 || through.Before(from) {
 		return result, ErrCODConfirmationConflict
 	}
 	g := u.db.WithContext(ctx).Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})

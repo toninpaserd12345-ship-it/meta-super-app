@@ -17,7 +17,7 @@ type Evidence={nonCodFees?:NonCODFees;destinationFees?:DestinationFees;returnedP
 const data=shallowRef<Evidence>(),detailSnapshot=shallowRef<Evidence>(),busy=ref(false),error=ref('')
 watch(data,value=>emit('forecastFee',carrierForecastFee(value?.report)),{immediate:true,flush:'sync'})
 let epoch=0
-const rangeValid=computed(()=>!!props.from&&!!props.through&&props.from<=props.through&&props.through<=businessDateKey()&&Date.parse(props.through)-Date.parse(props.from)<=30*86400000)
+const rangeValid=computed(()=>!!props.from&&!!props.through&&props.from<=props.through&&props.through<=businessDateKey())
 let interval:ReturnType<typeof setInterval>|undefined,lastAttempt=0,lastDetailAttempt=0,stopped=false
 function refreshVisible(){if(!props.autoLoad||document.visibilityState!=='visible'||props.through!==businessDateKey()||busy.value||stopped||Date.now()-lastAttempt<55000)return;void load(Date.now()-lastDetailAttempt>=300000)}
 watch([()=>props.from,()=>props.through,()=>activeAccount.value?.id,()=>props.autoLoad,()=>props.refreshKey],()=>{epoch++;data.value=undefined;detailSnapshot.value=undefined;busy.value=false;error.value='';stopped=false;lastDetailAttempt=0;if(props.autoLoad)void load(true)})
@@ -47,7 +47,7 @@ const stages=computed(()=>data.value?[{label:tr('ຕົ້ນທາງ','ต้�
  <section class="carrier-report" aria-label="Anousith" data-testid="carrier-finance-report">
   <div class="report-head"><div><h3>{{tr('ບັນຊີຂົນສົ່ງ Anousith','บัญชีขนส่ง Anousith','Anousith account report')}}</h3><small>{{tr('ລາຍງານຝາກພັດສະດຸ ແລະ COD','รายงานฝากพัสดุและ COD','Parcel service and COD report')}}</small></div><small class="report-live">{{tr('Sync ອັດຕະໂນມັດ','ซิงค์อัตโนมัติ','Auto-sync')}}</small></div>
   <p class="report-note">{{tr('ລວມບິນນອກ Packdee · ບໍ່ແມ່ນຍອດທະນາຄານ','รวมบิลนอก Packdee · ไม่ใช่ยอดธนาคาร','Includes external bills · Not bank receipts')}}</p>
-  <small v-if="!rangeValid">{{tr('ເລືອກຊ່ວງບໍ່ເກີນ 31 ມື້','เลือกช่วงไม่เกิน 31 วัน','Select a period of up to 31 days.')}}</small>
+  <small v-if="!rangeValid">{{tr('ເລືອກວັນທີໃຫ້ຖືກຕ້ອງ','เลือกวันที่ให้ถูกต้อง','Select a valid date period.')}}</small>
   <v-alert v-if="error" type="warning" density="compact">{{tr('ດຶງລາຍງານບໍ່ໄດ້. ກວດການເຊື່ອມ Anousith.','ดึงรายงานไม่ได้ ตรวจการเชื่อม Anousith','Carrier report unavailable. Check the Anousith connection.')}} ({{error}})</v-alert>
   <p v-if="busy" role="status">{{tr("ກຳລັງດຶງຄ່າສົ່ງຈາກ Anousith…","กำลังดึงค่าขนส่งจาก Anousith…","Loading actual Anousith freight…")}}</p>
   <template v-if="data">

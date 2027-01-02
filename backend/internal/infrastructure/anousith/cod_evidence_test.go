@@ -48,7 +48,7 @@ func TestCODReadOnlyWire(t *testing.T) {
 				if mode == "transferred" {
 					transferred = 1
 				}
-				if w[field+"_gte"] != "2027-01-01" || w[field+"_lt"] != "2027-01-02" {
+				if w[field+"_gte"] != "2026-12-01" || w[field+"_lt"] != "2027-01-03" {
 					t.Fatal("wrong exclusive date")
 				}
 				if mode != "all" && (w["isCustomerConfirmed"] != float64(confirmed) || w["isBalanceTransfer"] != float64(transferred)) {
@@ -57,7 +57,7 @@ func TestCODReadOnlyWire(t *testing.T) {
 				body := fmt.Sprintf(`{"data":{"consolidateLists":{"total":101,"data":[{"id_list":"456","ConsolidateNumber":"QA-BATCH","billDate":"2027-01-01","AmountOfItem":1,"IncomingBalanceInKip":"290000","Fee":9000,"BalanceOfFeeFromCOD":null,"isCustomerConfirmed":%d,"isBalanceTransfer":%d}]}}}`, confirmed, transferred)
 				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 			})}
-			p, e := c.CODBundles(context.Background(), "fixture", "123", mode, "456", day, day, 100)
+			p, e := c.CODBundles(context.Background(), "fixture", "123", mode, "456", day.AddDate(0, -1, 0), day.AddDate(0, 0, 1), 100)
 			if e != nil || calls != 1 || p.Total != 101 || len(p.Rows) != 1 || p.Rows[0].ReportedKIP == nil || *p.Rows[0].ReportedKIP != 290000 || p.Rows[0].ReportedFee == nil || *p.Rows[0].ReportedFee != 9000 || p.Rows[0].ReportedCODFee != nil || p.Rows[0].ConsolidatedDate != "2027-01-01" {
 				t.Fatalf("list: %+v %v", p, e)
 			}

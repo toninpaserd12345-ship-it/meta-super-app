@@ -39,7 +39,7 @@ func (u *Anousith) CODEvidence(ctx context.Context, a, mode, batchID string, fro
 	if err != nil {
 		return CarrierCODEvidence{}, err
 	}
-	if through.Before(from) || through.After(from.AddDate(0, 0, 30)) || offset < 0 || offset > 100000 || offset%carrier.CODPageSize != 0 {
+	if through.Before(from) || offset < 0 || offset > 100000 || offset%carrier.CODPageSize != 0 {
 		return CarrierCODEvidence{}, carrier.Unavailable
 	}
 	key := fmt.Sprintf("cod-evidence:%s:%s:%s:%s:%s:%s:%d", a, c.Revision, mode, batchID, from.Format(time.DateOnly), through.Format(time.DateOnly), offset)

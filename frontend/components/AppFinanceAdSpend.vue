@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const props=defineProps<{from:string;through:string;currency?:string;savedSpend?:number|null;importDetails?:boolean;missingAccounts?:string[]}>()
+const props=defineProps<{from:string;through:string;currency?:string;savedSpend?:number|null;importDetails?:boolean;missingAccounts?:string[];refreshKey?:{from:string;through:string}}>()
 const emit=defineEmits<{estimate:[number|null];saved:[]}>()
 const {activeAccount,can}=useAuth(),{l}=useLocale()
 const tr=(lo:string,th:string,en:string)=>l({lo,th,en})
@@ -11,13 +11,16 @@ const selected=ref<string[]>([]),primary=ref(''),vat=ref<Record<string,string>>(
 const errorStatus=ref<number>()
 const importing=ref(false),importNotice=ref(''),importFailed=ref(false)
 let revision=0
+let recovery:ReturnType<typeof setTimeout>|undefined
+onBeforeUnmount(()=>{revision++;clearTimeout(recovery)})
 function resetDraft(r:Report){
  selected.value=r.rows.filter(x=>x.included).map(x=>x.adAccount)
  primary.value=r.preferences?.primary||selected.value[0]||''
  vat.value=Object.fromEntries(Object.entries(r.preferences?.vat||{}).map(([k,v])=>[k,String(v)]))
  fx.value=Object.fromEntries(Object.entries(r.preferences?.fx||{}).map(([k,v])=>[k,String(v)]))
 }
-async function load(){
+async function load(retryTransient=true){
+ clearTimeout(recovery)
  const workspace=activeAccount.value?.id,from=props.from,through=props.through,key=++revision
  data.value=undefined;loading.value=false;error.value=false;errorStatus.value=undefined;importNotice.value='';importFailed.value=false;emit('estimate',null)
  if(!workspace||!from||!through||from>through)return
@@ -27,7 +30,7 @@ async function load(){
   if(key!==revision||workspace!==activeAccount.value?.id)return
   if(r.from!==from||r.through!==through||!Array.isArray(r.rows)||!r.preferences||!r.totals)throw Error('Invalid report')
   data.value=r;resetDraft(r);emit('estimate',r.preferences.configured&&r.costComplete&&r.complete&&typeof r.grandLak==='number'?r.grandLak:null)
- }catch(e){if(key===revision){error.value=true;const x=e as {statusCode?:number;response?:{status?:number};data?:{statusCode?:number}};errorStatus.value=x.statusCode??x.response?.status??x.data?.statusCode}}
+ }catch(e){if(key===revision){error.value=true;const x=e as {statusCode?:number;response?:{status?:number};data?:{statusCode?:number}};errorStatus.value=x.statusCode??x.response?.status??x.data?.statusCode;if(retryTransient&&[502,503,504].includes(errorStatus.value??0)){recovery=setTimeout(()=>{if(key===revision&&workspace===activeAccount.value?.id&&document.visibilityState==='visible')void load(false)},15000)}}}
  finally{if(key===revision)loading.value=false}
 }
 async function save(){
@@ -56,8 +59,8 @@ async function importAccount(row:Row){
  finally{importing.value=false}
 }
 watch(selected,ids=>{if(!ids.includes(primary.value))primary.value=ids[0]||''})
-onMounted(load)
-watch([()=>props.from,()=>props.through,()=>activeAccount.value?.id],()=>void load(),{flush:'sync'})
+onMounted(()=>void load())
+watch([()=>props.from,()=>props.through,()=>activeAccount.value?.id,()=>props.refreshKey],()=>void load())
 const validSelection=computed(()=>selected.value.length>0&&selected.value.includes(primary.value)&&Object.entries(vat.value).every(([k,v])=>!selected.value.includes(k)||v.trim()===''||Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=100)&&Object.entries(fx.value).every(([k,v])=>!selected.value.includes(k)||v.trim()===''||Number.isFinite(Number(v))&&Number(v)>0&&Number(v)<=1000000))
 const native=(amount:number,currency:string)=>amount.toLocaleString('en-US',{minimumFractionDigits:0,maximumFractionDigits:['LAK','VND','JPY','KRW'].includes(currency)?0:2})+' '+currency
 const totals=computed(()=>Object.entries(data.value?.totals||{}).filter(([,v])=>Number.isFinite(v)).sort(([a],[b])=>a.localeCompare(b)))
@@ -71,7 +74,7 @@ const primaryName=computed(()=>data.value?.rows.find(r=>r.primary)?.name||'')
 <template>
  <div class="ads-evidence" aria-label="Meta Ads spend" :aria-busy="loading">
   <span v-if="loading">{{tr('ກຳລັງດຶງ Meta…','กำลังดึง Meta…','Loading Meta…')}}</span>
-  <div v-else-if="error" role="status">{{errorStatus===428||errorStatus===401?tr('ເຊື່ອມ Meta ໃໝ່ເພື່ອດຶງຄ່າ Ads','เชื่อม Meta ใหม่เพื่อดึงค่า Ads','Reconnect Meta to load ad spend'):errorStatus===429?tr('Meta ຈຳກັດການດຶງຂໍ້ມູນ','Meta จำกัดการดึงข้อมูล','Meta rate limit'):tr('ດຶງ Meta ບໍ່ໄດ້','ดึง Meta ไม่ได้','Meta unavailable')}} <NuxtLink v-if="errorStatus===428||errorStatus===401" to="/meta-pages" class="ads-refresh">{{tr('ກວດຊ່ອງທາງ','ตรวจช่องทาง','Check connection')}}</NuxtLink> <button class="ads-refresh" type="button" @click="load">{{tr('ລອງໃໝ່','ลองใหม่','Retry')}}</button></div>
+  <div v-else-if="error" role="status">{{errorStatus===428||errorStatus===401?tr('ເຊື່ອມ Meta ໃໝ່ເພື່ອດຶງຄ່າ Ads','เชื่อม Meta ใหม่เพื่อดึงค่า Ads','Reconnect Meta to load ad spend'):errorStatus===429?tr('Meta ຈຳກັດການດຶງຂໍ້ມູນ','Meta จำกัดการดึงข้อมูล','Meta rate limit'):tr('ດຶງ Meta ບໍ່ໄດ້','ดึง Meta ไม่ได้','Meta unavailable')}} <NuxtLink v-if="errorStatus===428||errorStatus===401" to="/meta-pages" class="ads-refresh">{{tr('ກວດຊ່ອງທາງ','ตรวจช่องทาง','Check connection')}}</NuxtLink> <button class="ads-refresh" type="button" @click="load()">{{tr('ລອງໃໝ່','ลองใหม่','Retry')}}</button></div>
   <template v-else-if="data">
    <div v-if="data.grandLak!==null" class="ads-total ads-gross">{{native(data.grandLak,'LAK')}}</div>
    <small v-if="data.grandLak!==null">{{tr('ລວມ VAT ຄາດຄະເນ','รวม VAT ประมาณการ','Including estimated VAT')}} {{data.vatLak!==null?native(data.vatLak,'LAK'):''}}</small>
@@ -98,7 +101,7 @@ const primaryName=computed(()=>data.value?.rows.find(r=>r.primary)?.name||'')
     </div>
     <p v-if="saveError" role="alert" class="ads-warning">{{tr('ບັນທຶກບໍ່ໄດ້','บันทึกไม่ได้','Unable to save')}}</p>
     <v-btn v-if="can('settings:update')" block color="primary" size="small" :disabled="!validSelection||saving" :loading="saving" @click="save">{{tr('ບັນທຶກບັນຊີ','บันทึกบัญชี','Save accounts')}}</v-btn>
-    <small>{{new Date(data.generatedAt).toLocaleString('en-GB',{timeZone:'Asia/Vientiane',dateStyle:'short',timeStyle:'short'})}} ICT</small> · <button type="button" class="ads-refresh" @click="load">{{tr('ດຶງໃໝ່','ดึงใหม่','Refresh')}}</button>
+    <small>{{new Date(data.generatedAt).toLocaleString('en-GB',{timeZone:'Asia/Vientiane',dateStyle:'short',timeStyle:'short'})}} ICT</small><button v-if="!props.refreshKey" type="button" class="ads-refresh" @click="load()">{{tr('ດຶງໃໝ່','ดึงใหม่','Refresh')}}</button>
     <div v-if="saved" class="ads-note">{{tr('ຍອດ Ads ທີ່ບັນທຶກກ່ອນ VAT','ยอด Ads ที่บันทึกก่อน VAT','Previously saved net spend')}}: {{saved}}</div>
    </details>
   </template>

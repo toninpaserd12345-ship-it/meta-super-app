@@ -35,7 +35,7 @@ type FinanceReport struct {
 
 func (c Client) FinanceReport(ctx context.Context, token, merchant string, from, through time.Time) (FinanceReport, error) {
 	out := FinanceReport{}
-	if !codID(merchant) || token == "" || through.Before(from) || through.After(from.AddDate(0, 0, 30)) {
+	if !codID(merchant) || token == "" || through.Before(from) {
 		return out, Unavailable
 	}
 	id, _ := strconv.ParseInt(merchant, 10, 64)

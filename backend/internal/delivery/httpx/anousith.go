@@ -183,7 +183,7 @@ func (h *Handler) merchantFinanceReport(ctx context.Context, c fiber.Ctx, a stri
 		return nil, invalidCarrierRequest
 	}
 	through, e := time.ParseInLocation(time.DateOnly, c.Query("through"), zone)
-	if e != nil || through.Before(from) || through.After(from.AddDate(0, 0, 30)) || through.Format(time.DateOnly) > time.Now().In(zone).Format(time.DateOnly) {
+	if e != nil || through.Before(from) || through.Format(time.DateOnly) > time.Now().In(zone).Format(time.DateOnly) {
 		return nil, invalidCarrierRequest
 	}
 	if mode := c.Query("summaryOnly"); mode != "" && mode != "true" && mode != "false" {
@@ -208,7 +208,7 @@ func (h *Handler) merchantCODConfirm(ctx context.Context, c fiber.Ctx, a string)
 	zone := time.FixedZone("ICT", 7*3600)
 	from, e := time.ParseInLocation(time.DateOnly, input.From, zone)
 	through, e2 := time.ParseInLocation(time.DateOnly, input.Through, zone)
-	if e != nil || e2 != nil || through.Before(from) || through.After(from.AddDate(0, 0, 30)) || through.Format(time.DateOnly) > time.Now().In(zone).Format(time.DateOnly) {
+	if e != nil || e2 != nil || through.Before(from) || through.Format(time.DateOnly) > time.Now().In(zone).Format(time.DateOnly) {
 		return nil, invalidCarrierRequest
 	}
 	return h.anousith.ConfirmCarrierCOD(ctx, a, userID(c), id, from, through, input.Statement)
@@ -221,7 +221,7 @@ func (h *Handler) merchantCODEvidence(ctx context.Context, c fiber.Ctx, a string
 		return nil, invalidCarrierRequest
 	}
 	through, e := time.ParseInLocation(time.DateOnly, c.Query("through"), zone)
-	if e != nil || through.Before(from) || through.After(from.AddDate(0, 0, 30)) || through.Format(time.DateOnly) > time.Now().In(zone).Format(time.DateOnly) {
+	if e != nil || through.Before(from) || through.Format(time.DateOnly) > time.Now().In(zone).Format(time.DateOnly) {
 		return nil, invalidCarrierRequest
 	}
 	offset, e := strconv.Atoi(c.Query("offset", "0"))

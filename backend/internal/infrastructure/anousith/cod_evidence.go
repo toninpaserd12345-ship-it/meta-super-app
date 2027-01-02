@@ -144,7 +144,7 @@ func codID(s string) bool {
 }
 func (c Client) CODBundles(ctx context.Context, token, merchant, mode, searchID string, from, through time.Time, offset int) (CODBundlePage, error) {
 	out := CODBundlePage{Rows: []CODBundle{}}
-	if !codID(merchant) || token == "" || offset < 0 || offset > 100000 || offset%CODPageSize != 0 || through.Before(from) || through.After(from.AddDate(0, 0, 30)) || searchID != "" && !codID(searchID) {
+	if !codID(merchant) || token == "" || offset < 0 || offset > 100000 || offset%CODPageSize != 0 || through.Before(from) || searchID != "" && !codID(searchID) {
 		return out, Unavailable
 	}
 	where := map[string]any{"Customer_Id": merchant, "isDeleted": 0}

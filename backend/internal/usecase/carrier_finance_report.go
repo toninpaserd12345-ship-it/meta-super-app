@@ -42,7 +42,7 @@ func (u *Anousith) FinanceReport(ctx context.Context, a string, from, through ti
 	if e != nil {
 		return CarrierFinanceReport{}, e
 	}
-	if through.Before(from) || through.After(from.AddDate(0, 0, 30)) {
+	if through.Before(from) {
 		return CarrierFinanceReport{}, carrier.Unavailable
 	}
 	summary := len(summaryOnly) > 0 && summaryOnly[0]
