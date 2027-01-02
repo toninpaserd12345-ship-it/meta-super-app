@@ -2482,12 +2482,7 @@ const formatTime = (ts: string) => {
           <label>{{l({lo:'ສາງຕັດ Stock',th:'คลังตัดสต็อก',en:'Stock location'})}}<select v-model="quickOrderForm.warehouseId"><option value="">{{l({lo:'ສາງຫຼັກ',th:'คลังหลัก',en:'Default warehouse'})}}</option><option v-for="w in warehouses" :key="w.id" :value="w.id">{{w.name}}</option></select></label>
           <small v-if="quickStockLoading">{{l({lo:'ກຳລັງກວດ Stock',th:'กำลังตรวจสต็อก',en:'Checking stock'})}}…</small>
           <button v-if="quickStockFailed" type="button" @click="quickStock.refresh(quickIds,quickWarehouse)">Retry stock</button>
-          <label>{{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Product'})}}
-            <select v-model="quickOrderForm.productId">
-              <option value="">—</option>
-              <option v-for="p in products" :key="p.id" :value="p.id">{{ p.name }} · {{ p.code }}</option>
-            </select>
-          </label>
+          <ChatProductPicker v-model="quickOrderForm.productId" :products="products" :label="l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Product'})" :placeholder="l({lo:'ຄົ້ນຫາສິນຄ້າ',th:'ค้นหาสินค้า',en:'Search products'})" :disabled="submittingOrder||!!pendingQuickOrder"/>
           <small>{{ boundId && boundId===quickOrderForm.productId ? l({lo:'ຈາກໂຄສະນາ',th:'จากโฆษณา',en:'Saved Ad binding'}) : l({lo:'ບໍ່ລະບຸໂຄສະນາ',th:'ไม่ระบุโฆษณา',en:'Unattributed'}) }}</small>
           <div class="sale-pair">
             <label v-if="availableColorsForQuickOrder.length">{{l({lo:'ສີ',th:'สี',en:'Color'})}}<select v-model="quickOrderForm.color" @change="userVariantKeys.add('primary')"><option v-for="c in availableColorsForQuickOrder" :key="c">{{c}}</option></select></label>
@@ -2503,7 +2498,7 @@ const formatTime = (ts: string) => {
           <small v-if="selectedOrderProduct && !quotedPrice">{{l({lo:'ກວດລາຄາ ແລະ ສິນຄ້າໃນສາງ',th:'ตรวจสอบราคาและสต็อก',en:'Check price and stock for this option.'})}}</small>
           <div v-for="(line,index) in extraItems" :key="line.key" class="cart-line">
             <div class="cart-line-head"><strong>{{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Item'})}} {{index+2}}</strong><button type="button" :aria-label="l({lo:'ລຶບລາຍການ',th:'ลบรายการ',en:'Remove item'})" @click="extraItems.splice(index,1)"><v-icon icon="mdi-close" size="20"/></button></div>
-            <label>{{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Product'})}}<select v-model="line.productId" @change="setCartProduct(line)"><option value="">{{l({lo:'ເລືອກສິນຄ້າ',th:'เลือกสินค้า',en:'Choose product'})}}</option><option v-for="p in products" :key="p.id" :value="p.id">{{p.name}} · {{p.code}}</option></select></label>
+            <ChatProductPicker v-model="line.productId" :products="products" :label="l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Product'})" :placeholder="l({lo:'ຄົ້ນຫາສິນຄ້າ',th:'ค้นหาสินค้า',en:'Search products'})" :disabled="submittingOrder||!!pendingQuickOrder" @change="setCartProduct(line)"/>
             <div class="sale-pair"><label v-if="cartColors(line.productId).length">{{l({lo:'ສີ',th:'สี',en:'Color'})}}<select v-model="line.color" @change="userVariantKeys.add(line.key)"><option v-for="c in cartColors(line.productId)" :key="c">{{c}}</option></select></label><label v-if="cartSizes(line.productId).length">{{l({lo:'ຂະໜາດ',th:'ขนาด',en:'Size'})}}<select v-model="line.size" @change="userVariantKeys.add(line.key)"><option v-for="size in cartSizes(line.productId)" :key="size">{{size}}</option></select></label></div>
             <div class="qty"><label :for="'qty-'+line.key">{{l({lo:'ຈຳນວນ',th:'จำนวน',en:'Quantity'})}}</label><button type="button" :disabled="line.quantity<=1" @click="line.quantity--">−</button><NumericInput :id="'qty-'+line.key" min="1" :max="quickStock.available(line)" v-model.number="line.quantity"/><button type="button"  :disabled="line.quantity>=(quickStock.available(line)??0)" @click="line.quantity++">+</button></div>
             <small v-if="line.productId">Stock: {{quickStockLoading?'…':quickStock.available(line)??'—'}} · {{extraQuote(line)?(extraQuote(line)*line.quantity).toLocaleString():l({lo:'ກວດລາຄາ ແລະ Stock',th:'ตรวจราคาและสต็อก',en:'Check price and stock'})}} {{products.find(p=>p.id===line.productId)?.currency||'LAK'}}</small>
@@ -2519,7 +2514,7 @@ const formatTime = (ts: string) => {
           </section>
           <section v-show="quickStep===2" data-testid="quick-order-delivery">
  <p v-if="quickOrderForm.reservationId" class="text-caption" role="status">{{l({lo:"ຈອງ Stock ໄວ້ຮອດ",th:"จองสต็อกถึง",en:"Stock held until"})}} {{new Date(quickOrderForm.reservationExpiresAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}}</p>
-          <div class="order-step-summary"><div><strong>{{cartItems.length}} {{l({lo:'ລາຍການ',th:'รายการ',en:'items'})}} · {{cartSubtotal.toLocaleString()}} {{selectedOrderProduct?.currency||'LAK'}}</strong><small v-for="(item,index) in cartItems" :key="index">{{item.product?.name}} · {{[item.line.color,item.line.size].filter(Boolean).join(' / ')}} × {{item.line.quantity}}</small></div><button type="button" @click="changeQuickStep(1)">{{l({lo:'ແກ້ໄຂສິນຄ້າ',th:'แก้ไขสินค้า',en:'Edit items'})}}</button></div>
+          <div class="order-step-summary"><div><strong>{{cartItems.length}} {{l({lo:'ລາຍການ',th:'รายการ',en:'items'})}} · {{cartSubtotal.toLocaleString()}} {{selectedOrderProduct?.currency||'LAK'}}</strong><div v-for="(item,index) in cartItems" :key="index" class="draft-summary-item"><ChatProductThumb :product="item.product" :size="36"/><small>{{item.product?.name}} · {{[item.line.color,item.line.size].filter(Boolean).join(' / ')}} × {{item.line.quantity}}</small></div></div><button type="button" @click="changeQuickStep(1)">{{l({lo:'ແກ້ໄຂສິນຄ້າ',th:'แก้ไขสินค้า',en:'Edit items'})}}</button></div>
           <h3>{{l({lo:'ການຈັດສົ່ງ',th:'การจัดส่ง',en:'Delivery'})}}</h3>
           <label>{{l({lo:'ຜູ້ຮັບ',th:'ผู้รับ',en:'Recipient'})}}<input v-model.trim="recipient.name" maxlength="255"></label>
           <label>{{l({lo:'ເບີໂທ',th:'เบอร์โทร',en:'Phone'})}}<input v-model.trim="recipient.phone" type="tel" maxlength="50"></label>
@@ -4304,7 +4299,7 @@ const formatTime = (ts: string) => {
 .linked-order{min-height:44px}.bill-link-label{margin-left:auto;font-weight:650;white-space:nowrap}
 @media(max-height:480px){.sale-footer small{display:none}.sale-footer{padding-block:4px}}
 
-.step-progress{font-size:13px;color:#52677d;font-weight:650;margin:0 0 12px}.order-step-summary{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:12px;border:1px solid #dce5ef;border-radius:10px;margin-bottom:14px}.order-step-summary small{display:block;overflow-wrap:anywhere}.order-step-summary button{min-height:44px;color:#165bb3;white-space:nowrap}.sale-footer{padding:12px 16px calc(12px + env(safe-area-inset-bottom));gap:8px}
+.step-progress{font-size:13px;color:#52677d;font-weight:650;margin:0 0 12px}.order-step-summary{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:12px;border:1px solid #dce5ef;border-radius:10px;margin-bottom:14px}.order-step-summary>div{min-width:0}.draft-summary-item{display:flex;align-items:center;gap:8px;margin-top:8px}.order-step-summary small{display:block;overflow-wrap:anywhere;min-width:0}.order-step-summary button{min-height:44px;color:#165bb3;white-space:nowrap}.sale-footer{padding:12px 16px calc(12px + env(safe-area-inset-bottom));gap:8px}
 .sale-fields label{font-weight:600}
 .sale-fields :is(input,textarea,select){font-weight:400;background:#fff}
 .sale-fields :is(input,textarea,select):focus-visible{outline:2px solid #2459a5}
