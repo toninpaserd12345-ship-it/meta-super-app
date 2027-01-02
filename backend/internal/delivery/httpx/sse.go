@@ -178,17 +178,18 @@ func (h *Handler) resolvePageID(ctx context.Context, accountID, recipientID stri
 
 func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 	var body struct {
-		PageID          string `json:"page_id"`
-		RecipientID     string `json:"recipient_id"`
-		Message         string `json:"message"`
-		ReplySetID      string `json:"reply_set_id"`
-		MediaURL        string `json:"media_url"`
-		MediaType       string `json:"media_type"`
-		MediaID         string `json:"media_id"`
-		ButtonURL       string `json:"button_url"`
-		ButtonTitle     string `json:"button_title"`
-		Platform        string `json:"platform"`
-		ClientMessageID string `json:"client_message_id"`
+		PageID            string `json:"page_id"`
+		RecipientID       string `json:"recipient_id"`
+		Message           string `json:"message"`
+		ReplySetID        string `json:"reply_set_id"`
+		MediaURL          string `json:"media_url"`
+		MediaType         string `json:"media_type"`
+		MediaID           string `json:"media_id"`
+		ButtonURL         string `json:"button_url"`
+		ButtonTitle       string `json:"button_title"`
+		Platform          string `json:"platform"`
+		ClientMessageID   string `json:"client_message_id"`
+		ReplySetAttemptID string `json:"reply_set_attempt_id"`
 	}
 	if err := c.Bind().JSON(&body); err != nil {
 		return fail(c, fiber.StatusBadRequest, "invalid_request", err.Error())
@@ -196,6 +197,14 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 	accountID := c.Locals("accountID").(string)
 	if strings.TrimSpace(body.ClientMessageID) != "" && (body.ReplySetID != "" || body.MediaID != "" || body.MediaURL != "" || body.MediaType != "" || body.ButtonURL != "" || body.ButtonTitle != "") {
 		return fail(c, 400, "invalid_message_id", "A queued message must be plain text.")
+	}
+
+	attemptID := strings.TrimSpace(body.ReplySetAttemptID)
+	if attemptID != "" {
+		id, err := uuid.Parse(attemptID)
+		if err != nil || id.String() != attemptID || body.ClientMessageID != "" || body.MediaID != "" || body.MediaURL != "" || body.MediaType != "" || body.ButtonURL != "" || body.ButtonTitle != "" {
+			return fail(c, 400, "invalid_reply_attempt", "Invalid Reply Set request.")
+		}
 	}
 
 	// A sales-agent's dedicated permission must not be used to message arbitrary
@@ -277,7 +286,7 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 	if resolveErr != nil {
 		return fail(c, fiber.StatusBadRequest, "reply_set_not_found", resolveErr.Error())
 	}
-	if strings.TrimSpace(body.ReplySetID) != "" && matchedSet == nil {
+	if (strings.TrimSpace(body.ReplySetID) != "" || attemptID != "") && (matchedSet == nil || (body.ReplySetID != "" && matchedSet.ID != body.ReplySetID)) {
 		return fail(c, fiber.StatusNotFound, "reply_set_not_found", "The selected Reply Set was not found in this workspace.")
 	}
 	if matchedSet != nil {
@@ -331,13 +340,23 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 			if strings.TrimSpace(body.PageID) == "" || strings.TrimSpace(body.RecipientID) == "" {
 				return fail(c, fiber.StatusBadRequest, "missing_chat_target", "Page and recipient are required before sending a Reply Set.")
 			}
-			sendCtx, cancel := context.WithTimeout(c.Context(), 45*time.Second)
+			if attemptID == "" {
+				attemptID = uuid.NewString()
+			}
+			claimed, err := h.Stream.ClaimReplySet(c.Context(), accountID, body.PageID, body.RecipientID, matchedSet.ID, attemptID)
+			if err != nil {
+				return fail(c, 503, "reply_queue_unavailable", "Reply Set queue unavailable. Nothing was sent.")
+			}
+			if !claimed {
+				return fail(c, 409, "reply_already_attempted", "This Reply Set was recently attempted. Check the customer chat before sending again.")
+			}
+			sendCtx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 			defer cancel()
-			_ = h.meta.SendSenderAction(sendCtx, accountID, body.PageID, body.RecipientID, "mark_seen")
 			sentCount := 0
+			events := make([]usecase.ChatEvent, 0, len(activeItems))
 			for index, step := range activeItems {
-				if step.Type == "text" {
-					_ = h.meta.SendSenderAction(sendCtx, accountID, body.PageID, body.RecipientID, "typing_on")
+				if sendCtx.Err() != nil {
+					return fail(c, 502, "reply_set_send_failed", "Reply Set timed out. Check the customer chat before another send.")
 				}
 				var sendErr error
 				if step.Type == "text" {
@@ -350,12 +369,15 @@ func (h *Handler) sendChatMessage(c fiber.Ctx) error {
 					return fail(c, fiber.StatusBadGateway, "reply_set_send_failed", fmt.Sprintf("Reply Set stopped at item %d of %d. Check the customer chat before another send.", index+1, len(activeItems)))
 				}
 				sentCount++
-				if _, err := recordConfirmed(usecase.ChatEvent{AccountID: accountID, PageID: body.PageID, SenderID: body.RecipientID, Message: step.Content, Type: step.Type, Timestamp: fmt.Sprintf("%d", time.Now().UnixMilli()), Platform: "system"}); err != nil {
+				event, err := recordConfirmed(usecase.ChatEvent{AccountID: accountID, PageID: body.PageID, SenderID: body.RecipientID, Message: step.Content, Type: step.Type, Timestamp: fmt.Sprintf("%d", time.Now().UnixMilli()), Platform: "system"})
+				if err != nil {
 					return fail(c, 502, "chat_record_unconfirmed", fmt.Sprintf("Reply Set stopped at item %d of %d. Check customer chat before sending again.", index+1, len(activeItems)))
 				}
+				events = append(events, event)
 			}
 
 			return c.JSON(fiber.Map{
+				"message_events": events,
 				"status":         "success",
 				"reply_set_sent": true,
 				"reply_set_name": matchedSet.Name,

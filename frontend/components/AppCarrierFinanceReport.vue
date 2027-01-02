@@ -19,19 +19,19 @@ watch(data,value=>emit('forecastFee',carrierForecastFee(value?.report)),{immedia
 let epoch=0
 const rangeValid=computed(()=>!!props.from&&!!props.through&&props.from<=props.through&&props.through<=businessDateKey()&&Date.parse(props.through)-Date.parse(props.from)<=30*86400000)
 let interval:ReturnType<typeof setInterval>|undefined,lastAttempt=0,stopped=false
-function refreshVisible(){if(!props.autoLoad||document.visibilityState!=='visible'||props.through!==businessDateKey()||busy.value||stopped||Date.now()-lastAttempt<60000)return;void load(false)}
+function refreshVisible(){if(!props.autoLoad||document.visibilityState!=='visible'||props.through!==businessDateKey()||busy.value||stopped||Date.now()-lastAttempt<55000)return;void load(false)}
 watch([()=>props.from,()=>props.through,()=>activeAccount.value?.id,()=>props.autoLoad],()=>{epoch++;data.value=undefined;busy.value=false;error.value='';stopped=false;if(props.autoLoad)void load(false)})
 onMounted(()=>{if(props.autoLoad)void load(false);interval=setInterval(refreshVisible,60000);document.addEventListener('visibilitychange',refreshVisible)})
 onBeforeUnmount(()=>{epoch++;clearInterval(interval);document.removeEventListener('visibilitychange',refreshVisible)})
 async function load(details=true){
  const workspace=activeAccount.value?.id;if(!workspace||busy.value||!rangeValid.value)return
- const key=++epoch;lastAttempt=Date.now();stopped=false;busy.value=true;error.value='';data.value=undefined
+ const key=++epoch;lastAttempt=Date.now();stopped=false;busy.value=true;error.value=''
  try{
   const result=await $fetch<Evidence>('/api/anousith/finance-report',{query:{from:props.from,through:props.through,summaryOnly:!details},headers:{'X-Packdee-Workspace':workspace},retry:0})
   if(key!==epoch||activeAccount.value?.id!==workspace)return
   if(result.from!==props.from||result.through!==props.through||!result.report)throw Error('Report date mismatch')
   data.value=result
- }catch(e){if(key===epoch){const err=e as {data?:{code?:string;data?:{code?:string}};statusCode?:number};error.value=String(err.data?.code||err.data?.data?.code||err.statusCode||'unavailable');stopped=true}}finally{if(key===epoch)busy.value=false}
+ }catch(e){if(key===epoch){const err=e as {data?:{code?:string;data?:{code?:string}};statusCode?:number};error.value=String(err.data?.code||err.data?.data?.code||err.statusCode||'unavailable');data.value=undefined;stopped=true}}finally{if(key===epoch)busy.value=false}
 }
 const money=(n:number|null,c='LAK')=>n==null?'—':n.toLocaleString('en-US',{maximumFractionDigits:c==='LAK'?0:2})+' '+c
 const count=(n:number|null)=>n==null?'—':n.toLocaleString('en-US')

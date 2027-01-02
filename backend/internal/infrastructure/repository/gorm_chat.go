@@ -254,6 +254,29 @@ func (r *GormChat) ClaimClientMessage(ctx context.Context, account, page, recipi
 	return tx.RowsAffected == 1, tx.Error
 }
 
+// ClaimReplySet prevents repeated taps and retries, even after refresh or across staff devices.
+func (r *GormChat) ClaimReplySet(ctx context.Context, account, page, recipient, setID, attemptID string) (bool, error) {
+	key := func(parts ...string) string {
+		digest := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+		return hex.EncodeToString(digest[:])
+	}
+	now := time.Now().UTC()
+	claimed := false
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		attempt := database.MetaWebhookEventModel{Key: key("packdee-reply-attempt", account, attemptID), CreatedAt: now}
+		result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&attempt)
+		if result.Error != nil || result.RowsAffected != 1 {
+			return result.Error
+		}
+		// A new client UUID must not bypass an in-flight or ambiguous send.
+		guard := database.MetaWebhookEventModel{Key: key("packdee-reply-target", account, page, recipient, setID), CreatedAt: now}
+		result = tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoUpdates: clause.AssignmentColumns([]string{"created_at"}), Where: clause.Where{Exprs: []clause.Expression{clause.Lt{Column: clause.Column{Table: clause.CurrentTable, Name: "created_at"}, Value: now.Add(-2 * time.Minute)}}}}).Create(&guard)
+		claimed = result.RowsAffected == 1
+		return result.Error
+	})
+	return claimed, err
+}
+
 func (r *GormChat) WhatsAppAttachment(ctx context.Context, account, page, mid string) (usecase.ChatEvent, error) {
 	var row database.ChatMessageModel
 	g := r.db.WithContext(ctx)

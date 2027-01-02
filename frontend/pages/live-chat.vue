@@ -3,7 +3,7 @@ import {isInbound,isOutgoing,normalizeChatTime,mergeChatSeq,unreadCount,latestIn
 import {splitChatLinks,singleNativeChatLink} from '~/utils/chat-links'
 import {formatPlainProductPrice} from '~/utils/product-price-text'
 import {displayOrderNotice} from '~/utils/chat-order-notice'
-import {canSubmitComposer,shouldClearComposerDraft} from '~/utils/chat-composer'
+import {canSubmitComposer,createConversationSendQueue} from '~/utils/chat-composer'
 import {businessDateKey,formatBusinessTime} from '~/utils/business-time'
 import {initialCheckoutVariant} from '~/utils/checkout-variant'
 import {checkoutErrorCode} from '~/utils/pos-recovery'
@@ -116,19 +116,28 @@ const conversationList=ref<HTMLElement|null>(null)
 let savedConversationScroll=0
 type PendingChat = ChatMessage & {workspace:string;actor:string;conversation:string;localState:'pending'|'unknown'|'failed'}
 const pendingOutbox=ref<PendingChat[]>([])
-let plainSendTail:Promise<void>=Promise.resolve()
-const exactReplyCode=(value:string)=>{
+const queueConversationSend=createConversationSendQueue()
+const replyAttempts=ref<Record<string,number>>({})
+const replyStatus=ref<Record<string,'pending'|'sent'|'unknown'>>({})
+const replyChatPrefix=computed(()=>JSON.stringify([activeAccount.value?.id,activeSender.value]).slice(0,-1)+',')
+const currentReplyStatuses=computed(()=>Object.entries(replyStatus.value).filter(([key])=>key.startsWith(replyChatPrefix.value)).map(([,state])=>state))
+const replySending=computed(()=>currentReplyStatuses.value.includes('pending'))
+const replyUnconfirmed=computed(()=>currentReplyStatuses.value.includes('unknown'))
+const replyScope=(item:ReplyCodeItem)=>JSON.stringify([activeAccount.value?.id,activeSender.value,item.replySetId||item.code.toLowerCase()])
+const replyBlocked=(item:ReplyCodeItem)=>!!replyAttempts.value[replyScope(item)]
+const findExactReplyCode=(value:string)=>{
   const clean=(x:string)=>x.trim().toLowerCase().replace(/^[/#!:]+/,'').trim()
   const q=clean(value)
-  return !!q&&availableCodes.value.some(x=>clean(x.code)===q||clean(x.name)===q)
+  return q?availableCodes.value.find(x=>clean(x.code)===q||clean(x.name)===q):undefined
 }
 function submitComposer(){
   const text=inputMessage.value.trim()
   if(!canReply.value||!text||sending.value)return
-  if(exactReplyCode(text)){void sendReply();return}
+  const code=findExactReplyCode(text)
+  if(code){selectCode(code,true);return}
   queuePlainMessage(text)
 }
-function queuePlainMessage(text:string){
+function queuePlainMessage(text:string,clearDraft=true){
   const channel=activeSenderSummary.value,workspace=activeAccount.value?.id, actor=String(user.value?.id||''), conversation=activeSender.value
   if(!canReply.value||!workspace||!actor||!conversation||!channel?.pageId||!channel.senderId||channel.platform==='unknown'||!text.trim()||!import.meta.client)return
   if(pendingOutbox.value.filter(x=>x.workspace===workspace&&x.actor===actor&&x.localState==='pending').length>=50){
@@ -137,10 +146,10 @@ function queuePlainMessage(text:string){
   const clientID=crypto.randomUUID(),mid='packdee-outbox:'+clientID
   const pending:PendingChat={id:mid,mid,inbound:false,workspace,actor,conversation,page_id:channel.pageId,sender_id:channel.senderId,platform:'system',type:'text',timestamp:String(Date.now()),message:text,localState:'pending'}
   pendingOutbox.value=[...pendingOutbox.value,pending]
-  inputMessage.value='';loadError.value='';sendSuccessNotice.value=''
+  if(clearDraft)inputMessage.value='';loadError.value='';sendSuccessNotice.value=''
   scrollToBottom()
   const setState=(state:'unknown'|'failed')=>{pendingOutbox.value=pendingOutbox.value.map(x=>x.mid===mid?{...x,localState:state}:x)}
-  plainSendTail=plainSendTail.catch(()=>{}).then(async()=>{
+  queueConversationSend(JSON.stringify([workspace,conversation]),async()=>{
     // Never cross a workspace or actor boundary if the operator switches before dispatch.
     if(!canReply.value||workspace!==activeAccount.value?.id||actor!==String(user.value?.id||'') ){setState('failed');return}
     try{
@@ -531,12 +540,8 @@ watch(() => route.query.c, (newC) => {
   }
 }, { immediate: true })
 
-const selectCode = (item: ReplyCodeItem, autoSend = false) => {
-  if (autoSend) {
-    sendReply(item.code, item.replySetId)
-  } else {
-    inputMessage.value = item.code.startsWith('#') ? item.code : `#${item.code}`
-  }
+const selectCode = (item: ReplyCodeItem, clearTypedCode=false) => {
+  if(queueReplySet(item,clearTypedCode))replySetsDialog.value=false
 }
 
 const scrollToBottom = () => {
@@ -721,8 +726,7 @@ const toggleCustomerTag = async (senderId: string, tagKey: string) => {
 const insertPhrase = (phrase: CannedPhrase, autoSend = false) => {
   const text = l(phrase.text)
   if (autoSend) {
-    inputMessage.value = text
-    sendReply()
+    queuePlainMessage(text,false)
   } else {
     inputMessage.value = inputMessage.value ? `${inputMessage.value}\n${text}` : text
   }
@@ -1310,66 +1314,38 @@ async function sendNativeButton(){
   }finally{sending.value=false}
 }
 
-const sendReply = async (explicitCode?: string, explicitReplySetId?: string) => {
-  const msgToSend = (explicitCode !== undefined ? explicitCode : inputMessage.value).trim()
-  if (!canReply.value || !msgToSend || !activeSender.value || sending.value) return
-
-  const senderId=activeSender.value
-  const workspace=activeAccount.value?.id
-  const originalDraft=inputMessage.value
-  const channel=activeSenderSummary.value
-  const pageId=channel?.pageId
-  if(!workspace||!pageId||!channel?.senderId||channel.platform==='unknown')return
-  const sameScope=()=>workspace===activeAccount.value?.id&&senderId===activeSender.value
-
-  sending.value = true
-  loadError.value = ''
-  sendSuccessNotice.value = ''
-  try {
-    const res = await $fetch<{ status: string; reply_set_sent?: boolean; reply_set_name?: string; items_count?: number }>('/api/proxy/api/v1/chat/send', {
-      method: 'POST',
-      retry:0,
-      headers:{'X-Packdee-Workspace':workspace},
-      body: {
-        page_id: pageId,
-        recipient_id: channel.senderId,
-        message: msgToSend,
-        reply_set_id: explicitReplySetId || ''
-      },
-    })
-    if(!sameScope())return
-    if(shouldClearComposerDraft(inputMessage.value,originalDraft,explicitCode!==undefined))inputMessage.value=''
-    if (res.reply_set_sent) {
-      sendSuccessNotice.value = l({
-        lo: ` ສົ່ງຊຸດຂໍ້ຄວາມ “${res.reply_set_name}” (${res.items_count} ລາຍການ) ແລ້ວ!`,
-        th: ` ส่งชุดข้อความ “${res.reply_set_name}” (${res.items_count} รายการ) แล้ว!`,
-        en: ` Sent Reply Set “${res.reply_set_name}” (${res.items_count} messages)!`,
+function queueReplySet(item:ReplyCodeItem,clearTypedCode=false){
+  const workspace=activeAccount.value?.id,actor=String(user.value?.id||''),conversation=activeSender.value,channel=activeSenderSummary.value
+  const guard=replyScope(item)
+  if(!canReply.value||!workspace||!actor||!conversation||!channel?.pageId||!channel.senderId||channel.platform==='unknown'||replyBlocked(item)||!import.meta.client)return false
+  const attempt=crypto.randomUUID()
+  const pageId=channel.pageId,recipient=channel.senderId
+  const sameAccount=()=>workspace===activeAccount.value?.id&&actor===String(user.value?.id||'')
+  const expiry=Date.now()+120000
+  replyAttempts.value={...replyAttempts.value,[guard]:expiry}
+  replyStatus.value={...replyStatus.value,[guard]:'pending'}
+  if(clearTypedCode)inputMessage.value=''
+  loadError.value='';sendSuccessNotice.value=''
+  // Separate queues per conversation: one slow provider cannot block a different customer.
+  queueConversationSend(JSON.stringify([workspace,conversation]),async()=>{
+    try{
+      if(!sameAccount()||!canReply.value){replyStatus.value={...replyStatus.value,[guard]:'unknown'};return}
+      const res=await $fetch<{status:string;reply_set_sent?:boolean;message_events?:ChatMessage[]}>('/api/proxy/api/v1/chat/send',{
+        method:'POST',retry:0,headers:{'X-Packdee-Workspace':workspace},
+        body:{page_id:pageId,recipient_id:recipient,message:item.code,reply_set_id:item.replySetId||'',reply_set_attempt_id:attempt}
       })
-      setTimeout(() => { sendSuccessNotice.value = '' }, 5000)
+      if(!sameAccount()){replyStatus.value={...replyStatus.value,[guard]:'unknown'};return}
+      if(!res.reply_set_sent||!Array.isArray(res.message_events))throw Error('Reply not confirmed')
+      mergeMessages(res.message_events.filter(x=>x.page_id===pageId&&x.sender_id===recipient))
+      replyStatus.value={...replyStatus.value,[guard]:'sent'}
+    }catch(error:any){
+      replyStatus.value={...replyStatus.value,[guard]:'unknown'}
+    }finally{
+      // Keep a short duplicate guard through the request and refresh window.
+      setTimeout(()=>{if(replyAttempts.value[guard]===expiry){const next={...replyAttempts.value};delete next[guard];replyAttempts.value=next;const statuses={...replyStatus.value};delete statuses[guard];replyStatus.value=statuses}},Math.max(0,expiry-Date.now()))
     }
-    await fetchHistoryAndLeads(true)
-    scrollToBottom()
-  } catch (error: any) {
-    if(!sameScope())return
-    const apiError = error?.data?.error
-    const detail = error?.data?.detail
-      || (typeof apiError === 'string' ? apiError : apiError?.message)
-      || error?.data?.message
-      || error?.statusMessage
-      || error?.message
-      || ''
-    if (detail.includes('not found') || detail.includes('not connected')) {
-      loadError.value = l({
-        lo: 'Page ຍັງບໍ່ໄດ້ເຊື່ອມຕໍ່ ຫຼື Token ໝົດອາຍຸ, ກະລຸນາກວດສອບທີ່ເມນູ Meta Pages',
-        th: 'เพจยังไม่ได้เชื่อมต่อ หรือ Token หมดอายุ กรุณาตรวจสอบที่เมนู Meta Pages',
-        en: 'Page not connected or token expired. Please check Meta Pages.'
-      })
-    } else {
-      loadError.value = detail || l({lo:'ສົ່ງຂໍ້ຄວາມບໍ່ສຳເລັດ',th:'ส่งข้อความไม่สำเร็จ',en:'Message could not be sent.'})
-    }
-  } finally {
-    sending.value = false
-  }
+  })
+  return true
 }
 
 const mediaLibraryOpen=ref(false)
@@ -1394,7 +1370,7 @@ async function sendSavedMedia(id:string){const channel=activeSenderSummary.value
 
 let reconnectTimeout: any = null
 
-const messageKey = (msg: ChatMessage) => msg.mid&&(msg.inbound===true||msg.mid.startsWith('packdee-outbox:'))?JSON.stringify([msg.page_id,msg.sender_id,msg.platform,msg.mid]): `${msg.page_id}|${msg.sender_id}|${msg.platform}|${msg.timestamp}|${msg.type}|${msg.message}`
+const messageKey = (msg: ChatMessage) => msg.mid&&(msg.inbound===true||msg.mid.startsWith('packdee-outbox:'))?JSON.stringify([msg.page_id,msg.sender_id,msg.platform,msg.mid]): msg.seq_id&&msg.platform==='system'?JSON.stringify([msg.page_id,msg.sender_id,msg.seq_id]): `${msg.page_id}|${msg.sender_id}|${msg.platform}|${msg.timestamp}|${msg.type}|${msg.message}`
 const mergeMessages = (items: ChatMessage[]) => {
   const viewport=messagesContainer.value
   const nearBottom=!viewport||viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight<100
@@ -1496,7 +1472,10 @@ const connectLiveChat = () => {
       if (data.type !== 'lead_alert') {
         mergeMessages([data])
       }
-      void fetchHistoryAndLeads(true)
+      // Confirmed message events already contain the exact message. Only lead
+      // notifications need an immediate history/lead sync; periodic recovery
+      // handles missed events without reloading once per outbound item.
+      if(data.type==='lead_alert')void fetchHistoryAndLeads(true)
     }
 
     es.onerror = () => {
@@ -1906,7 +1885,8 @@ const formatTime = (ts: string) => {
               :key="item.code"
               type="button"
               class="quick-tap-chip"
-              @click="selectCode(item, true)"
+              @click="selectCode(item)"
+              :disabled="replyBlocked(item)"
               :title="item.details"
             >
               <span class="chip-text">{{ item.name }}</span>
@@ -1922,7 +1902,8 @@ const formatTime = (ts: string) => {
             :key="codeItem.code"
             type="button"
             class="suggestion-chip"
-            @click="selectCode(codeItem, false)"
+            @click="selectCode(codeItem, true)"
+            :disabled="replyBlocked(codeItem)"
             :title="codeItem.details"
           >
             <strong>#{{ codeItem.code }}</strong>
@@ -1930,6 +1911,8 @@ const formatTime = (ts: string) => {
           </button>
         </div>
 
+        <div v-if="replySending" class="chat-notice-success" role="status">{{l({lo:'ກຳລັງສົ່ງຊຸດຂໍ້ຄວາມ…',th:'กำลังส่งชุดข้อความ…',en:'Sending message set…'})}}</div>
+        <div v-else-if="replyUnconfirmed" class="chat-error" role="alert">{{l({lo:'ກວດແຊັດກ່ອນສົ່ງຊ້ຳ',th:'ตรวจแชตก่อนส่งซ้ำ อาจส่งไปแล้วบางส่วน',en:'Check the chat before sending again; some messages may already be sent.'})}}</div>
         <div v-if="sendSuccessNotice" class="chat-notice-success">
           <v-icon icon="mdi-check-circle" size="16"/>
           <span>{{ sendSuccessNotice }}</span>
@@ -2241,10 +2224,7 @@ const formatTime = (ts: string) => {
                 <small>{{ item.details }}</small>
               </div>
               <div class="code-actions">
-                <button type="button" class="btn-insert" @click="selectCode(item, false); replySetsDialog = false">
-                  {{ l({lo:'ໃສ່ໂຄ້ດ',th:'ใส่โค้ด',en:'Insert'}) }}
-                </button>
-                <button type="button" class="btn-send-now" @click="selectCode(item, true); replySetsDialog = false">
+                <button type="button" class="btn-send-now" @click="selectCode(item)" :disabled="replyBlocked(item)">
                   {{ l({lo:'ສົ່ງເລີຍ',th:'ส่งเลย',en:'Send now'}) }}
                 </button>
               </div>

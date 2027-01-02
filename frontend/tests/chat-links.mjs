@@ -43,3 +43,22 @@ assert.match(liveChat,/nextTick\(\(\)=>\{if\(activeSender.value===senderId\)focu
 assert.match(liveChat,/const goBackToList = \(\) => \{\s*composerInput.value\?\.blur\(\)/)
 assert.match(liveChat,/v-memo="\[msg,joinsPrevious,joinsNext,activeSenderSummary\?\.senderPic,locale,isMounted\]"/)
 console.log('PASS native composer and mobile message rendering isolation')
+
+const enqueue=composer.createConversationSendQueue()
+let release
+const pending=new Promise(resolve=>{release=resolve})
+const order=[]
+const a=enqueue('shop:customer-a',async()=>{order.push('A1');await pending;order.push('A1 done')})
+const a2=enqueue('shop:customer-a',async()=>{order.push('A2')})
+const b=enqueue('shop:customer-b',async()=>{order.push('B1')})
+await b
+assert.deepEqual(order,['A1','B1'])
+release()
+await Promise.all([a,a2])
+assert.deepEqual(order,['A1','B1','A1 done','A2'])
+assert.match(liveChat,/reply_set_attempt_id:attempt/)
+assert.doesNotMatch(liveChat,/selectCode\(item, false\)|selectCode\(codeItem, false\)/)
+const replyQueue=liveChat.split('function queueReplySet(')[1].split('const mediaLibraryOpen')[0]
+assert.doesNotMatch(replyQueue,/fetchHistoryAndLeads|sending\.value/)
+assert.match(replyQueue,/mergeMessages\(res\.message_events/)
+console.log('PASS independent customer sends and direct reply-set action')

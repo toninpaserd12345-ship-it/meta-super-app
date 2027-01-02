@@ -21,13 +21,14 @@ import (
 
 type confirmedChatFixture struct {
 	domain.MetaConnector
-	calls int
-	fail  bool
+	calls  int
+	fail   bool
+	failAt int
 }
 
 func (f *confirmedChatFixture) SendMessage(_ context.Context, a, p, r, m string) error {
 	f.calls++
-	if f.fail {
+	if f.fail || f.calls == f.failAt {
 		return errors.New("mock provider rejected")
 	}
 	return nil
@@ -99,5 +100,87 @@ func TestChatHTTPConfirmedReceiptReplay(t *testing.T) {
 	rows, err = repo.GetRecentMessages(context.Background(), account, 10)
 	if err != nil || len(rows) != 1 {
 		t.Fatal("unconfirmed message incorrectly saved")
+	}
+}
+
+func TestChatHTTPReplySetNoDuplicate(t *testing.T) {
+	sock := os.Getenv("PACKDEE_TEST_SOCKET")
+	if sock == "" {
+		t.Skip("disposable PostgreSQL required")
+	}
+	db, e := gorm.Open(postgres.Open("host="+sock+" dbname=postgres sslmode=disable"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = db.AutoMigrate(&database.ChatMessageModel{}, &database.MetaWebhookEventModel{}); e != nil {
+		t.Fatal(e)
+	}
+	account := uuid.NewString()
+	replies := usecase.NewReply(repository.NewMemory(""))
+	set, e := replies.CreateSetWithItems(context.Background(), account, "qa", "manual", "QA-CODE", "QA message set", []domain.ReplyItem{{Type: "text", Content: "synthetic first", IsEnabled: true}, {Type: "text", Content: "synthetic second", IsEnabled: true}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	fixture := &confirmedChatFixture{}
+	repo := repository.NewGormChat(db)
+	h := &Handler{meta: usecase.NewMeta(fixture), Stream: usecase.NewChatStream(repo), Reply: replies}
+	app := fiber.New()
+	app.Post("/chat/send", func(c fiber.Ctx) error { c.Locals("accountID", account); return h.sendChatMessage(c) })
+	payload := map[string]string{"page_id": "test-page", "recipient_id": "test-recipient", "message": "QA-CODE", "reply_set_id": set.ID, "reply_set_attempt_id": uuid.NewString()}
+	post := func(want int) []usecase.ChatEvent {
+		t.Helper()
+		body, _ := json.Marshal(payload)
+		req := httptest.NewRequest("POST", "/chat/send", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out struct {
+			Events []usecase.ChatEvent `json:"message_events"`
+			Error  any                 `json:"error"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		if resp.StatusCode != want {
+			t.Fatalf("status %d want %d (%v)", resp.StatusCode, want, out.Error)
+		}
+		return out.Events
+	}
+	events := post(200)
+	if len(events) != 2 || events[0].SeqID == 0 || events[0].SeqID == events[1].SeqID || events[0].Message != "synthetic first" || events[1].Message != "synthetic second" || fixture.calls != 2 {
+		t.Fatalf("bad reply receipt: %+v calls=%d", events, fixture.calls)
+	}
+	post(409) // identical request replay
+	payload["reply_set_attempt_id"] = uuid.NewString()
+	post(409) // another tap or browser refresh
+	payload["recipient_id"] = "another-customer"
+	payload["reply_set_attempt_id"] = uuid.NewString()
+	post(200) // other customers are not blocked
+	payload["recipient_id"] = "failed-customer"
+	payload["reply_set_attempt_id"] = uuid.NewString()
+	fixture.fail = true
+	post(502)
+	fixture.fail = false
+	payload["reply_set_attempt_id"] = uuid.NewString()
+	post(409) // ambiguous failure is not retried
+	payload["recipient_id"] = "partial-customer"
+	payload["reply_set_attempt_id"] = uuid.NewString()
+	fixture.failAt = fixture.calls + 2
+	post(502)
+	fixture.failAt = 0
+	payload["reply_set_attempt_id"] = uuid.NewString()
+	post(409) // confirmed first step must not be resent after second fails
+	payload["recipient_id"] = "missing-code-customer"
+	payload["reply_set_id"] = ""
+	payload["message"] = "NONEXISTENT-CODE"
+	payload["reply_set_attempt_id"] = uuid.NewString()
+	post(404) // must never leak a shortcut as literal text
+	if fixture.calls != 7 {
+		t.Fatalf("provider calls=%d, expected 7", fixture.calls)
+	}
+	rows, e := repo.GetRecentMessages(context.Background(), account, 20)
+	if e != nil || len(rows) != 5 {
+		t.Fatalf("confirmed rows=%d err=%v", len(rows), e)
 	}
 }

@@ -354,6 +354,20 @@ func (s *ChatStream) ClaimClientMessage(ctx context.Context, account, page, reci
 	return false, errors.New("message queue unavailable")
 }
 
+type chatReplySetClaimRepository interface {
+	ClaimReplySet(context.Context, string, string, string, string, string) (bool, error)
+}
+
+func (s *ChatStream) ClaimReplySet(ctx context.Context, account, page, recipient, setID, attemptID string) (bool, error) {
+	if s == nil || account == "" || page == "" || recipient == "" || setID == "" || attemptID == "" {
+		return false, errors.New("invalid reply set scope")
+	}
+	if r, ok := s.repo.(chatReplySetClaimRepository); ok {
+		return r.ClaimReplySet(ctx, account, page, recipient, setID, attemptID)
+	}
+	return false, errors.New("reply queue unavailable")
+}
+
 type inboundAttachmentRepository interface {
 	WhatsAppAttachment(context.Context, string, string, string) (ChatEvent, error)
 }
