@@ -20,10 +20,12 @@ type CarrierPerformanceRow struct {
 	Delivered          int      `json:"delivered"`
 	Returned           int      `json:"returned"`
 	Open               int      `json:"open"`
+	Review             int      `json:"review"`
 	ActualFreight      float64  `json:"actualFreight"`
 	ActualFreightKnown int      `json:"actualFreightKnown"`
 	EstimatedFreight   float64  `json:"estimatedFreight"`
 	CODOutstanding     float64  `json:"codOutstanding"`
+	CODReview          float64  `json:"codReview"`
 	CODRecordedNetLAK  int64    `json:"codRecordedNetLak"`
 	ReturnRate         *float64 `json:"returnRate,omitempty"`
 }
@@ -90,6 +92,9 @@ func carrierPerformanceSnapshot(g *gorm.DB, a, from, through string, now time.Ti
 	if len(orders) > 10000 {
 		return out, ErrMoneyEvidence
 	}
+	if e := attachCarrierFollowups(g, a, orders, now); e != nil {
+		return out, e
+	}
 	rows := map[[2]string]*CarrierPerformanceRow{}
 	for _, o := range orders {
 		if o.FulfillmentStatus == "cancelled" || o.DeliveryCourier == "" || o.DeliveryCourier == "Store Pickup" {
@@ -101,7 +106,10 @@ func carrierPerformanceSnapshot(g *gorm.DB, a, from, through string, now time.Ti
 		}
 		r := rows[key]
 		r.Orders++
-		switch o.FulfillmentStatus {
+		status := carrierReportFulfillment(o)
+		switch status {
+		case "review":
+			r.Review++
 		case "delivered":
 			r.Delivered++
 		case "returned":
@@ -116,7 +124,10 @@ func carrierPerformanceSnapshot(g *gorm.DB, a, from, through string, now time.Ti
 			r.EstimatedFreight += o.StoreShippingCost
 		}
 		if o.IsCOD && o.Currency == "LAK" {
-			if o.FulfillmentStatus == "delivered" {
+			if status == "review" {
+				r.CODReview += max(0, o.CODAmount-float64(o.CODRecordedGrossLAK))
+			}
+			if status == "delivered" {
 				r.CODOutstanding += max(0, o.CODAmount-float64(o.CODRecordedGrossLAK))
 			}
 			r.CODRecordedNetLAK += o.CODRecordedNetLAK

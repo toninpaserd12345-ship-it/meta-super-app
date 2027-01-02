@@ -7,6 +7,7 @@ import (
 	carrier "github.com/meta-super-app/backend/internal/infrastructure/anousith"
 	"gorm.io/gorm"
 	"strings"
+	"time"
 
 	db "github.com/meta-super-app/backend/internal/infrastructure/database"
 )
@@ -75,6 +76,7 @@ type CustomerHistoryTotals struct {
 	Delivered        int64  `json:"delivered"`
 	Returned         int64  `json:"returned"`
 	Active           int64  `json:"active"`
+	Review           int64  `json:"review"`
 	RecordedNetMinor *int64 `json:"recordedNetMinor,omitempty"`
 }
 type CustomerHistoryResult struct {
@@ -101,14 +103,17 @@ func (u *Orders) CustomerHistory(ctx context.Context, a, phone string, offset in
 		return result, e
 	}
 	var orders []db.OrderModel
-	if e := g.Select("id, order_number, customer_name, customer_phone, page_id, customer_platform, origin, fulfillment_status, payment_status, cod_transfer_status, is_cod, delivery_tracking, total_amount, currency, created_at").Order("created_at DESC, id DESC").Limit(50).Offset(offset).Find(&orders).Error; e != nil {
+	if e := g.Select("id, account_id, order_number, customer_name, customer_phone, page_id, customer_platform, origin, external_imported_at, fulfillment_status, payment_status, cod_transfer_status, is_cod, delivery_tracking, delivery_courier, carrier_sync_state, carrier_merchant, carrier_parcel_id, carrier_tracking_status, total_amount, currency, created_at").Order("created_at DESC, id DESC").Limit(50).Offset(offset).Find(&orders).Error; e != nil {
+		return result, e
+	}
+	if e := attachCarrierFollowups(u.db.WithContext(ctx), a, orders, time.Now()); e != nil {
 		return result, e
 	}
 	for _, o := range orders {
-		result.Orders = append(result.Orders, CustomerHistoryOrder{IsCOD: o.IsCOD, ID: o.ID, OrderNumber: o.OrderNumber, CustomerName: o.CustomerName, CustomerPhone: o.CustomerPhone, PageID: o.PageID, Platform: o.CustomerPlatform, Origin: o.Origin, FulfillmentStatus: o.FulfillmentStatus, PaymentStatus: o.PaymentStatus, CODTransferStatus: o.CODTransferStatus, Tracking: o.DeliveryTracking, TotalAmount: o.TotalAmount, Currency: o.Currency, CreatedAt: o.CreatedAt.Format("2006-01-02T15:04:05Z07:00")})
+		result.Orders = append(result.Orders, CustomerHistoryOrder{IsCOD: o.IsCOD, ID: o.ID, OrderNumber: o.OrderNumber, CustomerName: o.CustomerName, CustomerPhone: o.CustomerPhone, PageID: o.PageID, Platform: o.CustomerPlatform, Origin: o.Origin, FulfillmentStatus: carrierReportFulfillment(o), PaymentStatus: o.PaymentStatus, CODTransferStatus: o.CODTransferStatus, Tracking: o.DeliveryTracking, TotalAmount: o.TotalAmount, Currency: o.Currency, CreatedAt: o.CreatedAt.Format("2006-01-02T15:04:05Z07:00")})
 	}
 	cohort := scope.Apply(u.db.WithContext(ctx).Model(&db.OrderModel{}), "", "warehouse_id").Where("regexp_replace(customer_phone, '[^0-9]', '', 'g') IN ?", aliases)
-	if e := cohort.Session(&gorm.Session{}).Select("currency,COUNT(*) AS orders, COUNT(*) FILTER(WHERE fulfillment_status='delivered') AS delivered,COUNT(*) FILTER(WHERE fulfillment_status='returned') AS returned,COUNT(*) FILTER(WHERE fulfillment_status NOT IN ('delivered','returned','cancelled')) AS active").Group("currency").Order("currency").Scan(&result.Summary).Error; e != nil {
+	if e := cohort.Session(&gorm.Session{}).Select("currency,COUNT(*) AS orders, COUNT(*) FILTER(WHERE fulfillment_status='delivered' AND " + verifiedDeliveredSQL("order_models") + ") AS delivered,COUNT(*) FILTER(WHERE fulfillment_status='returned' AND " + verifiedReturnedSQL("order_models") + ") AS returned,COUNT(*) FILTER(WHERE fulfillment_status NOT IN ('delivered','returned','cancelled')) AS active,COUNT(*) FILTER(WHERE (fulfillment_status='delivered' AND NOT COALESCE(" + verifiedDeliveredSQL("order_models") + ",false)) OR (fulfillment_status='returned' AND NOT COALESCE(" + verifiedReturnedSQL("order_models") + ",false))) AS review").Group("currency").Order("currency").Scan(&result.Summary).Error; e != nil {
 		return result, e
 	}
 	if len(includeFinance) > 0 && includeFinance[0] && !scope.Restricted {

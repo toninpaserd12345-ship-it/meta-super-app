@@ -15,6 +15,7 @@ type CustomerContactSummary struct {
 	Delivered             int       `json:"delivered"`
 	Returned              int       `json:"returned"`
 	Pending               int       `json:"pending"`
+	Review                int       `json:"review"`
 	OrderedTotal          float64   `json:"orderedTotal"`
 	RecordedReceiptsMinor *int64    `json:"recordedReceiptsMinor,omitempty"`
 	RecordedCODNetLAK     *int64    `json:"recordedCodNetLak,omitempty"`
@@ -49,12 +50,15 @@ func (u *Orders) CustomerOverview(ctx context.Context, a, from, through string, 
 	finance := len(includeFinance) > 0 && includeFinance[0] && !scope.Restricted
 	g := u.db.WithContext(ctx)
 	var orders []db.OrderModel
-	if e = scope.Apply(g.Model(&db.OrderModel{}), "", "warehouse_id").Select("id,customer_name,customer_phone,customer_platform,origin,currency,total_amount,fulfillment_status,payment_status,cod_recorded_net_lak,created_at").Where("account_id=? AND created_at>=? AND created_at<?", a, st, end).Order("created_at DESC,id DESC").Limit(10001).Find(&orders).Error; e != nil {
+	if e = scope.Apply(g.Model(&db.OrderModel{}), "", "warehouse_id").Select("id,account_id,customer_name,customer_phone,customer_platform,origin,external_imported_at,currency,total_amount,fulfillment_status,payment_status,cod_recorded_net_lak,delivery_courier,delivery_tracking,carrier_sync_state,carrier_merchant,carrier_parcel_id,carrier_tracking_status,created_at").Where("account_id=? AND created_at>=? AND created_at<?", a, st, end).Order("created_at DESC,id DESC").Limit(10001).Find(&orders).Error; e != nil {
 		return result, e
 	}
 	if len(orders) > 10000 {
 		orders = orders[:10000]
 		result.Complete = false
+	}
+	if e := attachCarrierFollowups(g, a, orders, time.Now()); e != nil {
+		return result, e
 	}
 	ids := make([]string, 0, len(orders))
 	for _, o := range orders {
@@ -90,7 +94,10 @@ func (u *Orders) CustomerOverview(ctx context.Context, a, from, through string, 
 		}
 		r := groups[key]
 		r.Orders++
-		switch o.FulfillmentStatus {
+		status := carrierReportFulfillment(o)
+		switch status {
+		case "review":
+			r.Review++
 		case "delivered":
 			r.Delivered++
 		case "returned":
@@ -99,7 +106,7 @@ func (u *Orders) CustomerOverview(ctx context.Context, a, from, through string, 
 		default:
 			r.Pending++
 		}
-		if o.FulfillmentStatus != "cancelled" && o.FulfillmentStatus != "returned" && o.PaymentStatus != "refunded" {
+		if status != "review" && o.FulfillmentStatus != "cancelled" && o.FulfillmentStatus != "returned" && o.PaymentStatus != "refunded" {
 			r.OrderedTotal += o.TotalAmount
 		}
 		if finance {

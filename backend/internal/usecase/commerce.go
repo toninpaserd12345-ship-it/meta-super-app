@@ -121,7 +121,7 @@ func summarize(orders []database.OrderModel, spend []database.SpendSnapshot) []*
 		byAd[s.AdID] = s.AdAccount
 	}
 	for _, o := range orders {
-		if o.FulfillmentStatus == "cancelled" {
+		if isExternalCarrierHistory(o) || o.CODMerchantAdvanceLAK > 0 || o.FulfillmentStatus == "cancelled" {
 			continue
 		}
 		a := byAd[o.VerifiedAd]
@@ -130,7 +130,12 @@ func summarize(orders []database.OrderModel, spend []database.SpendSnapshot) []*
 		if a == "" || o.Currency != "LAK" || !o.CostKnown || o.ActualShipping == nil || o.Fees == nil {
 			r.Incomplete++
 		}
+		status := carrierReportFulfillment(o)
 		revenue := o.TotalAmount
+		if status == "review" {
+			revenue = 0
+			r.Incomplete++
+		}
 		reversed := o.PaymentStatus == "refunded" || o.FulfillmentStatus == "returned"
 		if reversed {
 			revenue = 0
@@ -150,10 +155,10 @@ func summarize(orders []database.OrderModel, spend []database.SpendSnapshot) []*
 		r.Packaging += o.PackagingCost
 		net := revenue - o.ProductCost - shipping - fee - o.ReturnFee - o.PackagingCost
 		r.Estimated += net
-		if reversed || o.FulfillmentStatus == "delivered" {
+		if status != "review" && (reversed || status == "delivered") {
 			r.Delivered += net
 		}
-		if reversed || o.FulfillmentStatus == "delivered" && ((!o.IsCOD && o.PaymentStatus == "paid") || (o.IsCOD && (o.CODTransferStatus == "settled" || o.CODTransferStatus == "transferred"))) {
+		if status != "review" && reversed || status == "delivered" && ((!o.IsCOD && o.PaymentStatus == "paid") || (o.IsCOD && (o.CODTransferStatus == "settled" || o.CODTransferStatus == "transferred"))) {
 			r.Settled += net
 		} else {
 			r.Unsettled++
@@ -166,6 +171,9 @@ func (u *Orders) Profit(ctx context.Context, a string) ([]*Profit, error) {
 	var spends []database.SpendSnapshot
 	db := u.db.WithContext(ctx)
 	if err := db.Where("account_id=?", a).Find(&orders).Error; err != nil {
+		return nil, err
+	}
+	if err := attachCarrierFollowups(db, a, orders, time.Now()); err != nil {
 		return nil, err
 	}
 	if err := db.Where("account_id=?", a).Find(&spends).Error; err != nil {

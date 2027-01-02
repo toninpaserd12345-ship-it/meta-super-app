@@ -30,13 +30,33 @@ func TestCarrierPerformanceScopesAndIncompleteEvidenceDB(t *testing.T) {
 		o.IsCOD = true
 		o.CODAmount = 100000
 		o.CODMerchantAdvanceLAK = tc.advance
+		o.CarrierSyncState = "synced"
+		o.CarrierTrackingStatus = "COMPLETED"
+		o.CarrierMerchant = "123"
+		o.CarrierParcelID = "fixture"
+		o.DeliveryTracking = "8260000000783"
 		fee := 9000.0
 		o.ActualShipping = &fee
 		insertOwnerFixtures(t, g, &o)
+		if tc.account == a && tc.origin == "manual" && tc.advance == 0 {
+			insertOwnerFixtures(t, g, &db.AnousithShipment{AccountID: a, OrderID: o.ID, Tracking: o.DeliveryTracking, Merchant: "123", CarrierStatus: "COMPLETED", CompletionDirection: completionDirection("COMPLETED", "delivered")})
+		}
 	}
+	legacy := testCarrierOrder(a)
+	legacy.CreatedAt = now
+	legacy.Origin = "manual"
+	legacy.FulfillmentStatus = "delivered"
+	legacy.IsCOD = true
+	legacy.CODAmount = 100000
+	legacy.CarrierSyncState = "synced"
+	legacy.CarrierTrackingStatus = "COMPLETED"
+	legacy.CarrierMerchant = "123"
+	legacy.CarrierParcelID = "legacy"
+	legacy.DeliveryTracking = "8260000000784"
+	insertOwnerFixtures(t, g, &legacy, &db.AnousithShipment{AccountID: a, OrderID: legacy.ID, Tracking: legacy.DeliveryTracking, Merchant: "123", CarrierStatus: "COMPLETED"})
 	u := &Orders{db: g}
 	r, e := u.CarrierPerformance(context.Background(), a, from, through)
-	if e != nil || len(r.Rows) != 1 || r.Rows[0].Orders != 1 || r.Rows[0].CODOutstanding != 100000 || r.Rows[0].ActualFreight != 9000 || r.ObservationStatus != "not_connected" {
+	if e != nil || len(r.Rows) != 1 || r.Rows[0].Orders != 2 || r.Rows[0].Review != 1 || r.Rows[0].CODReview != 100000 || r.Rows[0].CODOutstanding != 100000 || r.Rows[0].ActualFreight != 9000 || r.ObservationStatus != "not_connected" {
 		t.Fatalf("%+v %v", r, e)
 	}
 	insertOwnerFixtures(t, g, &db.AnousithConnection{AccountID: a, Merchant: "123", Revision: "qa", Ciphertext: []byte("qa-only"), ExpiresAt: now.Add(time.Hour)})

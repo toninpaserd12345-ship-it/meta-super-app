@@ -81,6 +81,9 @@ func (u *Orders) CommerceAttribution(ctx context.Context, account string, f Attr
 		if len(orders) > 2000 {
 			return ErrOwnerOverviewRange
 		}
+		if e := attachCarrierFollowups(tx, account, orders, time.Now()); e != nil {
+			return e
+		}
 		var ads []db.AdEvidence
 		var snapshots []db.InsightSnapshot
 		if err := tx.Where("account_id = ?", account).Find(&ads).Error; err != nil {
@@ -286,7 +289,10 @@ func addAttributionOrder(row *AttributionRow, o db.OrderModel, cod ownerRemittan
 	}
 	row.Details = append(row.Details, AttributionOrder{o.ID, o.OrderNumber, o.PageID, o.CustomerPlatform, products})
 	sales, salesOK := attributionAmount(o.TotalAmount, scale)
-	row.SalesMinor += sales
+	status := carrierReportFulfillment(o)
+	if status != "review" {
+		row.SalesMinor += sales
+	}
 	row.ReceiptsMinor += cash.receipt
 	row.RefundsMinor += cash.refund
 	row.CODGrossLAK += cod.Gross
@@ -297,13 +303,17 @@ func addAttributionOrder(row *AttributionRow, o db.OrderModel, cod ownerRemittan
 	} else {
 		attributionFlag(row, "cogs_missing")
 	}
-	if o.FulfillmentStatus == "returned" {
+	if status == "review" {
+		attributionFlag(row, "carrier_completion_review")
+		return 0
+	}
+	if status == "returned" {
 		row.Returned++
 		if !inspected {
 			attributionFlag(row, "return_inspection_missing")
 		}
 	}
-	if o.FulfillmentStatus != "delivered" || cash.refund > 0 || o.PaymentStatus == "refunded" || o.ReturnFee != 0 {
+	if status != "delivered" || cash.refund > 0 || o.PaymentStatus == "refunded" || o.ReturnFee != 0 {
 		attributionFlag(row, "open_or_reversed_order")
 		return 0
 	}

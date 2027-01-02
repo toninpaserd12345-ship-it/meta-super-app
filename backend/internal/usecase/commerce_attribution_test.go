@@ -68,3 +68,12 @@ func TestCommerceAttributionExcludesOutsideHistoryAndMerchantAdvance(t *testing.
 		t.Fatalf("outside history or merchant advance contaminated Ads cohort: %+v", out)
 	}
 }
+
+func TestAttributionCompletionReviewPreventsDecision(t *testing.T) {
+	zero := 0.0
+	o := db.OrderModel{ID: "review", Currency: "LAK", DeliveryCourier: "Anousith Express", CarrierRegistryState: "review", FulfillmentStatus: "delivered", TotalAmount: 100000, ProductCost: 30000, CostKnown: true, ActualShipping: &zero, Fees: &zero}
+	row := AttributionRow{}
+	if got := addAttributionOrder(&row, o, ownerRemittance{}, false, attributionCash{receipt: 100000}, 1); got != 0 || row.SalesMinor != 0 || row.ReceiptsMinor != 100000 || len(row.Missing) != 1 || row.Missing[0] != "carrier_completion_review" {
+		t.Fatalf("unknown receipt attributed as resolved: %+v", row)
+	}
+}
