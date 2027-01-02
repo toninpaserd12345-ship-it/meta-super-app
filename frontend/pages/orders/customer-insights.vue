@@ -13,6 +13,7 @@ const pending = ref(false)
 const problem = ref('')
 const report = shallowRef<Insight>()
 let controller: AbortController | undefined
+const reportDirty=computed(()=>!!report.value&&(report.value.from!==from.value||report.value.through!==through.value))
 
 type Insight = {
   from: string
@@ -44,18 +45,19 @@ async function load() {
   const workspace = activeAccount.value?.id
   if (!workspace || pending.value) return
   const request = new AbortController()
+  const applied={from:from.value,through:through.value}
   controller = request
   pending.value = true
   report.value = undefined
   problem.value = ''
   try {
     const result = await $fetch<Insight>('/api/proxy/api/v1/orders/customer-insights', {
-      query: { from: from.value, through: through.value },
+      query: applied,
       headers: { 'X-Packdee-Workspace': workspace },
       signal: request.signal,
       retry: 0,
     })
-    if (!request.signal.aborted && activeAccount.value?.id === workspace) report.value = result
+    if (!request.signal.aborted && activeAccount.value?.id === workspace) {if(result.from!==applied.from||result.through!==applied.through)throw new Error("mismatched report");report.value = result}
   } catch (error) {
     if (request.signal.aborted || activeAccount.value?.id !== workspace) return
     problem.value = (error as { statusCode?: number }).statusCode === 422
@@ -98,7 +100,8 @@ function orderStatus(status: string) {
     <v-skeleton-loader v-if="pending && !report" type="article"/>
 
     <div v-if="report" class="insight-results" :aria-busy="pending">
-      <p class="insight-note">{{ report.from }} – {{ report.through }} · ICT · {{ tr('ຕາມວັນສ້າງອໍເດີ', 'ตามวันที่สร้างออเดอร์', 'By order creation date') }}</p>
+      <p v-if="reportDirty" role="status" class="insight-note">{{tr("ຂໍ້ມູນຍັງເປັນຊ່ວງເກົ່າ. ກົດນຳໃຊ້ຊ່ວງໃໝ່.", "ข้อมูลยังเป็นช่วงเดิม กดใช้ช่วงใหม่", "Showing the previous applied date range.")}}</p>
+      <p class="insight-note">{{ report.from }} – {{ report.through }} · ICT · {{ tr('ຕາມວັນສ້າງອໍເດີ', 'ตามวันที่สร้างออเดอร์', 'By order creation date') }} · {{tr('ສະເພາະ Packdee; ບໍ່ລວມບິນນອກ ຫຼື COD ຮ້ານຈ່າຍເອງ','เฉพาะ Packdee ไม่รวมบิลภายนอกหรือ COD ร้านจ่ายเอง','Packdee only; excludes external history and merchant-funded COD')}}</p>
 
       <section class="insight-panel">
         <h2>{{ tr('ການຊື້ຊ້ຳ', 'การซื้อซ้ำ', 'Repeat purchases') }}</h2>

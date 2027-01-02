@@ -16,6 +16,13 @@ var ErrCustomerInsightRange = errors.New("customer insight order limit exceeded"
 
 const customerInsightOrderLimit = 5000
 
+// External carrier history and merchant-funded COD are not Packdee customer sales.
+const customerInsightOwnedSQL = "COALESCE(origin,'')<>'carrier_import' AND external_imported_at IS NULL AND COALESCE(cod_merchant_advance_lak,0)=0"
+
+func ownCustomerInsightOrder(o db.OrderModel) bool {
+	return o.Origin != "carrier_import" && o.ExternalImportedAt == nil && o.CODMerchantAdvanceLAK == 0
+}
+
 type CustomerSegments struct {
 	FirstObservedOnce   int `json:"firstObservedOnce"`
 	FirstObservedRepeat int `json:"firstObservedRepeat"`
@@ -87,8 +94,8 @@ func (u *Orders) CustomerInsight(ctx context.Context, account, from, through str
 
 	err = u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var orders []db.OrderModel
-		if err := tx.Select("id, order_number, customer_phone, customer_platform, origin, page_id, sender_id, fulfillment_status, payment_status, created_at").
-			Where("account_id = ? AND created_at >= ? AND created_at < ?", account, start, end).
+		if err := tx.Select("id, order_number, customer_phone, customer_platform, origin, external_imported_at, cod_merchant_advance_lak, page_id, sender_id, fulfillment_status, payment_status, created_at").
+			Where("account_id = ? AND created_at >= ? AND created_at < ?", account, start, end).Where(customerInsightOwnedSQL).
 			Order("created_at DESC, id DESC").Limit(customerInsightOrderLimit + 1).Find(&orders).Error; err != nil {
 			return err
 		}
@@ -137,7 +144,7 @@ func loadCustomerPrior(tx *gorm.DB, account string, start, end time.Time) (map[c
 		WITH current_identities AS (
 			SELECT DISTINCT customer_platform, page_id, sender_id FROM order_models
 			WHERE account_id = ? AND created_at >= ? AND created_at < ?
-			AND origin IN ('live_chat', 'customer_checkout')
+			AND origin IN ('live_chat', 'customer_checkout') AND external_imported_at IS NULL AND COALESCE(cod_merchant_advance_lak,0)=0
 			AND customer_platform IN ('facebook', 'whatsapp', 'instagram')
 			AND page_id <> '' AND sender_id <> ''
 		)
@@ -147,7 +154,7 @@ func loadCustomerPrior(tx *gorm.DB, account string, start, end time.Time) (map[c
 		FROM order_models o JOIN current_identities i
 			ON i.customer_platform = o.customer_platform AND i.page_id = o.page_id AND i.sender_id = o.sender_id
 		WHERE o.account_id = ? AND o.created_at < ?
-			AND o.origin IN ('live_chat', 'customer_checkout')
+			AND o.origin IN ('live_chat', 'customer_checkout') AND o.external_imported_at IS NULL AND COALESCE(o.cod_merchant_advance_lak,0)=0
 			AND o.fulfillment_status IN ('delivered', 'returned')
 		GROUP BY o.customer_platform, o.page_id, o.sender_id
 	`, account, start, end, account, start).Scan(&history).Error
@@ -159,7 +166,7 @@ func loadCustomerPrior(tx *gorm.DB, account string, start, end time.Time) (map[c
 }
 
 func isInsightPurchase(o db.OrderModel) bool {
-	return o.FulfillmentStatus == "delivered" && o.PaymentStatus != "refunded"
+	return ownCustomerInsightOrder(o) && o.FulfillmentStatus == "delivered" && o.PaymentStatus != "refunded"
 }
 
 type customerBasketItem struct{ OrderID, ProductID, ProductName string }
@@ -178,6 +185,9 @@ func summarizeCustomerInsight(out *CustomerInsight, orders []db.OrderModel, item
 		baskets[item.OrderID][item.ProductID] = item.ProductName
 	}
 	for _, order := range orders {
+		if !ownCustomerInsightOrder(order) || (order.PaymentStatus == "refunded" && order.FulfillmentStatus != "returned") {
+			continue
+		}
 		key, identified := orderCustomerIdentity(order)
 		switch order.FulfillmentStatus {
 		case "pending", "confirmed", "shipping", "returned":

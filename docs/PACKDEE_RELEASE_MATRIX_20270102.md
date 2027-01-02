@@ -1,6 +1,6 @@
-# Packdee release readiness — 2027-01-02 13:39 ICT
+# Packdee release readiness — 2027-01-02 13:44 ICT
 
-**Current candidate:** app candidate through Stage60, procurement commit 264d17c and encrypted restore/backup guard d665ef7; local branch, not deployed. Exact full app gate 52/52 (Stage60), separate Stage 54 shell/isolated CMS recovery passed. Production remains FE 20753d8 / BE a4cb46c. **10 of 48 original production acceptance checks were previously verified; 38 remain open.** The gate is not the acceptance count. This matrix consolidates actual evidence and remaining scope rather than treating repeated bug fixes as new acceptance checkpoints. Source: OWNER_RELEASE_CHECKLIST.md, OWNER_LOCAL_QA.md, PACKDEE_SYSTEM_REVIEW_20270102.md stages 1–60. No new production acceptance is asserted.
+**Current candidate:** app candidate through Stage61, procurement commit 264d17c and encrypted restore/backup guard d665ef7; local branch, not deployed. Exact full app gate 52/52 (Stage61), separate Stage 54 shell/isolated CMS recovery passed. Production remains FE 20753d8 / BE a4cb46c. **10 of 48 original production acceptance checks were previously verified; 38 remain open.** The gate is not the acceptance count. This matrix consolidates actual evidence and remaining scope rather than treating repeated bug fixes as new acceptance checkpoints. Source: OWNER_RELEASE_CHECKLIST.md, OWNER_LOCAL_QA.md, PACKDEE_SYSTEM_REVIEW_20270102.md stages 1–61. No new production acceptance is asserted.
 
 Legend: P = previous verified Production checkpoint; D = substantial local Dev or read-only provider evidence, final actual workflow acceptance pending; B = material provider/device/access dependency remains. D does not imply all subcriteria have passed.
 
@@ -39,9 +39,9 @@ Legend: P = previous verified Production checkpoint; D = substantial local Dev o
 | 8.3 Costs and fees | B | Actual 923k freight source and destination/receiver example; separate return/forward payer/fees not proven; positive ads VAT/FX incomplete. |
 | 8.4 Close/export | D | Stage57 actual Dev day close269k and closed-day guard; CSV API 200 with exact mixed/currency/ICT reconciliation in PostgreSQL. Downloaded file visual not independently verified. Production bank/close and supplier evidence pending. |
 | 9.1 Phone/history | D | Actual local normalized phones, exact history, no automatic merge, workspace/currency scope (43–44); linked carrier history end to end remaining. |
-| 9.2 Customer lifecycle | D | Local history/paid redaction/public checkout; real repeat/return/lifetime correctness and consent default workflow. |
+| 9.2 Customer lifecycle | D | Stage61 actual Dev repeat cohort and paired products scope: 7 completed baskets, repeat1, prior0, 2 COD exceptions; excluded external and merchant-funded. Real receipt-backed lifetime value/consent evidence remains. |
 | 9.3 Follow-up | B | Stage58 actual Dev six-way follow-up queue matches dashboard; 3/5/7 from true origin receipt, awaiting branch and stale separate; copied only verified current notice, no send. Stage59 actual staff bell/menu and queue matched 2; separate workspace 0; warehouse scoped DB regression. Real authorized customer reminder and actual provider trigger validation outstanding. |
-| 9.4 Segments/privacy | D | Local customer insights and role-scoped data; actual segment counts, suppression/consent and cross-sell validation remaining. |
+| 9.4 Segments/privacy | D | Stage61 actual Dev segment/pairs and prior external exclusion, no cross-tenant or automatic promotions. Actual customer consent and live cross-sell validation remaining. |
 | 10.1 Role/isolation | D | Actual Dev Sales Chat role independent from Pages, no real role grants; cashier warehouse and account isolation, direct 403; verify actual roles after release. |
 | 10.2 Staff operations | D | Local packing, order draft/handoff, exact earned commission versus forecast (49,53); actual payment and employee workflow needed. |
 | 10.3 Audit | D | Local order, stock, receipt, team role, reservation audit evidence; check role/automation and all actions on current candidate. |

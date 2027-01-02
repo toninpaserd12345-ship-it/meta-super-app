@@ -119,7 +119,7 @@ func stockInsightSnapshot(g *gorm.DB, a, from, through string, targetDays int) (
 		WarehouseID, ProductID, Color, Size, FulfillmentStatus string
 		Units                                                  int64
 	}
-	if e = g.Table("order_item_models i").Joins("JOIN order_models o ON o.id=i.order_id").Where("o.account_id=? AND ((o.fulfillment_status='delivered' AND o.payment_status<>'refunded' AND COALESCE(o.origin,'')<>'carrier_import' AND o.external_imported_at IS NULL AND o.created_at>=? AND o.created_at<?) OR (o.fulfillment_status IN ('pending','confirmed') AND o.request_key IS NOT NULL))", a, st, end).Select("o.warehouse_id,i.product_id,i.color,i.size,o.fulfillment_status,SUM(i.quantity) AS units").Group("o.warehouse_id,i.product_id,i.color,i.size,o.fulfillment_status").Scan(&movements).Error; e != nil {
+	if e = g.Table("order_item_models i").Joins("JOIN order_models o ON o.id=i.order_id").Where("o.account_id=? AND ((o.fulfillment_status='delivered' AND o.payment_status<>'refunded' AND COALESCE(o.origin,'')<>'carrier_import' AND o.external_imported_at IS NULL AND COALESCE(o.cod_merchant_advance_lak,0)=0 AND o.created_at>=? AND o.created_at<?) OR (o.fulfillment_status IN ('pending','confirmed') AND o.request_key IS NOT NULL))", a, st, end).Select("o.warehouse_id,i.product_id,i.color,i.size,o.fulfillment_status,SUM(i.quantity) AS units").Group("o.warehouse_id,i.product_id,i.color,i.size,o.fulfillment_status").Scan(&movements).Error; e != nil {
 		return out, e
 	}
 	allocated, sold := map[k]int64{}, map[k]int64{}
