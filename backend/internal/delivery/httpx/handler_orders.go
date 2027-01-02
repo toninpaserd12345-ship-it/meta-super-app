@@ -453,6 +453,9 @@ func (h *Handler) closeCashDay(c fiber.Ctx) error {
 	if len(c.Body()) > 4096 || c.Bind().JSON(&input) != nil {
 		return c.SendStatus(400)
 	}
+	if len(input.Date) != 7 {
+		return fail(c, 400, "monthly_close_required", "Select a completed calendar month (YYYY-MM).")
+	}
 	result, e := h.Orders.CloseCashDay(c.Context(), c.Locals("accountID").(string), userID(c), input)
 	if errors.Is(e, usecase.ErrMoneyEvidence) {
 		return c.SendStatus(400)

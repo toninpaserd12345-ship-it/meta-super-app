@@ -16,7 +16,7 @@ import (
 	"gorm.io/gorm"
 )
 
-var ErrClosedCashDate = errors.New("cash date is closed; record an auditable current-date correction")
+var ErrClosedCashDate = errors.New("cash date or month is closed; record an auditable current-date correction")
 
 type CloseDayInput struct {
 	Date      string `json:"date"`
@@ -32,8 +32,11 @@ type CashCloseResult struct {
 }
 
 func openCashDate(tx *gorm.DB, a, date string) error {
+	if len(date) != 10 {
+		return ErrMoneyEvidence
+	}
 	var count int64
-	if e := tx.Model(&db.CashDayClose{}).Where("account_id=? AND business_date=?", a, date).Count(&count).Error; e != nil {
+	if e := tx.Model(&db.CashDayClose{}).Where("account_id=? AND business_date IN ?", a, []string{date, date[:7]}).Count(&count).Error; e != nil {
 		return e
 	}
 	if count > 0 {
@@ -41,14 +44,31 @@ func openCashDate(tx *gorm.DB, a, date string) error {
 	}
 	return nil
 }
+
+// cashClosePeriod accepts legacy daily keys and full calendar months, in ICT.
+// The current month cannot be closed before all its dates have elapsed.
+func cashClosePeriod(key string, now time.Time) (string, string, error) {
+	zone := time.FixedZone("ICT", 7*3600)
+	if len(key) == 7 {
+		start, err := time.ParseInLocation("2006-01", key, zone)
+		if err != nil || start.Format("2006-01") != key || start.AddDate(0, 1, 0).After(now.In(zone)) {
+			return "", "", ErrMoneyEvidence
+		}
+		return start.Format(time.DateOnly), start.AddDate(0, 1, -1).Format(time.DateOnly), nil
+	}
+	day, err := time.ParseInLocation(time.DateOnly, key, zone)
+	if err != nil || day.Format(time.DateOnly) != key || day.After(now.In(zone)) {
+		return "", "", ErrMoneyEvidence
+	}
+	return key, key, nil
+}
 func (u *Orders) CloseCashDay(ctx context.Context, a, actor string, in CloseDayInput) (CashCloseResult, error) {
 	out := CashCloseResult{}
 	if !in.Confirmed || actor == "" || len(in.Note) > 500 {
 		return out, ErrMoneyEvidence
 	}
-	zone := time.FixedZone("ICT", 7*3600)
-	day, e := time.ParseInLocation(time.DateOnly, in.Date, zone)
-	if e != nil || day.After(time.Now().In(zone)) {
+	from, through, e := cashClosePeriod(in.Date, time.Now())
+	if e != nil {
 		return out, ErrMoneyEvidence
 	}
 	e = u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -66,8 +86,13 @@ func (u *Orders) CloseCashDay(ctx context.Context, a, actor string, in CloseDayI
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
+		if len(in.Date) == 10 {
+			if err := openCashDate(tx, a, in.Date); err != nil {
+				return err
+			}
+		}
 		service := &Orders{db: tx}
-		view, e := service.CashOverview(ctx, a, in.Date, in.Date)
+		view, e := service.CashOverview(ctx, a, from, through)
 		if e != nil {
 			return e
 		}
@@ -88,7 +113,7 @@ func (u *Orders) CloseCashDay(ctx context.Context, a, actor string, in CloseDayI
 func (u *Orders) ListCashCloses(ctx context.Context, a string) ([]CashCloseResult, error) {
 	result := []CashCloseResult{}
 	var list []db.CashDayClose
-	if e := u.db.WithContext(ctx).Where("account_id=?", a).Order("business_date DESC").Limit(100).Find(&list).Error; e != nil {
+	if e := u.db.WithContext(ctx).Where("account_id=?", a).Order("business_date DESC").Find(&list).Error; e != nil {
 		return result, e
 	}
 	for _, row := range list {

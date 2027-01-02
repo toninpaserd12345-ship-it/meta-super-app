@@ -56,3 +56,15 @@ export function dashboardPreset(query:{from?:unknown;through?:unknown;preset?:un
  if(matches.includes(query.preset as DashboardPreset))return query.preset as DashboardPreset
  return matches.includes('month')?'month':matches[0]||'custom'
 }
+
+export function completedMonthPeriod(month:unknown,today:string){
+ if(typeof month!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||month>=today.slice(0,7))return null
+ const from=month+'-01'
+ if(businessDateKey(from)!==from)return null
+ const end=new Date(from+'T00:00:00Z');end.setUTCMonth(end.getUTCMonth()+1);end.setUTCDate(0)
+ return {from,through:end.toISOString().slice(0,10)}
+}
+export function previousBusinessMonth(today:string){
+ const day=new Date(today.slice(0,7)+'-01T00:00:00Z');day.setUTCDate(0);return day.toISOString().slice(0,7)
+}
+export function cashPeriodContains(key:string,date:string){return key.length===7?date.startsWith(key+'-'):key===date}

@@ -2,7 +2,7 @@ package database
 
 import "time"
 
-// Closed-day evidence is a snapshot of recorded cash, not a bank statement or
+// Closed-period evidence (YYYY-MM for months; YYYY-MM-DD for legacy days) is a snapshot of recorded cash, not a bank statement or
 // profit and loss account. Later corrections remain separate auditable entries.
 type CashDayClose struct {
 	AccountID    string    `gorm:"type:uuid;primaryKey" json:"-"`
