@@ -49,9 +49,9 @@ for(const state of ['pending','attempted','needs_review','sent','window_closed',
 }
 assert.match(customerNotice('attempted').hint.en,/before sending again/)
 assert.match(customerNotice('needs_review').hint.en,/before sending again/)
-const verified={carrierSyncState:'synced',deliveryCourier:'Anousith Express',deliveryTracking:'1234567890123',carrierBillUrl:'https://app.anousith.express/landing/search_tracking/bill_share?tacking_number=1234567890123'}
+const verified={carrierRegistryVerified:true,carrierSyncState:'synced',deliveryCourier:'Anousith Express',deliveryTracking:'1234567890123',carrierBillUrl:'https://app.anousith.express/landing/search_tracking/bill_share?tacking_number=1234567890123'}
 assert.equal(officialNoticeBill(verified),verified.carrierBillUrl)
-for(const patch of [{carrierSyncState:'accepted'},{carrierBillUrl:'https://example.org'},{deliveryTracking:'1234567890124'},{deliveryCourier:'Other'},{carrierBillUrl:verified.carrierBillUrl+'&unexpected=1'}])assert.equal(officialNoticeBill({...verified,...patch}),'')
+for(const patch of [{carrierRegistryVerified:false},{carrierSyncState:'accepted'},{carrierBillUrl:'https://example.org'},{deliveryTracking:'1234567890124'},{deliveryCourier:'Other'},{carrierBillUrl:verified.carrierBillUrl+'&unexpected=1'}])assert.equal(officialNoticeBill({...verified,...patch}),'')
 assert.match(source,/data-testid="bill-notice-status"/)
 console.log('PASS customer notice status localization, no false success, official carrier link only')
 const billExports={}

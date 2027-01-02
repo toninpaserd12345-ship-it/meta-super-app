@@ -1,13 +1,13 @@
-# Packdee release readiness — 2027-01-02 13:58 ICT
+# Packdee release readiness — 2027-01-02 14:06 ICT
 
-**Current candidate:** app candidate through Stage65, procurement commit 264d17c and encrypted restore/backup guard d665ef7; local branch, not deployed. Exact full app gate 52/52 (Stage65), separate Stage 54 shell/isolated CMS recovery passed. Production remains FE 20753d8 / BE a4cb46c. **10 of 48 original production acceptance checks were previously verified; 38 remain open.** The gate is not the acceptance count. This matrix consolidates actual evidence and remaining scope rather than treating repeated bug fixes as new acceptance checkpoints. Source: OWNER_RELEASE_CHECKLIST.md, OWNER_LOCAL_QA.md, PACKDEE_SYSTEM_REVIEW_20270102.md stages 1–65. No new production acceptance is asserted.
+**Current candidate:** app candidate through Stage66, procurement commit 264d17c and encrypted restore/backup guard d665ef7; local branch, not deployed. Exact full app gate 52/52 (Stage66), separate Stage 54 shell/isolated CMS recovery passed. Production remains FE 20753d8 / BE a4cb46c. **10 of 48 original production acceptance checks were previously verified; 38 remain open.** The gate is not the acceptance count. This matrix consolidates actual evidence and remaining scope rather than treating repeated bug fixes as new acceptance checkpoints. Source: OWNER_RELEASE_CHECKLIST.md, OWNER_LOCAL_QA.md, PACKDEE_SYSTEM_REVIEW_20270102.md stages 1–66. No new production acceptance is asserted.
 
 Legend: P = previous verified Production checkpoint; D = substantial local Dev or read-only provider evidence, final actual workflow acceptance pending; B = material provider/device/access dependency remains. D does not imply all subcriteria have passed.
 
 | Check | State | Verified evidence and next acceptance |
 |---|---|---|
 | 1.1 Owner overview | D | Stages 1–2,15,17,39–42: actual local revenue/cash/forecast/cost and incomplete evidence. Stage64 actual Dev own cohort8/drilldown8, forecast839k, receipt419k unchanged, COD110k; real period/account/warehouse after release. |
-| 1.2 Work priorities | D | Stages 1–2,15,24–26: owner priorities, drilldowns, packing and chat navigation tested. Verify all real exception queues with source timestamps. Stage63 actual verified registry status counts and missing/LOCKED review; Stage64 fixed external forecast and exact drilldown; Stage65 low-stock view aligned with active held stock and full preview-count distinction. |
+| 1.2 Work priorities | D | Stages 1–2,15,24–26: owner priorities, drilldowns, packing and chat navigation tested. Verify all real exception queues with source timestamps. Stage63 actual verified registry status counts and missing/LOCKED review; Stage64 fixed external forecast and exact drilldown; Stage65 low-stock view aligned with active held stock and full preview-count distinction; Stage66 exact verified carrier status drilldowns and actual All Orders navigation corrected. |
 | 1.3 Capital/cash/payables | D | Local procurement and cash reconciliation, working capital projection. Real bank, outstanding COD and complete payables reconciliation remain. |
 | 1.4 Responsive overview | P | Previously verified actual desktop/mobile browser; latest candidate same workflow recheck after release, physical device separate. |
 | 2.1 Multi-account spend | B | Actual selected account verified zero only for specific period; account coverage, native currency and VAT/FX state explicit (14,35–39). Need positive real provider spend/invoice account reconciliation. |
@@ -32,7 +32,7 @@ Legend: P = previous verified Production checkpoint; D = substantial local Dev o
 | 6.4 Replenishment | D | Stage60 actual Dev on hand3/held2/sellable1, 14→37-day reorder2→4; expired holds, inactive, refunded and external exclusions DB-tested. Real velocity and supplier quotes pending. |
 | 7.1 Real booking | P | Authorized prior Anousith shipment only; no repeat. |
 | 7.2 Official bill/status | P | Actual official bill and fee and waiting-branch state previously checked. |
-| 7.3 External history/linking | D | Actual 2,030 records observed; exact local linking, cutoff, split/rekey and label allocation tests (41,51). Real linked/replacement/adopt effects pending. |
+| 7.3 External history/linking | D | Actual 2,030 records observed; exact local linking, cutoff, split/rekey and label allocation tests (41,51); Stage66 actual dashboard drilldown registry and blocked orphan official tracking. Real linked/replacement/adopt effects pending. |
 | 7.4 Return/other carriers | B | Manual couriers and actual Anousith return observation; verified separate return/forward fee, real additional carrier integration and contract absent. |
 | 8.1 Actual receipts | D | Local cash/transfer/refund/partial COD and explicit unpaid; owner confirms old PDF download. Production settlement reconciliation pending. |
 | 8.2 Remittance/bank | B | Actual 26 statements; provider minute-grouped transfer evidence, local allocation and bank-inclusive ledger. Actual bank statement/remittance batch contract and partial matching remain. |

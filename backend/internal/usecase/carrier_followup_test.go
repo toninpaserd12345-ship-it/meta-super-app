@@ -177,3 +177,37 @@ func TestCarrierFollowupCountsDB(t *testing.T) {
 	}
 
 }
+
+func TestCarrierRegistryClassification(t *testing.T) {
+	o := testCarrierOrder(uuid.NewString())
+	o.CarrierSyncState = "synced"
+	o.CarrierMerchant = "123"
+	o.CarrierParcelID = "45"
+	o.DeliveryTracking = "8260000000011"
+	l := db.AnousithShipment{AccountID: o.AccountID, OrderID: o.ID, Merchant: o.CarrierMerchant, Tracking: o.DeliveryTracking}
+	for _, tc := range []struct{ status, fulfillment, want string }{{"REQUESTED", "confirmed", "awaiting"}, {"LOCKED", "confirmed", "review"}, {"ORIGIN_BRANCH_RECEIVED_FORWARD", "shipping", "origin"}, {"TRANSIT_TO_DEST_BRANCH", "shipping", "transit"}, {"DEST_BRANCH_RECEIVED_FORWARD", "shipping", "destination"}, {"COMPLETED", "delivered", "delivered"}, {"COMPLETED", "returned", "returning"}, {"TRANSIT_TO_ORIGIN_BRANCH", "shipping", "returning"}} {
+		o.CarrierTrackingStatus = tc.status
+		o.FulfillmentStatus = tc.fulfillment
+		l.CarrierStatus = tc.status
+		v, k := classifyCarrierRegistry(o, l, true)
+		if !v || k != tc.want {
+			t.Fatal(tc, v, k)
+		}
+		v, k = classifyCarrierRegistry(o, l, false)
+		if v || k != "review" {
+			t.Fatal("missing", v, k)
+		}
+		foreign := l
+		foreign.AccountID = uuid.NewString()
+		v, k = classifyCarrierRegistry(o, foreign, true)
+		if v || k != "review" {
+			t.Fatal("foreign", v, k)
+		}
+		mismatch := l
+		mismatch.CarrierStatus = "BAD"
+		v, k = classifyCarrierRegistry(o, mismatch, true)
+		if v || k != "review" {
+			t.Fatal("different status", v, k)
+		}
+	}
+}

@@ -13,8 +13,8 @@ const unknown:Notice={label:{lo:'ບໍ່ຮູ້ສະຖານະການ�
 export function customerNotice(state?:string):Notice {
   return state && Object.hasOwn(states,state) ? states[state]! : unknown
 }
-export function officialNoticeBill(order:{carrierSyncState?:string;deliveryTracking?:string;deliveryCourier?:string;carrierBillUrl?:string}):string {
-  if(order.carrierSyncState!=='synced'||order.deliveryCourier!=='Anousith Express'||!/^\d{8,30}$/.test(order.deliveryTracking||''))return ''
+export function officialNoticeBill(order:{carrierSyncState?:string;deliveryTracking?:string;deliveryCourier?:string;carrierBillUrl?:string;carrierRegistryVerified?:boolean}):string {
+  if(order.carrierRegistryVerified!==true||order.carrierSyncState!=='synced'||order.deliveryCourier!=='Anousith Express'||!/^\d{8,30}$/.test(order.deliveryTracking||''))return ''
   const expected='https://app.anousith.express/landing/search_tracking/bill_share?tacking_number='+order.deliveryTracking
   return order.carrierBillUrl===expected?expected:''
 }

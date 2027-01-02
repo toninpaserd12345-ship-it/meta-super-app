@@ -47,9 +47,9 @@ console.log('PASS shared packing payment evidence in list and receipt detail')
 
 const trackingIdentitySource=ordersPage.slice(ordersPage.indexOf('function verifiedAnousithNumber('),ordersPage.indexOf('function orderBillDescription('))
 const trackingIdentity=Function('supportsAutomaticShipping','validCarrierTracking',ts.transpile(trackingIdentitySource)+';return verifiedAnousithNumber')(c=>c==='Anousith Express',v=>typeof v==='string'&&/^\d{8,30}$/.test(v))
-const baseTracking={deliveryCourier:'Anousith Express',orderNumber:'QA-BILL-2',carrierSyncState:'synced',deliveryTracking:'8260000000002'}
+const baseTracking={deliveryCourier:'Anousith Express',orderNumber:'QA-BILL-2',carrierRegistryVerified:true,carrierSyncState:'synced',deliveryTracking:'8260000000002'}
 assert.equal(trackingIdentity(baseTracking),'8260000000002')
-for(const patch of [{carrierSyncState:''},{carrierSyncState:'accepted'},{deliveryTracking:'່່ິີຕ'},{deliveryTracking:'123'},{deliveryCourier:'HAL Logistics'}])assert.equal(trackingIdentity({...baseTracking,...patch}),'')
+for(const patch of [{carrierRegistryVerified:false},{carrierRegistryVerified:undefined},{carrierSyncState:''},{carrierSyncState:'accepted'},{deliveryTracking:'່່ິີຕ'},{deliveryTracking:'123'},{deliveryCourier:'HAL Logistics'}])assert.equal(trackingIdentity({...baseTracking,...patch}),'')
 assert.match(ordersPage,/data-testid="primary-carrier-number"/)
 assert.match(ordersPage,/Packdee · {{selectedOrder.orderNumber}}/)
 assert.match(ordersPage,/!validCarrierTracking\(statusForm.deliveryTracking.trim\(\)\)/)

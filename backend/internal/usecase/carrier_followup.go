@@ -76,10 +76,41 @@ func carrierFollowup(o db.OrderModel, link db.AnousithShipment, now time.Time) *
 	return &db.CarrierFollowup{Kind: kind, Days: days, Since: since}
 }
 
+// Same exclusive saved-status buckets as owner dashboard. Unknown statuses
+// are review tasks; a matching link can still identify the official parcel.
+func classifyCarrierRegistry(o db.OrderModel, link db.AnousithShipment, ok bool) (bool, string) {
+	if o.DeliveryCourier != "Anousith Express" || o.CarrierSyncState != "synced" {
+		return false, ""
+	}
+	verified := ok && o.CarrierMerchant != "" && o.CarrierParcelID != "" && numericHistoryTracking.MatchString(o.DeliveryTracking) && link.AccountID == o.AccountID && link.OrderID == o.ID && link.Merchant == o.CarrierMerchant && link.Tracking == o.DeliveryTracking && link.CarrierStatus == o.CarrierTrackingStatus
+	if !verified {
+		return false, "review"
+	}
+	switch o.CarrierTrackingStatus {
+	case "REQUESTED":
+		return true, "awaiting"
+	case "ORIGIN_BRANCH_RECEIVED_FORWARD":
+		return true, "origin"
+	case "TRANSIT_TO_DEST_BRANCH":
+		return true, "transit"
+	case "DEST_BRANCH_RECEIVED_FORWARD":
+		return true, "destination"
+	case "COMPLETED":
+		if o.FulfillmentStatus == "returned" {
+			return true, "returning"
+		}
+		return true, "delivered"
+	case "DEST_BRANCH_RECEIVED_BACKWARD", "TRANSIT_TO_ORIGIN_BRANCH", "ORIGIN_BRANCH_RECEIVED_BACKWARD", "RETURN_COMPLETED":
+		return true, "returning"
+	default:
+		return true, "review"
+	}
+}
+
 func attachCarrierFollowups(g *gorm.DB, account string, orders []db.OrderModel, now time.Time) error {
 	ids := make([]string, 0)
 	for _, o := range orders {
-		if eligibleCarrierFollowup(o) {
+		if o.DeliveryCourier == "Anousith Express" && o.CarrierSyncState == "synced" {
 			ids = append(ids, o.ID)
 		}
 	}
@@ -97,7 +128,13 @@ func attachCarrierFollowups(g *gorm.DB, account string, orders []db.OrderModel, 
 		}
 	}
 	for i := range orders {
-		if l, ok := links[orders[i].ID]; ok {
+		l, ok := links[orders[i].ID]
+		verified, state := classifyCarrierRegistry(orders[i], l, ok)
+		if state != "" {
+			orders[i].CarrierRegistryVerified = &verified
+			orders[i].CarrierRegistryState = state
+		}
+		if ok {
 			orders[i].CarrierFollowup = carrierFollowup(orders[i], l, now)
 		}
 	}

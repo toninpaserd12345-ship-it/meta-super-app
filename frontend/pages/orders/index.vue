@@ -82,11 +82,14 @@ const orderPaymentFilter = ref('all')
 const searchQuery = ref('')
 const billRoute=useRoute(),billRouter=useRouter()
 const reportMode=computed(()=>billRoute.query.report==='1')
+const registryLabels={awaiting:{lo:'ລໍສາຂາຮັບ',th:'รอสาขารับ',en:'Awaiting branch'},origin:{lo:'ຕົ້ນທາງຮັບແລ້ວ',th:'ต้นทางรับแล้ว',en:'Origin accepted'},transit:{lo:'ກຳລັງຂົນສົ່ງ',th:'กำลังขนส่ง',en:'In transit'},destination:{lo:'ຮອດປາຍທາງ',th:'ถึงปลายทาง',en:'At destination'},delivered:{lo:'ສົ່ງສຳເລັດ',th:'ส่งสำเร็จ',en:'Delivered'},returning:{lo:'ຕີກັບ',th:'ตีกลับ',en:'Returns'},review:{lo:'ກວດສອບ Sync',th:'ตรวจสอบซิงก์',en:'Verify sync'}}
+const registryFilter=computed(()=>typeof billRoute.query.registry==='string'&&['awaiting','origin','transit','destination','delivered','returning','review'].includes(billRoute.query.registry)?billRoute.query.registry:'')
 const reportScope=computed(()=>reportMode.value?parseOwnerOrderScope(billRoute.query,businessDateKey()):null)
 const overdueScope=computed(()=>billRoute.query.work==='overdue'?parseOpenOrderScope(billRoute.query):{before:Date.now()-3*86400000,warehouse:''})
+function clearRegistryScope(){const query={...billRoute.query};delete query.registry;query.work='all';void billRouter.replace({path:billRoute.path,query})}
 function clearReportScope(){
  const query={...billRoute.query}
- for(const key of ['report','from','through','currency','channel','warehouse','work','before'])delete query[key]
+ for(const key of ['report','from','through','currency','channel','warehouse','work','before','registry'])delete query[key]
  void billRouter.replace({path:billRoute.path,query})
 }
 const billView=computed<'orders'|'bills'>({
@@ -412,12 +415,12 @@ const waybillOrder = ref<Order | null>(null)
 function printableOrder(order: Order) {
   return order.origin!=='pos' && !!order.deliveryCourier && order.deliveryCourier!=='Store Pickup' &&
     ['pending','confirmed','shipping'].includes(order.fulfillmentStatus) &&
-    (!requiresAnousithTracking(order.deliveryCourier) || (order.carrierSyncState==='synced' && validCarrierTracking(order.deliveryTracking)))
+    (!requiresAnousithTracking(order.deliveryCourier) || (order.carrierRegistryVerified===true &&order.carrierSyncState==='synced' && validCarrierTracking(order.deliveryTracking)))
 }
 function orderLabel(order: Order, useCurrentSender=false): ParcelLabel {
   if(!printableOrder(order))throw new Error('Unverified or unavailable shipping label')
   if(!useCurrentSender)initSenderInfo(order)
-  const verified=requiresAnousithTracking(order.deliveryCourier)&&order.carrierSyncState==='synced'&&validCarrierTracking(order.deliveryTracking)
+  const verified=requiresAnousithTracking(order.deliveryCourier)&&order.carrierRegistryVerified===true&&order.carrierSyncState==='synced'&&validCarrierTracking(order.deliveryTracking)
   const evidence=orderReceiptEvidence(order,supportsAutomaticShipping(order.deliveryCourier))
   const cod=order.isCod===true&&order.paymentStatus==='unpaid'&&!evidence.settled
     ? evidence.cod===null?'ກວດຍອດ COD / Verify COD':formatMoney(evidence.cod,order.currency)
@@ -496,12 +499,12 @@ watch(() => orderForm.paymentMethod, (method) => {
 
 // Metrics
 const route=useRoute()
-watch(()=>[route.query.report,route.query.from,route.query.through,route.query.currency,route.query.channel,route.query.warehouse,route.query.work,route.query.before,route.query.followup],(_,prior)=>{
- const work=['packing','packed','handedOff','overdue'].includes(String(route.query.work||''))
- const wasScoped=!!prior&&(prior[0]==='1'||['packing','packed','handedOff','overdue'].includes(String(prior[6]||''))||prior[8]==='1')
- if(!reportMode.value&&!work&&!wasScoped&&route.query.followup!=='1')return
- activeTab.value=reportMode.value?'all':work?String(route.query.work):route.query.followup==='1'?'followup':'packing'
- dispatchFilter.value=reportMode.value||work||route.query.followup==='1'?'':businessDateKey();searchQuery.value='';selectedWarehouseFilter.value='all';orderPaymentFilter.value='all';orderChannelFilter.value='all';orderPageFilter.value='all';orderCarrierFilter.value='all';orderOriginFilter.value='all';advancedFilters.value=false
+watch(()=>[route.query.report,route.query.from,route.query.through,route.query.currency,route.query.channel,route.query.warehouse,route.query.work,route.query.before,route.query.followup,route.query.registry],(_,prior)=>{
+ const work=['packing','packed','handedOff','overdue','all'].includes(String(route.query.work||''))
+ const wasScoped=!!prior&&(prior[0]==='1'||['packing','packed','handedOff','overdue','all'].includes(String(prior[6]||''))||prior[8]==='1'||!!prior[9])
+ if(!reportMode.value&&!work&&!wasScoped&&route.query.followup!=='1'&&!registryFilter.value)return
+ activeTab.value=reportMode.value||registryFilter.value?'all':work?String(route.query.work):route.query.followup==='1'?'followup':'packing'
+ dispatchFilter.value=reportMode.value||registryFilter.value||work||route.query.followup==='1'?'':businessDateKey();searchQuery.value='';selectedWarehouseFilter.value='all';orderPaymentFilter.value='all';orderChannelFilter.value='all';orderPageFilter.value='all';orderCarrierFilter.value='all';orderOriginFilter.value='all';advancedFilters.value=false
 },{immediate:true})
 watch(()=>route.query.origin,value=>{orderOriginFilter.value=typeof value==='string'&&['manual','pos','live_chat','customer_checkout','carrier_import','unknown'].includes(value)?value:'all'},{immediate:true})
 watch(()=>route.query.carrier,value=>{orderCarrierFilter.value=typeof value==='string'&&(['manual','none',...shippingChoices.map(x=>x.value)].includes(value)||orders.value.some(o=>o.deliveryCourier===value))?value:'all'},{immediate:true})
@@ -513,9 +516,10 @@ const carrierOptions=computed(()=>[
 ])
 const carrierMatches=(o:Order)=>orderCarrierFilter.value==='all'||orderCarrierFilter.value==='none'&&!o.deliveryCourier||orderCarrierFilter.value==='manual'&&!!o.deliveryCourier&&o.deliveryCourier!=='Store Pickup'&&!supportsAutomaticShipping(o.deliveryCourier)||orderCarrierFilter.value===o.deliveryCourier
 function verifiedAnousithNumber(o:Order){
- return supportsAutomaticShipping(o.deliveryCourier)&&o.carrierSyncState==='synced'&&validCarrierTracking(o.deliveryTracking)?o.deliveryTracking:''
+ return supportsAutomaticShipping(o.deliveryCourier)&&o.carrierRegistryVerified===true&&o.carrierSyncState==='synced'&&validCarrierTracking(o.deliveryTracking)?o.deliveryTracking:''
 }
 function orderBillDescription(o:Order){
+ if(o.carrierRegistryVerified===false)return l({lo:'ກວດສອບ Sync ບິນຂົນສົ່ງ',th:'ตรวจสอบซิงก์บิลขนส่ง',en:'Verify carrier registry'})
  if(o.deliveryCourier==='Store Pickup')return l({lo:'ຮັບເອງ · ບໍ່ມີບິນຂົນສົ່ງ',th:'รับเอง · ไม่มีบิลขนส่ง',en:'Store pickup · no carrier bill'})
  if(!o.deliveryCourier)return l({lo:'ຍັງບໍ່ເລືອກຂົນສົ່ງ',th:'ยังไม่เลือกขนส่ง',en:'No carrier selected'})
  if(!supportsAutomaticShipping(o.deliveryCourier))return o.deliveryCourier+' · Manual'
@@ -592,6 +596,7 @@ function packingDisplay(o:Order){
  return lane?l(packingLabels[lane]):visibleFulfillment(o)
 }
 function visibleFulfillment(o:Order){
+ if(o.carrierRegistryState==='review')return l({lo:'ກວດສອບ Sync',th:'ตรวจสอบซิงก์',en:'Verify carrier sync'})
  if(o.fulfillmentStatus==='cancelled')return statusNames.value.cancelled
  if(o.fulfillmentStatus==='delivered'){
   if(o.origin==='pos')return l({lo:'ມອບສິນຄ້າແລ້ວ',th:'ส่งมอบสินค้าแล้ว',en:'Counter sale fulfilled'})
@@ -685,6 +690,7 @@ onMounted(()=>{followupTimer=setInterval(()=>{if(activeTab.value==='followup'&&d
 onBeforeUnmount(()=>{if(followupTimer)clearInterval(followupTimer)})
 watch(()=>route.query.followup,value=>{if(value==='1'){if(billView.value==='bills')billView.value='orders';activeTab.value='followup';searchQuery.value='';selectedWarehouseFilter.value='all';orderCarrierFilter.value='all';orderOriginFilter.value='all';orderChannelFilter.value='all';orderPageFilter.value='all';orderPaymentFilter.value='all'}},{immediate:true})
 function matchesOrderView(order:Order,tab:string):boolean {
+    if(registryFilter.value&&order.carrierRegistryState!==registryFilter.value)return false
     if(reportMode.value&&(!reportScope.value||!matchesOwnerOrderScope(order,reportScope.value)))return false
     if(tab==='followup'&&!order.carrierFollowup)return false
     if(tab==='overdue'&&(!overdueScope.value||!matchesOpenOrderScope(order,overdueScope.value)))return false
@@ -1053,6 +1059,7 @@ async function syncAnousith(){
       carrierNotice.value=(['TRANSIT_TO_ORIGIN_BRANCH','DEST_BRANCH_RECEIVED_BACKWARD'].includes(result.status)?'Return in transit · ':'Saved · ')+result.status
     }
     await refresh()
+    if(workspace===activeAccount.value?.id&&shipmentOrder.value?.id===id)shipmentOrder.value=orders.value.find(o=>o.id===id)||shipmentOrder.value
   }catch(e:any){
     if(e.statusCode===422)await checkCarrier()
     const problem=describeAnousithError(e)
@@ -1203,6 +1210,7 @@ async function saveStatusUpdate() {
     <button type="button" data-testid="cod-followup-toggle" class="followup-toggle" :aria-pressed="activeTab==='followup'" @click="activeTab=activeTab==='followup'?'handedOff':'followup'"><v-icon icon="mdi-clock-alert-outline" size="19"/> {{followupFilterLabel}} · {{followupCount}}</button>
     <p v-if="activeTab==='followup'" class="followup-hint">{{l({lo:'3/5/7 ມື້ນັບຈາກສາຂາຮັບຈິງ. ບິນລໍສາຂາຮັບ ແລະ ຂໍ້ມູນບໍ່ໃໝ່ ແຍກໄວ້ກວດສອບ.',th:'3/5/7 วันนับจากสาขารับจริง บิลรอสาขารับหรือข้อมูลไม่ล่าสุดแยกไว้ตรวจสอบ',en:'3/5/7 days from origin acceptance. Unaccepted or stale parcels are separate review tasks.'})}}</p>
     <div v-if="activeTab==='overdue'" class="report-scope" data-testid="owner-overdue-scope"><div><strong>{{l({lo:'ອໍເດີເປີດເກີນ 3 ມື້',th:'ออเดอร์เปิดเกิน 3 วัน',en:'Open orders over 3 days'})}}</strong><small v-if="overdueScope">{{formatBusinessDateTime(new Date(overdueScope.before))}}<template v-if="overdueScope.warehouse"> · {{warehouses.find(w=>w.id===overdueScope?.warehouse)?.name||l({lo:'ສາງທີ່ເລືອກ',th:'คลังที่เลือก',en:'Selected warehouse'})}}</template></small><small v-else role="alert">{{l({lo:'ຊ່ວງລາຍງານບໍ່ຖືກຕ້ອງ',th:'ช่วงรายงานไม่ถูกต้อง',en:'Invalid cutoff'})}}</small></div><button type="button" @click="clearReportScope();activeTab='all'">{{l({lo:'ທຸກອໍເດີ',th:'ทุกออเดอร์',en:'All orders'})}}</button></div>
+    <div v-if="registryFilter" class="report-scope"><div><strong>{{l({lo:"ບິນຂົນສົ່ງຕາມ Dashboard",th:"บิลขนส่งตามแดชบอร์ด",en:"Carrier dashboard orders"})}}</strong><small>{{l(registryLabels[registryFilter as keyof typeof registryLabels])}}</small></div><button type="button" @click="clearRegistryScope">{{l({lo:"ທຸກອໍເດີ",th:"ทุกออเดอร์",en:"All orders"})}}</button></div>
     <div v-if="reportMode" class="report-scope" data-testid="owner-report-scope">
       <div v-if="reportScope"><strong>{{l({lo:'ອໍເດີຕາມລາຍງານ',th:'ออเดอร์ตามรายงาน',en:'Report orders'})}}</strong><small>{{reportScope.from}} – {{reportScope.through}} · {{reportScope.currency}}<template v-if="reportScope.channel"> · {{reportScope.channel==='unknown'?l({lo:'ອື່ນໆ',th:'อื่นๆ',en:'Other'}):reportScope.channel}}</template><template v-if="reportScope.warehouse"> · {{warehouses.find(w=>w.id===reportScope?.warehouse)?.name||l({lo:'ສາງທີ່ເລືອກ',th:'คลังที่เลือก',en:'Selected warehouse'})}}</template></small></div>
       <strong v-else role="alert">{{l({lo:'ຊ່ວງລາຍງານບໍ່ຖືກຕ້ອງ',th:'ช่วงรายงานไม่ถูกต้อง',en:'Invalid report period'})}}</strong>
@@ -1252,9 +1260,9 @@ async function saveStatusUpdate() {
         <div class="queue-shipping">
           <v-icon icon="mdi-truck-outline" size="20" aria-hidden="true"/>
           <div><strong>{{order.deliveryCourier==='Store Pickup'?l({lo:'ຮັບເອງທີ່ຮ້ານ',th:'รับเองที่ร้าน',en:'Store pickup'}):order.deliveryCourier||l({lo:'ຍັງບໍ່ເລືອກຂົນສົ່ງ',th:'ยังไม่เลือกขนส่ง',en:'No carrier selected'})}}</strong><small v-if="order.carrierCurrentBranch||order.branchName">{{order.carrierCurrentBranch||order.branchName}}</small><small v-else-if="order.customerAddress">{{order.customerAddress}}</small>
-          <small v-if="!Object.hasOwn(packingLabels,activeTab)" class="source-line">{{orderBillDescription(order)}}</small>
+          <small v-if="!Object.hasOwn(packingLabels,activeTab)&&order.carrierRegistryVerified!==false" class="source-line">{{orderBillDescription(order)}}</small>
           <div v-if="verifiedAnousithNumber(order)" class="queue-carrier-number" data-testid="primary-carrier-number"><v-icon icon="mdi-barcode" size="18"/><span>{{verifiedAnousithNumber(order)}}</span></div>
-          <small v-if="verifiedAnousithNumber(order)" data-testid="actual-carrier-status">Anousith · {{visibleFulfillment(order)}}</small>
+          <small v-if="order.carrierRegistryState==='review'" class="followup-badge">{{order.carrierRegistryVerified?l({lo:"ກວດສອບສະຖານະ",th:"ตรวจสอบสถานะ",en:"Verify status"}):l({lo:"ບໍ່ມີເລກບິນທີ່ຢືນຢັນ",th:"ไม่มีเลขบิลที่ยืนยัน",en:"No verified carrier number"})}}</small><small v-else-if="verifiedAnousithNumber(order)" data-testid="actual-carrier-status">Anousith · {{visibleFulfillment(order)}}</small>
           <small v-else-if="supportsAutomaticShipping(order.deliveryCourier)" class="queue-carrier-pending" data-testid="unsynced-carrier-number">{{l({lo:'ຍັງບໍ່ມີເລກບິນຂົນສົ່ງ',th:'ยังไม่มีเลขบิลขนส่งที่ยืนยัน',en:'No verified carrier bill number'})}}</small><small v-else-if="order.deliveryTracking">Tracking: {{order.deliveryTracking}}</small>
           <span v-if="!Object.hasOwn(packingLabels,activeTab)&&order.carrierBillNoticeState" class="bill-notice-status" :data-tone="customerNotice(order.carrierBillNoticeState).tone" data-testid="bill-notice-status">{{l({lo:'ໃບຝາກ',th:'ใบฝาก',en:'Bill'})}}: {{l(customerNotice(order.carrierBillNoticeState).label)}}</span></div>
         </div>

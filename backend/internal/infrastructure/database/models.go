@@ -376,6 +376,8 @@ type OrderModel struct {
 	DispatchHandoffAt           *time.Time       `json:"dispatchHandoffAt,omitempty"`
 	CarrierOriginReceivedAt     *time.Time       `json:"carrierOriginReceivedAt,omitempty"`
 	CarrierFollowup             *CarrierFollowup `gorm:"-" json:"carrierFollowup,omitempty"`
+	CarrierRegistryState        string           `gorm:"-" json:"carrierRegistryState,omitempty"`
+	CarrierRegistryVerified     *bool            `gorm:"-" json:"carrierRegistryVerified,omitempty"`
 	CarrierBillURL              string           `json:"carrierBillUrl,omitempty"`
 	CarrierTrackingStatus       string           `json:"carrierTrackingStatus,omitempty"`
 	CarrierTrackingCheckedAt    *time.Time       `json:"carrierTrackingCheckedAt,omitempty"`

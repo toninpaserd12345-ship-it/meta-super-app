@@ -10,7 +10,7 @@ export function packingLane(o:Order):PackingLane|null{
  if(o.origin==='pos')return null
  if(['returned','cancelled'].includes(o.fulfillmentStatus)||o.paymentStatus==='refunded')return null
  const accepted=o.deliveryCourier==='Anousith Express'
-  ? o.carrierSyncState==='synced'&&['ORIGIN_BRANCH_RECEIVED_FORWARD','TRANSIT_TO_DEST_BRANCH','DEST_BRANCH_RECEIVED_FORWARD','COMPLETED','DEST_BRANCH_RECEIVED_BACKWARD','TRANSIT_TO_ORIGIN_BRANCH','ORIGIN_BRANCH_RECEIVED_BACKWARD','RETURN_COMPLETED'].includes(o.carrierTrackingStatus||'')
+  ? o.carrierRegistryVerified!==false&&o.carrierSyncState==='synced'&&['ORIGIN_BRANCH_RECEIVED_FORWARD','TRANSIT_TO_DEST_BRANCH','DEST_BRANCH_RECEIVED_FORWARD','COMPLETED','DEST_BRANCH_RECEIVED_BACKWARD','TRANSIT_TO_ORIGIN_BRANCH','ORIGIN_BRANCH_RECEIVED_BACKWARD','RETURN_COMPLETED'].includes(o.carrierTrackingStatus||'')
   : !!o.dispatchHandoffAt||['shipping','delivered'].includes(o.fulfillmentStatus)
  if(o.dispatchHandoffAt||accepted)return 'handedOff'
  if(['shipping','delivered'].includes(o.fulfillmentStatus))return null

@@ -121,6 +121,8 @@ export interface Order {
   carrierBillUrl?:string
   carrierTrackingStatus?:string
   carrierTrackingCheckedAt?:string
+  carrierRegistryState?:"awaiting"|"origin"|"transit"|"destination"|"delivered"|"returning"|"review"
+  carrierRegistryVerified?:boolean
   carrierBillNoticeState?:string
   carrierBillNoticeAt?:string
   carrierSyncState?:'submitting'|'ambiguous'|'accepted'|'synced'

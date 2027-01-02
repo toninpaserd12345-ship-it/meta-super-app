@@ -180,13 +180,13 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
         <header class="owner-section-head"><h2>Anousith · {{tr('ສະຖານະຈິງ','สถานะจริง','Actual carrier status')}}</h2></header>
         <p class="owner-note">{{tr('ສະຖານະຫຼ້າສຸດທີ່ກວດສອບແລ້ວຂອງ Order · ບໍ່ແມ່ນຍອດມື້ນີ້','สถานะล่าสุดที่ตรวจสอบแล้วของออเดอร์ · ไม่ใช่ยอดวันนี้','Last verified linked-order status · not daily event counts')}}</p>
         <div class="daily-dispatch-metrics">
-          <div><strong>{{snapshot.dailyDispatch.carrierAwaiting}}</strong><span>{{tr('ລໍສາຂາຮັບ','รอสาขารับ','Awaiting branch receipt')}}</span></div>
-          <div><strong>{{snapshot.dailyDispatch.carrierOrigin}}</strong><span>{{tr('ຕົ້ນທາງຮັບແລ້ວ','ต้นทางรับแล้ว','Origin accepted')}}</span></div>
-          <div><strong>{{snapshot.dailyDispatch.carrierTransit}}</strong><span>{{tr('ກຳລັງຂົນສົ່ງ','กำลังขนส่ง','In transit')}}</span></div>
-          <div><strong>{{snapshot.dailyDispatch.carrierDestination}}</strong><span>{{tr('ຮອດປາຍທາງ','ถึงปลายทาง','At destination')}}</span></div>
-          <div><strong>{{snapshot.dailyDispatch.carrierDelivered}}</strong><span>{{tr('ສົ່ງສຳເລັດ','ส่งสำเร็จ','Delivered')}}</span></div>
-          <div><strong>{{snapshot.dailyDispatch.carrierReturning}}</strong><span>{{tr('ຕີກັບ','ตีกลับ','Returns')}}</span></div>
-          <div v-if="snapshot.dailyDispatch.carrierReview"><strong>{{snapshot.dailyDispatch.carrierReview}}</strong><span>{{tr('ກວດສອບ Sync','ตรวจสอบซิงก์','Verify sync')}}</span></div>
+          <NuxtLink :to="{path:'/orders',query:{registry:'awaiting'}}"><strong>{{snapshot.dailyDispatch.carrierAwaiting}}</strong><span>{{tr('ລໍສາຂາຮັບ','รอสาขารับ','Awaiting branch receipt')}}</span></NuxtLink>
+          <NuxtLink :to="{path:'/orders',query:{registry:'origin'}}"><strong>{{snapshot.dailyDispatch.carrierOrigin}}</strong><span>{{tr('ຕົ້ນທາງຮັບແລ້ວ','ต้นทางรับแล้ว','Origin accepted')}}</span></NuxtLink>
+          <NuxtLink :to="{path:'/orders',query:{registry:'transit'}}"><strong>{{snapshot.dailyDispatch.carrierTransit}}</strong><span>{{tr('ກຳລັງຂົນສົ່ງ','กำลังขนส่ง','In transit')}}</span></NuxtLink>
+          <NuxtLink :to="{path:'/orders',query:{registry:'destination'}}"><strong>{{snapshot.dailyDispatch.carrierDestination}}</strong><span>{{tr('ຮອດປາຍທາງ','ถึงปลายทาง','At destination')}}</span></NuxtLink>
+          <NuxtLink :to="{path:'/orders',query:{registry:'delivered'}}"><strong>{{snapshot.dailyDispatch.carrierDelivered}}</strong><span>{{tr('ສົ່ງສຳເລັດ','ส่งสำเร็จ','Delivered')}}</span></NuxtLink>
+          <NuxtLink :to="{path:'/orders',query:{registry:'returning'}}"><strong>{{snapshot.dailyDispatch.carrierReturning}}</strong><span>{{tr('ຕີກັບ','ตีกลับ','Returns')}}</span></NuxtLink>
+          <NuxtLink :to="{path:'/orders',query:{registry:'review'}}" v-if="snapshot.dailyDispatch.carrierReview"><strong>{{snapshot.dailyDispatch.carrierReview}}</strong><span>{{tr('ກວດສອບ Sync','ตรวจสอบซิงก์','Verify sync')}}</span></NuxtLink>
         </div>
 
         <NuxtLink to="/orders/carrier-history">{{tr('ບິນເກົ່າ ແລະ Tracking ທັງໝົດ','บิลเก่าและ Tracking ทั้งหมด','All carrier history')}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
@@ -319,7 +319,7 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
 .owner-filters label { display: grid; gap: 4px; min-width: 0; font-size: 13px; }
 .owner-filters :is(input,select) { width: 100%; min-width: 0; min-height: 44px; padding-inline: 8px; }
 .owner-panel { min-width: 0; padding: 14px; border: 1px solid var(--color-border-subtle); border-radius: 12px; background: var(--color-surface); }
-.daily-dispatch-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}.daily-dispatch-metrics>div{padding:14px 0;border-bottom:1px solid var(--color-border-subtle);display:grid;gap:4px}.daily-dispatch-metrics strong{font-size:24px;font-variant-numeric:tabular-nums}.daily-dispatch-metrics span,.daily-backlog{font-size:13px;color:var(--color-text-secondary)}.daily-backlog{display:flex;flex-wrap:wrap;gap:8px 16px;padding:8px 0}.daily-backlog a{min-height:44px;display:inline-flex;align-items:center;gap:6px}.daily-backlog b{color:var(--color-text)}@media(min-width:700px){.daily-dispatch-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.daily-dispatch-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}.daily-dispatch-metrics>div,.daily-dispatch-metrics>a{padding:14px 0;border-bottom:1px solid var(--color-border-subtle);display:grid;gap:4px}.daily-dispatch-metrics>a{text-decoration:none;color:inherit}.daily-dispatch-metrics>a:hover{color:var(--color-primary)}.daily-dispatch-metrics strong{font-size:24px;font-variant-numeric:tabular-nums}.daily-dispatch-metrics span,.daily-backlog{font-size:13px;color:var(--color-text-secondary)}.daily-backlog{display:flex;flex-wrap:wrap;gap:8px 16px;padding:8px 0}.daily-backlog a{min-height:44px;display:inline-flex;align-items:center;gap:6px}.daily-backlog b{color:var(--color-text)}@media(min-width:700px){.daily-dispatch-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .owner-panel h2 { margin: 0 0 8px; font-size: 16px; overflow-wrap: anywhere; }
 .owner-note { margin: 4px 0 8px; font-size: 12px; color: var(--color-text-secondary); overflow-wrap: anywhere; }
 .owner-data-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding-block: 8px; border-bottom: 1px solid var(--color-border-subtle); overflow-wrap: anywhere; }

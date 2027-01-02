@@ -12,8 +12,8 @@ export const carrierStatusLabels:Record<string,Label>={
  ORIGIN_BRANCH_RECEIVED_BACKWARD:{lo:'ຕີກັບຮອດສາຂາຕົ້ນທາງ',th:'ตีกลับถึงสาขาต้นทาง',en:'Return at origin branch'},
  RETURN_COMPLETED:{lo:'ພັດສະດຸຕີກັບສຳເລັດ',th:'พัสดุตีกลับสำเร็จ',en:'Carrier return completed'},
 }
-export function carrierStatusKey(order:Pick<Order,'deliveryCourier'|'carrierTrackingStatus'|'carrierSyncState'|'fulfillmentStatus'>):string{
- if(order.deliveryCourier!=='Anousith Express'||order.carrierSyncState!=='synced')return ''
+export function carrierStatusKey(order:Pick<Order,'deliveryCourier'|'carrierTrackingStatus'|'carrierSyncState'|'fulfillmentStatus'|'carrierRegistryVerified'>):string{
+ if(order.carrierRegistryVerified===false||order.deliveryCourier!=='Anousith Express'||order.carrierSyncState!=='synced')return ''
  if(order.carrierTrackingStatus==='COMPLETED'&&order.fulfillmentStatus==='returned')return 'RETURN_COMPLETED'
  if(order.carrierTrackingStatus)return order.carrierTrackingStatus
  return ''

@@ -138,7 +138,11 @@ func (u *Orders) GetOrder(ctx context.Context, accountID, id string) (*database.
 	if err != nil {
 		return nil, err
 	}
-	return &order, nil
+	rows := []database.OrderModel{order}
+	if e := attachCarrierFollowups(u.db.WithContext(ctx), accountID, rows, time.Now()); e != nil {
+		return nil, e
+	}
+	return &rows[0], nil
 }
 
 var ErrOrderOutcomeUnknown = errors.New("order outcome unconfirmed; retry the same request")
