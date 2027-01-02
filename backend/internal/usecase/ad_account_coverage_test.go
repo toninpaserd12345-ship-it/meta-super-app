@@ -47,3 +47,45 @@ func TestObservedCoverageExplicitZeroDB(t *testing.T) {
 		t.Fatalf("zero evidence %+v %v", report, e)
 	}
 }
+
+func TestPositiveSavedSpendRequiresVATAndPaymentEvidenceDB(t *testing.T) {
+	g := openOwnerLedgerFixture(t)
+	if err := g.AutoMigrate(&db.InsightSnapshot{}, &db.AdEvidence{}, &db.AdAccountObservation{}, &db.FinanceAdPreference{}); err != nil {
+		t.Fatal(err)
+	}
+	a := uuid.NewString()
+	day := time.Now().In(ownerZone).AddDate(0, 0, -1).Format(time.DateOnly)
+	start, _ := time.ParseInLocation(time.DateOnly, day, ownerZone)
+	end := start.AddDate(0, 0, 1)
+	ad := db.AdEvidence{AccountID: a, AdID: "ad", AdAccount: "act_123", Campaign: "campaign", AdSet: "set"}
+	if err := g.Create(&ad).Error; err != nil {
+		t.Fatal(err)
+	}
+	snap := db.InsightSnapshot{AccountID: a, AdAccount: "act_123", Period: day + "/" + day, Zone: "Asia/Vientiane", Currency: "USD", FX: 22000, Data: `[{"adAccount":"act_123","adId":"ad","campaign":"campaign","adSet":"set","currency":"USD","spend":2,"fx":22000}]`}
+	if err := g.Create(&snap).Error; err != nil {
+		t.Fatal(err)
+	}
+	report := ProfitStatement{Filter: ProfitStatementFilter{From: day, Through: day, Currency: "LAK"}, Missing: map[string]int{}}
+	if err := loadStatementSpend(g, a, start, end, &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.SavedSpend == nil || *report.SavedSpend != 44000 || report.Missing["ads_vat_fx_review"] != 1 {
+		t.Fatalf("positive pre-VAT spend must be review only: %+v", report)
+	}
+	report.finalizeCollectedProfit()
+	if report.Collected.NetProfit != nil {
+		t.Fatal("pre-VAT spend is not net profit")
+	}
+	// Actual cash payment is kept separate and does not reduce spend twice.
+	report = ProfitStatement{Filter: ProfitStatementFilter{From: day, Through: day, Currency: "USD"}, Cash: ProfitStatementCash{AdsPayments: 200}, Missing: map[string]int{}}
+	if err := loadStatementSpend(g, a, start, end, &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.SavedSpend == nil || *report.SavedSpend != 200 || report.Missing["ads_payment_review"] != 1 || report.Missing["ads_vat_fx_review"] != 1 {
+		t.Fatalf("USD cash/payment reconciliation: %+v", report)
+	}
+	report.finalizeCollectedProfit()
+	if report.Collected.NetProfit != nil || report.Collected.Missing["ads_payment_review"] != 1 {
+		t.Fatal("unallocated ad cash must not be counted as confirmed cost")
+	}
+}

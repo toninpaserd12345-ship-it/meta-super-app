@@ -506,8 +506,14 @@ func loadStatementSpend(tx *gorm.DB, account string, start, end time.Time, out *
 	if len(covered) > 0 {
 		out.SavedSpend = &spend
 	}
-	if selection.Configured && spend > 0 {
+	// A positive saved Meta insight is pre-VAT, even without account preferences.
+	if spend > 0 {
 		out.Missing["ads_vat_fx_review"]++
+	}
+	// Cash ad payments can settle a different billing period. Do not subtract
+	// both them and insight spend, or claim they reconcile without evidence.
+	if out.Cash.AdsPayments > 0 {
+		out.Missing["ads_payment_review"]++
 	}
 	if len(known) == 0 || len(out.UncoveredAdAccounts) > 0 {
 		out.Missing["saved_spend_coverage"]++

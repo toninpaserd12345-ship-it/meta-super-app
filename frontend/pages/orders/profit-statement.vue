@@ -32,7 +32,7 @@ const reasons: Record<string, string> = {
   return_inspection_missing: 'ກວດສິນຄ້າຕີກັບບໍ່ຄົບ', return_cost_conflict: 'ຕົ້ນທຶນຕີກັບບໍ່ກົງ', return_freight_unconfirmed: 'ຍັງບໍ່ຢືນຢັນຄ່າຕີກັບ', return_cost_open: 'ມີຄ່າຕີກັບແລ້ວ ແຕ່ພັດສະດຸຍັງຄ້າງ',
   return_freight_overlap: 'ຕ້ອງກວດຄ່າຕີກັບກັບຄ່າສົ່ງທີ່ຫັກຈາກ COD', actual_shipping_or_fee_missing: 'ຂາດຄ່າສົ່ງ ຫຼື ຄ່າທຳນຽມຈິງ',
   cod_deduction_overlap: 'ຄ່າຫັກ COD ອາດຊ້ຳກັບອໍເດີ', cod_unreconciled: 'ຍອດ COD ຍັງບໍ່ກົງ', receipts_or_refunds_unreconciled: 'ຍອດຮັບ ຫຼື ຄືນເງິນຍັງບໍ່ກົງ',
-  shared_spend_currency: 'ຄ່າໂຄສະນາລວມຍັງແຍກຕາມສະກຸນເງິນຂອງອໍເດີບໍ່ໄດ້', saved_spend_coverage: 'ຂາດຫຼັກຖານຄ່າໂຄສະນາຕົງຊ່ວງວັນທີ, ເຂດເວລາ ຫຼື FX', unclassified_expense: 'ລາຍຈ່າຍທີ່ຕ້ອງກວດປະເພດ', open_period: 'ຊ່ວງວັນທີຍັງບໍ່ສິ້ນສຸດ',
+  shared_spend_currency: 'ຄ່າໂຄສະນາລວມຍັງແຍກຕາມສະກຸນເງິນຂອງອໍເດີບໍ່ໄດ້', ads_vat_fx_review: 'ຄ່າ Ads ຈາກ Meta ຍັງບໍ່ລວມ VAT/FX ຈິງ', ads_payment_review: 'ຍັງບໍ່ກວດທຽບຄ່າ Ads ທີ່ຈ່າຍກັບບິນຕາມຊ່ວງ', saved_spend_coverage: 'ຂາດຫຼັກຖານຄ່າໂຄສະນາຕົງຊ່ວງວັນທີ, ເຂດເວລາ ຫຼື FX', unclassified_expense: 'ລາຍຈ່າຍທີ່ຕ້ອງກວດປະເພດ', open_period: 'ຊ່ວງວັນທີຍັງບໍ່ສິ້ນສຸດ',
 }
 function format(value: number | null | undefined) {
   if (value == null) return '—'
@@ -88,7 +88,7 @@ onMounted(load)
         <p>{{ statement.cohort.orders }} ອໍເດີ · ຫຼັກຖານຄົບ {{ statement.cohort.finalized }}</p>
         <dl>
           <template v-for="(label, key) in cohortLabels" :key="key"><dt>{{ label }}</dt><dd>{{ format(statement.cohort[key]) }}</dd></template>
-          <template v-if="statement.inventoryLoss?.movements"><dt>ຕົ້ນທຶນສິນຄ້າເສຍ · {{statement.inventoryLoss.units}} ອັນ</dt><dd>{{statement.inventoryLoss.unknown&&statement.inventoryLoss.cost===0?'—':format(statement.inventoryLoss.cost)}}</dd></template><dt>ຄ່າໂຄສະນາທີ່ມີຫຼັກຖານ</dt><dd>{{ format(statement.savedSpend) }}</dd>
+          <template v-if="statement.inventoryLoss?.movements"><dt>ຕົ້ນທຶນສິນຄ້າເສຍ · {{statement.inventoryLoss.units}} ອັນ</dt><dd>{{statement.inventoryLoss.unknown&&statement.inventoryLoss.cost===0?'—':format(statement.inventoryLoss.cost)}}</dd></template><dt>ຄ່າ Ads ຈາກ Meta (ກ່ອນ VAT)</dt><dd>{{ format(statement.savedSpend) }}</dd>
           <template v-for="(value, key) in statement.overheadByCategory" :key="key"><dt>{{ expenseLabels[key] || key }}</dt><dd>{{ format(value) }}</dd></template>
         </dl>
       </section>
