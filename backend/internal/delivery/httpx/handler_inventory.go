@@ -8,14 +8,14 @@ import (
 
 func (h *Handler) listWarehouses(c fiber.Ctx) error {
 	accountID := c.Locals("accountID").(string)
-	list, err := h.Inventory.ListWarehouses(c.Context(), accountID)
+	list, restricted, err := h.Inventory.ListWarehousesWithScope(c.Context(), accountID)
 	if err != nil {
 		if errors.Is(err, usecase.ErrWarehouseScopeDenied) {
 			return warehouseScopeError(c, err)
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
-	return c.JSON(fiber.Map{"items": list})
+	return c.JSON(fiber.Map{"items": list, "warehouseRestricted": restricted})
 }
 
 func (h *Handler) createWarehouse(c fiber.Ctx) error {

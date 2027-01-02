@@ -85,16 +85,21 @@ func (u *Inventory) EnsureDefaultWarehouse(ctx context.Context, accountID string
 }
 
 func (u *Inventory) ListWarehouses(ctx context.Context, accountID string) ([]database.WarehouseModel, error) {
+	list, _, err := u.ListWarehousesWithScope(ctx, accountID)
+	return list, err
+}
+
+func (u *Inventory) ListWarehousesWithScope(ctx context.Context, accountID string) ([]database.WarehouseModel, bool, error) {
 	scope, err := requestWarehouseScope(ctx, u.db, accountID, false)
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	if !scope.Restricted {
 		_, _ = u.EnsureDefaultWarehouse(ctx, accountID)
 	}
 	var list []database.WarehouseModel
 	err = scope.Apply(u.db.WithContext(ctx), "", "id").Order("is_default desc, type asc, created_at asc").Find(&list).Error
-	return list, err
+	return list, scope.Restricted, err
 }
 
 func validDefaultCourier(value string) bool {

@@ -22,6 +22,7 @@ const [
 ])
 
 const products = computed(() => data.value?.items || [])
+const canCatalogWrite = computed(() => can('pages:connect') && data.value?.warehouseRestricted === false)
 const automations = computed(() => automationData.value?.items || [])
 const warehouses = computed(() => (warehouseData.value?.items || []).filter(w=>w.isActive))
 const setupRequested=computed(()=>route.query.stock==='uncounted')
@@ -179,7 +180,7 @@ async function refreshStockHistory(){
 const detailDialog = ref(false)
 const shareDialog = ref(false)
 const shareProduct = shallowRef<Product|null>(null)
-function openProductShare(product: Product){detailDialog.value=false;shareProduct.value=product;shareDialog.value=true}
+function openProductShare(product: Product){if(!canCatalogWrite.value)return;detailDialog.value=false;shareProduct.value=product;shareDialog.value=true}
 const selectedProductForDetail = ref<Product | null>(null)
 
 // Product Ad Strategy modal
@@ -237,6 +238,7 @@ async function copyCode(code: string, id: string) {
 }
 
 function openCreate() {
+  if (!canCatalogWrite.value) return
   Object.assign(form, {
     id: '',
     code: '',
@@ -269,6 +271,7 @@ function openCreate() {
 }
 
 function openEdit(product: Product) {
+  if (!canCatalogWrite.value) return
   Object.assign(
     form,
     {
@@ -373,12 +376,13 @@ function catalogPrice(p:Product){
 const productAutomations = (productId: string) => automations.value.filter((item) => item.productId === productId)
 
 function requestDelete(product: Product) {
+  if (!canCatalogWrite.value) return
   productToDelete.value = product
   deleteDialog.value = true
 }
 
 async function deleteProduct() {
-  if (!productToDelete.value || deleting.value || !can('pages:connect') || productAutomations(productToDelete.value.id).length) return
+  if (!productToDelete.value || deleting.value || !canCatalogWrite.value || productAutomations(productToDelete.value.id).length) return
   deleting.value = true
   notice.value = ''
   try {
@@ -427,7 +431,7 @@ async function uploadProductImage(event: Event) {
 }
 
 async function saveProduct() {
-  if (saving.value || uploading.value || !can('pages:connect') || !form.name.trim() || !validProductPrice.value) return
+  if (saving.value || uploading.value || !canCatalogWrite.value || !form.name.trim() || !validProductPrice.value) return
   const numeric = [form.salePrice,form.cost,form.packagingCost,form.shippingCostStore,form.targetProfit,form.weight,form.minStock].map(optionalNumber)
   if (numeric.some(v => v !== null && (!Number.isFinite(v) || v < 0)) || (numeric[6] !== null && !Number.isInteger(numeric[6]))) {
     noticeType.value='error';notice.value=l({lo:'ກວດລາຄາ, ຕົ້ນທຶນ ແລະຈຳນວນອີກຄັ້ງ',th:'ตรวจสอบราคา ต้นทุน และจำนวนอีกครั้ง',en:'Check prices, costs and quantities.'});return
@@ -706,7 +710,7 @@ function goToProductAds(productId: string) {
   <div class="products-page">
     <AppPageHeader :title="l({ lo: 'ສິນຄ້າ', th: 'สินค้า', en: 'Products' })" :subtitle="l({ lo: 'ລາຄາ, SKU ແລະ Stock ຂອງຮ້ານ', th: 'ราคา SKU และสต็อกของร้าน', en: 'Prices, SKUs and stock.' })">
 
-        <v-btn color="primary" variant="flat" prepend-icon="mdi-plus" :disabled="!can('pages:connect')" @click="openCreate">
+        <v-btn v-if="canCatalogWrite" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openCreate">
           {{ l({ lo: 'ເພີ່ມສິນຄ້າ', th: 'เพิ่มสินค้า', en: 'Add product' }) }}
         </v-btn>
       </AppPageHeader>
@@ -740,18 +744,18 @@ function goToProductAds(productId: string) {
         <v-menu>
           <template #activator="{ props }"><v-btn v-bind="props" variant="text" icon="mdi-dots-vertical" aria-label="More"/></template>
           <v-list>
-            <v-list-item v-if="can('pages:connect')" prepend-icon="mdi-link-variant" :title="l({lo:'Link ສິນຄ້າ',th:'ลิงก์สินค้า',en:'Product link'})" @click="openProductShare(product)"/>
-            <v-list-item prepend-icon="mdi-pencil-outline" :title="l({lo:'ແກ້ໄຂ',th:'แก้ไข',en:'Edit'})" :disabled="!can('pages:connect')" @click="openEdit(product)"/>
+            <v-list-item v-if="canCatalogWrite" prepend-icon="mdi-link-variant" :title="l({lo:'Link ສິນຄ້າ',th:'ลิงก์สินค้า',en:'Product link'})" @click="openProductShare(product)"/>
+            <v-list-item v-if="canCatalogWrite" prepend-icon="mdi-pencil-outline" :title="l({lo:'ແກ້ໄຂ',th:'แก้ไข',en:'Edit'})" @click="openEdit(product)"/>
             <v-list-item prepend-icon="mdi-warehouse" :title="l({lo:'ສະຕັອກຕາມສາງ',th:'สต็อกตามคลัง',en:'Warehouse stock'})" @click="openWarehouseStock(product)"/>
             <v-list-item v-if="productAutomations(product.id).length" prepend-icon="mdi-lightning-bolt-outline" title="Automation" @click="openAdStrategy(product)"/>
             <v-list-item v-if="product.code" prepend-icon="mdi-content-copy" :title="'#' + product.code" @click="copyCode(product.code, product.id)"/>
-            <v-list-item prepend-icon="mdi-delete-outline" :title="l({lo:'ລຶບ',th:'ลบ',en:'Delete'})" :disabled="!can('pages:connect')" @click="requestDelete(product)"/>
+            <v-list-item v-if="canCatalogWrite" prepend-icon="mdi-delete-outline" :title="l({lo:'ລຶບ',th:'ลบ',en:'Delete'})" @click="requestDelete(product)"/>
           </v-list>
         </v-menu>
         <template #facts>
           <AppRecordFacts :items="[
             { label: l({lo:'ລາຄາຂາຍ',th:'ราคาขาย',en:'Price'}), value: catalogPrice(product) },
-            { label: setupRequested?l({lo:'Stock ສາງນີ້',th:'สต็อกคลังนี้',en:'Location stock'}):l({lo:'ຈຳນວນໃນລາຍການ',th:'จำนวนในทะเบียนสินค้า',en:'Catalog stock'}), value: setupRequested || product.quantity==null ? l({lo:'ຍັງບໍ່ນັບ',th:'ยังไม่นับ',en:'Not counted'}) : product.quantity },
+            { label: setupRequested?l({lo:'Stock ສາງນີ້',th:'สต็อกคลังนี้',en:'Location stock'}):l({lo:'ຈຳນວນໃນລາຍການ',th:'จำนวนในทะเบียนสินค้า',en:'Catalog stock'}), value: data?.warehouseRestricted ? l({lo:'ເບິ່ງຕາມສາງ',th:'ดูตามคลัง',en:'See location stock'}) : setupRequested || product.quantity==null ? l({lo:'ຍັງບໍ່ນັບ',th:'ยังไม่นับ',en:'Not counted'}) : product.quantity },
           ]"/>
           <AppVariantOverview v-if="!setupRequested" :items="catalogVariantOverview(product)" :label="l({lo:'ສີ / ເບີ · ຈຳນວນໃນລາຍການ',th:'สี / ไซซ์ · จำนวนในทะเบียน',en:'Color / size · catalog quantity'})"/>
         </template>
@@ -763,7 +767,7 @@ function goToProductAds(productId: string) {
       <div><v-icon icon="mdi-package-variant-plus" size="30"/></div>
       <h2 v-if="searchQuery||productCategory!=='all'">{{l({lo:'ບໍ່ພົບສິນຄ້າ',th:'ไม่พบสินค้า',en:'No matching products'})}}</h2><h2 v-else>{{ l({ lo: 'ເພີ່ມສິນຄ້າທຳອິດ', th: 'เพิ่มสินค้าชิ้นแรก', en: 'Add the first product' }) }}</h2>
       <p v-if="!searchQuery&&productCategory==='all'">{{ l({ lo: 'ສິນຄ້າຈະເກັບຊື່, ລາຄາ, ຮູບ ແລະ ລາຍລະອຽດທີ່ໃຊ້ໃນຊຸດຂໍ້ຄວາມ ແລະ ການຂຶ້ນອໍເດີ', th: 'สินค้าจะเก็บชื่อ ราคา รูปภาพ และรายละเอียดที่ใช้ในชุดข้อความและการสร้างออเดอร์', en: 'A product provides the name, price, image and details used in replies and orders.' }) }}</p>
-      <v-btn v-if="searchQuery||productCategory!=='all'" variant="outlined" @click="searchQuery='';productCategory='all'">{{l({lo:'ລ້າງຕົວກອງ',th:'ล้างตัวกรอง',en:'Clear filters'})}}</v-btn><v-btn v-else color="primary" prepend-icon="mdi-plus" :disabled="!can('pages:connect')" @click="openCreate">
+      <v-btn v-if="searchQuery||productCategory!=='all'" variant="outlined" @click="searchQuery='';productCategory='all'">{{l({lo:'ລ້າງຕົວກອງ',th:'ล้างตัวกรอง',en:'Clear filters'})}}</v-btn><v-btn v-else-if="canCatalogWrite" color="primary" prepend-icon="mdi-plus" @click="openCreate">
         {{ l({ lo: 'ເພີ່ມສິນຄ້າ', th: 'เพิ่มสินค้า', en: 'Add product' }) }}
       </v-btn>
     </section>
@@ -955,7 +959,7 @@ function goToProductAds(productId: string) {
           <v-btn
             color="primary"
             :loading="saving"
-            :disabled="saving || uploading || !can('pages:connect') || !form.name.trim() || !validProductPrice"
+            :disabled="saving || uploading || !canCatalogWrite || !form.name.trim() || !validProductPrice"
             @click="saveProduct"
           >
             {{ l({ lo: 'ບັນທຶກສິນຄ້າ', th: 'บันทึกสินค้า', en: 'Save product' }) }}
@@ -1244,7 +1248,7 @@ function goToProductAds(productId: string) {
         </v-card-text>
         <v-card-actions>
           <v-spacer/>
-          <v-btn v-if="can('pages:connect')" variant="outlined" prepend-icon="mdi-link-variant" @click="openProductShare(selectedProductForDetail)">{{l({lo:'Link ສິນຄ້າ',th:'ลิงก์สินค้า',en:'Product link'})}}</v-btn>
+          <v-btn v-if="canCatalogWrite" variant="outlined" prepend-icon="mdi-link-variant" @click="openProductShare(selectedProductForDetail)">{{l({lo:'Link ສິນຄ້າ',th:'ลิงก์สินค้า',en:'Product link'})}}</v-btn>
           <v-btn color="primary" @click="detailDialog = false">{{ l({ lo: 'ປິດ', th: 'ปิด', en: 'Close' }) }}</v-btn>
         </v-card-actions>
       </v-card>

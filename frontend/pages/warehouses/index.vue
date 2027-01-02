@@ -12,6 +12,8 @@ if (!can('pages:read') && !can('orders:create')) {
 
 const { data, pending, error, refresh } = await useApi<ItemsResponse<Warehouse>>('/proxy/api/v1/warehouses')
 const warehouses = computed(() => data.value?.items || [])
+const canLocationWrite = computed(() => can('pages:connect') && data.value?.warehouseRestricted === false)
+const canTransfer = computed(() => can('pages:connect') && warehouses.value.filter(w => w.isActive).length >= 2)
 
 const typeFilter = ref<'all' | 'warehouse' | 'shop'>('all')
 const searchQuery = ref('')
@@ -69,7 +71,7 @@ const stats = computed(() => {
 })
 
 function openCreate() {
-  if(!can('pages:connect'))return
+  if(!canLocationWrite.value)return
   Object.assign(form, {
     id: undefined,
     code: `WH-0${warehouses.value.length + 1}`,
@@ -85,7 +87,7 @@ function openCreate() {
 }
 
 function openEdit(warehouse: Warehouse) {
-  if(!can('pages:connect'))return
+  if(!canLocationWrite.value)return
   Object.assign(form, {
     id: warehouse.id,
     code: warehouse.code,
@@ -101,13 +103,13 @@ function openEdit(warehouse: Warehouse) {
 }
 
 function requestDelete(warehouse: Warehouse) {
-  if(!can('pages:connect'))return
+  if(!canLocationWrite.value)return
   warehouseToDelete.value = warehouse
   deleteDialog.value = true
 }
 
 async function saveWarehouse() {
-  if(!can('pages:connect'))return
+  if(!canLocationWrite.value)return
   if (!form.name.trim() || !form.code.trim()) return
   saving.value = true
   notice.value = ''
@@ -142,7 +144,7 @@ async function saveWarehouse() {
 }
 
 async function deleteWarehouse() {
-  if(!can('pages:connect'))return
+  if(!canLocationWrite.value)return
   if (!warehouseToDelete.value) return
   deleting.value = true
   notice.value = ''
@@ -172,7 +174,7 @@ async function deleteWarehouse() {
 <template>
   <div class="warehouses-page">
     <AppPageHeader :title="l({lo:'ສາງ ແລະສາຂາ',th:'คลังและสาขา',en:'Warehouses & shops'})" :subtitle="l({lo:'ຈັດການ Stock ຕາມສະຖານທີ່',th:'จัดการสต็อกตามสถานที่',en:'Manage stock by location.'})">
-      <v-btn v-if="can('pages:connect')" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openCreate">{{l({lo:'ເພີ່ມສາງ/ສາຂາ',th:'เพิ่มคลัง/สาขา',en:'Add location'})}}</v-btn>
+      <v-btn v-if="canLocationWrite" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openCreate">{{l({lo:'ເພີ່ມສາງ/ສາຂາ',th:'เพิ่มคลัง/สาขา',en:'Add location'})}}</v-btn>
     </AppPageHeader>
     <section v-if="!pending&&!error" class="location-overview" :aria-label="l({lo:'ຂໍ້ມູນສາງ',th:'ข้อมูลคลัง',en:'Location overview'})">
       <AppRecordFacts :items="[{label:l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'Locations'}),value:stats.total},{label:l({lo:'ສາງ',th:'คลัง',en:'Warehouses'}),value:stats.totalWarehouses},{label:l({lo:'ສາຂາ',th:'สาขา',en:'Shops'}),value:stats.totalShops}]"/>
@@ -180,7 +182,7 @@ async function deleteWarehouse() {
     </section>
     <nav class="location-shortcuts" :aria-label="l({lo:'ຈັດການ Stock',th:'จัดการสต็อก',en:'Stock operations'})">
       <NuxtLink v-if="can('pages:read')" to="/products"><v-icon icon="mdi-package-variant-closed" size="20"/>{{l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Products'})}}</NuxtLink>
-      <NuxtLink v-if="can('pages:connect')" to="/orders/stock-transfer"><v-icon icon="mdi-swap-horizontal" size="20"/>{{l({lo:'ໂອນ Stock',th:'โอนสต็อก',en:'Transfer stock'})}}</NuxtLink>
+      <NuxtLink v-if="canTransfer" to="/orders/stock-transfer"><v-icon icon="mdi-swap-horizontal" size="20"/>{{l({lo:'ໂອນ Stock',th:'โอนสต็อก',en:'Transfer stock'})}}</NuxtLink>
       <NuxtLink v-if="can('settings:update')" to="/orders/procurement"><v-icon icon="mdi-cart-arrow-down" size="20"/>{{l({lo:'ຈັດຊື້',th:'จัดซื้อ',en:'Purchasing'})}}</NuxtLink>
     </nav>
 
@@ -242,7 +244,7 @@ async function deleteWarehouse() {
             {{ item.isActive ? l({ lo: 'ພ້ອມໃຊ້ງານ', th: 'พร้อมใช้งาน', en: 'Active' }) : l({ lo: 'ປິດໃຊ້ງານ', th: 'ปิดใช้งาน', en: 'Inactive' }) }}
           </span>
 
-          <div v-if="can('pages:connect')" class="card-actions">
+          <div v-if="canLocationWrite" class="card-actions">
             <v-btn icon="mdi-pencil-outline" variant="text" size="small" @click="openEdit(item)" :title="l({ lo: 'ແກ້ໄຂ', th: 'แก้ไข', en: 'Edit' })"/>
             <v-btn
               icon="mdi-delete-outline"
@@ -264,7 +266,7 @@ async function deleteWarehouse() {
       </div>
       <h2>{{ l({ lo: 'ບໍ່ພົບສາງ ຫຼື ຮ້ານຄ້າ', th: 'ไม่พบคลังหรือหน้าร้าน', en: 'No locations found' }) }}</h2>
       <p>{{ l({ lo: 'ສ້າງສາງເກັບສິນຄ້າ ຫຼື ສາຂາໜ້າຮ້ານ ເພື່ອຕັດສະຕ໋ອກສິນຄ້າອັດຕະໂນມັດເມື່ອມີການສັ່ງຊື້', th: 'สร้างคลังสินค้าหรือสาขาหน้าร้านเพื่อตัดสต็อกสินค้าอัตโนมัติเมื่อมีออเดอร์', en: 'Create warehouses or shops to manage your inventory and enable auto-stock deduction.' }) }}</p>
-      <v-btn v-if="can('pages:connect')&&!searchQuery&&typeFilter==='all'" color="primary" prepend-icon="mdi-plus" @click="openCreate">
+      <v-btn v-if="canLocationWrite&&!searchQuery&&typeFilter==='all'" color="primary" prepend-icon="mdi-plus" @click="openCreate">
         {{ l({ lo: 'ເພີ່ມສາງ / ຮ້ານຄ້າ', th: 'เพิ่มคลัง / หน้าร้าน', en: 'Add Location' }) }}
       </v-btn>
     </section>

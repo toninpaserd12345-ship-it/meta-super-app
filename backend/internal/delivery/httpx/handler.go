@@ -372,7 +372,7 @@ func (h *Handler) products(c fiber.Ctx) error {
 			items[i].ImageUrl = h.Storage.GetPublicURL(items[i].ImageUrl)
 		}
 	}
-	return c.JSON(fiber.Map{"items": items, "storage": "database"})
+	return c.JSON(fiber.Map{"items": items, "storage": "database", "warehouseRestricted": scope.Restricted})
 }
 
 func (h *Handler) saveProduct(c fiber.Ctx) error {

@@ -343,10 +343,20 @@ func TestMultiChannelCartDB(t *testing.T) {
 	}
 	roleCall("viewer", a, "GET", "/api/v1/orders", nil, 200)
 	roleCall("viewer", a, "POST", "/api/v1/orders", pos, 403)
-	roleCall("member", a, "GET", "/api/v1/warehouses", nil, 200)
+	memberWarehouses := roleCall("member", a, "GET", "/api/v1/warehouses", nil, 200)
+	if !strings.Contains(memberWarehouses, `"warehouseRestricted":true`) || strings.Contains(memberWarehouses, w2) {
+		t.Fatal("restricted warehouse response did not expose correct scope")
+	}
+	ownerWarehouses := roleCall("owner", a, "GET", "/api/v1/warehouses", nil, 200)
+	if !strings.Contains(ownerWarehouses, `"warehouseRestricted":false`) || !strings.Contains(ownerWarehouses, w2) {
+		t.Fatal("unrestricted warehouse response did not expose correct scope")
+	}
 	roleCall("member", a, "GET", "/api/v1/warehouses/"+w+"/stock", nil, 200)
 	roleCall("member", a, "GET", "/api/v1/warehouses/"+w2+"/stock", nil, 403)
 	safeProducts := roleCall("member", a, "GET", "/api/v1/products", nil, 200)
+	if !strings.Contains(safeProducts, `"warehouseRestricted":true`) {
+		t.Fatal("catalog response lost warehouse scope")
+	}
 	if strings.Contains(safeProducts, `"cost"`) || strings.Contains(safeProducts, `"targetProfit"`) {
 		t.Fatal("member received catalog costs")
 	}
@@ -466,6 +476,9 @@ func TestMultiChannelCartDB(t *testing.T) {
 	}
 
 	ownerProducts := roleCall("owner", a, "GET", "/api/v1/products", nil, 200)
+	if !strings.Contains(ownerProducts, `"warehouseRestricted":false`) {
+		t.Fatal("owner catalog response lost warehouse scope")
+	}
 	if !strings.Contains(ownerProducts, `"cost"`) {
 		t.Fatal("owner lost catalog cost access")
 	}

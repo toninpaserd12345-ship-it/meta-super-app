@@ -287,6 +287,7 @@ const savedPlatform=(id:string)=>{
  return 'unknown' as const
 }
 const products = computed(() => productsData.value?.items || [])
+const canInviteCustomer = computed(() => can('pages:connect') && can('orders:create') && productsData.value?.warehouseRestricted === false)
 const warehouses = computed(() => warehouseData.value?.items || [])
 const teamMembers = computed(() => (Array.isArray(teamData?.value) ? teamData.value : []).map((m: any) => ({
   id: m.userId || m.id,
@@ -858,7 +859,7 @@ const preparing = ref(false)
 async function inviteCustomer(send:boolean){
   const lead=leads.value[activeSender.value || '']
   const warehouse=quickOrderForm.warehouseId || warehouses.value.find((w: Warehouse)=>w.isDefault)?.id || warehouses.value[0]?.id
-  if (!lead || !warehouse || preparing.value) return
+  if (!canInviteCustomer.value || !lead || !warehouse || preparing.value) return
   const key=requestKey
   preparing.value=true
   try {
@@ -2348,7 +2349,7 @@ const formatTime = (ts: string) => {
             <small v-if="line.productId">Stock: {{quickStockLoading?'…':quickStock.available(line)??'—'}} · {{extraQuote(line)?(extraQuote(line)*line.quantity).toLocaleString():l({lo:'ກວດລາຄາ ແລະ Stock',th:'ตรวจราคาและสต็อก',en:'Check price and stock'})}} {{products.find(p=>p.id===line.productId)?.currency||'LAK'}}</small>
           </div>
           <button type="button" class="add-cart-line" :disabled="extraItems.length>=29" @click="addCartLine"><v-icon icon="mdi-plus" size="20"/> {{l({lo:'ເພີ່ມສິນຄ້າ',th:'เพิ่มสินค้า',en:'Add product'})}}</button>
-          <details v-if="boundId && boundId===quickOrderForm.productId && !extraItems.length" class="mb-3">
+          <details v-if="canInviteCustomer && boundId && boundId===quickOrderForm.productId && !extraItems.length" class="mb-3">
             <summary>{{l({lo:'ສົ່ງລິ້ງໃຫ້ລູກຄ້າສັ່ງເອງ',th:'ส่งลิงก์ให้ลูกค้าสั่งเอง',en:'Customer self-checkout'})}}</summary>
             <p class="text-caption">{{l({lo:"ລູກຄ້າເລືອກສີ ແລະ ຂະໜາດເອງ. ບໍ່ຈອງ Stock ຈົນກວ່າຢືນຢັນ.",th:"ลูกค้าเลือกสีและขนาดเอง ยังไม่จองสต็อกจนกว่าจะยืนยัน",en:"Customer chooses the variant. Stock is not reserved until confirmation."})}}</p>
             <v-btn :disabled="preparing" @click="inviteCustomer(false)">{{l({lo:'ສ້າງລິ້ງ',th:'สร้างลิงก์',en:'Prepare link'})}}</v-btn>

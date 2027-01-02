@@ -1,5 +1,6 @@
 export interface ItemsResponse<T> {
   items: T[]
+  warehouseRestricted?: boolean
 }
 
 export interface ProductVariant {
