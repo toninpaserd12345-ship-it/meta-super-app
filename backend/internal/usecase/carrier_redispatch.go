@@ -163,7 +163,7 @@ func (u *Anousith) AssociateRedispatch(ctx context.Context, account, actor, orde
 			return ErrRedispatch
 		}
 		var row carrier.MerchantParcel
-		if e = json.Unmarshal(snapshot.Data, &row); e != nil || row.Customer.ID.String() != session.Merchant || row.ID.String() != snapshot.ParcelID || row.TrackingID != in.Tracking || snapshot.ParcelID == order.CarrierParcelID || row.RequestedOnly || row.StatusOnly || row.ReceiverName == "" || row.DestinationBranch.Name == "" || carrierFulfillmentEvidence(row.ItemStatus, row.IsBackward != nil && *row.IsBackward == 1, "") == "" {
+		if e = json.Unmarshal(snapshot.Data, &row); e != nil || row.Customer.ID.String() != session.Merchant || row.ID.String() != snapshot.ParcelID || row.TrackingID != in.Tracking || snapshot.ParcelID == order.CarrierParcelID || row.RequestedOnly || row.StatusOnly || row.ReceiverName == "" || row.DestinationBranch.Name == "" || carrierParcelFulfillment(row, "") == "" {
 			return ErrRedispatch
 		}
 		// Only immutable evidence; no order status or stock mutation on association.
@@ -243,7 +243,7 @@ func (u *Anousith) PreviewRedispatch(ctx context.Context, account, orderID, trac
 		return out, ErrRedispatch
 	}
 	var row carrier.MerchantParcel
-	if parcel.Revision != session.Revision || parcel.LastSeenAt.Before(time.Now().Add(-24*time.Hour)) || parcel.LastSeenAt.After(time.Now()) || json.Unmarshal(parcel.Data, &row) != nil || row.Customer.ID.String() != session.Merchant || row.ID.String() != parcel.ParcelID || row.TrackingID != tracking || row.RequestedOnly || row.StatusOnly || row.ReceiverName == "" || row.DestinationBranch.Name == "" || carrierFulfillmentEvidence(row.ItemStatus, row.IsBackward != nil && *row.IsBackward == 1, "") == "" || parcel.ParcelID == order.CarrierParcelID {
+	if parcel.Revision != session.Revision || parcel.LastSeenAt.Before(time.Now().Add(-24*time.Hour)) || parcel.LastSeenAt.After(time.Now()) || json.Unmarshal(parcel.Data, &row) != nil || row.Customer.ID.String() != session.Merchant || row.ID.String() != parcel.ParcelID || row.TrackingID != tracking || row.RequestedOnly || row.StatusOnly || row.ReceiverName == "" || row.DestinationBranch.Name == "" || carrierParcelFulfillment(row, "") == "" || parcel.ParcelID == order.CarrierParcelID {
 		return out, ErrRedispatch
 	}
 	var count int64

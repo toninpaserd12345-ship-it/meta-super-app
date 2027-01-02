@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {carrierStatusLabels} from '~/utils/carrier-status'
+import {carrierParcelStatusKey} from '~/utils/unified-bills'
 import {nextHistoryStep} from '~/utils/carrier-history'
 definePageMeta({middleware:'auth'})
 const {can,activeAccount}=useAuth()
@@ -7,7 +8,7 @@ if(!can('orders:read')||!can('settings:update'))throw createError({statusCode:40
 const {l}=useLocale()
 const tr=(lo:string,th:string,en:string)=>l({lo,th,en})
 type Match='linked'|'replacement'|'candidate'|'unlinked'|'unverified'
-type Detail={itemName:string;receiverName:string;receiverPhone:string;isCod:string|number;itemValueKIP?:number|null;itemValueTHB?:number|null;itemValueUSD?:number|null;realItemValueKIP?:number|null;packagePrice?:number|null;charge_on_shop?:number|null;status_pay_by_bank?:string|null;billNumber?:string;originReceiveDate?:string;sendCompleteDate?:string;originBranchId?:{branch_name:string};destBranchId?:{branch_name:string;branch_address?:string}}
+type Detail={isBackward?:number|null;itemName:string;receiverName:string;receiverPhone:string;isCod:string|number;itemValueKIP?:number|null;itemValueTHB?:number|null;itemValueUSD?:number|null;realItemValueKIP?:number|null;packagePrice?:number|null;charge_on_shop?:number|null;status_pay_by_bank?:string|null;billNumber?:string;originReceiveDate?:string;sendCompleteDate?:string;originBranchId?:{branch_name:string};destBranchId?:{branch_name:string;branch_address?:string}}
 type Row={id:string;tracking:string;status:string;match:Match;orderNumber?:string;orderId?:string;parentTracking?:string;details?:Detail;observedAt?:string;billUrl?:string}
 type Result={scanId:string;state:string;offset:number;total:number;linked:number;replacement:number;candidate:number;unlinked:number;unverified:number;rows:Row[];filtered:number;localMissing:number;localAwaiting:number}
 const result=shallowRef<Result>(),loading=ref(false),running=ref(false),stop=ref(false),problem=ref('')
@@ -17,6 +18,7 @@ const originalTracking=computed(()=>typeof route.query.original==='string'?route
 const expanded=ref<Record<string,boolean>>({})
 const amount=(n:number|null|undefined,currency='LAK')=>n==null?'—':n.toLocaleString('en-US')+' '+currency
 const query=ref(typeof route.query.tracking==='string'?route.query.tracking:''),search=ref(query.value),filter=ref(pickOrder.value?'unlinked':'all'),page=ref(1)
+const historyStatus=(r:Row)=>{const key=carrierParcelStatusKey({itemStatus:r.status,isBackward:r.details?.isBackward});return carrierStatusLabels[key]?l(carrierStatusLabels[key]):key}
 const labels:Record<Match,string>={
  linked:tr('ເຊື່ອມແລ້ວ','เชื่อมแล้ว','Linked'),
  replacement:tr('ບິນແຍກ/ສົ່ງຕໍ່','บิลแยก/ส่งต่อ','Replacement'),
@@ -85,12 +87,12 @@ const progress=computed(()=>result.value&&result.value.total>=0?result.value.off
    <section v-else class="history-list">
     <article v-for="row in result.rows" :key="row.id" class="history-bill">
  <div class="bill-top"><div><strong>{{row.details?.itemName||row.tracking||'—'}}</strong><small>{{row.tracking||'—'}}</small></div><span :data-match="row.match">{{labels[row.match]}}</span></div>
- <div class="bill-status">{{carrierStatusLabels[row.status]?l(carrierStatusLabels[row.status]!):row.status}}<span v-if="row.orderNumber"> · {{row.orderNumber}}</span></div>
+ <div class="bill-status">{{historyStatus(row)}}<span v-if="row.orderNumber"> · {{row.orderNumber}}</span></div>
  <div v-if="row.parentTracking" class="parent">{{tr('ມາຈາກບິນ','มาจากบิล','From parcel')}} {{row.parentTracking}}</div>
  <template v-if="row.details">
  <div class="bill-party"><strong>{{row.details.receiverName||'—'}}</strong><small>{{row.details.receiverPhone||'—'}}</small></div>
  <div class="bill-route"><small>{{row.details.originBranchId?.branch_name||'—'}}</small><v-icon icon="mdi-arrow-right" size="16"/><strong>{{row.details.destBranchId?.branch_name||'—'}}</strong></div>
- <div class="bill-amounts"><div><small>COD</small><strong>{{String(row.details.isCod)==='1'?amount(row.details.itemValueKIP):tr('ບໍ່ເກັບ','ไม่เก็บ','No COD')}}</strong><small v-if="row.details.itemValueTHB">{{amount(row.details.itemValueTHB,'THB')}}</small><small v-if="row.details.itemValueUSD">{{amount(row.details.itemValueUSD,'USD')}}</small></div><div><small>{{tr('ຄ່າຝາກ','ค่าฝาก','Parcel fee')}}</small><strong>{{amount(row.details.packagePrice)}}</strong></div></div>
+ <div class="bill-amounts"><div><small>{{tr("COD ຕາມບິນ","COD ตามบิล","Original bill COD")}}</small><strong>{{String(row.details.isCod)==='1'?amount(row.details.itemValueKIP):tr('ບໍ່ເກັບ','ไม่เก็บ','No COD')}}</strong><small v-if="row.details.itemValueTHB">{{amount(row.details.itemValueTHB,'THB')}}</small><small v-if="row.details.itemValueUSD">{{amount(row.details.itemValueUSD,'USD')}}</small></div><div><small>{{tr('ຄ່າຝາກ','ค่าฝาก','Parcel fee')}}</small><strong>{{amount(row.details.packagePrice)}}</strong></div></div>
  <button class="details-toggle" type="button" @click="expanded[row.id]=!expanded[row.id]" :aria-expanded="!!expanded[row.id]">{{expanded[row.id]?tr('ຫຍໍ້','ย่อ','Less'):tr('ລາຍລະອຽດບິນ','รายละเอียดบิล','Bill details')}} <v-icon :icon="expanded[row.id]?'mdi-chevron-up':'mdi-chevron-down'" size="18"/></button>
  <dl v-if="expanded[row.id]" class="bill-details"><dt>{{tr('ທີ່ຢູ່ສາຂາ','ที่อยู่สาขา','Branch address')}}</dt><dd>{{row.details.destBranchId?.branch_address||'—'}}</dd><dt>{{tr('ຍອດ COD ທີ່ຂົນສົ່ງລາຍງານ','ยอด COD ที่ขนส่งรายงาน','Carrier-reported COD')}}</dt><dd>{{amount(row.details.realItemValueKIP)}}</dd><dt>{{tr('ສະຖານະຮັບເງິນ','สถานะรับเงิน','Settlement status')}}</dt><dd>{{row.details.status_pay_by_bank||'—'}}</dd><dt>{{tr('ເລກບິນສະຫຼຸບ','เลขบิลสรุป','Summary bill')}}</dt><dd>{{row.details.billNumber||'—'}}</dd><dt>{{tr('ຄ່າຝາກເກັບຈາກຮ້ານ','ค่าฝากเก็บจากร้าน','Charge on shop')}}</dt><dd>{{row.details.charge_on_shop==null?'—':row.details.charge_on_shop===1?tr('ແມ່ນ','ใช่','Yes'):tr('ບໍ່','ไม่','No')}}</dd><dt>{{tr('ວັນຮັບຝາກ','วันที่รับฝาก','Accepted')}}</dt><dd>{{row.details.originReceiveDate||'—'}}</dd><dt>{{tr('ວັນສົ່ງສຳເລັດ','วันที่ส่งสำเร็จ','Completed')}}</dt><dd>{{row.details.sendCompleteDate||'—'}}</dd><dt>{{tr('ກວດຂໍ້ມູນ','ตรวจข้อมูล','Observed')}}</dt><dd>{{row.observedAt?new Date(row.observedAt).toLocaleString():'—'}}</dd></dl></template><small v-else>{{tr('ຍັງບໍ່ມີລາຍລະອຽດຈິງ · ກົດດຶງໃໝ່','ยังไม่มีรายละเอียดจริง · ดึงใหม่','No verified details · refresh')}}</small>
  <div class="bill-actions"><a v-if="row.billUrl" :href="row.billUrl" target="_blank" rel="noopener">{{tr('ເປີດໃບຝາກຈິງ','เปิดใบฝากจริง','Official bill')}}</a>

@@ -36,7 +36,7 @@ func (u *Anousith) LinkExternalParcel(ctx context.Context, a, orderID, tracking 
 		if e := json.Unmarshal(parcel.Data, &row); e != nil || row.Customer.ID.String() != session.Merchant || row.ID.String() != parcel.ParcelID || row.TrackingID != tracking {
 			return carrier.Missing
 		}
-		next := carrierFulfillmentEvidence(row.ItemStatus, row.IsBackward != nil && *row.IsBackward == 1, "")
+		next := carrierParcelFulfillment(row, "")
 		if next == "" {
 			return carrier.Missing
 		}

@@ -186,7 +186,9 @@ func carrierPerformanceSnapshot(g *gorm.DB, a, from, through string, now time.Ti
 				v := p.LastSeenAt
 				obs.LastSync = &v
 			}
-			switch carrierFulfillmentEvidence(row.ItemStatus, row.IsBackward != nil && *row.IsBackward == 1, "") {
+			switch carrierParcelFulfillment(row, "") {
+			case "":
+				obs.InvalidRows++
 			case "returned":
 				obs.Returned++
 			case "delivered":

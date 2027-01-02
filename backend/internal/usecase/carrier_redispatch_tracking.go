@@ -63,7 +63,7 @@ func (u *Anousith) applyRedispatchTracking(ctx context.Context, session db.Anous
 		if previous == "" {
 			previous = row.Status
 		}
-		next := carrierFulfillmentEvidence(ev.Status, ev.Backward, previous)
+		next := carrierFulfillmentEvidence(ev.Status, ev.Backward, ev.BackwardKnown, previous)
 		if next == "" || (carrierFulfillment(previous) == "shipping" && next == "confirmed") {
 			return nil
 		}

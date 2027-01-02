@@ -40,24 +40,26 @@ func TestCarrierPerformanceScopesAndIncompleteEvidenceDB(t *testing.T) {
 		t.Fatalf("%+v %v", r, e)
 	}
 	insertOwnerFixtures(t, g, &db.AnousithConnection{AccountID: a, Merchant: "123", Revision: "qa", Ciphertext: []byte("qa-only"), ExpiresAt: now.Add(time.Hour)})
-	add := func(account, merchant, tracking, customer, origin, complete string) {
-		raw, _ := json.Marshal(map[string]any{"_id": json.Number("123"), "trackingId": tracking, "customerId": map[string]any{"id_list": customer}, "itemStatus": "COMPLETED", "originReceiveDate": origin, "sendCompleteDate": complete})
+	add := func(account, merchant, tracking, customer, origin, complete string, direction any) {
+		raw, _ := json.Marshal(map[string]any{"_id": json.Number("123"), "trackingId": tracking, "customerId": map[string]any{"id_list": customer}, "itemStatus": "COMPLETED", "isBackward": direction, "originReceiveDate": origin, "sendCompleteDate": complete})
 		insertOwnerFixtures(t, g, &db.CarrierParcelSnapshot{AccountID: account, Provider: "Anousith Express", Merchant: merchant, ParcelID: tracking, Tracking: tracking, Data: raw, Revision: "qa", LastSeenAt: now})
 	}
 	accepted := now.Add(-3 * 24 * time.Hour).Format(time.RFC3339)
 	complete := now.Add(-24 * time.Hour).Format(time.RFC3339)
-	add(a, "123", "999000001", "123", accepted, complete)
-	add(a, "123", "999000002", "123", accepted, now.Add(time.Hour).Format(time.RFC3339))
-	add(a, "123", "999000003", "123", "", complete)
-	add(a, "123", "999000004", "999", accepted, complete)
-	add(a, "999", "999000005", "999", accepted, complete)
-	add(b, "123", "999000006", "123", accepted, complete)
+	add(a, "123", "999000001", "123", accepted, complete, 0)
+	add(a, "123", "999000002", "123", accepted, now.Add(time.Hour).Format(time.RFC3339), 0)
+	add(a, "123", "999000003", "123", "", complete, 0)
+	add(a, "123", "999000004", "999", accepted, complete, 0)
+	add(a, "999", "999000005", "999", accepted, complete, 0)
+	add(b, "123", "999000006", "123", accepted, complete, 0)
+	add(a, "123", "999000007", "123", accepted, complete, nil)
+	add(a, "123", "999000008", "123", accepted, complete, 1)
 	r, e = u.CarrierPerformance(context.Background(), a, from, through)
 	if e != nil || r.ObservationStatus != "partial" || len(r.Observations) != 1 {
 		t.Fatalf("%+v %v", r, e)
 	}
 	obs := r.Observations[0]
-	if obs.Observations != 2 || obs.Delivered != 2 || obs.Unlinked != 2 || obs.DeliveryTimesKnown != 1 || obs.AverageDeliveryDays == nil || *obs.AverageDeliveryDays != 2 || obs.MissingAcceptanceDate != 1 || obs.InvalidRows != 1 {
+	if obs.Observations != 4 || obs.Delivered != 2 || obs.Returned != 1 || obs.Unlinked != 4 || obs.DeliveryTimesKnown != 1 || obs.AverageDeliveryDays == nil || *obs.AverageDeliveryDays != 2 || obs.MissingAcceptanceDate != 1 || obs.InvalidRows != 2 {
 		t.Fatalf("%+v", obs)
 	}
 }

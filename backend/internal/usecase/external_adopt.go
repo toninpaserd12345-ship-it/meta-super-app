@@ -101,9 +101,9 @@ func (u *Anousith) AdoptExternal(ctx context.Context, a, actor string, in Extern
 		if e := json.Unmarshal(parcel.Data, &row); e != nil || row.Customer.ID.String() != session.Merchant || row.TrackingID != in.Tracking || row.ID.String() != parcel.ParcelID {
 			return carrier.Missing
 		}
-		status := carrierFulfillmentEvidence(row.ItemStatus, row.IsBackward != nil && *row.IsBackward == 1, "")
+		status := carrierParcelFulfillment(row, "")
 		// Non-COD may be a gift, return or previously paid sale. Never invent revenue.
-		if row.RequestedOnly || row.StatusOnly || row.InvalidMonetaryFields || status == "" || status == "returned" || row.IsCOD.String() != "1" || row.ItemValueKIP == nil || *row.ItemValueKIP <= 0 || row.ItemValueTHB != nil && *row.ItemValueTHB != 0 || row.ItemValueUSD != nil && *row.ItemValueUSD != 0 || anousithSubscriber(row.ReceiverPhone) == "" || strings.TrimSpace(row.ReceiverName) == "" {
+		if row.RequestedOnly || row.StatusOnly || row.InvalidMonetaryFields || status == "" || status == "returned" || row.IsBackward != nil && *row.IsBackward == 1 || row.IsCOD.String() != "1" || row.ItemValueKIP == nil || *row.ItemValueKIP <= 0 || row.ItemValueTHB != nil && *row.ItemValueTHB != 0 || row.ItemValueUSD != nil && *row.ItemValueUSD != 0 || anousithSubscriber(row.ReceiverPhone) == "" || strings.TrimSpace(row.ReceiverName) == "" {
 			return ErrShipmentConflict
 		}
 		var duplicates int64

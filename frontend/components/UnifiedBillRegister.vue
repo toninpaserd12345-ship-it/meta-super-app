@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {businessDateKey,formatBusinessDateTime} from '~/utils/business-time'
 import {carrierStatusLabels} from '~/utils/carrier-status'
-import {billSearch,unifiedBills,billStage,billStageMatches,isCurrentCarrierBill,unifiedVisibleBill,salesHistoryOrders,linkedCarrierOrder,carrierHandoffRows,carrierReceiptState,type BillStage,type CarrierBill,type CODBill,type BillRow} from '~/utils/unified-bills'
+import {billSearch,unifiedBills,billStage,billStageMatches,isCurrentCarrierBill,carrierParcelStatusKey,unifiedVisibleBill,salesHistoryOrders,linkedCarrierOrder,carrierHandoffRows,carrierReceiptState,type BillStage,type CarrierBill,type CODBill,type BillRow} from '~/utils/unified-bills'
 import {openParcelLabels,closeParcelLabels,uniqueLabels,eligibleCarrierLabel,validCarrierTracking,carrierLabelPackingItems,type ParcelLabel} from '~/utils/parcel-label'
 import type {Order} from '~/types/automation'
 const BillLink=resolveComponent('NuxtLink')
@@ -22,7 +22,7 @@ useListViewMemory(props.posOnly?'pos-receipts':'unified-bills-actual-carrier',()
  from.value=state.from;through.value=state.through===state.today?today:state.through
  if(!dateValid.value){from.value=new Date(Date.parse(today)-30*86400000).toISOString().slice(0,10);through.value=today}
 },['view'])
-const stageOptions=computed(()=>[{value:'all',label:t('ທັງໝົດ','ทั้งหมด','All')},{value:'waiting',label:t('ລໍສາຂາຮັບ','รอสาขารับ','Awaiting branch')},{value:'accepted',label:t('ສາຂາຮັບແລ້ວ','สาขารับแล้ว','Accepted')},{value:'completed',label:t('ສົ່ງສຳເລັດ','ส่งสำเร็จ','Delivered')},{value:'returned',label:t('ຕີກັບ','ตีกลับ','Returns')},{value:'other',label:t('ໃບຂາຍ / ອື່ນໆ','ใบขาย / อื่นๆ','Sales / other')} ] as {value:BillStage;label:string}[])
+const stageOptions=computed(()=>[{value:'all',label:t('ທັງໝົດ','ทั้งหมด','All')},{value:'waiting',label:t('ລໍສາຂາຮັບ','รอสาขารับ','Awaiting branch')},{value:'accepted',label:t('ສາຂາຮັບແລ້ວ','สาขารับแล้ว','Accepted')},{value:'completed',label:t('ສົ່ງສຳເລັດ','ส่งสำเร็จ','Delivered')},{value:'returned',label:t('ຕີກັບ','ตีกลับ','Returns')},{value:'review',label:t('ລໍກວດ','รอตรวจ','Review')},{value:'other',label:t('ໃບຂາຍ / ອື່ນໆ','ใบขาย / อื่นๆ','Sales / other')} ] as {value:BillStage;label:string}[])
 let revision=0
 const dateValid=computed(()=>!!from.value&&!!through.value&&through.value<=today&&Date.parse(through.value)>=Date.parse(from.value)&&(Date.parse(through.value)-Date.parse(from.value))/86400000<=30)
 async function load(refresh=false){
@@ -65,7 +65,7 @@ const visible=computed(()=>filtered.value.slice(0,limit.value))
 const money=(v:number|null|undefined,currency='LAK')=>typeof v==='number'&&Number.isFinite(v)?v.toLocaleString('en-US')+' '+currency:'—'
 const typeLabel=(type:string)=>type==='order'?t('ໃບຂາຍ','ใบขาย','Sales order'):type==='parcel'?t('ໃບຝາກ','ใบฝาก','Carrier bill'):t('ໃບຮັບເງິນ COD','ใบรับเงิน COD','COD receipt')
 const parcelSource=(p:CarrierBill)=>p.billSource==='packdee_booked'?t('ສ້າງຈາກ Packdee','สร้างจาก Packdee','Packdee booked'):p.billSource==='carrier_replacement'?t('ບິນແຍກ/ສົ່ງຕໍ່','บิลแยก/ส่งต่อ','Replacement'):p.billSource==='carrier_imported'?t('ນຳເຂົ້າແລ້ວ','นำเข้าแล้ว','Imported'):p.linkedOrderId?t('ເຊື່ອມແລ້ວ','เชื่อมแล้ว','Linked'):t('ບິນນອກ Packdee','บิลนอก Packdee','External bill')
-const parcelStatus=(p:CarrierBill)=>{if(p.itemStatus==='LOCKED')return 'LOCKED';const key=p.itemStatus==='COMPLETED'&&p.isBackward===1?'RETURN_COMPLETED':p.itemStatus||'';return carrierStatusLabels[key]?l(carrierStatusLabels[key]):key||t('ບໍ່ຮູ້','ไม่ทราบ','Unknown')}
+const parcelStatus=(p:CarrierBill)=>{if(p.itemStatus==='LOCKED')return 'LOCKED';const key=carrierParcelStatusKey(p);return carrierStatusLabels[key]?l(carrierStatusLabels[key]):key||t('ບໍ່ຮູ້','ไม่ทราบ','Unknown')}
 const parcelCOD=(p:CarrierBill)=>p.statusOnly||p.requestedOnly?'—':String(p.isCod)==='0'?t('ບໍ່ເກັບ COD','ไม่เก็บ COD','Non-COD'):String(p.isCod)==='1'?[p.itemValueKIP==null?'':money(p.itemValueKIP),p.itemValueTHB?money(p.itemValueTHB,'THB'):'',p.itemValueUSD?money(p.itemValueUSD,'USD'):''].filter(Boolean).join(' · ')||'—':'—'
 const linkedPayment=(p:CarrierBill)=>{
  const order=scopedOrders.value.find(o=>o.id===p.linkedOrderId&&o.deliveryCourier==='Anousith Express'&&o.deliveryTracking===p.trackingId&&o.carrierSyncState==='synced')
@@ -177,7 +177,7 @@ const sourceLink=(p:CarrierBill)=>({path:'/orders/carrier-inbox',query:{from:app
      <template v-if="r.kind==='parcel'">
       <small v-if="r.parcel.receiverName||r.parcel.receiverPhone">{{[r.parcel.receiverName,r.parcel.receiverPhone].filter(Boolean).join(' · ')}}</small>
       <small v-if="r.parcel.originBranchId||r.parcel.destBranchId">{{r.parcel.originBranchId?.branch_name||'—'}} → {{r.parcel.destBranchId?.branch_name||'—'}}</small>
-      <div class="bill-amounts"><span>COD <b>{{parcelCOD(r.parcel)}}</b></span><span v-if="r.parcel.packagePrice!=null&&!r.parcel.statusOnly&&!r.parcel.requestedOnly">{{t('ຄ່າບໍລິການ','ค่าบริการ','Fee')}} <b>{{money(r.parcel.packagePrice)}}</b></span></div>
+      <div class="bill-amounts"><span>{{t("COD ຕາມບິນ","COD ตามบิล","Original bill COD")}} <b>{{parcelCOD(r.parcel)}}</b></span><span v-if="r.parcel.packagePrice!=null&&!r.parcel.statusOnly&&!r.parcel.requestedOnly">{{t('ຄ່າບໍລິການ','ค่าบริการ','Fee')}} <b>{{money(r.parcel.packagePrice)}}</b></span></div>
      </template>
      <template v-else-if="r.kind==='order'"><small v-if="posOnly">{{formatBusinessDateTime(r.order.createdAt)}}<template v-if="r.order.customerName"> · {{r.order.customerName}}</template></small><small v-else>{{[r.order.customerName,r.order.customerPhone].filter(Boolean).join(' · ')}}</small><small v-if="r.order.deliveryCourier">{{r.order.deliveryCourier}}<template v-if="r.order.branchName"> · {{r.order.branchName}}</template></small><div class="bill-amounts"><span>{{t('ຍອດຂາຍ','ยอดขาย','Sale total')}} <b>{{money(r.order.totalAmount,r.order.currency)}}</b></span><span v-if="!posOnly">{{paymentStatus(r.order)}}</span></div></template>
      <template v-else><div class="bill-amounts"><span>{{t('ເງິນຮັບສຸດທິ','เงินรับสุทธิ','Recorded net receipt')}} <b>{{money(r.batch.netLak)}}</b></span><span>{{r.batch.lines?.length||0}} Order</span></div></template>
@@ -194,7 +194,7 @@ const sourceLink=(p:CarrierBill)=>({path:'/orders/carrier-inbox',query:{from:app
      <div class="detail-section"><strong>{{detail.itemName||'—'}}</strong><small>Tracking: {{detail.trackingId||'—'}}</small><small>{{formatBusinessDateTime(detail.createdDate||detail.originReceiveDate||'')}}</small></div>
      <div class="detail-route"><div><small>{{t('ຕົ້ນທາງ','ต้นทาง','Origin')}}</small><strong>{{detail.originBranchId?.branch_name||'—'}}</strong></div><v-icon icon="mdi-arrow-right" size="20"/><div><small>{{t('ປາຍທາງ','ปลายทาง','Destination')}}</small><strong>{{detail.destBranchId?.branch_name||'—'}}</strong></div></div>
      <div class="detail-section"><small>{{t('ຜູ້ຮັບ','ผู้รับ','Recipient')}}</small><strong>{{detail.receiverName||'—'}}</strong><span>{{detail.receiverPhone||'—'}}</span></div>
-     <div class="detail-section detail-money"><div><span>{{t('ຄ່າບໍລິການ','ค่าบริการ','Carrier fee')}}</span><b>{{detail.statusOnly||detail.requestedOnly?'—':money(detail.packagePrice)}}</b></div><div><span>COD</span><strong>{{parcelCOD(detail)}}</strong></div></div>
+     <div class="detail-section detail-money"><div><span>{{t('ຄ່າບໍລິການ','ค่าบริการ','Carrier fee')}}</span><b>{{detail.statusOnly||detail.requestedOnly?'—':money(detail.packagePrice)}}</b></div><div><span>{{t("COD ຕາມບິນ","COD ตามบิล","Original bill COD")}}</span><strong>{{parcelCOD(detail)}}</strong></div></div>
      <div class="detail-section"><small>{{t('ສະຖານະ','สถานะ','Status')}}</small><strong>{{parcelStatus(detail)}}</strong><span v-if="String(detail.isCod)==='1'">{{linkedPayment(detail)}}</span></div>
      <div v-if="localOrder(detail)" class="detail-section"><small>{{t('ສິນຄ້າ Packdee','สินค้า Packdee','Packdee items')}}</small><span v-for="i in localProducts(detail)" :key="i.id">{{[i.productName,i.productCode,i.color,i.size].filter(Boolean).join(' / ')}} ×{{i.quantity}}</span><button type="button" class="bill-action" @click="emit('openOrder',localOrder(detail)!);detail=null">{{t('ເບິ່ງອໍເດີ','ดูออเดอร์','Open order')}}</button></div>
      <div v-if="detail.itemStatus==='LOCKED'" class="detail-section"><small>{{t('ສະຖານະດິບຈາກ Anousith: LOCKED','สถานะดิบจาก Anousith: LOCKED','Raw Anousith status: LOCKED')}}</small></div>

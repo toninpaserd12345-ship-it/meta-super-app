@@ -97,7 +97,7 @@ func (f *createFixture) RoundTrip(r *http.Request) (*http.Response, error) {
 		body = `{"data":{"createItemV2":{"_id":"parcel-123"}}}`
 	case "itemsFinalCustomers":
 		f.polls.Add(1)
-		body = `{"data":{"itemsFinalCustomers":{"total":4,"data":[{"trackingId":"8260000080001","itemStatus":"TRANSIT_TO_DEST_BRANCH","customerId":{"id_list":"123"}},{"trackingId":"TRACK123","itemStatus":"TRANSIT_TO_DEST_BRANCH","customerId":{"id_list":"123"}},{"trackingId":"TRACK456","itemStatus":"COMPLETED","customerId":{"id_list":"123"}},{"trackingId":"FOREIGN","itemStatus":"COMPLETED","customerId":{"id_list":"999"}}]}}}`
+		body = `{"data":{"itemsFinalCustomers":{"total":5,"data":[{"trackingId":"8260000080001","itemStatus":"TRANSIT_TO_DEST_BRANCH","customerId":{"id_list":"123"}},{"trackingId":"TRACK123","itemStatus":"TRANSIT_TO_DEST_BRANCH","customerId":{"id_list":"123"}},{"trackingId":"TRACK456","itemStatus":"COMPLETED","isBackward":0,"customerId":{"id_list":"123"}},{"trackingId":"TRACK789","itemStatus":"COMPLETED","customerId":{"id_list":"123"}},{"trackingId":"FOREIGN","itemStatus":"COMPLETED","customerId":{"id_list":"999"}}]}}}`
 	case "ItemsFinalCustomers":
 		body = `{"data":{"itemsFinalCustomers":{"total":0,"data":[]}}}`
 		if f.tracking.Load() {
@@ -222,6 +222,18 @@ func TestCarrierCreateDB(t *testing.T) {
 	if e = g.Create(&db.AnousithShipment{AccountID: a, OrderID: second.ID, Merchant: "123", Tracking: "TRACK456", CarrierStatus: "REQUESTED"}).Error; e != nil {
 		t.Fatal(e)
 	}
+	ambiguous := testCarrierOrder(a)
+	ambiguous.CarrierSyncState = "synced"
+	ambiguous.DeliveryTracking = "TRACK789"
+	ambiguous.PaymentStatus = "unpaid"
+	ambiguous.CarrierTrackingStatus = "REQUESTED"
+	if e = g.Create(&ambiguous).Error; e != nil {
+		t.Fatal(e)
+	}
+	ambiguousLink := db.AnousithShipment{AccountID: a, OrderID: ambiguous.ID, Merchant: "123", Tracking: "TRACK789", CarrierStatus: "REQUESTED"}
+	if e = g.Create(&ambiguousLink).Error; e != nil {
+		t.Fatal(e)
+	}
 	child := db.CarrierRedispatch{ID: uuid.NewString(), AccountID: a, Merchant: "123", Tracking: "8260000080001", OrderID: o.ID, ParentTracking: "TRACK123", Status: "REQUESTED", ObservedAt: time.Now()}
 	if e = g.Create(&child).Error; e != nil {
 		t.Fatal(e)
@@ -235,6 +247,20 @@ func TestCarrierCreateDB(t *testing.T) {
 	var secondStored db.OrderModel
 	if e = g.Where("id=?", second.ID).First(&secondStored).Error; e != nil || secondStored.FulfillmentStatus != "delivered" || secondStored.PaymentStatus != "unpaid" {
 		t.Fatalf("second tracking/payment %+v %v", secondStored.FulfillmentStatus, e)
+	}
+	var unresolved db.OrderModel
+	if e = g.Where("id=?", ambiguous.ID).First(&unresolved).Error; e != nil || unresolved.FulfillmentStatus != "confirmed" || unresolved.CarrierTrackingStatus != "REQUESTED" || unresolved.PaymentStatus != "unpaid" {
+		t.Fatalf("ambiguous completion mutated order: %v %v", unresolved.FulfillmentStatus, e)
+	}
+	var merchantSession db.AnousithConnection
+	if e = g.Where("account_id=?", a).Take(&merchantSession).Error; e != nil {
+		t.Fatal(e)
+	}
+	if e = svc.applyTrackingBatch(ctx, merchantSession, ambiguousLink, carrier.TrackingEvidence{Status: "COMPLETED", Backward: true, BackwardKnown: true}, time.Now()); e != nil {
+		t.Fatal(e)
+	}
+	if e = g.Where("id=?", ambiguous.ID).First(&unresolved).Error; e != nil || unresolved.FulfillmentStatus != "returned" || unresolved.CarrierTrackingStatus != "COMPLETED" || unresolved.PaymentStatus != "unpaid" {
+		t.Fatalf("verified return was not preserved as return: %v %v", unresolved.FulfillmentStatus, e)
 	}
 	var updatedChild db.CarrierRedispatch
 	if e = g.Where("id=?", child.ID).Take(&updatedChild).Error; e != nil || updatedChild.Status != "REQUESTED" || updatedChild.CurrentStatus != "TRANSIT_TO_DEST_BRANCH" || updatedChild.LastCheckedAt == nil {

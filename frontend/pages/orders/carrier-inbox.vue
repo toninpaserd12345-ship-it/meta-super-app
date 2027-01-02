@@ -4,7 +4,7 @@ import { businessDateKey, formatBusinessDateTime } from "~/utils/business-time"
 import {describeAnousithError} from "~/utils/anousith-error"
 import {carrierAdoptionKey,restoreCarrierAdoption,freshAdoptionRejected,type PendingCarrierAdoption} from '~/utils/carrier-adoption-recovery'
 import {checkoutErrorCode} from '~/utils/pos-recovery'
-import {isBranchReceivedStatus,isBranchWaitingStatus,isCurrentCarrierBill,branchReceivedStates,type CarrierBill} from '~/utils/unified-bills'
+import {isBranchReceivedStatus,isBranchWaitingStatus,isCurrentCarrierBill,carrierParcelStatusKey,branchReceivedStates,type CarrierBill} from '~/utils/unified-bills'
 import {carrierStatusLabels} from "~/utils/carrier-status"
 import type {Order,ItemsResponse,Product,ProductVariant,Warehouse,ExternalOrderAdoption,ExternalOrderStockMode} from "~/types/automation"
 definePageMeta({middleware:'auth'})
@@ -21,7 +21,7 @@ type Parcel={
 type Inbox={rows:Parcel[];fetchedAt?:string;partial?:boolean;warningCode?:string;from:string;through:string}
 const linking=ref<Parcel>(),choices=shallowRef<Order[]>([]),linkOrder=ref(''),linkConfirm=ref(false),linkBusy=ref(false),linkError=ref('')
 async function openLink(parcel:Parcel){
- const workspace=activeAccount.value?.id;if(!workspace||!can('orders:update')||adoptBusy.value||(parcel.requestedOnly||parcel.statusOnly)||!parcel.trackingId)return
+ const workspace=activeAccount.value?.id;if(!workspace||!can('orders:update')||adoptBusy.value||(parcel.requestedOnly||parcel.statusOnly)||!parcel.trackingId||carrierParcelStatusKey(parcel)==='COMPLETION_REVIEW')return
  closeAdopt()
  linking.value=parcel;linkOrder.value='';linkConfirm.value=false;linkError.value='';choices.value=[];linkBusy.value=true
  try{
@@ -49,12 +49,12 @@ const from=ref(validQueryDate?queryFrom as string:today.slice(0,8)+'01'),through
 const inbox=shallowRef<Inbox>(),busy=ref(false),problem=ref(''),search=ref(typeof billRoute.query.tracking==='string'?billRoute.query.tracking:''),scope=ref('all'),billType=ref('all'),parcelState=ref('all'),lane=ref('all')
 const page=ref(1),pageSize=ref(100)
 let revision=0
-const parcelKey=(p:Parcel)=>p.itemStatus==='COMPLETED'&&p.isBackward===1?'RETURN_COMPLETED':p.itemStatus
+const parcelKey=(p:Parcel)=>carrierParcelStatusKey(p)
 const status=(p:Parcel)=>{
  const key=parcelKey(p)
  return carrierStatusLabels[key]?l(carrierStatusLabels[key]):key
 }
-const isReturn=(p:Parcel)=>p.isBackward===1||p.itemStatus.includes('BACKWARD')||p.itemStatus==='TRANSIT_TO_ORIGIN_BRANCH'
+const isReturn=(p:Parcel)=>p.isBackward===1||p.itemStatus.includes('BACKWARD')||p.itemStatus==='TRANSIT_TO_ORIGIN_BRANCH'||p.itemStatus==='RETURN_COMPLETED'
 const rows=computed(()=>(inbox.value?.rows||[]).filter(isCurrentCarrierBill))
 const workflowLanes=[
  {value:'all',label:{lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'}},
@@ -62,13 +62,14 @@ const workflowLanes=[
  {value:'accepted',label:{lo:'ສາຂາໄດ້ຮັບແລ້ວ',th:'สาขารับแล้ว',en:'Branch accepted'}},
  {value:'delivered',label:{lo:'ບິນສົ່ງສຳເລັດ',th:'ส่งสำเร็จ',en:'Delivered'}},
  {value:'returned',label:{lo:'ພັດສະດຸຕີກັບ',th:'พัสดุตีกลับ',en:'Returns'}},
+ {value:'review',label:{lo:'ລໍກວດ',th:'รอตรวจ',en:'Review'}},
 ] as const
 const acceptedStates:readonly string[]=branchReceivedStates
-const laneMatches=(p:Parcel,key:string)=>key==='all'||key==='requested'&&isBranchWaitingStatus(p.itemStatus)||key==='accepted'&&isBranchReceivedStatus(p.itemStatus)||key==='delivered'&&p.itemStatus==='COMPLETED'&&!isReturn(p)||key==='returned'&&isReturn(p)
+const laneMatches=(p:Parcel,key:string)=>key==='all'||key==='requested'&&isBranchWaitingStatus(p.itemStatus)||key==='accepted'&&isBranchReceivedStatus(p.itemStatus)||key==='delivered'&&parcelKey(p)==='COMPLETED'||key==='returned'&&isReturn(p)||key==='review'&&parcelKey(p)==='COMPLETION_REVIEW'
 const laneCounts=computed(()=>Object.fromEntries(workflowLanes.map(tab=>[tab.value,rows.value.filter(p=>laneMatches(p,tab.value)).length])))
-const stateOptions=computed(()=>Object.entries(carrierStatusLabels).filter(([key])=>lane.value==='all'&&key!=='LOCKED'||lane.value==='requested'&&key==='REQUESTED'||lane.value==='accepted'&&acceptedStates.includes(key)||lane.value==='delivered'&&key==='COMPLETED'||lane.value==='returned'&&(key.includes('BACKWARD')||key==='TRANSIT_TO_ORIGIN_BRANCH'||key==='RETURN_COMPLETED')))
+const stateOptions=computed(()=>Object.entries(carrierStatusLabels).filter(([key])=>lane.value==='all'&&key!=='LOCKED'||lane.value==='requested'&&key==='REQUESTED'||lane.value==='accepted'&&acceptedStates.includes(key)||lane.value==='delivered'&&key==='COMPLETED'||lane.value==='review'&&key==='COMPLETION_REVIEW'||lane.value==='returned'&&(key.includes('BACKWARD')||key==='TRANSIT_TO_ORIGIN_BRANCH'||key==='RETURN_COMPLETED')))
 function selectLane(value:string){lane.value=value;parcelState.value='all';page.value=1}
-function stateTone(p:Parcel){return isReturn(p)?'return':p.itemStatus==='COMPLETED'?'success':p.itemStatus==='REQUESTED'||p.itemStatus==='LOCKED'?'pending':acceptedStates.includes(p.itemStatus)?'transit':'neutral'}
+function stateTone(p:Parcel){return isReturn(p)?'return':parcelKey(p)==='COMPLETED'?'success':parcelKey(p)==='COMPLETION_REVIEW'?'pending':p.itemStatus==='REQUESTED'||p.itemStatus==='LOCKED'?'pending':acceptedStates.includes(p.itemStatus)?'transit':'neutral'}
 function carrierBillLink(p:Parcel){return p.trackingId&&/^\d{8,30}$/.test(p.trackingId)?'https://app.anousith.express/landing/search_tracking/bill_share?tacking_number='+encodeURIComponent(p.trackingId):''}
 function receiptDate(p:Parcel){if(!p.originReceiveDate)return '';const date=new Date(p.originReceiveDate);return Number.isFinite(date.getTime())?date.toLocaleString('en-GB',{timeZone:'Asia/Vientiane',dateStyle:'medium',timeStyle:'short'}):''}
 
@@ -195,7 +196,7 @@ let adoptRequest = ''
 let adoptionVersion = 0
 
 function canAdopt(parcel: Parcel) {
- return recoveryReady.value&&!pendingAdoption.value&&!inbox.value?.partial && can('orders:create') && !parcel.requestedOnly && !parcel.statusOnly && !parcel.invalidMonetaryFields && !parcel.linkedOrderId && !isReturn(parcel)
+ return recoveryReady.value&&!pendingAdoption.value&&!inbox.value?.partial && can('orders:create') && !parcel.requestedOnly && !parcel.statusOnly && !parcel.invalidMonetaryFields && !parcel.linkedOrderId && !isReturn(parcel) && parcelKey(parcel)!=='COMPLETION_REVIEW'
   && ['REQUESTED', 'LOCKED', 'ORIGIN_BRANCH_RECEIVED_FORWARD', 'TRANSIT_TO_DEST_BRANCH', 'DEST_BRANCH_RECEIVED_FORWARD', 'COMPLETED'].includes(parcel.itemStatus)
   && String(parcel.isCod) === '1' && Number.isSafeInteger(parcel.itemValueKIP) && Number(parcel.itemValueKIP) > 0
   && !parcel.itemValueTHB && !parcel.itemValueUSD && !!parcel.receiverName?.trim() && !!phone(parcel.receiverPhone || '')
@@ -480,7 +481,7 @@ onMounted(()=>{restoreAdoption();void load()})
     <div v-if="!parcel.requestedOnly&&!parcel.statusOnly" class="bill-details">
      <div class="bill-person"><small>{{l({lo:'ຜູ້ຮັບ',th:'ผู้รับ',en:'Recipient'})}}</small><strong>{{parcel.receiverName||'—'}}</strong><span>{{parcel.receiverPhone||'—'}}</span><small v-if="receiptDate(parcel)&&parcel.itemStatus!=='REQUESTED'&&parcel.itemStatus!=='LOCKED'">{{l({lo:'ສາຂາຮັບ',th:'สาขารับ',en:'Branch received'})}} {{receiptDate(parcel)}}</small></div>
      <div class="bill-route"><div><small>{{l({lo:'ຕົ້ນທາງ',th:'ต้นทาง',en:'Origin'})}}</small><strong>{{parcel.originBranchId?.branch_name||'—'}}</strong></div><v-icon icon="mdi-arrow-right" size="18"/><div><small>{{l({lo:'ປາຍທາງ',th:'ปลายทาง',en:'Destination'})}}</small><strong>{{parcel.destBranchId?.branch_name||'—'}}</strong></div></div>
-     <div class="bill-cost"><div><small>COD</small><strong class="cod-value">{{cod(parcel)}}</strong></div><div><small>{{l({lo:'ຄ່າບໍລິການ',th:'ค่าบริการ',en:'Carrier fee'})}}</small><strong>{{money(parcel.packagePrice)}}</strong></div></div>
+     <div class="bill-cost"><div><small>{{tr("COD ຕາມບິນ","COD ตามบิล","Original bill COD")}}</small><strong class="cod-value">{{cod(parcel)}}</strong></div><div><small>{{l({lo:'ຄ່າບໍລິການ',th:'ค่าบริการ',en:'Carrier fee'})}}</small><strong>{{money(parcel.packagePrice)}}</strong></div></div>
     </div>
     <small v-else class="limited-copy">{{l({lo:'ຂໍ້ມູນບິນບໍ່ຄົບ; ລໍ Sync ໃໝ່',th:'ข้อมูลบิลไม่ครบ รอซิงค์ใหม่',en:'Limited carrier evidence; refresh to retrieve details.'})}}</small>
     <footer class="bill-footer">

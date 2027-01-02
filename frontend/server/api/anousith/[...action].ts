@@ -67,6 +67,7 @@ export default defineEventHandler(async event => {
       if(status>=300 && status<400)return fail(503,'packdee_redirect')
       const safe=['login_session','login_transport','login_http','login_graphql','login_response','login_unavailable']
       const code=data?.error?.code
+      if(tracking&&code==='carrier_direction_unverified')return fail(422,code)
       if(report){
         if(codConfirm&&['cod_confirmation_conflict','carrier_cod'].includes(code))return fail(status,code)
         if(typeof code==='string'&&/^(?:inbox_(?:cod_list|cod_items|finance_report)(?:_[a-z]+)?_(?:validation|timeout|transport|http|graphql|decode)|carrier_limit|reconnect|unverified)$/.test(code))return fail(status,code)

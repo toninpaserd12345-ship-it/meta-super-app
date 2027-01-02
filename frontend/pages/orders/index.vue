@@ -549,7 +549,7 @@ const statusNames=computed<Record<string,string>>(()=>{
 })
 const paymentKeys=['all','cod','awaitingCOD','prepaid','paid','unpaid','refunded']
 const paymentOptions=computed(()=>paymentKeys.map(value=>({value,title:value==='all'?l({lo:'ທຸກການຊຳລະ',th:'การชำระทั้งหมด',en:'All payments'}):statusNames.value[value]||value})))
-const statusOptions=computed(()=>['overdue',...statuses.filter(value=>value==='all'||!paymentKeys.includes(value)),...Object.keys(workflowLabels),...Object.keys(carrierStatusLabels).filter(key=>key!=='LOCKED').map(key=>'carrier:'+key)].map(value=>({value,title:value==='overdue'?l({lo:'ເປີດເກີນ 3 ມື້',th:'เปิดเกิน 3 วัน',en:'Open over 3 days'}):statusNames.value[value] || value})))
+const statusOptions=computed(()=>['overdue',...statuses.filter(value=>value==='all'||!paymentKeys.includes(value)),...Object.keys(workflowLabels),...Object.keys(carrierStatusLabels).filter(key=>!['LOCKED','COMPLETION_REVIEW'].includes(key)).map(key=>'carrier:'+key)].map(value=>({value,title:value==='overdue'?l({lo:'ເປີດເກີນ 3 ມື້',th:'เปิดเกิน 3 วัน',en:'Open over 3 days'}):statusNames.value[value] || value})))
 const locations=computed(()=>[{value:'all',title:l({lo:'ທຸກສາງ',th:'ทุกคลัง',en:'All locations'})},...warehouses.value.map(w=>({value:w.id,title:w.name}))])
 const filtered=computed(()=>reportMode.value||!!searchQuery.value || (!lanes.includes(activeTab.value as typeof lanes[number])&&activeTab.value!=='all') || selectedWarehouseFilter.value!=='all'||orderPaymentFilter.value!=='all' || orderChannelFilter.value!=='all'||orderPageFilter.value!=='all'||orderCarrierFilter.value!=='all'||orderOriginFilter.value!=='all')
 function settled(o:Order){return o.codTransferStatus==='settled'||o.codTransferStatus==='transferred'}
@@ -1061,8 +1061,8 @@ async function syncAnousith(){
     await refresh()
     if(workspace===activeAccount.value?.id&&shipmentOrder.value?.id===id)shipmentOrder.value=orders.value.find(o=>o.id===id)||shipmentOrder.value
   }catch(e:any){
-    if(e.statusCode===422)await checkCarrier()
     const problem=describeAnousithError(e)
+    if(e.statusCode===422&&!problem.diagnostic.includes("carrier_direction_unverified"))await checkCarrier()
     carrierNotice.value=(problem.status===404?'No verified bill in the last 30 days.':problem.status===409?'Check the existing shipment and merchant.':l(problem.text))+' · '+problem.diagnostic
   }finally{carrierBusy.value=false}
 }

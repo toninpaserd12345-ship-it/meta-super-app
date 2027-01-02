@@ -65,6 +65,8 @@ func (h *Handler) carrierHandler(run merchantOperation, enabled func() bool) fib
 			return c.JSON(response)
 		case errors.Is(e, carrier.Unauthorized):
 			return fail(c, 422, "reconnect", "Check merchant credentials and reconnect.")
+		case errors.Is(e, carrier.DirectionUnverified):
+			return fail(c, 422, "carrier_direction_unverified", "Carrier completion direction is unverified. Original order status is preserved.")
 		case errors.Is(e, carrier.Missing):
 			return fail(c, 404, "unverified", "No matching merchant bill in the recent tracking window.")
 		case errors.As(e, &inbox):

@@ -7,6 +7,7 @@ export const carrierStatusLabels:Record<string,Label>={
  TRANSIT_TO_DEST_BRANCH:{lo:'ກຳລັງຂົນສົ່ງ',th:'กำลังขนส่ง',en:'In transit to destination'},
  DEST_BRANCH_RECEIVED_FORWARD:{lo:'ຮອດສາຂາປາຍທາງ',th:'ถึงสาขาปลายทาง',en:'At destination branch'},
  COMPLETED:{lo:'ສົ່ງສຳເລັດ',th:'ส่งสำเร็จ',en:'Delivered'},
+ COMPLETION_REVIEW:{lo:'ລໍກວດວ່າສົ່ງຫຼືຕີກັບ',th:'รอตรวจว่าส่งสำเร็จหรือตีกลับ',en:'Completion direction unverified'},
  DEST_BRANCH_RECEIVED_BACKWARD:{lo:'ລໍຕີກັບຢູ່ປາຍທາງ',th:'รอตีกลับที่ปลายทาง',en:'Return pending at destination'},
  TRANSIT_TO_ORIGIN_BRANCH:{lo:'ກຳລັງຕີກັບ',th:'กำลังตีกลับ',en:'Returning to origin'},
  ORIGIN_BRANCH_RECEIVED_BACKWARD:{lo:'ຕີກັບຮອດສາຂາຕົ້ນທາງ',th:'ตีกลับถึงสาขาต้นทาง',en:'Return at origin branch'},

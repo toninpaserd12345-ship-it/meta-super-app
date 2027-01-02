@@ -19,7 +19,7 @@ func carrierFulfillment(status string) string {
 		return "shipping"
 	case "COMPLETED":
 		return "delivered"
-	case "ORIGIN_BRANCH_RECEIVED_BACKWARD":
+	case "ORIGIN_BRANCH_RECEIVED_BACKWARD", "RETURN_COMPLETED":
 		return "returned"
 	}
 	return ""
@@ -27,11 +27,22 @@ func carrierFulfillment(status string) string {
 
 // A carrier completion after a verified backward leg is return completion,
 // not a successful customer delivery. Do not invent a new provider enum.
-func carrierFulfillmentEvidence(status string, backward bool, previous string) string {
-	if status == "COMPLETED" && (backward || previous == "TRANSIT_TO_ORIGIN_BRANCH" || previous == "DEST_BRANCH_RECEIVED_BACKWARD" || previous == "ORIGIN_BRANCH_RECEIVED_BACKWARD") {
-		return "returned"
+func carrierFulfillmentEvidence(status string, backward, backwardKnown bool, previous string) string {
+	if status == "COMPLETED" {
+		if backward || previous == "TRANSIT_TO_ORIGIN_BRANCH" || previous == "DEST_BRANCH_RECEIVED_BACKWARD" || previous == "ORIGIN_BRANCH_RECEIVED_BACKWARD" || previous == "RETURN_COMPLETED" {
+			return "returned"
+		}
+		// COMPLETED without verified direction may mean a returned parcel.
+		// Keep the order state unchanged until direction is known.
+		if !backwardKnown {
+			return ""
+		}
 	}
 	return carrierFulfillment(status)
+}
+
+func carrierParcelFulfillment(row carrier.MerchantParcel, previous string) string {
+	return carrierFulfillmentEvidence(row.ItemStatus, row.IsBackward != nil && *row.IsBackward == 1, row.IsBackward != nil && (*row.IsBackward == 0 || *row.IsBackward == 1), previous)
 }
 
 // One bounded batch per tick, never one full 30-day provider list per order.
@@ -173,7 +184,7 @@ func (u *Anousith) applyTrackingBatch(ctx context.Context, session db.AnousithCo
 			return nil
 		}
 		patch := map[string]any{}
-		next := carrierFulfillmentEvidence(status, evidence.Backward, order.CarrierTrackingStatus)
+		next := carrierFulfillmentEvidence(status, evidence.Backward, evidence.BackwardKnown, order.CarrierTrackingStatus)
 		if next != "" && !(order.FulfillmentStatus == "shipping" && next == "confirmed") {
 			if e := tx.Model(&verified).Update("carrier_status", status).Error; e != nil {
 				return e

@@ -284,8 +284,11 @@ func (u *Anousith) SyncSelection(ctx context.Context, a, id, tracking string, br
 	if e != nil {
 		return out, e
 	}
-	next := carrierFulfillmentEvidence(status, evidence.Backward || original.FulfillmentStatus == "returned" && original.CarrierTrackingStatus == "COMPLETED", original.CarrierTrackingStatus)
+	next := carrierFulfillmentEvidence(status, evidence.Backward || original.FulfillmentStatus == "returned" && original.CarrierTrackingStatus == "COMPLETED", evidence.BackwardKnown, original.CarrierTrackingStatus)
 	if next == "" {
+		if status == "COMPLETED" {
+			return out, carrier.DirectionUnverified
+		}
 		return out, carrier.Missing
 	}
 

@@ -15,16 +15,17 @@ import (
 )
 
 var (
-	Unauthorized   = errors.New("reconnect required")
-	Unavailable    = errors.New("carrier unavailable")
-	LoginTransport = fmt.Errorf("login transport: %w", Unavailable)
-	LoginHTTP      = fmt.Errorf("login HTTP: %w", Unavailable)
-	LoginGraphQL   = fmt.Errorf("login GraphQL: %w", Unavailable)
-	Missing        = errors.New("tracking not verified")
-	QueryTransport = fmt.Errorf("query transport: %w", Unavailable)
-	QueryHTTP      = fmt.Errorf("query HTTP: %w", Unavailable)
-	QueryGraphQL   = fmt.Errorf("query GraphQL: %w", Unavailable)
-	QueryDecode    = fmt.Errorf("query decode: %w", Unavailable)
+	Unauthorized        = errors.New("reconnect required")
+	Unavailable         = errors.New("carrier unavailable")
+	LoginTransport      = fmt.Errorf("login transport: %w", Unavailable)
+	LoginHTTP           = fmt.Errorf("login HTTP: %w", Unavailable)
+	LoginGraphQL        = fmt.Errorf("login GraphQL: %w", Unavailable)
+	Missing             = errors.New("tracking not verified")
+	DirectionUnverified = errors.New("carrier completion direction not verified")
+	QueryTransport      = fmt.Errorf("query transport: %w", Unavailable)
+	QueryHTTP           = fmt.Errorf("query HTTP: %w", Unavailable)
+	QueryGraphQL        = fmt.Errorf("query GraphQL: %w", Unavailable)
+	QueryDecode         = fmt.Errorf("query decode: %w", Unavailable)
 )
 
 const endpoint = "https://pro.api.anousith.express/graphql"
@@ -241,6 +242,7 @@ func (c Client) Login(ctx context.Context, user, password string) (string, strin
 type TrackingEvidence struct {
 	Status         string
 	Backward       bool
+	BackwardKnown  bool
 	OriginReceived string
 }
 
@@ -286,7 +288,7 @@ func (c Client) TrackMany(ctx context.Context, merchant, token string, requested
 		}
 		for _, row := range page.Data {
 			if wanted[row.TrackingID] && row.Customer.ID.String() == merchant && row.ItemStatus != "" {
-				evidence := TrackingEvidence{Status: row.ItemStatus, Backward: row.IsBackward != nil && *row.IsBackward == 1}
+				evidence := TrackingEvidence{Status: row.ItemStatus, Backward: row.IsBackward != nil && *row.IsBackward == 1, BackwardKnown: row.IsBackward != nil && (*row.IsBackward == 0 || *row.IsBackward == 1)}
 				if row.OriginReceiveDate != nil {
 					evidence.OriginReceived = *row.OriginReceiveDate
 				}

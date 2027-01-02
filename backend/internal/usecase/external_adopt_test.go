@@ -48,9 +48,9 @@ func TestExternalParcelAdoptionAndLinkIntegration(t *testing.T) {
 	actor := uuid.NewString()
 	insertOwnerFixtures(t, g, &db.MembershipModel{ID: uuid.NewString(), UserID: actor, AccountID: account, Role: "owner"}, &db.MembershipModel{ID: uuid.NewString(), UserID: actor, AccountID: foreign, Role: "owner"})
 	insertOwnerFixtures(t, g, &merchant, &other, &warehouse, &product, &stock, &pool)
-	fixtureParcel := func(id, tracking string, cod int64) {
+	fixtureParcel := func(id, tracking string, cod int64, direction *int) {
 		t.Helper()
-		parcel := carrier.MerchantParcel{ID: json.Number(id), TrackingID: tracking, ReceiverName: "Synthetic recipient", ReceiverPhone: "02012345678", ItemStatus: "COMPLETED", IsCOD: "1", ItemValueKIP: &cod}
+		parcel := carrier.MerchantParcel{ID: json.Number(id), TrackingID: tracking, ReceiverName: "Synthetic recipient", ReceiverPhone: "02012345678", ItemStatus: "COMPLETED", IsCOD: "1", IsBackward: direction, ItemValueKIP: &cod}
 		parcel.Customer.ID = json.Number(merchant.Merchant)
 		data, err := json.Marshal(parcel)
 		if err != nil {
@@ -58,10 +58,13 @@ func TestExternalParcelAdoptionAndLinkIntegration(t *testing.T) {
 		}
 		insertOwnerFixtures(t, g, &db.CarrierParcelSnapshot{AccountID: account, Provider: "Anousith Express", Merchant: merchant.Merchant, Tracking: tracking, ParcelID: id, Data: data, Revision: merchant.Revision, LastSeenAt: time.Now()})
 	}
-	fixtureParcel("101", "SYNTH-ADOPT", 21000)
-	fixtureParcel("102", "SYNTH-ALREADY", 21000)
-	fixtureParcel("103", "SYNTH-ROLLBACK", 21001)
-	fixtureParcel("104", "SYNTH-LINK", 21000)
+	forward, backward := 0, 1
+	fixtureParcel("101", "SYNTH-ADOPT", 21000, &forward)
+	fixtureParcel("102", "SYNTH-ALREADY", 21000, &forward)
+	fixtureParcel("103", "SYNTH-ROLLBACK", 21001, &forward)
+	fixtureParcel("104", "SYNTH-LINK", 21000, &forward)
+	fixtureParcel("105", "SYNTH-UNKNOWN", 21000, nil)
+	fixtureParcel("106", "SYNTH-RETURNED", 21000, &backward)
 
 	checkStock := func(want, cost int64) {
 		t.Helper()
@@ -101,6 +104,14 @@ func TestExternalParcelAdoptionAndLinkIntegration(t *testing.T) {
 	rollback.Tracking = "SYNTH-ROLLBACK"
 	if _, err := svc.AdoptExternal(ctx, account, actor, rollback); !errors.Is(err, ErrShipmentConflict) {
 		t.Fatalf("wrong COD accepted: %v", err)
+	}
+	for _, tracking := range []string{"SYNTH-UNKNOWN", "SYNTH-RETURNED"} {
+		rejected := input
+		rejected.RequestKey = uuid.NewString()
+		rejected.Tracking = tracking
+		if _, err := svc.AdoptExternal(ctx, account, actor, rejected); !errors.Is(err, ErrShipmentConflict) {
+			t.Fatalf("completion direction must not create a sale: %v", err)
+		}
 	}
 	checkStock(5, 111)
 	assertCount(&db.OrderModel{}, 0)
