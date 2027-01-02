@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import type { AutomationFlow, ItemsResponse, MetaAdAccount, MetaAudienceAnalysis, MetaCampaign, MetaInsightItem, MetaInsightsReport, Product } from '~/types/automation'
+import {verifiedCatalogPrice,sameKnownCurrency,scopedAdKey} from '~/utils/ad-strategy-evidence'
 import { useAdVat } from '~/composables/useAdVat'
 import { useProductAdStrategy, type ProductAdStrategy } from '~/composables/useProductAdStrategy'
 
 definePageMeta({ middleware: 'auth' })
 const { l } = useLocale()
+const {activeAccount,user,can}=useAuth()
+const adStorageKey=(kind:string)=>scopedAdKey(kind,activeAccount.value?.id,user.value?.id,adAccountId.value)
 
 type Level = 'campaign' | 'adset' | 'ad'
 type DecisionCode = 'keep' | 'review' | 'pause' | 'no_data'
@@ -151,7 +154,7 @@ function scrollToTourTarget(step: number) {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 }
-const autoPilotConfig = ref<AutoPilotConfig>({
+const defaultAutoPilotConfig = ():AutoPilotConfig=>({
   enabled: false,
   scope: 'all',
   targetType: 'all',
@@ -166,6 +169,7 @@ const autoPilotConfig = ref<AutoPilotConfig>({
   stopMinSpend: null,
   stopMaxCTR: 1.0,
 })
+const autoPilotConfig=ref<AutoPilotConfig>(defaultAutoPilotConfig())
 
 const zeroDecimalCurrencies = new Set(['LAK', 'VND', 'JPY', 'KRW', 'KHR', 'IDR', 'CLP', 'PYG'])
 const currencyOffset = computed(() => zeroDecimalCurrencies.has((currency.value || '').toUpperCase()) ? 1 : 100)
@@ -183,6 +187,7 @@ const {
   productStrategies,
   loadStrategies: loadProductStrategiesFromStore,
   saveStrategies: saveProductStrategiesToStore,
+  autoCalculate: calculateCatalogStrategy,
 } = useProductAdStrategy()
 const route = useRoute()
 const strategyTab = ref<'products' | 'default'>('products')
@@ -616,28 +621,11 @@ const statusClass = (status?: string) => {
 }
 
 function parseProductPrice(product?: Product): number | null {
-  if (!product) return null
-  if (product.salePrice != null && product.salePrice > 0) return product.salePrice
-  if (product.price) {
-    const cleaned = String(product.price).replace(/[^0-9.]/g, '')
-    const num = parseFloat(cleaned)
-    if (!isNaN(num) && num > 0) return num
-  }
-  return null
+  return verifiedCatalogPrice(product)
 }
-
 function calculateCostRatio(adCost: number, productPrice: number, adCurrency: string, prodCurrency?: string): number | null {
-  if (!adCost || !productPrice || productPrice <= 0) return null
-  let normalizedCost = adCost
-  if (adCurrency === 'USD' && (prodCurrency === 'LAK' || productPrice > 2000)) {
-    normalizedCost = adCost * 22000
-  } else if (adCurrency === 'THB' && (prodCurrency === 'LAK' || productPrice > 2000)) {
-    normalizedCost = adCost * 620
-  } else if (adCurrency === 'LAK' && productPrice < 200) {
-    normalizedCost = adCost / 22000
-  }
-  const ratio = Math.round((normalizedCost / productPrice) * 100)
-  return isFinite(ratio) ? ratio : null
+  if(!sameKnownCurrency(adCurrency,prodCurrency)||!Number.isFinite(adCost)||adCost<0||!Number.isFinite(productPrice)||productPrice<=0)return null
+  return Math.round(adCost/productPrice*100)
 }
 
 function buyingOpportunity(item: MetaInsightItem) {
@@ -666,7 +654,7 @@ function buyingOpportunity(item: MetaInsightItem) {
 
   // 1. High Buying Opportunity () - Strict: requires at least 1 verified purchase with good metrics, or >= 3 purchases!
   const strat = getEffectiveStrategy(item)
-  if (purchases >= 3 || (purchases >= 1 && (costRatio != null ? costRatio <= 25 : (cost == null || cost <= (strat.targetCost || targetCost.value || 1.8))))) {
+  if (purchases >= 3 || (purchases >= 1 && (costRatio != null ? costRatio <= 25 : (cost != null && strat.targetCost != null && cost <= strat.targetCost)))) {
     return {
       level: 'high',
       label: l({ lo: ' ໂອກາດຊື້ສູງ', th: ' โอกาสซื้อสูง', en: ' High Opportunity' }),
@@ -1097,18 +1085,8 @@ const actionCandidates = computed(() => (report.value?.items || []).filter((item
 }))
 const selectedActionItems = computed(() => actionCandidates.value.filter(item => selectedActionIds.value.includes(item.entityId)))
 
-function convertPriceToAdCurrency(productPrice: number, prodCurrency?: string): number {
-  if (!productPrice) return 0
-  if (currency.value === 'USD' && (prodCurrency === 'LAK' || productPrice > 2000)) {
-    return Math.round((productPrice / 22000) * 100) / 100
-  }
-  if (currency.value === 'THB' && (prodCurrency === 'LAK' || productPrice > 2000)) {
-    return Math.round((productPrice / 620) * 100) / 100
-  }
-  if (currency.value === 'LAK' && productPrice < 200) {
-    return Math.round(productPrice * 22000)
-  }
-  return productPrice
+function convertPriceToAdCurrency(productPrice: number, prodCurrency?: string): number | null {
+  return sameKnownCurrency(currency.value,prodCurrency)&&Number.isFinite(productPrice)&&productPrice>0?productPrice:null
 }
 
 function loadProductStrategies() {
@@ -1122,14 +1100,14 @@ function saveProductStrategies() {
 function getEffectiveStrategy(item?: MetaInsightItem) {
   const linked = item ? getLinkedProduct(item) : undefined
   const prodId = linked?.product?.id
-  const prodStrat = prodId && productStrategies.value[prodId]?.enabled ? productStrategies.value[prodId] : undefined
+  const prodStrat = prodId && productStrategies.value[prodId]?.enabled && sameKnownCurrency(productStrategies.value[prodId]?.currency,currency.value) ? productStrategies.value[prodId] : undefined
 
   const effectiveTargetCost = prodStrat?.targetCost ?? targetCost.value
   const effectiveGrossMargin = prodStrat?.grossMargin ?? grossMargin.value
   const effectiveScaleMinPurchases = prodStrat?.scaleMinPurchases ?? autoPilotConfig.value.scaleMinPurchases ?? 3
-  const effectiveScaleMaxCPA = prodStrat?.scaleMaxCPA ?? autoPilotConfig.value.scaleMaxCPA ?? effectiveTargetCost ?? (currencyOffset.value === 1 ? 50000 : 2.5)
+  const effectiveScaleMaxCPA = prodStrat?.scaleMaxCPA ?? autoPilotConfig.value.scaleMaxCPA ?? effectiveTargetCost
   const effectiveMaxDailyBudgetCap = prodStrat?.scaleMaxDailyBudgetCap ?? autoPilotConfig.value.maxDailyBudgetCap ?? null
-  const effectiveStopMinSpend = prodStrat?.stopMinSpend ?? autoPilotConfig.value.stopMinSpend ?? (currencyOffset.value === 1 ? 50000 : 5)
+  const effectiveStopMinSpend = prodStrat?.stopMinSpend ?? autoPilotConfig.value.stopMinSpend
   const effectiveGoodCTR = goodCTR.value
   const effectiveWeakCTR = weakCTR.value
   const effectiveMaxFrequency = maxFrequency.value
@@ -1168,45 +1146,13 @@ function openStrategyModal() {
 
 function autoCalculateProductStrategy(productId: string) {
   const prod = products.value.find(p => p.id === productId)
-  if (!prod) return
-  const rawPrice = parseProductPrice(prod) || (currencyOffset.value === 1 ? 250000 : 10)
-  const price = convertPriceToAdCurrency(rawPrice, prod.currency)
-
-  const margin = 50
-  const isLak = currencyOffset.value === 1
-  const targetCpa = isLak ? Math.round(price * 0.20 / 1000) * 1000 : Math.round(price * 0.20 * 100) / 100
-  const scaleCpa = isLak ? Math.round(price * 0.25 / 1000) * 1000 : Math.round(price * 0.25 * 100) / 100
-  const stopSpend = isLak ? Math.round(price * 0.80 / 1000) * 1000 : Math.round(price * 0.80 * 100) / 100
-  const budgetCap = isLak ? Math.round(price * 3 / 1000) * 1000 : Math.round(price * 3 * 100) / 100
-
-  if (!productStrategies.value[productId]) {
-    productStrategies.value[productId] = {
-      productId,
-      enabled: true,
-      targetCost: targetCpa,
-      grossMargin: margin,
-      scaleMinPurchases: 3,
-      scaleMaxCPA: scaleCpa,
-      scaleMaxDailyBudgetCap: budgetCap,
-      stopMinSpend: stopSpend,
-    }
-  } else {
-    const s = productStrategies.value[productId]
-    s.enabled = true
-    s.targetCost = targetCpa
-    s.grossMargin = margin
-    s.scaleMinPurchases = 3
-    s.scaleMaxCPA = scaleCpa
-    s.scaleMaxDailyBudgetCap = budgetCap
-    s.stopMinSpend = stopSpend
-  }
-
-  saveProductStrategies()
-  success.value = l({
-    lo: `ຄິດໄລ່ຍຸດທະສາດສຳເລັດ: ລາຄາ ${money(price)}, ເປົ້າ CPA ${money(targetCpa)}, Scale CPA <= ${money(scaleCpa)}, Stop Loss >= ${money(stopSpend)}`,
-    th: `คำนวณยุทธศาสตร์สำเร็จ: ราคา ${money(price)}, เป้า CPA ${money(targetCpa)}, Scale CPA <= ${money(scaleCpa)}, Stop Loss >= ${money(stopSpend)}`,
-    en: `Auto-calculated strategy: Price ${money(price)}, Target CPA ${money(targetCpa)}, Scale CPA <= ${money(scaleCpa)}, Stop Loss >= ${money(stopSpend)}`
-  })
+  if(!prod||!can('analytics:read'))return
+  const calculation=calculateCatalogStrategy(prod,currency.value)
+  // Keep the actor's explicit limits; only replace the measured catalog margin.
+  productStrategies.value[productId]={...productStrategies.value[productId],productId,currency:currency.value,
+    enabled:productStrategies.value[productId]?.enabled??false,grossMargin:calculation.grossMargin}
+  notice.value=calculation.grossMargin==null?l({lo:'ຂາດຕົ້ນທຶນ ຫຼືລາຄາທີ່ບັນທຶກ',th:'ขาดต้นทุนหรือราคาที่บันทึก',en:'Missing recorded product price or cost.'}):''
+  if(calculation.grossMargin!=null)success.value=l({lo:'Margin ຈາກຕົ້ນທຶນສິນຄ້າ. ບໍ່ໄດ້ປ່ຽນງົບ ຫຼື CPA.',th:'Margin จากต้นทุนสินค้า ไม่ได้เปลี่ยนงบหรือ CPA',en:'Catalog gross margin calculated. No budget or CPA was changed.'})
 }
 
 const strategyProductSelectItems = computed(() => {
@@ -1244,6 +1190,7 @@ const currentProductStrategy = computed<ProductAdStrategy>(() => {
     productStrategies.value[prod.id] = {
       productId: prod.id,
       enabled: false,
+      currency:currency.value,
     }
   }
   return productStrategies.value[prod.id]!
@@ -1251,9 +1198,9 @@ const currentProductStrategy = computed<ProductAdStrategy>(() => {
 
 const currentStrategyProductPriceInAdCurrency = computed(() => {
   const prod = currentStrategyProduct.value
-  if (!prod) return 0
-  const rawPrice = parseProductPrice(prod) || (currencyOffset.value === 1 ? 250000 : 10)
-  return convertPriceToAdCurrency(rawPrice, prod.currency)
+  if (!prod) return null
+  const rawPrice = parseProductPrice(prod)
+  return rawPrice==null?null:convertPriceToAdCurrency(rawPrice, prod.currency)
 })
 
 const currentProductBreakEvenROAS = computed(() => {
@@ -1280,7 +1227,9 @@ const currentProductAdCount = computed(() => {
 
 function loadThresholds() {
   if (!import.meta.client || !adAccountId.value) return
-  const saved = localStorage.getItem(`ads-thresholds:${adAccountId.value}`)
+  targetCost.value=null;goodCTR.value=3;weakCTR.value=1;maxFrequency.value=3;grossMargin.value=null;minimumPlanImpressions.value=1000;minimumPlanSpend.value=null
+  loadProductStrategies()
+  const key=adStorageKey('thresholds');const saved=key?localStorage.getItem(key):null
   if (!saved) return
   try {
     const value = JSON.parse(saved)
@@ -1296,7 +1245,8 @@ function loadThresholds() {
 }
 function saveThresholds() {
   if (!import.meta.client || !adAccountId.value) return
-  localStorage.setItem(`ads-thresholds:${adAccountId.value}`, JSON.stringify({ targetCost: targetCost.value, goodCTR: goodCTR.value, weakCTR: weakCTR.value, maxFrequency: maxFrequency.value, grossMargin: grossMargin.value, minimumPlanImpressions: minimumPlanImpressions.value, minimumPlanSpend: minimumPlanSpend.value }))
+  const key=adStorageKey('thresholds');if(!key)return
+  localStorage.setItem(key, JSON.stringify({ targetCost: targetCost.value, goodCTR: goodCTR.value, weakCTR: weakCTR.value, maxFrequency: maxFrequency.value, grossMargin: grossMargin.value, minimumPlanImpressions: minimumPlanImpressions.value, minimumPlanSpend: minimumPlanSpend.value }))
   saveProductStrategies()
   settingsOpen.value = false
   success.value = l({ lo: 'ບັນທຶກການຕັ້ງຄ່າຍຸດທະສາດສຳເລັດແລ້ວ', th: 'บันทึกการตั้งค่ายุทธศาสตร์สำเร็จแล้ว', en: 'Ad strategy settings saved successfully.' })
@@ -1544,7 +1494,8 @@ async function applyActionPlan() {
 
 function loadScaleHistory() {
   if (!import.meta.client || !adAccountId.value) return
-  const saved = localStorage.getItem(`ads-scale-history:${adAccountId.value}`)
+  const key=adStorageKey('scale-history');const saved=key?localStorage.getItem(key):null
+  scaleHistory.value={}
   if (saved) {
     try {
       scaleHistory.value = JSON.parse(saved)
@@ -1556,7 +1507,8 @@ function loadScaleHistory() {
 
 function saveScaleHistory() {
   if (!import.meta.client || !adAccountId.value) return
-  localStorage.setItem(`ads-scale-history:${adAccountId.value}`, JSON.stringify(scaleHistory.value))
+  const key=adStorageKey('scale-history');if(!key)return
+  localStorage.setItem(key, JSON.stringify(scaleHistory.value))
 }
 
 function recordScaleEvent(item: MetaInsightItem, oldBudget: number, newBudget: number, pct: number, source: 'AUTO' | 'MANUAL') {
@@ -1605,13 +1557,14 @@ function getCooldownInfo(item: MetaInsightItem): { inCooldown: boolean; hoursLef
 
 function loadAutoPilotConfig() {
   if (!import.meta.client || !adAccountId.value) return
-  const saved = localStorage.getItem(`ads-autopilot-config:${adAccountId.value}`)
+  autoPilotConfig.value=defaultAutoPilotConfig();autoPilotLogs.value=[]
+  const key=adStorageKey('autopilot-config');const saved=key?localStorage.getItem(key):null
   if (saved) {
     try {
-      autoPilotConfig.value = { ...autoPilotConfig.value, ...JSON.parse(saved) }
+      autoPilotConfig.value = { ...defaultAutoPilotConfig(), ...JSON.parse(saved), enabled:false }
     } catch {}
   }
-  const savedLogs = localStorage.getItem(`ads-autopilot-logs:${adAccountId.value}`)
+  const logKey=adStorageKey('autopilot-logs');const savedLogs=logKey?localStorage.getItem(logKey):null
   if (savedLogs) {
     try {
       autoPilotLogs.value = JSON.parse(savedLogs)
@@ -1621,12 +1574,14 @@ function loadAutoPilotConfig() {
 
 function saveAutoPilotConfig() {
   if (!import.meta.client || !adAccountId.value) return
-  localStorage.setItem(`ads-autopilot-config:${adAccountId.value}`, JSON.stringify(autoPilotConfig.value))
+  const key=adStorageKey('autopilot-config');if(!key)return
+  localStorage.setItem(key,JSON.stringify({...autoPilotConfig.value,enabled:false}))
 }
 
 function saveAutoPilotLogs() {
   if (!import.meta.client || !adAccountId.value) return
-  localStorage.setItem(`ads-autopilot-logs:${adAccountId.value}`, JSON.stringify(autoPilotLogs.value))
+  const key=adStorageKey('autopilot-logs');if(!key)return
+  localStorage.setItem(key, JSON.stringify(autoPilotLogs.value))
 }
 
 function clearAutoPilotLogs() {
@@ -1635,23 +1590,9 @@ function clearAutoPilotLogs() {
 }
 
 function toggleAutoPilotMaster(val: boolean | null) {
-  const isEnabled = Boolean(val)
-  autoPilotConfig.value.enabled = isEnabled
+  autoPilotConfig.value.enabled=false
+  if(val)notice.value=l({lo:'ໂໝດກວດກ່ອນ: ບໍ່ປັບ Ads ອັດຕະໂນມັດຈົນກວ່າຫຼັກຖານກຳໄລ ແລະງົບຈະຄົບ.',th:'โหมดตรวจสอบก่อน: ไม่ปรับ Ads อัตโนมัติจนกว่าหลักฐานกำไรและงบครบ',en:'Review only: automatic ad changes are disabled until profit and budget evidence is complete.'})
   saveAutoPilotConfig()
-  if (isEnabled) {
-    success.value = l({
-      lo: ' ເປີດລະບົບ Auto-Pilot ແລ້ວ! ບັອດຈະເລີ່ມເຝົ້າແອດ, ສະເກວງົບ +20% ໃຫ້ແອດທີ່ຜ່ານເກນ, ແລະ ຢຸດແອດຂາດທຶນ.',
-      th: ' เปิดระบบ Auto-Pilot แล้ว! บอทจะเริ่มเฝ้าแอด, Scale งบ +20% ให้แอดที่ผ่านเกณฑ์, และหยุดแอดขาดทุน',
-      en: ' Auto-Pilot activated! The bot will now monitor ads, auto-scale winners (+20%), and stop loss on losers.'
-    })
-    runAutoPilot(false)
-  } else {
-    notice.value = l({
-      lo: ' ປິດລະບົບ Auto-Pilot ແລ້ວ. ລະບົບກັບສູ່ໂໝດ Manual (ທ່ານສາມາດກວດສອບ ແລະ ກົດເອງໄດ້ທຸກເວລາ).',
-      th: ' ปิดระบบ Auto-Pilot แล้ว ระบบกลับสู่โหมด Manual (คุณสามารถตรวจสอบและกดเองได้ตลอดเวลา)',
-      en: ' Auto-Pilot disabled. Returned to Manual Approval mode.'
-    })
-  }
 }
 
 function isStopLossCandidate(item: MetaInsightItem): { eligible: boolean; reason: string } {
@@ -1659,13 +1600,13 @@ function isStopLossCandidate(item: MetaInsightItem): { eligible: boolean; reason
   if (!autoPilotConfig.value.autoStopEnabled) return { eligible: false, reason: '' }
 
   const strat = getEffectiveStrategy(item)
-  const purchases = getPurchasesCount(item) || 0
-  const spend = item.spend || 0
-  const ctr = item.linkCtr ?? 0
+  const purchases = getPurchasesCount(item)
+  const spend = item.spend
+  const ctr = item.linkCtr
   const minSpend = strat.stopMinSpend
   const maxCTR = autoPilotConfig.value.stopMaxCTR ?? 1.0
 
-  if (purchases === 0 && spend >= minSpend && ctr < maxCTR) {
+  if (purchases === 0 && spend!=null && Number.isFinite(spend) && minSpend!=null && minSpend>0 && ctr!=null && Number.isFinite(ctr) && spend >= minSpend && ctr < maxCTR) {
     return {
       eligible: true,
       reason: `Spend ${money(spend)} >= ${money(minSpend)}${strat.isProductCustom ? ` (ເກນ ${strat.product?.name})` : ''}, 0 ອໍເດີ, CTR ${percent(ctr)} < ${maxCTR}%`
@@ -1691,7 +1632,7 @@ function isScaleCandidate(item: MetaInsightItem): {
   const strat = getEffectiveStrategy(item)
   const purchases = getPurchasesCount(item) || 0
   const cost = getCostPerPurchase(item)
-  const frequency = item.frequency || 1.0
+  const frequency = item.frequency
   const minPurchases = strat.scaleMinPurchases
   const maxCPA = strat.scaleMaxCPA
   const maxFreq = strat.maxFrequency
@@ -1730,8 +1671,8 @@ function isScaleCandidate(item: MetaInsightItem): {
   }
 
   const meetsPurchases = purchases >= minPurchases
-  const meetsCPA = cost == null || cost <= maxCPA
-  const meetsFreq = frequency <= maxFreq
+  const meetsCPA = cost!=null&&Number.isFinite(cost)&&maxCPA!=null&&maxCPA>0&&cost<=maxCPA
+  const meetsFreq = frequency!=null&&Number.isFinite(frequency)&&frequency<=maxFreq
 
   if (meetsPurchases && meetsCPA && meetsFreq) {
     return {
@@ -1789,195 +1730,12 @@ function adScaleBadge(item: MetaInsightItem) {
   return null
 }
 
-async function executeScaleItem(item: MetaInsightItem, scalePct: number): Promise<{ success: boolean; oldBudget: number; newBudget: number; error?: string }> {
-  let targetType: 'campaign' | 'adset' = 'campaign'
-  let targetId = item.entityId
-  let targetName = item.entityName
-
-  if (item.entityType === 'ad') {
-    if (item.adSetId) {
-      targetType = 'adset'
-      targetId = item.adSetId
-      targetName = item.adSetName || item.entityName
-    } else {
-      targetType = 'campaign'
-      targetId = item.campaignId || item.entityId
-      targetName = item.campaignName || item.entityName
-    }
-  } else if (item.entityType === 'adset') {
-    targetType = 'adset'
-    targetId = item.entityId
-  } else {
-    targetType = 'campaign'
-    targetId = item.entityId
-  }
-
-  const start = new Date(since.value).getTime()
-  const end = new Date(until.value).getTime()
-  const days = Math.max(1, Math.round((end - start) / (1000 * 60 * 60 * 24)) + 1)
-
-  let base = 0
-  if (item.dailyBudget && item.dailyBudget > 0) {
-    base = item.dailyBudget / currencyOffset.value
-  } else if (item.spend && item.spend > 0) {
-    base = item.spend / days
-  } else {
-    base = currencyOffset.value === 1 ? 100000 : 10
-  }
-
-  if (currencyOffset.value === 1) {
-    base = Math.max(20000, Math.round(base / 10000) * 10000)
-  } else {
-    base = Math.max(1, Math.round(base * 100) / 100)
-  }
-
-  let calculated = base * (1 + scalePct / 100)
-  if (currencyOffset.value === 1) {
-    calculated = Math.max(20000, Math.round(calculated / 10000) * 10000)
-  } else {
-    calculated = Math.max(1, Math.round(calculated * 100) / 100)
-  }
-
-  // Check safety cap
-  if (autoPilotConfig.value.maxDailyBudgetCap && autoPilotConfig.value.maxDailyBudgetCap > 0) {
-    if (base >= autoPilotConfig.value.maxDailyBudgetCap) {
-      return { success: false, oldBudget: base, newBudget: base, error: 'Reached max daily budget cap' }
-    }
-    if (calculated > autoPilotConfig.value.maxDailyBudgetCap) {
-      calculated = autoPilotConfig.value.maxDailyBudgetCap
-    }
-  }
-
-  const apiBudget = Math.round(calculated * currencyOffset.value)
-
-  try {
-    await $fetch(`/api/proxy/api/v1/meta/ads/${targetType}/${encodeURIComponent(targetId)}/budget`, {
-      method: 'PATCH',
-      body: { dailyBudget: apiBudget },
-    })
-    item.dailyBudget = apiBudget
-    recordScaleEvent(item, base, calculated, scalePct, 'AUTO')
-    return { success: true, oldBudget: base, newBudget: calculated }
-  } catch (err: any) {
-    return { success: false, oldBudget: base, newBudget: calculated, error: err?.data?.error?.message || err?.message }
-  }
-}
-
-async function executePauseItem(item: MetaInsightItem): Promise<{ success: boolean; error?: string }> {
-  try {
-    await $fetch(`/api/proxy/api/v1/meta/ads/${item.entityType}/${encodeURIComponent(item.entityId)}/status`, {
-      method: 'PATCH',
-      body: { status: 'PAUSED' }
-    })
-    const campaign = campaigns.value.find(value => value.id === item.entityId)
-    if (campaign) campaign.effectiveStatus = 'PAUSED'
-    item.status = 'PAUSED'
-    item.effectiveStatus = 'PAUSED'
-    return { success: true }
-  } catch (err: any) {
-    return { success: false, error: err?.data?.error?.message || err?.message }
-  }
-}
-
 async function runAutoPilot(isManual = false) {
-  if (!report.value?.items?.length) return
-  if (!autoPilotConfig.value.enabled && !isManual) return
-  if (runningAutoPilot.value) return
-
-  runningAutoPilot.value = true
-  let scaledCount = 0
-  let pausedCount = 0
-  let cooldownCount = 0
-
-  const itemsToCheck = (report.value?.items || []).filter(item => {
-    // 1. Target Structure check (All vs Campaign CBO vs AdSet ABO)
-    if (autoPilotConfig.value.targetType !== 'all') {
-      if (item.entityType !== autoPilotConfig.value.targetType) return false
-    }
-    // 2. Product Scope check (All vs Only currently filtered product e.g. kito AG29)
-    if (autoPilotConfig.value.scope === 'filtered_product' && selectedProductId.value !== 'all') {
-      const linked = getLinkedProduct(item)
-      if (linked?.product.id !== selectedProductId.value) return false
-    }
-    return true
-  })
-
-  for (const item of itemsToCheck) {
-    // 1. Stop-Loss Check
-    const stopCheck = isStopLossCandidate(item)
-    if (stopCheck.eligible) {
-      const res = await executePauseItem(item)
-      addAutoPilotLog({
-        id: 'log-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
-        timestamp: new Date().toISOString(),
-        action: 'PAUSE',
-        entityId: item.entityId,
-        entityType: item.entityType,
-        entityName: item.entityName,
-        detail: l({
-          lo: `[Stop-Loss] ຢຸດແອດຂາດທຶນ: ${stopCheck.reason}`,
-          th: `[Stop-Loss] หยุดแอดขาดทุน: ${stopCheck.reason}`,
-          en: `[Stop-Loss] Paused losing ad: ${stopCheck.reason}`,
-        }),
-        success: res.success,
-      })
-      if (res.success) pausedCount++
-      continue
-    }
-
-    // 2. Auto-Scale Check
-    const scaleCheck = isScaleCandidate(item)
-    if (scaleCheck.eligible) {
-      if (scaleCheck.inCooldown) {
-        cooldownCount++
-        continue
-      }
-      const scalePct = autoPilotConfig.value.scalePercent || 20
-      const res = await executeScaleItem(item, scalePct)
-      addAutoPilotLog({
-        id: 'log-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
-        timestamp: new Date().toISOString(),
-        action: 'SCALE',
-        entityId: item.entityId,
-        entityType: item.entityType,
-        entityName: item.entityName,
-        detail: l({
-          lo: `[Auto-Scale] ເພີ່ມງົບ +${scalePct}%: ${scaleCheck.reason} (ເລີ່ມ Cooldown ${autoPilotConfig.value.scaleCooldownHours}h)`,
-          th: `[Auto-Scale] เพิ่มงบ +${scalePct}%: ${scaleCheck.reason} (เริ่ม Cooldown ${autoPilotConfig.value.scaleCooldownHours}h)`,
-          en: `[Auto-Scale] Scaled budget +${scalePct}%: ${scaleCheck.reason} (${autoPilotConfig.value.scaleCooldownHours}h cooldown started)`,
-        }),
-        beforeValue: money(res.oldBudget) + '/ມື້',
-        afterValue: money(res.newBudget) + '/ມື້',
-        success: res.success,
-      })
-      if (res.success) {
-        scaledCount++
-      }
-    }
-  }
-
-  runningAutoPilot.value = false
-
-  if (isManual || scaledCount > 0 || pausedCount > 0) {
-    const parts: string[] = []
-    if (scaledCount > 0) parts.push(l({ lo: `ສະເກວ ${scaledCount} ແອດ`, th: `Scale ${scaledCount} แอด`, en: `Scaled ${scaledCount} ad(s)` }))
-    if (pausedCount > 0) parts.push(l({ lo: `ຢຸດ ${pausedCount} ແອດ`, th: `หยุด ${pausedCount} แอด`, en: `Paused ${pausedCount} ad(s)` }))
-    if (cooldownCount > 0) parts.push(l({ lo: `ຂ້າມ ${cooldownCount} ແອດທີ່ຕິດ Cooldown 24h`, th: `ข้าม ${cooldownCount} แอดที่ติด Cooldown 24h`, en: `Skipped ${cooldownCount} ad(s) in 24h cooldown` }))
-
-    if (parts.length > 0) {
-      success.value = l({
-        lo: ` Auto-Pilot ປະມວນຜົນສຳເລັດ: ${parts.join(', ')}`,
-        th: ` Auto-Pilot ประมวลผลเสร็จสิ้น: ${parts.join(', ')}`,
-        en: ` Auto-Pilot execution finished: ${parts.join(', ')}`,
-      })
-    } else if (isManual) {
-      notice.value = l({
-        lo: ' Auto-Pilot: ກວດສອບແລ້ວ ທຸກແອດຢູ່ໃນເກນປົກກະຕິ (ບໍ່ມີແອດທີ່ຕ້ອງສະເກວ ຫຼື ຢຸດຂາດທຶນໃນຕອນນີ້).',
-        th: ' Auto-Pilot: ตรวจสอบแล้ว ทุกแอดอยู่ในเกณฑ์ปกติ (ไม่มีแอดที่ต้อง Scale หรือหยุดขาดทุนในขณะนี้)',
-        en: ' Auto-Pilot: Checked. All ads are currently healthy (no ads meet scale or stop-loss criteria right now).',
-      })
-    }
-  }
+  if(!isManual)return
+  if(!report.value?.items?.length){notice.value=l({lo:'ຍັງບໍ່ມີຂໍ້ມູນ Ads ໃຫ້ກວດ',th:'ยังไม่มีข้อมูล Ads ให้ตรวจ',en:'No Ads evidence to review.'});return}
+  const stop=report.value.items.filter(item=>isStopLossCandidate(item).eligible).length
+  const scale=report.value.items.filter(item=>{const result=isScaleCandidate(item);return result.eligible&&!result.inCooldown&&item.dailyBudget!=null&&item.dailyBudget>0}).length
+  success.value=l({lo:`ກວດເທົ່ານັ້ນ: ພິຈາລະນາຢຸດ ${stop}, ພິຈາລະນາ Scale ${scale}. ບໍ່ໄດ້ປ່ຽນແອັດຈິງ.`,th:`ตรวจสอบเท่านั้น: พิจารณาหยุด ${stop}, พิจารณา Scale ${scale} ไม่ได้เปลี่ยนแอดจริง`,en:`Review only: ${stop} pause candidates, ${scale} scale candidates. No ads changed.`})
 }
 
 function addAutoPilotLog(log: AutoPilotLog) {
@@ -2103,6 +1861,7 @@ onMounted(async () => {
   </section>
 
   <!-- Dual-System Mode Banner -->
+  <v-alert type="info" variant="tonal" class="mb-3">{{l({lo:"Auto-Pilot ເປັນໂໝດກວດເທົ່ານັ້ນ · ບໍ່ປັບງົບ ຫຼືຢຸດ Ads ອັດຕະໂນມັດ",th:"Auto-Pilot โหมดตรวจสอบเท่านั้น ไม่ปรับงบหรือหยุด Ads อัตโนมัติ",en:"Auto-Pilot is review-only. No automatic budget or status changes."})}}</v-alert>
   <section class="system-mode-banner" id="tour-mode-banner" :class="{ 'autopilot-active': autoPilotConfig.enabled, 'tour-spotlight-active': isLiveTourActive && liveTourStep === 4 }">
     <div class="mode-badge-wrap">
       <span class="mode-pill" :class="autoPilotConfig.enabled ? 'autopilot' : 'manual'">
@@ -2122,7 +1881,7 @@ onMounted(async () => {
         <div class="mode-rules-summary">
           <template v-if="autoPilotConfig.enabled">
             <span class="rule-chip"><v-icon icon="mdi-rocket-launch-outline" size="12" /> Scale: ຊື້ >= {{ autoPilotConfig.scaleMinPurchases }}, CPA <= {{ autoPilotConfig.scaleMaxCPA ? money(autoPilotConfig.scaleMaxCPA) : (targetCost ? money(targetCost) : 'ເປົ້າໝາຍ') }}, Freq <= {{ autoPilotConfig.scaleMaxFrequency }} (+{{ autoPilotConfig.scalePercent }}%)</span>
-            <span class="rule-chip"><v-icon icon="mdi-pause-circle-outline" size="12" /> Stop-Loss: Spend >= {{ autoPilotConfig.stopMinSpend ? money(autoPilotConfig.stopMinSpend) : money(currencyOffset === 1 ? 50000 : 5) }}, 0 ອໍເດີ, CTR < {{ autoPilotConfig.stopMaxCTR }}%</span>
+            <span class="rule-chip"><v-icon icon="mdi-pause-circle-outline" size="12" /> Stop-Loss: Spend >= {{ autoPilotConfig.stopMinSpend ? money(autoPilotConfig.stopMinSpend) : '—' }}, 0 ອໍເດີ, CTR < {{ autoPilotConfig.stopMaxCTR }}%</span>
             <span class="rule-chip"><v-icon icon="mdi-shield-lock-outline" size="12" /> Cooldown: 24h Lock</span>
           </template>
           <template v-else>
@@ -2141,7 +1900,7 @@ onMounted(async () => {
           hide-details
           density="compact"
           class="mode-v-switch"
-          @update:model-value="toggleAutoPilotMaster"
+          disabled @update:model-value="toggleAutoPilotMaster"
         />
       </div>
       <v-btn
@@ -2154,7 +1913,7 @@ onMounted(async () => {
         class="font-weight-bold"
         @click="runAutoPilot(true)"
       >
-        {{ l({ lo: ' ປະມວນຜົນດຽວນີ້', th: ' ประมวลผลตอนนี้', en: ' Run Now' }) }}
+        {{ l({ lo: ' ປະມວນຜົນດຽວນີ້', th: ' ประมวลผลตอนนี้', en: ' Review Now (no changes)' }) }}
       </v-btn>
       <v-btn
         size="small"
@@ -2843,9 +2602,9 @@ onMounted(async () => {
                         <strong class="text-caption font-weight-bold">{{ l({ lo: 'ຄິດໄລ່ເກນອັດຕະໂນມັດຈາກລາຄາສິນຄ້າ', th: 'คำนวณเกณฑ์อัตโนมัติจากราคาสินค้า', en: 'Auto-Calculate from Product Price' }) }}</strong>
                         <div class="text-caption text-medium-emphasis">
                           {{ l({
-                            lo: `ລາຄາ ${money(currentStrategyProductPriceInAdCurrency)} ➔ ແນະນຳ Target CPA 20% (${money(currentStrategyProductPriceInAdCurrency * 0.2)}), Stop-Loss 80% (${money(currentStrategyProductPriceInAdCurrency * 0.8)})`,
-                            th: `ราคา ${money(currentStrategyProductPriceInAdCurrency)} ➔ แนะนำ Target CPA 20% (${money(currentStrategyProductPriceInAdCurrency * 0.2)}), Stop-Loss 80% (${money(currentStrategyProductPriceInAdCurrency * 0.8)})`,
-                            en: `Price ${money(currentStrategyProductPriceInAdCurrency)} ➔ Suggested Target CPA 20% (${money(currentStrategyProductPriceInAdCurrency * 0.2)}), Stop-Loss 80% (${money(currentStrategyProductPriceInAdCurrency * 0.8)})`
+                            lo: 'ຄິດສະເພາະ Margin ຈາກຕົ້ນທຶນບັນທຶກ; ບໍ່ຄາດເດົາ FX, VAT ຫຼືງົບ',
+                            th: 'คำนวณ Margin จากต้นทุนที่บันทึกเท่านั้น ไม่เดา FX, VAT หรืองบ',
+                            en: 'Recorded catalog margin only. No guessed FX, VAT, or budget.'
                           }) }}
                         </div>
                       </div>
@@ -3262,7 +3021,7 @@ onMounted(async () => {
               color="success"
               hide-details
               inset
-              @update:model-value="toggleAutoPilotMaster"
+              disabled @update:model-value="toggleAutoPilotMaster"
             />
           </div>
         </v-card>
@@ -3539,7 +3298,7 @@ onMounted(async () => {
           class="font-weight-bold px-4"
           @click="runAutoPilot(true)"
         >
-          {{ l({ lo: ' ປະມວນຜົນດຽວນີ້ (Run Now)', th: ' ประมวลผลตอนนี้ (Run Now)', en: ' Run Now' }) }}
+          {{ l({ lo: ' ປະມວນຜົນດຽວນີ້ (Run Now)', th: ' ประมวลผลตอนนี้ (Run Now)', en: ' Review Now (no changes)' }) }}
         </v-btn>
         <v-spacer />
         <v-btn variant="text" @click="autoPilotModalOpen = false">

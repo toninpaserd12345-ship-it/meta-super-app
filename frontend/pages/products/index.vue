@@ -26,6 +26,7 @@ const [
 
 const products = computed(() => data.value?.items || [])
 const canCatalogWrite = computed(() => can('pages:connect') && data.value?.warehouseRestricted === false)
+const canStrategy = computed(()=> canCatalogWrite.value && can('analytics:read'))
 const automations = computed(() => automationData.value?.items || [])
 const warehouses = computed(() => (warehouseData.value?.items || []).filter(w=>w.isActive))
 const setupRequested=computed(()=>route.query.stock==='uncounted')
@@ -664,10 +665,11 @@ function getProductAdCount(productId: string): number {
 }
 
 function openAdStrategy(product: Product) {
+  if(!canStrategy.value)return
   selectedProductForStrategy.value = product
   loadStrategies()
   const existing = getStrategy(product.id)
-  if (existing) {
+  if (existing && existing.currency===product.currency) {
     Object.assign(strategyForm, {
       productId: product.id,
       enabled: existing.enabled ?? true,
@@ -686,22 +688,23 @@ function openAdStrategy(product: Product) {
 }
 
 function autoCalcCurrentStrategy() {
-  if (!selectedProductForStrategy.value) return
+  if (!selectedProductForStrategy.value||!canStrategy.value) return
   const calc = autoCalculate(selectedProductForStrategy.value, selectedProductForStrategy.value.currency || 'LAK')
-  Object.assign(strategyForm, calc)
-  noticeType.value = 'success'
+  Object.assign(strategyForm, {...calc,enabled:strategyForm.enabled})
+  noticeType.value = calc.grossMargin==null?'error':'success'
   notice.value = l({
-    lo: 'ຄິດໄລ່ຍຸດທະສາດໂຄສະນາອັດຕະໂນມັດຈາກລາຄາສິນຄ້າແລ້ວ!',
-    th: 'คำนวณยุทธศาสตร์โฆษณาอัตโนมัติจากราคาสินค้าแล้ว!',
-    en: 'Auto-calculated ad strategy from product price!',
+    lo: calc.grossMargin==null?'ຂາດລາຄາ ຫຼືຕົ້ນທຶນຈິງ':'ຄິດ Margin ຈາກຕົ້ນທຶນສິນຄ້າ; ຍັງບໍ່ແມ່ນກຳໄລສຸດທິ',
+    th: calc.grossMargin==null?'ขาดราคาหรือต้นทุนจริง':'คำนวณ Margin จากต้นทุนสินค้า ยังไม่ใช่กำไรสุทธิ',
+    en: calc.grossMargin==null?'Missing recorded price or cost.':'Catalog gross margin only; not net profit.',
   })
 }
 
 function saveAdStrategy() {
-  if (!selectedProductForStrategy.value) return
+  if (!selectedProductForStrategy.value||!canStrategy.value) return
   strategySaving.value = true
   try {
     setStrategy(selectedProductForStrategy.value.id, {
+      currency: selectedProductForStrategy.value.currency,
       enabled: strategyForm.enabled,
       targetCost: strategyForm.targetCost != null && !isNaN(Number(strategyForm.targetCost)) ? Number(strategyForm.targetCost) : null,
       grossMargin: strategyForm.grossMargin != null && !isNaN(Number(strategyForm.grossMargin)) ? Number(strategyForm.grossMargin) : null,
@@ -730,7 +733,7 @@ function saveAdStrategy() {
 }
 
 function resetAdStrategy() {
-  if (!selectedProductForStrategy.value) return
+  if (!selectedProductForStrategy.value||!canStrategy.value) return
   setStrategy(selectedProductForStrategy.value.id, { enabled: false })
   strategyDialog.value = false
   noticeType.value = 'success'
@@ -847,7 +850,7 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
             <v-list-item v-if="canCatalogWrite" prepend-icon="mdi-link-variant" :title="l({lo:'Link ສິນຄ້າ',th:'ลิงก์สินค้า',en:'Product link'})" @click="openProductShare(product)"/>
             <v-list-item v-if="canCatalogWrite" prepend-icon="mdi-pencil-outline" :title="l({lo:'ແກ້ໄຂ',th:'แก้ไข',en:'Edit'})" @click="openEdit(product)"/>
             <v-list-item prepend-icon="mdi-warehouse" :title="l({lo:'ສະຕັອກຕາມສາງ',th:'สต็อกตามคลัง',en:'Warehouse stock'})" @click="openWarehouseStock(product)"/>
-            <v-list-item v-if="productAutomations(product.id).length" prepend-icon="mdi-lightning-bolt-outline" title="Automation" @click="openAdStrategy(product)"/>
+            <v-list-item v-if="canStrategy&&productAutomations(product.id).length" prepend-icon="mdi-lightning-bolt-outline" title="Automation" @click="openAdStrategy(product)"/>
             <v-list-item v-if="product.code" prepend-icon="mdi-content-copy" :title="'#' + product.code" @click="copyCode(product.code, product.id)"/>
             <v-list-item v-if="canCatalogWrite" prepend-icon="mdi-delete-outline" :title="l({lo:'ລຶບ',th:'ลบ',en:'Delete'})" @click="requestDelete(product)"/>
           </v-list>
@@ -1274,7 +1277,7 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
                 variant="tonal"
                 color="deep-purple"
                 prepend-icon="mdi-cog-outline"
-                @click="openAdStrategy(selectedProductForDetail)"
+                v-if="canStrategy" @click="openAdStrategy(selectedProductForDetail)"
               >
                 {{ l({ lo: 'ຕັ້ງຄ່າຍຸດທະສາດ', th: 'ตั้งค่ายุทธศาสตร์', en: 'Configure Strategy' }) }}
               </v-btn>
@@ -1312,7 +1315,7 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
               </div>
 
               <!-- Metrics Breakdown -->
-              <div class="ssc-metrics-grid mt-2">
+              <div v-if="canStrategy" class="ssc-metrics-grid mt-2">
                 <div class="ssc-metric">
                   <span class="label">{{ l({ lo: 'ສະຖານະ Strategy', th: 'สถานะ Strategy', en: 'Strategy Status' }) }}</span>
                   <span class="value" :class="productStrategies[selectedProductForDetail.id]?.enabled ? 'text-success' : 'text-muted'">
@@ -1449,6 +1452,7 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
             </div>
           </div>
 
+          <v-alert type="info" variant="tonal" class="mb-3">{{l({lo:'Margin ຄິດຈາກລາຄາແລະຕົ້ນທຶນທີ່ບັນທຶກ. CPA, ຄ່າ Ads, VAT, ຄ່າສົ່ງ/ຕີກັບ ແລະງົບຕ້ອງກວດໃນ Finance ກ່ອນ.',th:'Margin คำนวณจากราคาและต้นทุนที่บันทึก CPA, VAT, ค่าส่ง/ตีกลับ และงบต้องตรวจใน Finance ก่อน',en:'Catalog margin uses recorded price and cost. Review actual CPA, VAT, shipping/returns and budget in Finance first.'})}}</v-alert>
           <!-- Strategy Enable & Auto-Calculate Bar -->
           <div class="d-flex align-center justify-space-between mb-4 pa-3 bg-surface-variant rounded-lg">
             <div>
@@ -1460,7 +1464,7 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
                 :label="l({ lo: 'ເປີດໃຊ້ຍຸດທະສາດສະເພາະສິນຄ້ານີ້ (Enable Custom Strategy)', th: 'เปิดใช้ยุทธศาสตร์เฉพาะสินค้านี้', en: 'Enable Custom Strategy for this Product' })"
               />
               <div class="text-caption text-muted ml-8">
-                {{ strategyForm.enabled ? l({ lo: 'ລະບົບຈະໃຊ້ເກນເຫຼົ່ານີ້ແທນຄ່າກາງບັນຊີ ເມື່ອປະເມີນແອດຂອງສິນຄ້ານີ້', th: 'ระบบจะใช้เกณฑ์เหล่านี้แทนค่ากลางบัญชี เมื่อประเมินแอดของสินค้านี้', en: 'Rules will override account defaults when evaluating ads for this product.' }) : l({ lo: 'ປິດຢູ່ (ແອດຂອງສິນຄ້ານີ້ຈະໃຊ້ຄ່າກາງບັນຊີ Ads)', th: 'ปิดอยู่ (แอดของสินค้านี้จะใช้ค่ากลางบัญชี Ads)', en: 'Disabled (Will fallback to account default settings).' }) }}
+                {{ strategyForm.enabled ? l({ lo: 'ເກນໃນສະກຸນເງິນສິນຄ້າ · ຕັ້ງແຍກຕາມບັນຊີ Ads ກ່ອນນຳໃຊ້', th: 'ระบบจะใช้เกณฑ์เหล่านี้แทนค่ากลางบัญชี เมื่อประเมินแอดของสินค้านี้', en: 'Rules will override account defaults when evaluating ads for this product.' }) : l({ lo: 'ປິດຢູ່ (ແອດຂອງສິນຄ້ານີ້ຈະໃຊ້ຄ່າກາງບັນຊີ Ads)', th: 'ปิดอยู่ (แอดของสินค้านี้จะใช้ค่ากลางบัญชี Ads)', en: 'Disabled (Will fallback to account default settings).' }) }}
               </div>
             </div>
             <v-btn
@@ -1488,7 +1492,7 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
                 density="compact"
                 hide-details
                 :suffix="selectedProductForStrategy.currency || 'LAK'"
-                placeholder="20% ຂອງລາຄາຂາຍ"
+                placeholder="—"
               />
               <span class="field-hint">
                 {{ l({ lo: 'ເພດານຕົ້ນທຶນໂຄສະນາຕໍ່ 1 ອໍເດີ ທີ່ຖືວ່າຄຸ້ມຄ່າກຳໄລ', th: 'เพดานต้นทุนโฆษณาต่อ 1 ออเดอร์ที่ถือว่าคุ้มค่ากำไร', en: 'Target acquisition cost per purchase for healthy profit' }) }}
@@ -1507,10 +1511,10 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
                 density="compact"
                 hide-details
                 suffix="%"
-                placeholder="50"
+                placeholder="—"
               />
               <span class="field-hint">
-                {{ l({ lo: 'ໃຊ້ຄຳນວນຈຸດຄຸ້ມທຶນ Break-Even ROAS ຕົວຈິງ', th: 'ใช้คำนวณจุดคุ้มทุน Break-Even ROAS ตัวจริง', en: 'Used to calculate Break-Even ROAS' }) }}
+                {{ l({ lo: 'Margin ຈາກທະບຽນສິນຄ້າ, ບໍ່ແມ່ນກຳໄລສຸດທິ', th: 'Margin จากทะเบียนสินค้า ไม่ใช่กำไรสุทธิ', en: 'Catalog margin only; not net profit' }) }}
               </span>
             </div>
 
@@ -1545,7 +1549,7 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
                 density="compact"
                 hide-details
                 :suffix="selectedProductForStrategy.currency || 'LAK'"
-                placeholder="25% ຂອງລາຄາຂາຍ"
+                placeholder="—"
               />
               <span class="field-hint">
                 {{ l({ lo: 'ຖ້າ CPA ສູງເກີນຄ່ານີ້ ລະບົບຈະບໍ່ເພີ່ມງົບໃຫ້ ເພື່ອປ້ອງກັນຂາດທຶນ', th: 'ถ้า CPA สูงเกินค่านี้ ระบบจะไม่เพิ่มงบให้ เพื่อป้องกันขาดทุน', en: 'Do not scale if CPA exceeds this threshold' }) }}
@@ -1583,7 +1587,7 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
                 density="compact"
                 hide-details
                 :suffix="selectedProductForStrategy.currency || 'LAK'"
-                placeholder="80% ຂອງລາຄາຂາຍ"
+                placeholder="—"
               />
               <span class="field-hint">
                 {{ l({ lo: 'ຖ້າແອດໃຊ້ງົບຮອດນີ້ແລ້ວຍັງບໍ່ມີອໍເດີ (0 purchases) ຈະແນະນຳໃຫ້ຢຸດ (Pause)', th: 'ถ้าแอดใช้งบถึงนี้แล้วยังไม่มีออเดอร์ (0 purchases) จะแนะนำให้หยุด (Pause)', en: 'Recommend pause if spent this amount with zero purchases' }) }}
