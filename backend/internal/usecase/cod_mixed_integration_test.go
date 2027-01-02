@@ -80,7 +80,7 @@ func TestMixedCODLedgerDB(t *testing.T) {
 		t.Fatalf("advance became revenue %+v %v", original, e)
 	}
 	view, e := u.CashOverview(ctx, a, day, day)
-	if e != nil || len(view.Totals) != 1 || view.Totals[0].NetFlowMinor != 290000 || view.Totals[0].BankCODMinor != 550000 || view.Totals[0].CODNetMinor != 300000 {
+	if e != nil || len(view.Totals) != 1 || view.Totals[0].NetFlowMinor != 290000 || view.Totals[0].BankCODMinor != 550000 || view.Totals[0].CODNetMinor != 300000 || view.Totals[0].TotalMoneyInMinor == nil || *view.Totals[0].TotalMoneyInMinor != 550000 || view.Totals[0].BankInclusiveFlowMinor == nil || *view.Totals[0].BankInclusiveFlowMinor != 340000 || view.Totals[0].CODAllocationDifferenceMinor == nil || *view.Totals[0].CODAllocationDifferenceMinor != 0 {
 		t.Fatalf("cash %+v %v", view, e)
 	}
 	// Real ledger rows, not mocked values: recoveries enter bank cash but

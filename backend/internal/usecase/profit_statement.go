@@ -16,26 +16,28 @@ import (
 type ProfitStatementFilter = AttributionFilter
 
 type ProfitStatementCash struct {
-	Receipts               int64 `json:"receipts"`
-	Refunds                int64 `json:"refunds"`
-	CODGross               int64 `json:"codGross"`
-	AdvancePaid            int64 `json:"advancePaid"`
-	AdvanceRecovery        int64 `json:"advanceRecovery"`
-	AdvanceGrossRecovered  int64 `json:"advanceGrossRecovered"`
-	AdvanceCostAllocated   int64 `json:"advanceCostAllocated"`
-	TotalMoneyIn           int64 `json:"totalMoneyIn"`
-	AdvanceDeductions      int64 `json:"advanceDeductions"`
-	ExternalCOD            int64 `json:"externalCod"`
-	BankCOD                int64 `json:"bankCod"`
-	CODNet                 int64 `json:"codNet"`
-	Overhead               int64 `json:"overhead"`
-	Inventory              int64 `json:"inventory"`
-	AdsPayments            int64 `json:"adsPayments"`
-	ReturnShippingPayments int64 `json:"returnShippingPayments"`
-	ShippingPayments       int64 `json:"shippingPayments"`
-	Capex                  int64 `json:"capex"`
-	Unclassified           int64 `json:"unclassified"`
-	Net                    int64 `json:"net"`
+	Receipts                int64 `json:"receipts"`
+	Refunds                 int64 `json:"refunds"`
+	CODGross                int64 `json:"codGross"`
+	AdvancePaid             int64 `json:"advancePaid"`
+	AdvanceRecovery         int64 `json:"advanceRecovery"`
+	AdvanceGrossRecovered   int64 `json:"advanceGrossRecovered"`
+	AdvanceCostAllocated    int64 `json:"advanceCostAllocated"`
+	TotalMoneyIn            int64 `json:"totalMoneyIn"`
+	AdvanceDeductions       int64 `json:"advanceDeductions"`
+	ExternalCOD             int64 `json:"externalCod"`
+	BankCOD                 int64 `json:"bankCod"`
+	CODNet                  int64 `json:"codNet"`
+	Overhead                int64 `json:"overhead"`
+	Inventory               int64 `json:"inventory"`
+	AdsPayments             int64 `json:"adsPayments"`
+	ReturnShippingPayments  int64 `json:"returnShippingPayments"`
+	ShippingPayments        int64 `json:"shippingPayments"`
+	Capex                   int64 `json:"capex"`
+	Unclassified            int64 `json:"unclassified"`
+	Net                     int64 `json:"net"`
+	BankInclusiveNet        int64 `json:"bankInclusiveNet"`
+	CODAllocationDifference int64 `json:"codAllocationDifference"`
 }
 
 type ProfitStatementCohort struct {
@@ -131,8 +133,12 @@ func (u *Orders) ProfitStatement(ctx context.Context, account string, f ProfitSt
 		for _, event := range events {
 			out.addCash(event)
 		}
-		out.Cash.TotalMoneyIn = out.Cash.Receipts + out.Cash.CODNet + out.Cash.AdvanceRecovery + out.Cash.ExternalCOD
-		out.Cash.Net = out.Cash.Receipts + out.Cash.CODNet + out.Cash.AdvanceRecovery - out.Cash.AdvancePaid - out.Cash.Refunds - out.Cash.Overhead - out.Cash.Capex - out.Cash.Inventory - out.Cash.AdsPayments - out.Cash.ShippingPayments - out.Cash.Unclassified
+		outgo := out.Cash.AdvancePaid + out.Cash.Refunds + out.Cash.Overhead + out.Cash.Capex + out.Cash.Inventory + out.Cash.AdsPayments + out.Cash.ShippingPayments + out.Cash.Unclassified
+		flow := reconcileCashFlow(out.Cash.Receipts, out.Cash.CODNet, out.Cash.AdvanceRecovery, out.Cash.ExternalCOD, out.Cash.BankCOD, outgo)
+		out.Cash.TotalMoneyIn, out.Cash.Net, out.Cash.BankInclusiveNet, out.Cash.CODAllocationDifference = flow.TotalMoneyIn, flow.ShopNet, flow.BankInclusiveNet, flow.CODAllocationDifference
+		if flow.CODAllocationDifference != 0 {
+			out.Missing["cod_cash_allocation"]++
+		}
 		loss, e := loadInventoryLoss(tx, account, f.Currency, start, end)
 		if e != nil {
 			return e

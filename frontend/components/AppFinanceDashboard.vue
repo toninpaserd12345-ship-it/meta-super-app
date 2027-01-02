@@ -163,7 +163,12 @@ const link=(path:string)=>({path,query:period.value||{}})
        <span>{{tr('ຈ່າຍຄ່າຕີກັບຈິງ · ຕາມວັນຈ່າຍ','จ่ายค่าตีกลับจริง · ตามวันจ่าย','Return freight cash paid · payment date')}}</span><b>− {{money(profit.cash.returnShippingPayments)}}</b>
        <small class="freight-note">{{tr('ລວມໃນເງິນຈ່າຍແລ້ວ · ລໍກວດການຫັກຊ້ຳ','รวมในเงินจ่ายแล้ว · รอตรวจการหักซ้ำ','Included in cash outflow · review overlap')}}</small>
       </template>
-      <span>{{tr('ເງິນໝູນວຽນສຸດທິ','กระแสเงินสดสุทธิ','Net cash flow')}}</span><b>{{money(cash?.netFlowMinor)}}</b>
+      <span>{{tr('ເງິນໝູນວຽນ Packdee ສຸດທິ','กระแสเงินสด Packdee สุทธิ','Packdee net cash movement')}}</span><b>{{money(profit?.cash?.net)}}</b>
+      <template v-if="profit?.cash?.externalCod||profit?.cash?.codAllocationDifference">
+        <span>{{tr('ເງິນໝູນວຽນລວມບິນນອກລະບົບ','กระแสเงินสดรวมบิลนอกระบบ','Net movement including external COD')}}</span><b>{{money(profit.cash.bankInclusiveNet)}}</b>
+        <small class="freight-note">{{tr('ບໍ່ແມ່ນກຳໄລ ຫຼືຍອດຄົງເຫຼືອທະນາຄານ','ไม่ใช่กำไรหรือยอดคงเหลือธนาคาร','Not profit or a bank balance')}}</small>
+        <template v-if="profit.cash.codAllocationDifference"><span>{{tr('ສ່ວນຕ່າງ COD ລໍກວດ','ส่วนต่าง COD รอตรวจ','COD allocation difference')}}</span><b>{{money(profit.cash.codAllocationDifference)}}</b></template>
+      </template>
     </div>
    </section>
    <section class="finance-statement forecast-statement">

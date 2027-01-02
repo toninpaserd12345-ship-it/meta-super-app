@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -130,11 +131,11 @@ func TestOwnerMoneyAndCloseIntegration(t *testing.T) {
 	}
 	closeInput := CloseDayInput{Date: date, Note: "Fixture close", Confirmed: true}
 	closed, err := u.CloseCashDay(ctx, account, "fixture-owner", closeInput)
-	if err != nil || len(closed.Totals) != 1 || closed.Totals[0] != total {
+	if err != nil || len(closed.Totals) != 1 || !reflect.DeepEqual(closed.Totals[0], total) {
 		t.Fatalf("close: %+v, %v", closed, err)
 	}
 	again, err := u.CloseCashDay(ctx, account, "fixture-owner", closeInput)
-	if err != nil || again.ClosedAt.Sub(closed.ClosedAt).Abs() > time.Microsecond || len(again.Totals) != 1 || again.Totals[0] != total {
+	if err != nil || again.ClosedAt.Sub(closed.ClosedAt).Abs() > time.Microsecond || len(again.Totals) != 1 || !reflect.DeepEqual(again.Totals[0], total) {
 		t.Fatalf("closure replay: %+v, %v", again, err)
 	}
 	expense.Reference = "closed-day-retry"

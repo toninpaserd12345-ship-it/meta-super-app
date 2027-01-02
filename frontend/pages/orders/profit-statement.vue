@@ -23,13 +23,14 @@ if(from.value>through.value)from.value=through.value
 const statement = shallowRef<Statement>()
 const loading = ref(false), error = ref('')
 const common = { receipts: 'ເງິນຮັບໂດຍກົງ', refunds: 'ເງິນຄືນທີ່ບັນທຶກ', codGross: 'COD ຍອດເຕັມ', codNet: 'COD ສຸດທິ' }
-const cashLabels = { totalMoneyIn: "ຍອດເງິນເຂົ້າລວມ", ...common, advancePaid: "ເງິນສຳຮອງຈ່າຍ", advanceRecovery: "ເງິນສຳຮອງຄືນສຸດທິ", advanceDeductions: "ຄ່າຫັກຈາກເງິນສຳຮອງ", advanceCostAllocated: "ຄ່າຫັກເງິນສຳຮອງທີ່ລົງຕົ້ນທຶນແລ້ວ", externalCod: "COD ນອກລະບົບ (ອ້າງອີງ)", bankCod: "COD ເຂົ້າທະນາຄານທັງໝົດ", overhead: 'ຄ່າດຳເນີນງານ', inventory: 'ຈ່າຍຊື້ສິນຄ້າ', adsPayments: 'ຈ່າຍຄ່າໂຄສະນາ', shippingPayments: 'ຈ່າຍຄ່າຂົນສົ່ງ', capex: 'ຊື້ອຸປະກອນ', unclassified: 'ລາຍຈ່າຍທີ່ຕ້ອງກວດ', net: 'ເງິນສົດປ່ຽນແປງສຸດທິ' }
+const cashLabels = { totalMoneyIn: "ຍອດເງິນເຂົ້າລວມ", ...common, advancePaid: "ເງິນສຳຮອງຈ່າຍ", advanceRecovery: "ເງິນສຳຮອງຄືນສຸດທິ", advanceDeductions: "ຄ່າຫັກຈາກເງິນສຳຮອງ", advanceCostAllocated: "ຄ່າຫັກເງິນສຳຮອງທີ່ລົງຕົ້ນທຶນແລ້ວ", externalCod: "COD ນອກລະບົບ (ອ້າງອີງ)", bankCod: "COD ເຂົ້າທະນາຄານທັງໝົດ", overhead: 'ຄ່າດຳເນີນງານ', inventory: 'ຈ່າຍຊື້ສິນຄ້າ', adsPayments: 'ຈ່າຍຄ່າໂຄສະນາ', shippingPayments: 'ຈ່າຍຄ່າຂົນສົ່ງ', capex: 'ຊື້ອຸປະກອນ', unclassified: 'ລາຍຈ່າຍທີ່ຕ້ອງກວດ', net: 'ເງິນໝູນວຽນ Packdee ສຸດທິ', bankInclusiveNet: 'ເງິນໝູນວຽນລວມບິນນອກລະບົບ', codAllocationDifference: 'ສ່ວນຕ່າງ COD ລໍກວດ' }
 const cohortLabels = { sales: 'ຍອດຂາຍກ່ອນຄືນເງິນ', ...common, cogs: 'ຕົ້ນທຶນສິນຄ້າທີ່ຮູ້', recoveredCogs: 'ຕົ້ນທຶນສິນຄ້າຕີກັບທີ່ຂາຍຄືນໄດ້', shipping: 'ຄ່າຂົນສົ່ງ', fees: 'ຄ່າທຳນຽມ', returnFreight: 'ຄ່າສົ່ງຕີກັບ', redispatchFreight: 'ຄ່າຝາກສົ່ງຕໍ່', packaging: 'ຄ່າຫຸ້ມຫໍ່ຕາມອໍເດີ' }
 const expenseLabels: Record<string, string> = { rent: 'ຄ່າເຊົ່າ', salary: 'ເງິນເດືອນ', utilities: 'ຄ່ານ້ຳ ແລະ ໄຟ', office_supplies: 'ວັດສະດຸໃຊ້ສອຍ', maintenance: 'ຄ່າສ້ອມແປງ', general_operating: 'ລາຍຈ່າຍດຳເນີນງານທົ່ວໄປ' }
 const reasons: Record<string, string> = {
   stock_damage_cost_missing: 'ຂາດຕົ້ນທຶນຂອງເສຍຕາມວັນທີເກີດຈິງ', delivered_payment_unverified: 'ສົ່ງມອບແລ້ວ ແຕ່ຍັງຂາດຫຼັກຖານຮັບເງິນ', redispatch_fee_allocation: 'ຄ່າຝາກຕໍ່ລໍກວດຜູ້ຈ່າຍ ຫຼືການຫັກຊ້ຳ', merchant_advance_pending_sale: 'ຮ້ານຈ່າຍ COD ເອງ · ລໍກວດການຂາຍໃໝ່', advance_deduction_review: 'ກວດຄ່າຫັກເງິນສຳຮອງກັບຄ່າຂົນສົ່ງ (ບໍ່ນັບຊ້ຳ)', invalid_amount: 'ພົບຈຳນວນເງິນຜິດປົກກະຕິ', cogs_missing: 'ຂາດຕົ້ນທຶນສິນຄ້າ',
   cancelled_with_activity: 'ອໍເດີຍົກເລີກທີ່ມີເງິນ ຫຼື ການຈັດສົ່ງ', fulfillment_open: 'ອໍເດີຍັງຄ້າງ',
   return_inspection_missing: 'ກວດສິນຄ້າຕີກັບບໍ່ຄົບ', return_cost_conflict: 'ຕົ້ນທຶນຕີກັບບໍ່ກົງ', return_freight_unconfirmed: 'ຍັງບໍ່ຢືນຢັນຄ່າຕີກັບ', return_cost_open: 'ມີຄ່າຕີກັບແລ້ວ ແຕ່ພັດສະດຸຍັງຄ້າງ',
+  cod_cash_allocation: 'ຍອດ COD ເຂົ້າທະນາຄານບໍ່ກົງກັບການແບ່ງຍອດ',
   carrier_freight_allocation: 'ກວດຜູ້ຈ່າຍຄ່າສົ່ງຈາກ Anousith ກັບຍອດທີ່ບັນທຶກ',
   return_freight_overlap: 'ຕ້ອງກວດຄ່າຕີກັບກັບຄ່າສົ່ງທີ່ຫັກຈາກ COD', actual_shipping_or_fee_missing: 'ຂາດຄ່າສົ່ງ ຫຼື ຄ່າທຳນຽມຈິງ',
   cod_deduction_overlap: 'ຄ່າຫັກ COD ອາດຊ້ຳກັບອໍເດີ', cod_unreconciled: 'ຍອດ COD ຍັງບໍ່ກົງ', receipts_or_refunds_unreconciled: 'ຍອດຮັບ ຫຼື ຄືນເງິນຍັງບໍ່ກົງ',

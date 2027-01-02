@@ -151,18 +151,38 @@ func (u *Orders) RecordMoney(ctx context.Context, a, actor string, in MoneyInput
 }
 
 type CashTotals struct {
-	Currency               string `json:"currency"`
-	ReceiptsMinor          int64  `json:"receiptsMinor"`
-	RefundsMinor           int64  `json:"refundsMinor"`
-	ExpenseMinor           int64  `json:"expenseMinor"`
-	AdvancePaidMinor       int64  `json:"advancePaidMinor"`
-	AdvanceRecoveryMinor   int64  `json:"advanceRecoveryMinor"`
-	AdvanceDeductionsMinor int64  `json:"advanceDeductionsMinor"`
-	ExternalCODMinor       int64  `json:"externalCodMinor"`
-	BankCODMinor           int64  `json:"bankCodMinor"`
-	CODNetMinor            int64  `json:"codNetMinor"`
-	NetFlowMinor           int64  `json:"netFlowMinor"`
+	Currency                     string `json:"currency"`
+	ReceiptsMinor                int64  `json:"receiptsMinor"`
+	RefundsMinor                 int64  `json:"refundsMinor"`
+	ExpenseMinor                 int64  `json:"expenseMinor"`
+	AdvancePaidMinor             int64  `json:"advancePaidMinor"`
+	AdvanceRecoveryMinor         int64  `json:"advanceRecoveryMinor"`
+	AdvanceDeductionsMinor       int64  `json:"advanceDeductionsMinor"`
+	ExternalCODMinor             int64  `json:"externalCodMinor"`
+	BankCODMinor                 int64  `json:"bankCodMinor"`
+	CODNetMinor                  int64  `json:"codNetMinor"`
+	NetFlowMinor                 int64  `json:"netFlowMinor"`
+	TotalMoneyInMinor            *int64 `json:"totalMoneyInMinor,omitempty"`
+	BankInclusiveFlowMinor       *int64 `json:"bankInclusiveFlowMinor,omitempty"`
+	CODAllocationDifferenceMinor *int64 `json:"codAllocationDifferenceMinor,omitempty"`
 }
+
+// Keep Packdee's shop cash movement separate from all recorded bank COD,
+// which can contain recovered merchant advances and outside-system bills.
+// This is ledger movement, not the balance of a bank account.
+type cashFlowReconciliation struct {
+	ShopNet, TotalMoneyIn, BankInclusiveNet, CODAllocationDifference int64
+}
+
+func reconcileCashFlow(receipts, customerCOD, advanceRecovery, externalCOD, bankCOD, outgo int64) cashFlowReconciliation {
+	return cashFlowReconciliation{
+		ShopNet:                 receipts + customerCOD + advanceRecovery - outgo,
+		TotalMoneyIn:            receipts + bankCOD,
+		BankInclusiveNet:        receipts + bankCOD - outgo,
+		CODAllocationDifference: bankCOD - customerCOD - advanceRecovery - externalCOD,
+	}
+}
+
 type CashExpenseCategory struct {
 	Currency    string `json:"currency"`
 	Category    string `json:"category"`
@@ -246,7 +266,11 @@ func (u *Orders) CashOverview(ctx context.Context, a, from, through string) (Cas
 	}
 	for _, currency := range []string{"LAK", "THB", "USD"} {
 		if r := total[currency]; r != nil {
-			r.NetFlowMinor = r.ReceiptsMinor + r.CODNetMinor + r.AdvanceRecoveryMinor - r.AdvancePaidMinor - r.RefundsMinor - r.ExpenseMinor
+			flow := reconcileCashFlow(r.ReceiptsMinor, r.CODNetMinor, r.AdvanceRecoveryMinor, r.ExternalCODMinor, r.BankCODMinor, r.AdvancePaidMinor+r.RefundsMinor+r.ExpenseMinor)
+			r.NetFlowMinor = flow.ShopNet
+			r.TotalMoneyInMinor = &flow.TotalMoneyIn
+			r.BankInclusiveFlowMinor = &flow.BankInclusiveNet
+			r.CODAllocationDifferenceMinor = &flow.CODAllocationDifference
 			out.Totals = append(out.Totals, *r)
 		}
 	}

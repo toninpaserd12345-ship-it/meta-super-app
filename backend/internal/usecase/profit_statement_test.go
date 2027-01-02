@@ -56,3 +56,18 @@ func TestProfitProductCostBreakdown(t *testing.T) {
 		t.Fatalf("product cost breakdown: %+v", statement)
 	}
 }
+
+func TestCashFlowSeparatesExternalCODAndUnallocatedBankMoney(t *testing.T) {
+	flow := reconcileCashFlow(0, 300000, 200000, 50000, 550000, 210000)
+	if flow.ShopNet != 290000 || flow.BankInclusiveNet != 340000 || flow.TotalMoneyIn != 550000 || flow.CODAllocationDifference != 0 {
+		t.Fatalf("mixed cash: %+v", flow)
+	}
+	flow = reconcileCashFlow(1000, 300000, 200000, 50000, 560000, 210000)
+	if flow.ShopNet != 291000 || flow.BankInclusiveNet != 351000 || flow.TotalMoneyIn != 561000 || flow.CODAllocationDifference != 10000 {
+		t.Fatalf("unallocated bank funds: %+v", flow)
+	}
+	flow = reconcileCashFlow(100, 0, 0, 0, 0, 20)
+	if flow.ShopNet != 80 || flow.BankInclusiveNet != 80 || flow.CODAllocationDifference != 0 {
+		t.Fatalf("ordinary receipts: %+v", flow)
+	}
+}
