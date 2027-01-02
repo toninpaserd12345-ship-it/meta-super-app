@@ -29,3 +29,27 @@ export function commentNeedsReview(row:{publicState:string;privateState:string;p
  return [row.publicState,row.privateState].some(s=>s==='unknown'||s==='sending')||
  ['window_closed','permission_denied','token_invalid','page_disconnected','ambiguous_story','missing_product_text'].some(i=>i===row.publicDiagnostic?.issue||i===row.privateDiagnostic?.issue)
 }
+
+export type PrivateCommentWindow='open'|'expired'|'unverified'
+export function privateCommentWindow(value:string|null|undefined,now=Date.now()):PrivateCommentWindow {
+ if(!value||!/(Z|[+-]\d{2}:\d{2})$/i.test(value))return 'unverified'
+ const at=Date.parse(value)
+ if(!Number.isFinite(at)||at>now)return 'unverified'
+ return now-at>=7*86400000?'expired':'open'
+}
+type CommentWorkRow={publicState:string;privateState:string;commentAt:string|null;publicDiagnostic?:CommentDiagnostic|null;privateDiagnostic?:CommentDiagnostic|null}
+export function commentWorkLane(row:CommentWorkRow,now=Date.now()):'review'|'pending'|'sent'|'closed' {
+ const window=privateCommentWindow(row.commentAt,now)
+ if(row.publicState==='unknown'||row.publicState==='sending'||row.privateState==='unknown'||row.privateState==='sending')return 'review'
+ const privateDiag=window==='expired'&&row.privateState==='pending'&&row.privateDiagnostic?.issue==='window_closed'?null:row.privateDiagnostic
+ if(commentNeedsReview({...row,publicDiagnostic:row.publicState==='sent'?null:row.publicDiagnostic,privateDiagnostic:row.privateState==='sent'?null:privateDiag}))return 'review'
+ if(row.privateState==='pending'&&window==='unverified')return 'review'
+ if(row.publicState==='pending'||row.privateState==='pending'&&window==='open')return 'pending'
+ if(row.publicState==='sent'||row.privateState==='sent')return 'sent'
+ return 'closed'
+}
+export function commentDisplayState(state:string,kind:'public'|'private',at:string|null,now=Date.now()):string {
+ if(state!=='pending'||kind==='public')return state
+ const window=privateCommentWindow(at,now)
+ return window==='open'?state:window
+}

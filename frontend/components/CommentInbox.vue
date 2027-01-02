@@ -1,23 +1,24 @@
 <script setup lang="ts">
-import {commentIssue,commentNeedsReview,type CommentDiagnostic} from '~/utils/comment-diagnostic'
+import {commentIssue,commentWorkLane,commentDisplayState,privateCommentWindow,type CommentDiagnostic} from '~/utils/comment-diagnostic'
 import type { ReplySet } from '~/types/automation'
 type CommentRow={pageId:string;pageName:string;postId:string;commentId:string;senderId:string;senderName:string;message:string;commentAt:string|null;receivedAt:string;publicState:string;privateState:string;publicDiagnostic?:CommentDiagnostic|null;privateDiagnostic?:CommentDiagnostic|null}
 const props=defineProps<{replySets:ReplySet[]}>()
 const emit=defineEmits<{messages:[]}>()
 const {l}=useLocale()
 const {activeAccount,can}=useAuth()
-const rows=ref<CommentRow[]>([]),selectedKey=ref(''),query=ref(''),page=ref(''),loading=ref(false),hasMore=ref(false),error=ref(''),sending=ref(false),draft=ref(''),kind=ref<'public'|'private'>('public'),template=ref(''),filter=ref<'all'|'review'|'pending'|'sent'>('all')
+const rows=ref<CommentRow[]>([]),selectedKey=ref(''),query=ref(''),page=ref(''),loading=ref(false),hasMore=ref(false),error=ref(''),sending=ref(false),draft=ref(''),kind=ref<'public'|'private'>('public'),template=ref(''),filter=ref<'all'|'review'|'pending'|'sent'|'closed'>('all')
+const clock=ref(Date.now())
 const key=(x:CommentRow)=>x.pageId+':'+x.commentId
 const selected=computed(()=>rows.value.find(x=>key(x)===selectedKey.value))
 const pages=computed(()=>[...new Map(rows.value.map(x=>[x.pageId,x.pageName||x.pageId]))])
-const selectedState=computed(()=>kind.value==='public'?selected.value?.publicState:selected.value?.privateState)
+const selectedState=computed(()=>selected.value?commentDisplayState(kind.value==='public'?selected.value.publicState:selected.value.privateState,kind.value,selected.value.commentAt,clock.value):undefined)
 const selectedDiagnostic=computed(()=>kind.value==='public'?selected.value?.publicDiagnostic:selected.value?.privateDiagnostic)
 const selectedIssue=computed(()=>commentIssue(selectedState.value||'',selectedDiagnostic.value))
-const shown=computed(()=>rows.value.filter(x=>(filter.value==='all'||(filter.value==='review'&&commentNeedsReview(x))||(filter.value==='pending'&&(x.publicState==='pending'||x.privateState==='pending'))||(filter.value==='sent'&&x.publicState==='sent'&&x.privateState==='sent'))&&(!page.value||page.value===x.pageId)&&(!query.value||[x.message,x.senderName,x.senderId,x.commentId].some(s=>s?.toLowerCase().includes(query.value.toLowerCase())))))
-const stateLabel=(state:string)=>state==='sent'?l({lo:'ຕອບແລ້ວ',th:'ตอบแล้ว',en:'Sent'}):state==='pending'?l({lo:'ລໍຖ້າ',th:'รอตอบ',en:'Pending'}):state==='sending'?l({lo:'ກຳລັງສົ່ງ',th:'กำลังส่ง',en:'Sending'}):l({lo:'ລໍຖ້າກວດສອບ',th:'รอตรวจสอบ',en:'Verify outcome'})
-const eligiblePrivate=computed(()=>!!selected.value?.commentAt&&Date.now()-Date.parse(selected.value.commentAt)<7*86400000)
+const shown=computed(()=>rows.value.filter(x=>(filter.value==='all'||commentWorkLane(x,clock.value)===filter.value)&&(!page.value||page.value===x.pageId)&&(!query.value||[x.message,x.senderName,x.senderId,x.commentId].some(s=>s?.toLowerCase().includes(query.value.toLowerCase())))))
+const stateLabel=(state:string)=>state==='expired'?l({lo:'ໝົດເວລາ',th:'หมดเวลา',en:'Expired'}):state==='unverified'?l({lo:'ເວລາບໍ່ຖືກຕ້ອງ',th:'เวลาไม่ถูกต้อง',en:'Unverified time'}):state==='sent'?l({lo:'ຕອບແລ້ວ',th:'ตอบแล้ว',en:'Sent'}):state==='pending'?l({lo:'ລໍຖ້າ',th:'รอตอบ',en:'Pending'}):state==='sending'?l({lo:'ກຳລັງສົ່ງ',th:'กำลังส่ง',en:'Sending'}):l({lo:'ລໍຖ້າກວດສອບ',th:'รอตรวจสอบ',en:'Verify outcome'})
+const eligiblePrivate=computed(()=>privateCommentWindow(selected.value?.commentAt,clock.value)==='open')
 const permitted=computed(()=>!!selected.value&&!loading.value&&can('pages:connect')&&((kind.value==='public'&&selected.value.publicState==='pending')||(kind.value==='private'&&selected.value.privateState==='pending'&&eligiblePrivate.value)))
-const templates=computed(()=>props.replySets.filter(s=>s.items?.some(x=>x.isEnabled&&x.type==='text')&&s.items.every(x=>!x.isEnabled||x.type!=='text'||!x.content.includes('{{product.'))))
+const templates=computed(()=>props.replySets.filter(s=>s.items?.some(x=>x.isEnabled&&x.type==='text')&&s.items.every(x=>!x.isEnabled||(x.type==='text'&&!x.content.includes('{{')))))
 function chooseTemplate(){const set=templates.value.find(x=>x.id===template.value);if(set)draft.value=[...set.items].filter(x=>x.isEnabled&&x.type==='text').sort((a,b)=>a.orderIndex-b.orderIndex).map(x=>x.content.trim()).filter(Boolean).join('\n\n')}
 async function load(more=false){
  const workspace=activeAccount.value?.id;if(!workspace||loading.value)return
@@ -54,11 +55,11 @@ async function refreshSelected(x=selected.value, preserveUnconfirmed=false){
  }catch{error.value=l({lo:'ໂຫຼດສະຖານະ Comment ບໍ່ໄດ້.',th:'โหลดสถานะคอมเมนต์ไม่ได้',en:'Could not refresh this comment.'})}
  finally{loading.value=false}
 }
-async function refresh(){if(selected.value){error.value='';await refreshSelected()}else await load()}
-function select(x:CommentRow){selectedKey.value=key(x);kind.value=x.publicState==='pending'?'public':'private';draft.value='';template.value='';error.value=''}
+async function refresh(){if(selected.value){error.value='';await refreshSelected(selected.value,true)}else await load()}
+function select(x:CommentRow){clock.value=Date.now();selectedKey.value=key(x);kind.value=x.publicState==='pending'||x.privateState==='sent'?'public':'private';draft.value='';template.value='';error.value=''}
 async function send(){
  const x=selected.value,workspace=activeAccount.value?.id
- if(!x||!workspace||!permitted.value||!draft.value.trim()||[...draft.value.trim()].length>2000||sending.value)return
+ if(!x||!workspace||!permitted.value||(kind.value==='private'&&privateCommentWindow(x.commentAt)!=='open')||!draft.value.trim()||[...draft.value.trim()].length>2000||sending.value)return
  const mode=kind.value
  sending.value=true;error.value=''
  try{
@@ -75,7 +76,7 @@ async function send(){
  }finally{sending.value=false}
 }
 let refreshTimer:ReturnType<typeof setInterval>|undefined
-onMounted(()=>{void load();refreshTimer=setInterval(()=>{if(!selected.value&&!sending.value&&rows.value.length<=50&&document.visibilityState==='visible')void load()},20000)})
+onMounted(()=>{void load();refreshTimer=setInterval(()=>{clock.value=Date.now();if(!selected.value&&!sending.value&&rows.value.length<=50&&document.visibilityState==='visible')void load()},20000)})
 onBeforeUnmount(()=>{if(refreshTimer)clearInterval(refreshTimer)})
 </script>
 <template>
@@ -87,12 +88,12 @@ onBeforeUnmount(()=>{if(refreshTimer)clearInterval(refreshTimer)})
    <div v-if="!selected" class="comment-list">
     <div class="comment-filters"><label><span>{{l({lo:'ຄົ້ນຫາ',th:'ค้นหา',en:'Search'})}}</span><input v-model="query" type="search" /></label><label><span>Page</span><select v-model="page"><option value="">{{l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'})}}</option><option v-for="[id,name] in pages" :key="id" :value="id">{{name}}</option></select></label></div>
     <div class="comment-status-filter" role="group" :aria-label="l({lo:'ສະຖານະ Comment',th:'สถานะคอมเมนต์',en:'Comment status'})">
-    <button type="button" v-for="opt in [{value:'all',label:l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'})},{value:'review',label:l({lo:'ຕ້ອງກວດ',th:'ต้องตรวจ',en:'Review'})},{value:'pending',label:l({lo:'ລໍຖ້າ',th:'รอตอบ',en:'Pending'})},{value:'sent',label:l({lo:'ຕອບແລ້ວ',th:'ตอบแล้ว',en:'Sent'})}] as const" :key="opt.value" :aria-pressed="filter===opt.value" @click="filter=opt.value">{{opt.label}}</button>
+    <button type="button" v-for="opt in [{value:'all',label:l({lo:'ທັງໝົດ',th:'ทั้งหมด',en:'All'})},{value:'review',label:l({lo:'ຕ້ອງກວດ',th:'ต้องตรวจ',en:'Review'})},{value:'pending',label:l({lo:'ລໍຖ້າ',th:'รอตอบ',en:'Pending'})},{value:'sent',label:l({lo:'ຕອບແລ້ວ',th:'ตอบแล้ว',en:'Sent'})},{value:'closed',label:l({lo:'ສິ້ນສຸດ',th:'สิ้นสุด',en:'Closed'})}] as const" :key="opt.value" :aria-pressed="filter===opt.value" @click="filter=opt.value">{{opt.label}} · {{rows.filter(row=>opt.value==='all'||commentWorkLane(row,clock)===opt.value).length}}</button>
     </div>
     <p v-if="error" role="alert">{{error}}</p><p v-if="loading&&!rows.length">{{l({lo:'ກຳລັງໂຫຼດ…',th:'กำลังโหลด…',en:'Loading…'})}}</p>
-    <p v-else-if="!shown.length&&!error">{{l({lo:'ຍັງບໍ່ມີ Comment ໃໝ່',th:'ยังไม่มีความคิดเห็นใหม่',en:'No comments match this view'})}}</p>
-    <button v-for="x in shown" :key="key(x)" class="comment-row" @click="select(x)"><span class="comment-person"><v-icon icon="mdi-account-circle-outline" size="30"/></span><span class="row-body"><strong>{{x.senderName||x.senderId}}</strong><small>{{x.pageName||x.pageId}} · {{new Date(x.commentAt||x.receivedAt).toLocaleDateString('lo-LA')}}</small><span>{{x.message||'—'}}</span><small>{{l({lo:'ສາທາລະນະ',th:'สาธารณะ',en:'Public'})}}: {{stateLabel(x.publicState)}} · Inbox: {{stateLabel(x.privateState)}}</small></span><v-icon icon="mdi-chevron-right" size="20"/></button>
-    <button v-if="hasMore" class="more" :disabled="loading" @click="load(true)">{{l({lo:'ເບິ່ງເພີ່ມ',th:'ดูเพิ่มเติม',en:'Show more'})}}</button>
+    <p v-else-if="!shown.length&&!error">{{l({lo:'ບໍ່ພົບ Comment ໃນລາຍການທີ່ໂຫຼດ',th:'ไม่พบความคิดเห็นในรายการที่โหลด',en:'No loaded comments match this view'})}}</p>
+    <button v-for="x in shown" :key="key(x)" class="comment-row" @click="select(x)"><span class="comment-person"><v-icon icon="mdi-account-circle-outline" size="30"/></span><span class="row-body"><strong>{{x.senderName||x.senderId}}</strong><small>{{x.pageName||x.pageId}} · {{new Date(x.commentAt||x.receivedAt).toLocaleDateString('lo-LA')}}</small><span>{{x.message||'—'}}</span><small>{{l({lo:'ສາທາລະນະ',th:'สาธารณะ',en:'Public'})}}: {{stateLabel(x.publicState)}} · Inbox: {{stateLabel(commentDisplayState(x.privateState,'private',x.commentAt,clock))}}</small></span><v-icon icon="mdi-chevron-right" size="20"/></button>
+    <p v-if="hasMore" class="comment-hint">{{l({lo:'ຜົນການກອງສະເພາະ Comment ທີ່ໂຫຼດແລ້ວ',th:'ตัวกรองเฉพาะความคิดเห็นที่โหลดแล้ว',en:'Filters apply to loaded comments only'})}}</p><button v-if="hasMore" class="more" :disabled="loading" @click="load(true)">{{l({lo:'ເບິ່ງເພີ່ມ',th:'ดูเพิ่มเติม',en:'Show more'})}}</button>
    </div>
    <div v-else class="comment-detail">
     <button class="back" :disabled="sending" @click="selectedKey='';error=''"><v-icon icon="mdi-arrow-left" />{{l({lo:'ກັບໄປ Comment',th:'กลับไปความคิดเห็น',en:'Back to comments'})}}</button>

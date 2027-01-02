@@ -99,15 +99,18 @@ func TestInboxCommentDurableClaims(t *testing.T) {
 	for _, q := range []struct {
 		id string
 		at int64
-	}{{"old", now - 8*86400}, {"unknown", now}, {"no-age", 0}, {"permission", now}} {
+	}{{"old", now - 8*86400}, {"unknown", now}, {"no-age", 0}, {"future", now + 86400}, {"permission", now}} {
 		if _, e = g.captureComment(ctx, page, "post", q.id, "buyer", "Fixture", "hello", q.at); e != nil {
 			t.Fatal(e)
 		}
 	}
-	for _, id := range []string{"old", "no-age"} {
+	for _, id := range []string{"old", "no-age", "future"} {
 		if e = g.ReplyInboxComment(ctx, account, page, id, "private", "fixture"); !errors.Is(e, domain.ErrCommentWindowClosed) {
 			t.Fatal(e)
 		}
+	}
+	if e = g.deliverInboxComment(ctx, account, page, "future", "private", "fixture", true); !errors.Is(e, domain.ErrCommentWindowClosed) {
+		t.Fatal(e)
 	}
 	if e = g.ReplyInboxComment(ctx, account, page, "unknown", "private", "fixture"); !errors.Is(e, domain.ErrCommentUnconfirmed) {
 		t.Fatal(e)
@@ -164,5 +167,25 @@ func TestSafeCommentDiagnosticClassifier(t *testing.T) {
 	}
 	if classifyCommentProvider(502, nil).Issue != "provider_unavailable" {
 		t.Fatal("gateway failure")
+	}
+}
+
+func TestPrivateCommentWindow(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		delta time.Duration
+		valid bool
+	}{
+		{0, true}, {-time.Hour, true}, {-7 * 24 * time.Hour, false}, {-7*24*time.Hour + time.Nanosecond, true}, {time.Second, false},
+	} {
+		at := now.Add(tc.delta)
+		for _, automatic := range []bool{false, true} {
+			if privateCommentWindow(&at, now, automatic) != tc.valid {
+				t.Fatalf("delta %v automatic %v", tc.delta, automatic)
+			}
+		}
+	}
+	if privateCommentWindow(nil, now, false) || !privateCommentWindow(nil, now, true) {
+		t.Fatal("missing timestamp: manual vs signed automatic")
 	}
 }

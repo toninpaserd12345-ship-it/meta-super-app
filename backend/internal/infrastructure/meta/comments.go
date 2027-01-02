@@ -34,9 +34,12 @@ func (g *GraphConnector) captureComment(ctx context.Context, pageID, postID, com
 	var at *time.Time
 	if created > 0 {
 		t := time.Unix(created, 0).UTC()
-		if !t.After(now.Add(time.Minute)) {
-			at = &t
+		// Preserve a known future timestamp as invalid reply evidence, rather
+		// than treating it as a missing timestamp on a signed automatic reply.
+		if t.Year() > 9999 {
+			return "", domain.ErrCommentInvalid
 		}
+		at = &t
 	}
 	row := database.MetaCommentModel{AccountID: page.AccountID, PageID: pageID, PageName: page.Name, PostID: postID, CommentID: commentID, SenderID: senderID, SenderName: senderName, Message: message, CommentAt: at, ReceivedAt: now, PublicState: "pending", PrivateState: "pending"}
 	err = g.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error
@@ -131,6 +134,16 @@ func classifyCommentProvider(status int, ge *graphError) database.CommentDiagnos
 	}
 	return d
 }
+
+// Manual replies must have a valid, nonfuture creation timestamp.
+// A signed newly-created webhook may omit the timestamp during automation.
+func privateCommentWindow(at *time.Time, now time.Time, automatic bool) bool {
+	if at == nil {
+		return automatic
+	}
+	return !at.After(now) && now.Sub(*at) < 7*24*time.Hour
+}
+
 func (g *GraphConnector) ReplyInboxComment(ctx context.Context, accountID, pageID, commentID, kind, text string) error {
 	return g.deliverInboxComment(ctx, accountID, pageID, commentID, kind, text, false)
 }
@@ -154,7 +167,7 @@ func (g *GraphConnector) deliverInboxComment(ctx context.Context, accountID, pag
 	}
 	// Manual private replies require actual comment age evidence. Automatic replies
 	// from a signed newly-created webhook retain existing behavior when age missing.
-	if kind == "private" && ((row.CommentAt == nil && !automatic) || (row.CommentAt != nil && time.Since(*row.CommentAt) >= 7*24*time.Hour)) {
+	if kind == "private" && !privateCommentWindow(row.CommentAt, time.Now(), automatic) {
 		g.markCommentPendingIssue(ctx, accountID, pageID, commentID, kind, "window_closed")
 		return domain.ErrCommentWindowClosed
 	}
