@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {businessDateKey,formatBusinessDateTime} from '~/utils/business-time'
+import {compareCarrierCOD} from "~/utils/carrier-cod-reconciliation"
 const props=defineProps<{from:string;through:string;autoLoad?:boolean}>()
 const {activeAccount}=useAuth(),{l}=useLocale()
 const tr=(lo:string,th:string,en:string)=>l({lo,th,en})
@@ -37,6 +38,7 @@ const money=(n:number|null,c='LAK')=>n==null?'—':n.toLocaleString('en-US',{max
 const count=(n:number|null)=>n==null?'—':n.toLocaleString('en-US')
 const codGroups=computed(()=>data.value?.cod?[{label:tr('ລໍຢືນຢັນ','รอยืนยัน','Awaiting confirmation'),value:data.value.cod.unconfirmed},{label:tr('ລໍໂອນ','รอโอน','Awaiting transfer'),value:data.value.cod.awaitingTransfer},{label:tr('ໂອນແລ້ວ','โอนแล้ว','Transferred'),value:data.value.cod.transferred}]:[])
 
+const codComparison=computed(()=>data.value?compareCarrierCOD(data.value.report,data.value.cod):[])
 const stages=computed(()=>data.value?[{label:tr('ຕົ້ນທາງ','ต้นทาง','Origin'),count:data.value.report.origin,icon:'mdi-warehouse'},{label:tr('ກຳລັງຂົນສົ່ງ','กำลังขนส่ง','In transit'),count:data.value.report.transit,icon:'mdi-truck-outline'},{label:tr('ຮອດປາຍທາງ','ถึงปลายทาง','Destination'),count:data.value.report.destination,icon:'mdi-map-marker-outline'},{label:tr('ສົ່ງສຳເລັດ','ส่งสำเร็จ','Delivered'),count:data.value.report.completed,icon:'mdi-check-circle-outline'}]:[])
 </script>
 <template>
@@ -79,6 +81,14 @@ const stages=computed(()=>data.value?[{label:tr('ຕົ້ນທາງ','ต้�
    </div>
    <div v-if="data.cod" class="cod-overview"><div class="cod-overview-title"><strong>{{tr('ບິນ COD','บิล COD','COD statements')}} · {{count(data.cod.total)}}</strong><small>{{tr('ຕາມວັນສ້າງບິນ','ตามวันที่สร้างบิล','By statement creation date')}}</small></div>
     <div class="cod-groups"><div v-for="g in codGroups" :key="g.label"><small>{{g.label}} · {{g.value.count}}</small><strong>{{money(g.value.kip)}}</strong><small v-if="g.value.thb">{{money(g.value.thb,'THB')}}</small><small v-if="g.value.usd">{{money(g.value.usd,'USD')}}</small></div></div>
+    <details class="report-stages-details" data-testid="carrier-cod-reference-comparison"><summary>{{tr('ທຽບຍອດບັນຊີກັບບິນ COD','เทียบยอดบัญชีกับบิล COD','Compare account and statements')}}</summary>
+    <p v-if="!codComparison.length" class="report-note">{{tr('ຂໍ້ມູນບິນຍັງບໍ່ຄົບ','ข้อมูลบิลยังไม่ครบ','Statement coverage is incomplete.')}}</p>
+    <dl v-for="r in codComparison" :key="r.currency" class="report-fees">
+      <dt>{{tr('COD ເກັບໄດ້ຕາມບັນຊີ','COD เก็บได้ตามบัญชี','Account collected')}}</dt><dd>{{money(r.accountCollected,r.currency)}}</dd>
+      <dt>{{tr('ຍອດລວມບິນ COD','ยอดรวมบิล COD','Statement total')}}</dt><dd>{{money(r.statementTotal,r.currency)}}</dd>
+      <dt>{{tr('ສ່ວນຕ່າງອ້າງອີງ','ส่วนต่างอ้างอิง','Reference difference')}}</dt><dd>{{money(r.difference,r.currency)}}</dd>
+    </dl>
+    <small>{{tr('ຖານວັນທີອາດຕ່າງກັນ. ບໍ່ແມ່ນຍອດ Wallet ຫຼືທະນາຄານ ແລະບໍ່ບວກຊ້ຳໃນຍອດຂາຍ.','ฐานวันที่อาจต่างกัน ไม่ใช่ยอด Wallet หรือธนาคาร และไม่บวกซ้ำในยอดขาย','Date bases may differ. Not wallet or bank cash, and not added to sales.')}}</small></details>
     <AppCODTransferGroups v-if="data.cod.transferMinutes" :evidence="data.cod.transferMinutes"/>
     <small v-if="!data.cod.complete||data.cod.unknown">{{tr('ຍອດຍັງກວດບໍ່ຄົບ','ยอดยังตรวจไม่ครบ','Incomplete evidence')}} · {{data.cod.covered}} / {{data.cod.total}}</small>
     <small>{{tr('ຍອດໂອນຈາກຂົນສົ່ງ ບໍ່ແມ່ນຍອດທະນາຄານ','ยอดโอนจากขนส่ง ไม่ใช่ยอดธนาคาร','Carrier transfer status, not bank receipts.')}}</small>
