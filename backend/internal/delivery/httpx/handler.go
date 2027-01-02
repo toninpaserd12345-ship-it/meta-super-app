@@ -226,6 +226,7 @@ func (h *Handler) App() *fiber.App {
 	auth.Post("/api/v1/orders/:id/anousith/link-external", requireAccount(h.auth, "orders:update"), requireAccount(h.auth, "settings:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantLinkExternal))
 	auth.Post("/api/v1/orders/:id/anousith", requireAccount(h.auth, "orders:update"), h.unrestrictedWarehouse, h.merchantHandler(h.merchantTracking))
 	// Orders Management & Stock Deduction
+	auth.Get("/api/v1/order-notifications/followups", requireAccount(h.auth, "orders:read"), h.warehouseOperation, h.orderFollowupCounts)
 	auth.Get("/api/v1/order-notifications", requireAccount(h.auth, "orders:read"), h.orderPushKey)
 	auth.Put("/api/v1/order-notifications", requireAccount(h.auth, "orders:read"), h.warehouseOperation, h.orderPushSubscribe)
 	auth.Delete("/api/v1/order-notifications", requireAccount(h.auth, "orders:read"), h.orderPushRevoke)

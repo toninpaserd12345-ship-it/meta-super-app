@@ -1,6 +1,8 @@
 package usecase
 
 import (
+	"context"
+	"database/sql"
 	db "github.com/meta-super-app/backend/internal/infrastructure/database"
 	"gorm.io/gorm"
 	"time"
@@ -112,12 +114,31 @@ type CarrierFollowupCounts struct {
 }
 
 func loadCarrierFollowupCounts(g *gorm.DB, account string, now time.Time) (CarrierFollowupCounts, error) {
+	return loadScopedCarrierFollowupCounts(g, WarehouseScope{account: account}, now)
+}
+
+// Staff notifications use the same classification as the owner dashboard, but
+// the request actor's allowed warehouses. No customer PII or financial data.
+func (u *Orders) CarrierFollowupCounts(ctx context.Context, account string) (CarrierFollowupCounts, error) {
+	var out CarrierFollowupCounts
+	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		scope, e := requestWarehouseScope(ctx, tx, account, false)
+		if e != nil {
+			return e
+		}
+		out, e = loadScopedCarrierFollowupCounts(tx, scope, time.Now())
+		return e
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	return out, err
+}
+
+func loadScopedCarrierFollowupCounts(g *gorm.DB, scope WarehouseScope, now time.Time) (CarrierFollowupCounts, error) {
 	var out CarrierFollowupCounts
 	var orders []db.OrderModel
-	if err := g.Where("account_id=? AND is_cod=true AND delivery_courier=? AND carrier_sync_state=? AND carrier_submitted_at IS NOT NULL AND external_imported_at IS NULL AND fulfillment_status NOT IN ?", account, "Anousith Express", "synced", []string{"cancelled", "delivered"}).Find(&orders).Error; err != nil {
+	if err := scope.Apply(g, "", "warehouse_id").Select("id", "account_id", "origin", "external_imported_at", "is_cod", "delivery_courier", "carrier_sync_state", "carrier_submitted_at", "carrier_merchant", "carrier_parcel_id", "delivery_tracking", "fulfillment_status", "payment_status", "carrier_tracking_status", "carrier_tracking_checked_at", "carrier_origin_received_at", "dispatch_handoff_at", "created_at").Where("is_cod=true AND delivery_courier=? AND carrier_sync_state=? AND carrier_submitted_at IS NOT NULL AND external_imported_at IS NULL AND fulfillment_status NOT IN ?", "Anousith Express", "synced", []string{"cancelled", "delivered", "returned"}).Find(&orders).Error; err != nil {
 		return out, err
 	}
-	if err := attachCarrierFollowups(g, account, orders, now); err != nil {
+	if err := attachCarrierFollowups(g, scope.account, orders, now); err != nil {
 		return out, err
 	}
 	for _, o := range orders {

@@ -123,10 +123,15 @@ func TestCarrierFollowupCountsDB(t *testing.T) {
 	}
 	now := time.Date(2027, 1, 1, 12, 0, 0, 0, ownerZone)
 	a, b := uuid.NewString(), uuid.NewString()
+	w1, w2 := uuid.NewString(), uuid.NewString()
 	fixture := func(account string, days int, status, origin string, verified bool) {
 		at := now.Add(-time.Duration(days) * 24 * time.Hour)
 		o := testCarrierOrder(account)
 		o.Origin = origin
+		o.WarehouseID = w1
+		if days >= 7 {
+			o.WarehouseID = w2
+		}
 		o.IsCOD = true
 		o.CreatedAt = at
 		o.CarrierSubmittedAt = &at
@@ -158,4 +163,17 @@ func TestCarrierFollowupCountsDB(t *testing.T) {
 	if err != nil || counts != (CarrierFollowupCounts{AwaitingBranch: 1, Days5: 1, Days7: 1, Returning: 1}) {
 		t.Fatalf("%+v %v", counts, err)
 	}
+	scoped, err := loadScopedCarrierFollowupCounts(g, WarehouseScope{account: a, Restricted: true, WarehouseIDs: []string{w1}}, now)
+	if err != nil || scoped != (CarrierFollowupCounts{AwaitingBranch: 1, Days5: 1, Returning: 1}) {
+		t.Fatalf("restricted %+v %v", scoped, err)
+	}
+	scoped, err = loadScopedCarrierFollowupCounts(g, WarehouseScope{account: a, Restricted: true}, now)
+	if err != nil || scoped != (CarrierFollowupCounts{}) {
+		t.Fatalf("empty scope %+v %v", scoped, err)
+	}
+	scoped, err = loadScopedCarrierFollowupCounts(g, WarehouseScope{account: b, Restricted: true, WarehouseIDs: []string{w2}}, now)
+	if err != nil || scoped != (CarrierFollowupCounts{Days7: 1}) {
+		t.Fatalf("foreign account %+v %v", scoped, err)
+	}
+
 }

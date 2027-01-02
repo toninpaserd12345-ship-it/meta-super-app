@@ -50,3 +50,18 @@ func (h *Handler) orderPushRevoke(c fiber.Ctx) error {
 	}
 	return c.JSON(fiber.Map{"subscribed": false})
 }
+
+// A lightweight read-only attention count; independent of Web Push configuration.
+func (h *Handler) orderFollowupCounts(c fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	ctx, cancel := requestContext(c)
+	defer cancel()
+	counts, e := h.Orders.CarrierFollowupCounts(ctx, c.Locals("accountID").(string))
+	if errors.Is(e, usecase.ErrWarehouseScopeDenied) {
+		return warehouseScopeError(c, e)
+	}
+	if e != nil {
+		return fail(c, 503, "followups_unavailable", "Could not check COD follow-ups.")
+	}
+	return c.JSON(counts)
+}
