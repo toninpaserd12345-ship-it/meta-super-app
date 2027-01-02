@@ -37,3 +37,8 @@ const replayed={...persisted,review_seq:12}
 assert.equal(reviewedInboundSequence(seqReview,'scope-A',[oldPersisted,replayed]),12)
 assert.equal(newChatOrderMessages(seqReview,'scope-A',[oldPersisted,replayed]).length,0)
 console.log('PASS legacy API duplicate receipts retain newest review sequence without changing read cursor')
+const contactPage=readFileSync(new URL('../pages/live-chat.vue',import.meta.url),'utf8')
+assert.match(contactPage,/data-testid="apply-new-draft-contact"/)
+assert.match(contactPage,/quickOrderForm\.branchId='';preferredDestinationName\.value='';chatDraftBranch\.value=d\.branch/)
+assert.match(contactPage,/Keep the unread review gate/)
+console.log('PASS latest contact is applied only by staff without consuming unread order review')

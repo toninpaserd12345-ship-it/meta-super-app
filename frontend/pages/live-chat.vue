@@ -6,7 +6,7 @@ import {displayOrderNotice} from '~/utils/chat-order-notice'
 import {canSubmitComposer,createConversationSendQueue} from '~/utils/chat-composer'
 import {verifiedChatCatalog,explicitChatCode,chatTeamUserId} from '~/utils/chat-catalog'
 import {businessDateKey,formatBusinessTime} from '~/utils/business-time'
-import {suggestChatOrder} from '~/utils/chat-order-suggestion'
+import {suggestChatOrder,suggestDraftContactUpdate,normalizeLaoDraftPhone} from '~/utils/chat-order-suggestion'
 import {extractChatCart,type CartDraft} from '~/utils/chat-cart-draft'
 import {classifyChatIntent,type ChatIntentKind} from '~/utils/chat-intent'
 import {createScopedComposerDrafts} from '~/utils/chat-draft-scope'
@@ -17,7 +17,6 @@ import {clearRejectedManual} from '~/utils/manual-order-recovery'
 import {chatOrderRejectionReason,chatOrderRejectionLabels,chatOrderKey,restoreChatOrder,type PendingChatOrder} from '~/utils/chat-order-recovery'
 import { alertIncomingMessage } from '~/utils/chat-sound'
 import { conversationKey, platformLabel } from "~/utils/chat-channel"
-import { validOrderPhone } from "~/utils/order-phone"
 import { supportsAutomaticShipping, shippingChoices } from "~/utils/shipping-providers"
 import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useDisplay } from 'vuetify'
@@ -602,6 +601,10 @@ const joinsMessage = (a?:ChatMessage,b?:ChatMessage) => {
 }
 const draftConsumed=ref<Record<string,number>>({})
 const chatOrderSuggestion=computed(()=>activeSender.value&&verifiedProducts.value?suggestChatOrder(activeChatMessages.value,verifiedProducts.value,Date.now(),draftConsumed.value[activeSender.value]||0,leads.value[activeSender.value]?.sourceType==="ad"?leads.value[activeSender.value]?.productId||"":""):null)
+const draftContactSummary=computed(()=>{
+ const d=chatOrderSuggestion.value;if(!d)return ''
+ return [d.phone||l({lo:'ກວດເບີໂທ',th:'ตรวจเบอร์โทร',en:'Check phone'}),d.branch||d.address||[d.district,d.province].filter(Boolean).join(' · ')||l({lo:'ກວດທີ່ຢູ່',th:'ตรวจที่อยู่',en:'Check address'})].join(' · ')
+})
 const chatCartSuggestion=computed(()=>activeSender.value&&verifiedProducts.value&&chatOrderSuggestion.value?extractChatCart(activeChatMessages.value,verifiedProducts.value,Date.now(),draftConsumed.value[activeSender.value]||0):null)
 const chatIntent=computed(()=>activeSender.value?classifyChatIntent(activeChatMessages.value,verifiedProducts.value||[],leads.value[activeSender.value]?.sourceType==='ad'?leads.value[activeSender.value]?.productId||'':''):null)
 const intentLabels:Record<ChatIntentKind,{lo:string;th:string;en:string}>={
@@ -896,6 +899,26 @@ const unreadDraftMessages=computed(()=>quickOrderDialog.value?newChatOrderMessag
 const reviewedChatSeq=computed(()=>reviewedInboundSequence(orderReview.value,orderReviewScope.value,activeChatMessages.value))
 const needsDraftHistoryRefresh=computed(()=>activeChatMessages.value.some(m=>isInbound(m)&&!m.seq_id))
 const newDraftMessageLabel=computed(()=>l({lo:'ມີຂໍ້ຄວາມໃໝ່ · ກວດກ່ອນຢືນຢັນ',th:'มีข้อความใหม่ · ตรวจสอบก่อนยืนยัน',en:'New customer messages · review before confirming'}))
+const newDraftContact=computed(()=>suggestDraftContactUpdate(unreadDraftMessages.value))
+function applyNewDraftContact(){
+ if(!quickOrderDialog.value||!activeSender.value||pendingQuickOrder.value||submittingOrder.value||!newDraftContact.value)return
+ const d=newDraftContact.value
+ const destination=!!(d.address||d.addressUncertain||d.branch||d.branchUncertain||d.district||d.province||d.regionUncertain)
+ if(d.name||d.nameUncertain)recipient.name=d.name
+ if(d.phone||d.phoneUncertain)recipient.phone=d.phone
+ if(destination){
+  recipient.address=d.address;quickOrderForm.branchId='';preferredDestinationName.value='';chatDraftBranch.value=d.branch
+  if(d.branch||d.branchUncertain)quickOrderForm.deliveryCourier='Anousith Express'
+ }
+ const old=appliedChatSuggestion.value||d
+ appliedChatSuggestion.value={...old,
+  ...(d.name||d.nameUncertain?{name:d.name,nameUncertain:d.nameUncertain}:{}),
+  ...(d.phone||d.phoneUncertain?{phone:d.phone,phoneUncertain:d.phoneUncertain}:{}),
+  ...(destination?{address:d.address,addressUncertain:d.addressUncertain,branch:d.branch,branchUncertain:d.branchUncertain,district:d.district,province:d.province,regionUncertain:d.regionUncertain}:{})
+ }
+ // Keep the unread review gate until staff explicitly finishes checking all
+ // messages, including possible changes to items or cancellation.
+}
 function acknowledgeDraftMessages(){if(!quickOrderDialog.value||!activeSender.value||pendingQuickOrder.value)return;orderReview.value=snapshotChatOrderReview(orderReviewScope.value,activeChatMessages.value);orderError.value=''}
 const quickStep=ref<1|2>(1)
 const sendConfirmation=ref(true)
@@ -960,14 +983,14 @@ watch(quickOrderDialog, async (open, _, cleanup) => {
   extraItems.value=[];userVariantKeys.clear()
   loadError.value = ''
   rememberDestination.value=true
-  const newDestination=!!(suggestion?.branch||suggestion?.branchUncertain||suggestion?.district||suggestion?.province||suggestion?.regionUncertain)
+  const newDestination=!!(suggestion?.branch||suggestion?.branchUncertain||suggestion?.district||suggestion?.province||suggestion?.regionUncertain||suggestion?.address||suggestion?.addressUncertain)
   preferredDestinationName.value=newDestination?'':lead?.defaultAnousithBranchName||''
   Object.assign(quickOrderForm, { branchId:newDestination?'':lead?.defaultAnousithBranchId||'',carrierCategoryId:'46',productId:'', quantity:1, notes:'', warehouseId:'',deliveryCourier:warehouses.value.find((w:Warehouse)=>w.isDefault)?.defaultCourier|| (lead?.defaultAnousithBranchId?'Anousith Express':''),deliveryTracking:'', shippingFee:0 })
-  Object.assign(recipient, { name:lead?.name || conversations.value[activeSender.value]?.find(m=>m.platform!=='system' && m.sender_name)?.sender_name || '', phone:lead?.phone || whatsappPhone(activeSenderSummary.value?.platform,activeSenderSummary.value?.senderId), address:lead?.address || '', method:'cod' })
+  Object.assign(recipient, { name:lead?.name || conversations.value[activeSender.value]?.find(m=>m.platform!=='system' && m.sender_name)?.sender_name || '', phone:normalizeLaoDraftPhone(lead?.phone || whatsappPhone(activeSenderSummary.value?.platform,activeSenderSummary.value?.senderId) || ''), address:lead?.address || '', method:'cod' })
   if(suggestion){
     if(suggestion.name||suggestion.nameUncertain)recipient.name=suggestion.name
     if(suggestion.phone||suggestion.phoneUncertain)recipient.phone=suggestion.phone
-    if(suggestion.address)recipient.address=suggestion.address
+    if(suggestion.address||suggestion.addressUncertain)recipient.address=suggestion.address
     if(suggestion.branch||suggestion.branchUncertain)quickOrderForm.deliveryCourier='Anousith Express'
     const multi=suggestedCart?.reason==='review'?suggestedCart.items:undefined
     const first=multi?.[0]
@@ -1033,7 +1056,7 @@ const quickOrderIssue=computed(()=>{
   if(quickCartIssue.value)return quickCartIssue.value
   if(!recipient.name.trim())return l({lo:'ປ້ອນຊື່ຜູ້ຮັບ',th:'กรอกชื่อผู้รับ',en:'Enter recipient name.'})
   if(!quickOrderForm.deliveryCourier)return l({lo:'ເລືອກຂົນສົ່ງ ຫຼື ຮັບເອງ',th:'เลือกขนส่งหรือรับเอง',en:'Choose delivery method.'})
-  if(!validOrderPhone(recipient.phone,quickOrderForm.deliveryCourier))return l({lo:'ກວດເບີໂທຜູ້ຮັບ (020 / 030)',th:'ตรวจสอบเบอร์ผู้รับ',en:'Enter a valid recipient phone.'})
+  if(!normalizeLaoDraftPhone(recipient.phone))return l({lo:'ກວດເບີໂທລາວ (020 / 030 / +856)',th:'ตรวจสอบเบอร์ลาว (020 / 030 / +856)',en:'Enter a valid Lao recipient phone.'})
   if(!quickDeliveryAddress.value)return l({lo:'ເລືອກສາຂາປາຍທາງ ຫຼື ໃສ່ທີ່ຢູ່',th:'เลือกสาขาปลายทางหรือใส่ที่อยู่',en:'Select a destination branch or enter an address.'})
   if(!Number.isFinite(Number(quickOrderForm.shippingFee||0))||Number(quickOrderForm.shippingFee||0)<0)return l({lo:'ກວດຄ່າສົ່ງ',th:'ตรวจค่าส่ง',en:'Check delivery fee.'})
   return ''
@@ -1314,7 +1337,7 @@ const submitQuickOrder = async () => {
        senderId,leadId:lead?.id||undefined,pageId,warehouseId:whId,requestKey,confirmed:true,reservationId:quickOrderForm.reservationId||undefined,
        autoSendConfirmation:sendConfirmation.value && (channel.platform==='facebook'||channel.platform==='whatsapp'),
        chatReviewedSeq:reviewedChatSeq.value,
-       customerName:recipient.name.trim(),customerPhone:recipient.phone.trim(),customerAddress:quickDeliveryAddress.value,
+       customerName:recipient.name.trim(),customerPhone:normalizeLaoDraftPhone(recipient.phone),customerAddress:quickDeliveryAddress.value,
        shippingFee:Number(quickOrderForm.shippingFee||0),currency:prod.currency||'LAK',
        paymentStatus:recipient.method==='transfer'?'paid':'unpaid',paymentMethod:recipient.method,fulfillmentStatus:'confirmed',
        branchId:quickOrderForm.deliveryCourier==='Anousith Express'?quickOrderForm.branchId:'',
@@ -1918,7 +1941,7 @@ const formatTime = (ts: string) => {
         <span class="bill-link-label">{{l({lo:'ເບິ່ງບິນ',th:'ดูบิล',en:'View bill'})}}</span><v-icon icon="mdi-chevron-right" size="17"/>
       </NuxtLink>
       <button v-if="canOrder&&chatOrderSuggestion&&!pendingQuickOrder&&quickRecoveryReady&&!submittingOrder" type="button" data-testid="chat-order-suggestion" class="linked-order chat-order-suggestion" @click="quickOrderDialog=true">
-        <v-icon icon="mdi-clipboard-text-outline" size="20"/><span><strong>{{l({lo:'ຮ່າງອໍເດີຈາກແຊັດ',th:'ร่างออเดอร์จากแชต',en:'Order draft from chat'})}}</strong><small>{{chatCartSuggestion?.reason==='review'?chatCartSuggestion.items.length+' '+l({lo:'ລາຍການ',th:'รายการ',en:'items'})+' · '+chatCartSuggestion.items.reduce((n,item)=>n+item.quantity,0)+' '+l({lo:'ຊິ້ນ',th:'ชิ้น',en:'pieces'}):chatCartSuggestion?.reason==='ambiguous'?l({lo:'ກວດລາຍການຈາກແຊັດ',th:'ตรวจรายการจากแชต',en:'Review chat items'}):[chatOrderSuggestion.productName,chatOrderSuggestion.color,chatOrderSuggestion.size,chatOrderSuggestion.quantity?'× '+chatOrderSuggestion.quantity:''].filter(Boolean).join(' · ')||(chatOrderSuggestion.phoneUncertain?l({lo:'ກວດເບີໂທ ແລະສິນຄ້າ',th:'ตรวจเบอร์โทรและสินค้า',en:'Review phone and items'}):l({lo:'ຂໍ້ມູນຍັງບໍ່ຄົບ',th:'ข้อมูลยังไม่ครบ',en:'Missing details'}))}}</small></span><span class="bill-link-label">{{l({lo:'ກວດ',th:'ตรวจสอบ',en:'Review'})}}</span><v-icon icon="mdi-chevron-right" size="18"/>
+        <v-icon icon="mdi-clipboard-text-outline" size="20"/><span><strong>{{l({lo:'ຮ່າງອໍເດີຈາກແຊັດ',th:'ร่างออเดอร์จากแชต',en:'Order draft from chat'})}}</strong><small>{{draftContactSummary}}</small></span><span class="bill-link-label">{{l({lo:'ກວດ',th:'ตรวจสอบ',en:'Review'})}}</span><v-icon icon="mdi-chevron-right" size="18"/>
       </button>
       <div v-if="chatIntent&&canReply&&!(chatIntent.kind==='purchase'&&chatOrderSuggestion)" class="linked-order chat-intent" data-testid="chat-intent" :data-intent="chatIntent.kind">
         <v-icon icon="mdi-message-text-outline" size="19"/><span class="intent-description"><strong>{{l(intentLabels[chatIntent.kind])}}</strong><small v-if="intentQuote">{{intentQuote}}</small><small v-else-if="chatIntent.productName">{{chatIntent.productName}}</small></span>
@@ -2443,9 +2466,14 @@ const formatTime = (ts: string) => {
           <p class="step-progress" ref="quickStepTitle" tabindex="-1">{{quickStep}} / 2 · {{quickStep===1?l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Products'}):l({lo:'ຂົນສົ່ງ & ຊຳລະ',th:'จัดส่งและชำระเงิน',en:'Delivery & payment'})}}</p>
           <p v-if="appliedChatCart?.reason==='ambiguous'" role="status" class="text-caption" data-testid="chat-cart-review-needed">{{l({lo:'ລາຍການຊ້ຳ ຫຼື ຂໍ້ມູນບໍ່ຊັດ · ກວດສິນຄ້າຈາກແຊັດກ່ອນ',th:'รายการซ้ำหรือข้อมูลไม่ชัดเจน · ตรวจสอบสินค้าจากแชตก่อน',en:'Duplicate or unclear items · check the chat before selecting'})}}</p>
           <p v-else-if="appliedChatSuggestion" class="text-caption" data-testid="chat-draft-review">{{l({lo:'ດຶງຈາກແຊັດແລ້ວ · ກວດສິນຄ້າ ແລະຂໍ້ມູນກ່ອນຢືນຢັນ',th:'ดึงจากแชตแล้ว · ตรวจสินค้าและข้อมูลก่อนยืนยัน',en:'Filled from chat · review items and details before confirming'})}}</p>
+          <section v-if="appliedChatSuggestion" class="draft-contact-summary" data-testid="draft-contact-summary">
+            <div><v-icon icon="mdi-phone-outline" size="16"/><span>{{recipient.phone||l({lo:'ກວດເບີໂທຜູ້ຮັບ',th:'ตรวจเบอร์ผู้รับ',en:'Check recipient phone'})}}</span></div>
+            <div><v-icon icon="mdi-map-marker-outline" size="16"/><span>{{appliedChatSuggestion.addressUncertain||appliedChatSuggestion.regionUncertain||appliedChatSuggestion.branchUncertain?l({lo:'ທີ່ຢູ່ບໍ່ຊັດ · ກວດຄືນ',th:'ที่อยู่ไม่ชัดเจน · ตรวจสอบ',en:'Ambiguous address · review'}):appliedChatSuggestion.branch||recipient.address||preferredDestinationName||[appliedChatSuggestion.district,appliedChatSuggestion.province].filter(Boolean).join(' · ')||l({lo:'ກວດທີ່ຢູ່ຈັດສົ່ງ',th:'ตรวจที่อยู่จัดส่ง',en:'Check shipping address'})}}</span></div>
+          </section>
           <section v-if="unreadDraftMessages.length" class="draft-inbound-review" role="status" data-testid="draft-new-message-review">
             <strong><v-icon icon="mdi-message-alert-outline" size="18"/> {{newDraftMessageLabel}} ({{unreadDraftMessages.length}})</strong>
             <div class="draft-inbound-list"><p v-for="msg in unreadDraftMessages" :key="msg.id">{{msg.type==='text'?msg.message:l({lo:'ໄຟລ໌ໃໝ່ · ກວດໃນແຊັດ',th:'ไฟล์ใหม่ · ตรวจในแชต',en:'New attachment · review in chat'})}}</p></div>
+            <button v-if="newDraftContact" type="button" data-testid="apply-new-draft-contact" @click="applyNewDraftContact">{{l({lo:'ໃຊ້ເບີໂທ/ທີ່ຢູ່ລ່າສຸດ',th:'ใช้เบอร์/ที่อยู่ล่าสุด',en:'Use latest contact'})}}</button>
             <button type="button" data-testid="acknowledge-draft-messages" @click="acknowledgeDraftMessages">{{l({lo:'ກວດແລ້ວ',th:'ตรวจแล้ว',en:'Reviewed'})}}</button>
           </section>
           <section v-show="quickStep===1" data-testid="quick-order-products">
@@ -4441,6 +4469,7 @@ const formatTime = (ts: string) => {
 .chat-main .message-bubble.system-event{align-self:center;align-items:center;max-width:94%;margin:8px 0;padding:0}.chat-main .message-bubble.system-event .bubble-content{color:var(--color-text-secondary);background:var(--color-surface-soft,#f2f4f7);border:1px solid var(--color-border-subtle,#dce2ea);font-size:12px;line-height:1.5;text-align:center;padding:5px 10px;border-radius:10px}.chat-main .message-bubble.system-event .bubble-time{display:none}
 .draft-inbound-review{border:1px solid #e3c687;background:#fff9eb;border-radius:12px;padding:12px;margin:8px 0;color:#7b4910}.draft-inbound-review strong{display:flex;align-items:center;gap:4px}.draft-inbound-list{max-height:135px;overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere}.draft-inbound-list p{margin:8px 0}.draft-inbound-review button{min-height:44px;font-weight:700;color:#174e98}
 .chat-intent{flex:none;gap:8px}.intent-description{flex:1;min-width:0}.intent-description strong,.intent-description small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.intent-description small{font-weight:400}.intent-quote{min-height:36px;white-space:nowrap;font-weight:700}.intent-quote:disabled{opacity:.45}
+.draft-contact-summary{display:grid;gap:4px;padding:10px 12px;border:1px solid #dce8f7;border-radius:10px;background:#f5f9ff;font-size:13px}.draft-contact-summary>div{display:flex;align-items:flex-start;gap:8px;min-width:0}.draft-contact-summary span{overflow-wrap:anywhere}
 .action-btn-order.has-chat-draft{position:relative;background:#ecfdf5;color:#087c55;border-color:#a7f3d0}.action-btn-order.has-chat-draft::after{content:"";position:absolute;right:4px;top:4px;width:8px;height:8px;border:1px solid white;border-radius:50%;background:#0c9b64}
 .chat-order-suggestion{min-height:44px;flex:none;display:flex;align-items:center;text-align:left;gap:8px}.chat-order-suggestion>span:nth-child(2){flex:1;min-width:0}.chat-order-suggestion strong,.chat-order-suggestion small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chat-order-suggestion small{font-weight:400}
 </style>

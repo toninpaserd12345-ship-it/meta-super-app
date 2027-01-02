@@ -18,6 +18,66 @@ function labelled(lines:string[],labels:string,loose=false){
  const re=new RegExp('^(?:'+labels+')'+(loose?'(?:\\s*[:：=]\\s*|\\s+)':'\\s*[:：=]\\s*')+'(.+)$','iu')
  return unique(lines.map(line=>line.match(re)?.[1]?.trim()||''))
 }
+const contactDigits=(value:string)=>value.replace(/[໐-໙๐-๙０-９]/gu,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=0xff10?0xff10:c.charCodeAt(0)>=0x0ed0?0x0ed0:0x0e50))).replace(/[\u200b\u200c\u200d\ufeff]/gu,'')
+const addressMarkers=/ຊື່ຜູ້ຮັບ|ຊື່|ເບີໂທ|ເບີຕິດຕໍ່|ເບີ(?=\s*[:：=]?\s*\+?(?:\d[\s().-]*){7})|ທີ່ຢູ່|ສາຂາປາຍທາງ|ສາຂາ|ບ້ານ|ເມືອງ|ແຂວງ|ชื่อผู้รับ|ชื่อ|เบอร์โทร|เบอร์(?=\s*[:：=]?\s*\+?(?:\d[\s().-]*){7})|ที่อยู่|สาขาปลายทาง|สาขา|บ้าน|อำเภอ|จังหวัด|แขวง|เมือง|\b(?:receiver|recipient|name|phone|tel|address|branch|district|province)\b/giu
+// Split joined address labels, but keep the official parenthesized branch
+// name intact. Never treat a substring of a tracking ID as a phone.
+function contactLines(message:string):string[]{
+ const value=contactDigits(message)
+ return value.split(/[\n,;|]+/u).flatMap(chunk=>{
+  const result:string[]=[];let start=0;let depth=0;let previous=0
+  for(const match of chunk.matchAll(addressMarkers)){
+   const at=match.index||0
+   for(const c of chunk.slice(previous,at)){if(c==='(')depth++;else if(c===')')depth=Math.max(0,depth-1)}
+   previous=at
+   if(depth||at===0)continue
+   const before=chunk.slice(start,at).trim()
+   // "Address: Ban..." / "Branch: Ban..." are one field, not two.
+   if(/^(?:ທີ່ຢູ່|ที่อยู่|address|ສາຂາ(?:ປາຍທາງ)?|สาขา(?:ปลายทาง)?|branch)\s*[:：=]?$/iu.test(before))continue
+   result.push(before);start=at
+  }
+  result.push(chunk.slice(start).trim())
+  return result
+ }).filter(x=>x&&x.length<=250)
+}
+function contactLabel(lines:string[],labels:string){
+ // Lao and Thai users often omit the separator after a field label.
+ const re=new RegExp('^(?:'+labels+')\\s*[:：=]?\\s*(.+)$','iu')
+ return unique(lines.map(line=>line.match(re)?.[1]?.trim()||''))
+}
+function domesticPhone(value:string,localAllowed:boolean):{display:string;subscriber:string}|undefined{
+ let number=value.replace(/[\s().-]/gu,'')
+ if(!/[1-9]/.test(number))return
+ const international=/^(?:\+856|00856)/.test(number)||number.startsWith('856')&&number.length>=12
+ if(number.startsWith('+856'))number=number.slice(4)
+ else if(number.startsWith('00856'))number=number.slice(5)
+ else if(number.startsWith('856')&&number.length>=12)number=number.slice(3)
+ if(/^0?20\d{8}$/.test(number)&&/[1-9]/.test(number.slice(-8)))return {display:'0'+number.replace(/^0/,''),subscriber:number.slice(-8)}
+ if(/^0?30\d{7}$/.test(number)&&/[1-9]/.test(number.slice(-7)))return {display:'0'+number.replace(/^0/,''),subscriber:number.slice(-7)}
+ if(localAllowed&&!international&&/^\d{7,8}$/.test(number))return {display:number,subscriber:number}
+}
+export function normalizeLaoDraftPhone(value:string):string{return domesticPhone(contactDigits(value),true)?.display||''}
+function parseDraftPhones(lines:string[],localAllowed:boolean){
+ const candidates=new Map<string,string>();let invalid=false
+ const label=/^(?:ເບີໂທ|ເບີຕິດຕໍ່|ເບີ(?=\s*[:：=]?\s*\+?(?:\d[\s().-]*){7})|เบอร์โทร|เบอร์(?=\s*[:：=]?\s*\+?(?:\d[\s().-]*){7})|phone\b|tel\b)\s*[:：=]?\s*(.*)$/iu
+ for(const line of lines){
+  const labelled=line.match(label)
+  const value=labelled?labelled[1]!:line
+  const compact=value.replace(/[\s().-]/gu,'')
+  const exact=domesticPhone(value,!!labelled||localAllowed)
+  if(exact){
+   const earlier=candidates.get(exact.subscriber)
+   // Same subscriber in 020/+856/local formats is one candidate.
+   if(!earlier||earlier.length<exact.display.length)candidates.set(exact.subscriber,exact.display)
+   continue
+  }
+  // Labelled multiple/invalid numbers must not use an old saved number.
+  // A bare long numeric string during purchase is uncertain, not a phone.
+  if(labelled||localAllowed&&/^\+?\d{7,15}$/.test(compact))invalid=true
+ }
+ const phones=[...candidates.values()]
+ return {phone:!invalid&&phones.length===1?phones[0]!:'',phoneUncertain:invalid||phones.length>1}
+}
 function time(s:string){const n=Number(s);return Number.isFinite(n)&&n>0?n<1e11?n*1000:n:Date.parse(s)}
 const branchClean=(x:string)=>normalize(x).replace(/^(?:ສາຂາ|สาขา|branch)\s*/iu,'').replace(/^(?:ບ້ານ|บ้าน|ban)\s*/iu,'').replace(/\s+/g,'')
 const branchBare=(x:string)=>branchClean(x).replace(/\([^()]+\)$/u,'')
@@ -67,7 +127,7 @@ function scoreDraftBranches<T extends Branch>(candidates:T[],hint:string):{b:T;d
 }
 export function rankDraftBranches<T extends Branch>(branches:T[],hint:string,district="",province=""):T[]{
  const regional=branches.filter(b=>inRegion(b,district,province))
- return scoreDraftBranches(regional.length?regional:branches,hint).slice(0,3).map(x=>x.b)
+ return scoreDraftBranches(regional,hint).slice(0,3).map(x=>x.b)
 }
 // Prefill a single best match, never resolve a tie by arbitrary ID or ignore
 // explicit geographic constraints. This is a draft, not a carrier booking.
@@ -81,30 +141,42 @@ export function suggestChatOrder(messages:DraftMessage[],products:CatalogProduct
  const priorOrder=sorted.filter(m=>m.platform==='system'&&m.type==='order_created').at(-1)
  const after=Math.max(cutoff,priorOrder?time(priorOrder.timestamp):0,now-2*3600000)
  const recent=sorted.filter(m=>m.inbound===true&&['facebook','instagram','whatsapp'].includes(m.platform)&&m.type==='text'&&time(m.timestamp)>after&&time(m.timestamp)<=now+60000).slice(-12)
- const lines=recent.flatMap(m=>m.message.split(/[\n,;]+|\s+(?=(?:ເມືອງ|ແຂວງ|อำเภอ|จังหวัด|district|province)\s)/iu)).map(x=>x.trim()).filter(x=>x&&x.length<=250)
+ const lines=recent.flatMap(m=>contactLines(m.message)).filter(line=>!/[?？]/u.test(line))
  const text=normalize(lines.join(' '))
  // Questions, negative/correction wording and multiple conflicting facts are
  // not a confirmed selection. Keep manual entry available.
- if(!lines.length||/[?？]|ບໍ່ເອົາ|ຍົກເລີກ|ປ່ຽນ|ไม่เอา|ยกเลิก|เปลี่ยน|\bcancel\b|\bchange\b/iu.test(text))return null
+ if(!lines.length||/ບໍ່ເອົາ|ຍົກເລີກ|ປ່ຽນ|ไม่เอา|ยกเลิก|เปลี่ยน|\bcancel\b|\bchange\b/iu.test(text))return null
  const purchaseRequested=lines.some(line=>/^(?:ຂໍສັ່ງ|ສັ່ງ|ເອົາ|ขอสั่ง|สั่ง|เอา|ซื้อ|i want\b|order\b|take\b)/iu.test(line)&&!/ແນວໃດ|ເທົ່າໃດ|ທໍ່ໃດ|ລາຄາ|วิธี|อย่างไร|เท่าไหร่|ราคา|how\b/iu.test(line))
  const requested=labelled(lines,'ສິນຄ້າ|สินค้า|product|sku')
  const found=products.filter(p=>requested.length?requested.some(x=>normalize(x)===normalize(p.name)||normalize(x)===normalize(p.code||'')):matches(text,p.name)||!!p.code&&matches(text,p.code))
- const name=labelled(lines,'ຊື່(?:ຜູ້ຮັບ)?|ชื่อ(?:ผู้รับ)?|receiver|recipient|name',true)
- const phoneCandidates=unique(lines.flatMap(line=>{
-  const value=line.match(/^(?:ເບີ(?:ໂທ)?|ໂທ|เบอร์(?:โทร)?|โทร|phone|tel)\s*[:：=]?\s*(.+)$/iu)?.[1]||line
-  const compact=value.replace(/[\s()-]/g,'')
-  return /^(?:\+856|00856|856|0)?(?:20\d{8}|30\d{7})$/.test(compact)||/^\d{8}$/.test(compact)&&(value!==line||name.length===1||purchaseRequested)||/^\+?\d{7,15}$/.test(compact)&&(value!==line||purchaseRequested)?[compact]:[]
- }))
- const phones=phoneCandidates.filter(value=>/^(?:\+856|00856|856|0)?(?:20\d{8}|30\d{7})$/.test(value)||/^\d{8}$/.test(value))
- const phoneUncertain=phoneCandidates.length>1||phoneCandidates.length>phones.length
-
- const branch=unique([...labelled(lines,'ສາຂາ(?:ປາຍທາງ)?|สาขา(?:ปลายทาง)?|branch',true),...lines.filter(x=>/^FCS-[A-Z]+-\d+$/i.test(x))])
- const address=labelled(lines,'ທີ່ຢູ່|ที่อยู่|address',true)
- const districts=labelled(lines,"ເມືອງ|เมือง|อำเภอ|district",true)
- const provinces=labelled(lines,"ແຂວງ|แขวง|จังหวัด|province",true)
- const villages=unique(lines.filter(x=>/^(?:ບ້ານ|บ้าน)\s*[^\d:：=]+$/u.test(x)))
+ // A bare local subscriber can also be an answer to a staff phone question.
+ const staffContactQuestion=sorted.filter(m=>m.inbound===false&&m.type==='text'&&time(m.timestamp)>after&&time(m.timestamp)<=now).at(-1)
+ const askedPhone=!!staffContactQuestion&&/ເບີໂທ|ເບີຕິດຕໍ່|เบอร์โทร|เบอร์ติดต่อ|\b(?:phone|telephone|mobile number)\b/iu.test(staffContactQuestion.message)
+ const askedBranch=!!staffContactQuestion&&/ສາຂາ|ທີ່ຢູ່|สาขา|ที่อยู่|\b(?:branch|address)\b/iu.test(staffContactQuestion.message)
+ const name=contactLabel(lines,'ຊື່(?:ຜູ້ຮັບ)?|ชื่อ(?:ผู้รับ)?|receiver\\b|recipient\\b|name\\b')
+ const phoneEvidence=parseDraftPhones(lines,name.length===1||purchaseRequested||askedPhone)
+ const {phone,phoneUncertain}=phoneEvidence
+ const address=contactLabel(lines,'ທີ່ຢູ່|ที่อยู่|address\\b')
+ const branch=unique([...contactLabel(lines,'ສາຂາ(?:ປາຍທາງ)?|สาขา(?:ปลายทาง)?|branch\\b'),...lines.flatMap(x=>x.match(/^FCS-[A-Z]+-\d+$/i)||[])])
+ const districts=contactLabel(lines,'ເມືອງ|เมือง|อำเภอ|district\\b')
+ const provinces=contactLabel(lines,'ແຂວງ|แขวง|จังหวัด|province\\b')
+ const villages=unique([...lines,...address].filter(x=>/^(?:ບ້ານ|บ้าน)\s*[^\d:：=]+$/u.test(x)))
  if(!branch.length&&villages.length===1)branch.push(villages[0]!)
  else if(!branch.length&&villages.length>1)branch.push(...villages)
+ // Shipping words establish location context even if the customer omits
+ // "branch" or village. For a reply to a staff branch question, use a single
+ // unlabelled, non-numeric candidate only; review remains mandatory.
+ if(!branch.length){
+  const destination=unique(lines.map(line=>line.match(/^(?:ສົ່ງໄປ|ຝາກໄປ|ຈັດສົ່ງໄປ|ส่งไป|ฝากไป|จัดส่งไป|ship to\b|deliver to\b)\s*[:：=]?\s*(.+)$/iu)?.[1]?.trim()||'').filter(x=>!/[\d?？]/u.test(x)))
+  if(destination.length)branch.push(...destination)
+  else if(askedBranch&&staffContactQuestion){
+   const possible=unique(recent.filter(m=>time(m.timestamp)>time(staffContactQuestion.timestamp)).flatMap(m=>contactLines(m.message)).filter(line=>line.length>=3&&line.length<=80&&!/[\d?？:+]/u.test(line)&&!new RegExp(addressMarkers.source,'iu').test(line)&&!/^(?:ສະບາຍດີ|ຂອບໃຈ|ແມ່ນ|ໂດຍ|ສັ່ງ|ເອົາ|สวัสดี|ขอบคุณ|ใช่|สั่ง|เอา|hello|thank|yes)/iu.test(line)&&!products.some(p=>matches(normalize(line),p.name)||!!p.code&&matches(normalize(line),p.code))))
+   if(possible.length===1)branch.push(possible[0]!)
+  }
+ }
+ const addressUncertain=address.length>1||villages.length>1||districts.length>1||provinces.length>1
+ const regionParts=lines.filter(x=>/^(?:ບ້ານ|บ้าน|ເມືອງ|เมือง|อำเภอ|ແຂວງ|แขวง|จังหวัด)\s*.+/u.test(x))
+ const fullAddress=!addressUncertain?unique([...address,...regionParts]).join(' '):''
  const qty=unique([...labelled(lines,'ຈຳນວນ|จำนวน|qty|quantity'),...Array.from(text.matchAll(/(?:^|\s)(\d{1,3})\s*(?:ໂຕ|ຕົວ|ອັນ|ຊິ້ນ|ตัว|ชิ้น|pcs?)(?:\s|$)/giu),m=>m[1]!)])
  const product=found.length===1&&requested.length<=1?found[0]:!found.length&&!requested.length?products.find(p=>p.id===contextProductId):undefined
  const pick=(values:string[],explicit:string[])=>{const hits=values.filter(v=>explicit.length?explicit.some(x=>normalize(x)===normalize(v)):matches(text,v));return hits.length===1&&explicit.length<=1?hits[0]!:''}
@@ -113,7 +185,15 @@ export function suggestChatOrder(messages:DraftMessage[],products:CatalogProduct
  const color=product?pick(options(product.colors),colors):''
  const size=product?pick(options(product.sizes),sizes):''
  const quantity=qty.length===1&&/^\d{1,3}$/.test(qty[0]!)&&Number(qty[0])>0?Number(qty[0]):0
- const hasEvidence=!!(product&&(found.length||color||size||quantity))||found.length>1||branch.length>0||address.length>0||phones.length===1||phoneUncertain||purchaseRequested
+ const hasEvidence=!!(product&&(found.length||color||size||quantity))||found.length>1||branch.length>0||address.length>0||!!phone||phoneUncertain||purchaseRequested||districts.length>0||provinces.length>0||name.length>0
  if(!hasEvidence)return null
- return {productId:product?.id||'',productName:product?.name||'',color,size,quantity,name:name.length===1?name[0]!:'',phone:phones.length===1&&!phoneUncertain?phones[0]!:'',branch:branch.length===1?branch[0]!:'',district:districts.length===1?districts[0]!:'',province:provinces.length===1?provinces[0]!:'',regionUncertain:districts.length>1||provinces.length>1,address:address.length===1?address[0]!:'',branchUncertain:branch.length>1,phoneUncertain,nameUncertain:name.length>1,productUncertain:found.length>1||requested.length>1,sourceId:recent.at(-1)?.id||'',sourceTime:recent.length?time(recent.at(-1)!.timestamp):0}
+ return {productId:product?.id||'',productName:product?.name||'',color,size,quantity,name:name.length===1?name[0]!:'',phone,branch:branch.length===1?branch[0]!:'',district:districts.length===1?districts[0]!:'',province:provinces.length===1?provinces[0]!:'',regionUncertain:districts.length>1||provinces.length>1,address:fullAddress,addressUncertain,branchUncertain:branch.length>1,phoneUncertain,nameUncertain:name.length>1,productUncertain:found.length>1||requested.length>1,sourceId:recent.at(-1)?.id||'',sourceTime:recent.length?time(recent.at(-1)!.timestamp):0}
+}
+
+// Used only on the not-yet-reviewed inbound messages of an already-open
+// draft. Staff clicks Apply; no product/quantity or shipment is changed.
+export function suggestDraftContactUpdate(messages:DraftMessage[],now=Date.now()){
+ const correction=/^(?:ຂໍປ່ຽນ|ປ່ຽນ|ຂໍແກ້|ແກ້|ขอเปลี่ยน|เปลี่ยน|ขอแก้|แก้ไข|change|correct)\s*(?=(?:ເບີໂທ|ເບີຕິດຕໍ່|ທີ່ຢູ່|ສາຂາ|ບ້ານ|ຊື່|เบอร์โทร|ที่อยู่|สาขา|บ้าน|ชื่อ|phone\b|address\b|branch\b|name\b))/iu
+ const candidate=suggestChatOrder(messages.map(m=>m.type==='text'?{...m,message:m.message.replace(correction,'')}:m),[],now)
+ return candidate&&(candidate.phone||candidate.phoneUncertain||candidate.name||candidate.nameUncertain||candidate.address||candidate.addressUncertain||candidate.branch||candidate.branchUncertain||candidate.district||candidate.province||candidate.regionUncertain)?candidate:null
 }
