@@ -203,6 +203,18 @@ type MetaWhatsAppConnectionModel struct {
 	LastInboundAt       *time.Time
 }
 
+// A hashed recipient/rule claim prevents automated replies repeating across
+// worker restarts and concurrent webhook deliveries. No raw phone is stored.
+type WhatsAppReplyGuard struct {
+	Key           string       `gorm:"primaryKey;size:64"`
+	AccountID     string       `gorm:"type:uuid;not null;index"`
+	Account       AccountModel `gorm:"foreignKey:AccountID;constraint:OnDelete:CASCADE"`
+	LastAttemptAt time.Time
+	LeaseUntil    time.Time
+}
+
+func (WhatsAppReplyGuard) TableName() string { return "whatsapp_reply_guards" }
+
 type LeadModel struct {
 	ID                        string `gorm:"type:uuid;primaryKey" json:"id"`
 	AccountID                 string `gorm:"type:uuid;index;not null" json:"accountId"`

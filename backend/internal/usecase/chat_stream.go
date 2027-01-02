@@ -116,6 +116,22 @@ func (s *ChatStream) PersistInboundOnce(ctx context.Context, event ChatEvent) (s
 	return true, true, nil
 }
 
+func (s *ChatStream) PersistWhatsAppOutboundOnce(ctx context.Context, event ChatEvent) (bool, bool, error) {
+	if s == nil {
+		return false, false, nil
+	}
+	repo, ok := s.repo.(interface {
+		SaveWhatsAppOutboundOnce(context.Context, ChatEvent) (ChatEvent, bool, error)
+	})
+	if !ok {
+		return false, false, nil
+	}
+	saved, inserted, e := repo.SaveWhatsAppOutboundOnce(ctx, event)
+	if e == nil && inserted {
+		s.publish(saved.AccountID, saved)
+	}
+	return true, inserted, e
+}
 func (s *ChatStream) Broadcast(accountID string, event ChatEvent) {
 	// Save to DB first
 	if s.repo != nil && event.Type != "lead_alert" {

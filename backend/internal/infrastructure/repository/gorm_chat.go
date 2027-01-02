@@ -69,6 +69,28 @@ func (r *GormChat) SaveInboundOnce(ctx context.Context, msg usecase.ChatEvent) (
 	return msg, true, nil
 }
 
+func (r *GormChat) SaveWhatsAppOutboundOnce(ctx context.Context, msg usecase.ChatEvent) (usecase.ChatEvent, bool, error) {
+	if msg.Inbound || msg.Platform != "whatsapp" || msg.AccountID == "" || msg.PageID == "" || msg.SenderID == "" || msg.MID == "" {
+		return msg, false, errors.New("invalid WhatsApp outbound scope")
+	}
+	g := r.db.WithContext(ctx)
+	var n int64
+	if e := g.Model(&database.ChatMessageModel{}).Where("account_id=? AND page_id=? AND platform=? AND inbound=false", msg.AccountID, msg.PageID, msg.Platform).Where(clause.Eq{Column: clause.Column{Name: g.NamingStrategy.ColumnName("chat_message_models", "MID")}, Value: msg.MID}).Count(&n).Error; e != nil {
+		return msg, false, e
+	}
+	if n > 0 {
+		return msg, false, nil
+	}
+	key := strings.Join([]string{"packdee-provider-outbound-v1", msg.AccountID, msg.PageID, msg.Platform, msg.MID}, "\x00")
+	model := database.ChatMessageModel{ID: uuid.NewSHA1(uuid.NameSpaceOID, []byte(key)).String(), MID: msg.MID, Inbound: false, AccountID: msg.AccountID, PageID: msg.PageID, SenderID: msg.SenderID, Message: msg.Message, Type: msg.Type, Platform: msg.Platform, Timestamp: msg.Timestamp}
+	result := g.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true}).Create(&model)
+	if result.Error != nil || result.RowsAffected != 1 {
+		return msg, false, result.Error
+	}
+	msg.SeqID = model.SeqID
+	return msg, true, nil
+}
+
 func (r *GormChat) GetRecentMessages(ctx context.Context, accountID string, limit int) ([]usecase.ChatEvent, error) {
 	var models []database.ChatMessageModel
 	err := r.db.WithContext(ctx).

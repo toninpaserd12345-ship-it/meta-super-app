@@ -3,12 +3,15 @@ package meta
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,8 +22,8 @@ import (
 )
 
 // SendWhatsAppMessage sends a text message via WhatsApp Business API
-func (g *GraphConnector) sendWhatsAppMessage(ctx context.Context, phoneNumberID, accessToken, recipientPhone, text string) error {
-	payload, err := json.Marshal(map[string]any{
+func whatsappTextPayload(recipientPhone, text string) ([]byte, error) {
+	return json.Marshal(map[string]any{
 		"messaging_product": "whatsapp",
 		"recipient_type":    "individual",
 		"to":                recipientPhone,
@@ -29,6 +32,9 @@ func (g *GraphConnector) sendWhatsAppMessage(ctx context.Context, phoneNumberID,
 			"body": text,
 		},
 	})
+}
+func (g *GraphConnector) sendWhatsAppMessage(ctx context.Context, phoneNumberID, accessToken, recipientPhone, text string) error {
+	payload, err := whatsappTextPayload(recipientPhone, text)
 	if err != nil {
 		return err
 	}
@@ -36,18 +42,14 @@ func (g *GraphConnector) sendWhatsAppMessage(ctx context.Context, phoneNumberID,
 }
 
 // SendWhatsAppMedia sends a media message (image/video/audio) via WhatsApp Business API
-func (g *GraphConnector) sendWhatsAppMedia(ctx context.Context, phoneNumberID, accessToken, recipientPhone, mediaType, mediaURL string) error {
-	// WhatsApp supports: image, video, audio, document.
+func whatsappMediaPayload(recipientPhone, mediaType, mediaURL string) ([]byte, error) {
 	waType := mediaType
-	if waType == "audio" {
-		waType = "audio" // same
-	} else if waType == "video" {
-		waType = "video"
-	} else {
-		waType = "image"
+	switch waType {
+	case "image", "video", "audio", "document":
+	default:
+		return nil, errors.New("unsupported WhatsApp media type")
 	}
-
-	payload, err := json.Marshal(map[string]any{
+	return json.Marshal(map[string]any{
 		"messaging_product": "whatsapp",
 		"recipient_type":    "individual",
 		"to":                recipientPhone,
@@ -56,6 +58,9 @@ func (g *GraphConnector) sendWhatsAppMedia(ctx context.Context, phoneNumberID, a
 			"link": mediaURL,
 		},
 	})
+}
+func (g *GraphConnector) sendWhatsAppMedia(ctx context.Context, phoneNumberID, accessToken, recipientPhone, mediaType, mediaURL string) error {
+	payload, err := whatsappMediaPayload(recipientPhone, mediaType, mediaURL)
 	if err != nil {
 		return err
 	}
@@ -66,21 +71,25 @@ func (g *GraphConnector) executeWhatsAppRequest(ctx context.Context, phoneNumber
 	return g.executeWhatsAppRequestReceipt(ctx, phoneNumberID, accessToken, payload, false)
 }
 func (g *GraphConnector) executeWhatsAppRequestReceipt(ctx context.Context, phoneNumberID, accessToken string, payload []byte, requireReceipt bool) error {
+	_, e := g.executeWhatsAppRequestID(ctx, phoneNumberID, accessToken, payload, requireReceipt)
+	return e
+}
+func (g *GraphConnector) executeWhatsAppRequestID(ctx context.Context, phoneNumberID, accessToken string, payload []byte, requireReceipt bool) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://graph.facebook.com/"+g.cfg.Version+"/"+phoneNumberID+"/messages", bytes.NewReader(payload))
 	if err != nil {
-		return err
+		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	var envelope struct {
@@ -91,12 +100,15 @@ func (g *GraphConnector) executeWhatsAppRequestReceipt(ctx context.Context, phon
 	}
 	decodeErr := json.Unmarshal(body, &envelope)
 	if resp.StatusCode >= 400 || envelope.Error != nil {
-		return graphResponseError(resp.StatusCode, envelope.Error)
+		return "", graphResponseError(resp.StatusCode, envelope.Error)
 	}
 	if requireReceipt && (decodeErr != nil || len(envelope.Messages) == 0 || strings.TrimSpace(envelope.Messages[0].ID) == "") {
-		return errors.New("unconfirmed button response")
+		return "", errors.New("unconfirmed button response")
 	}
-	return nil
+	if decodeErr == nil && len(envelope.Messages) > 0 {
+		return strings.TrimSpace(envelope.Messages[0].ID), nil
+	}
+	return "", nil
 }
 
 // WhatsApp Webhook Payload Structures
@@ -172,7 +184,7 @@ func (g *GraphConnector) whatsappInboundPage(ctx context.Context, phone, waba st
 	if err != nil {
 		return "", graphPage{}, false, err
 	}
-	if !connection.IsConnected || (connection.WABAID != "" && waba != "" && connection.WABAID != waba) {
+	if !connection.IsConnected || connection.WABAID == "" || waba == "" || connection.WABAID != waba {
 		return "", graphPage{}, false, nil
 	}
 	token := g.decryptToken(connection.AccessToken)
@@ -279,73 +291,116 @@ func (g *GraphConnector) processWhatsAppWebhook(ctx context.Context, body []byte
 				if !durable && g.chatStream != nil {
 					g.chatStream.Broadcast(accountID, event)
 				}
-				if !allowAutoReply {
+				if !allowAutoReply || g.automation == nil || page.AccessToken == "" {
 					continue
 				}
-				var directSet *domain.ReplySet
-				if g.automation != nil {
-					directSet, _ = g.automation.FindReplySetByTrigger(ctx, accountID, textBody)
-				}
+				directSet, _ := g.automation.FindReplySetByTrigger(ctx, accountID, textBody)
+				var rule *domain.AutomationRule
+				setID := ""
 				seenKey := "whatsapp:" + phoneNumberID + ":" + senderPhone
-				if directSet != nil {
-					seenKey += ":reply-set-name:" + directSet.ID
-				}
-				g.mu.Lock()
-				lastReply, alreadyReplied := g.firstReplies[seenKey]
-				busy := g.inFlight[seenKey]
 				cooldown := 24 * time.Hour
-				if directSet != nil {
+				firstOnly := false
+				if directSet != nil && directSet.AccountID == accountID && directSet.ID != "" {
+					setID = directSet.ID
+					seenKey += ":reply-set-name:" + setID
 					cooldown = 2 * time.Second
-				}
-				if !busy && (!alreadyReplied || time.Since(lastReply) >= cooldown) {
-					g.inFlight[seenKey] = true
 				} else {
-					busy = true
-				}
-				g.mu.Unlock()
-
-				slog.Info("WhatsApp message received", "phone_number_id", phoneNumberID)
-
-				if g.automation != nil && !busy && directSet != nil && page.AccessToken != "" {
-					sent, sendErr := g.sendWhatsAppReplySet(ctx, accountID, phoneNumberID, page.AccessToken, senderPhone, directSet.ID, nil)
-					if sendErr != nil {
-						slog.Error("send WhatsApp Reply Set by name", "reply_set_id", directSet.ID, "error", sendErr)
+					rules, e := g.automation.GetKeywordRules(ctx, phoneNumberID)
+					if e != nil {
+						continue
 					}
-					if sent {
-						g.mu.Lock()
-						g.firstReplies[seenKey] = time.Now()
-						g.mu.Unlock()
-					}
-				} else if g.automation != nil && !busy && page.AccessToken != "" {
-					keywordRules, err := g.automation.GetKeywordRules(ctx, phoneNumberID)
-					if err == nil {
-						sent := false
-						for _, kr := range keywordRules {
-							if matchesKeywords(textBody, []string{kr.TriggerValue}) {
-								slog.Info("WhatsApp automation triggered!", "rule_id", kr.ID)
-								sent, err = g.sendWhatsAppReplySet(ctx, accountID, phoneNumberID, page.AccessToken, senderPhone, kr.ReplySetID, &kr)
-								if err != nil {
-									slog.Error("send WhatsApp automatic reply", "rule_id", kr.ID, "error", err)
+					for _, kr := range rules {
+						if kr.AccountID == accountID && kr.PageID == phoneNumberID && kr.IsActive && kr.ID != "" && kr.ReplySetID != "" && matchesKeywords(textBody, []string{kr.TriggerValue}) {
+							selected := kr
+							rule = &selected
+							setID = kr.ReplySetID
+							seenKey += ":rule:" + kr.ID
+							firstOnly = kr.FirstMessageOnly
+							if kr.CooldownSeconds > 0 {
+								cooldown = time.Duration(kr.CooldownSeconds) * time.Second
+								if cooldown < 3*time.Second {
+									cooldown = 3 * time.Second
 								}
-								if sent {
-									g.mu.Lock()
-									g.firstReplies[seenKey] = time.Now()
-									g.mu.Unlock()
-								}
-								break
 							}
+							break
 						}
 					}
 				}
-				if !busy {
-					g.mu.Lock()
-					delete(g.inFlight, seenKey)
-					g.mu.Unlock()
+				if setID == "" {
+					continue
 				}
+				attemptAt := time.Now().Round(time.Microsecond)
+				if !g.claimWhatsAppReply(ctx, accountID, seenKey, firstOnly, cooldown, attemptAt) {
+					continue
+				}
+				// In-memory lock complements the durable claim, including test mode.
+				sent, sendErr := g.sendWhatsAppReplySet(ctx, accountID, phoneNumberID, page.AccessToken, senderPhone, setID, rule)
+				if sendErr == nil {
+					g.releaseWhatsAppReply(ctx, accountID, seenKey, attemptAt)
+				}
+				g.mu.Lock()
+				delete(g.inFlight, seenKey)
+				g.mu.Unlock()
+				if sendErr != nil {
+					slog.Warn("WhatsApp automatic reply unconfirmed", "phone_number_id", phoneNumberID, "sent_some", sent)
+				}
+
 			}
 		}
 	}
 	return nil
+}
+
+// Claim before attempting a send. An unconfirmed delivery is not retried
+// automatically: the provider may have accepted it before a response failed.
+func (g *GraphConnector) claimWhatsAppReply(ctx context.Context, account, key string, firstOnly bool, cooldown time.Duration, now time.Time) bool {
+	g.mu.Lock()
+	if g.inFlight[key] {
+		g.mu.Unlock()
+		return false
+	}
+	if g.db == nil {
+		if last, ok := g.firstReplies[key]; ok && (firstOnly || now.Sub(last) < cooldown) {
+			g.mu.Unlock()
+			return false
+		}
+	}
+	g.inFlight[key] = true
+	g.mu.Unlock()
+	if g.db != nil {
+		digest := sha256.Sum256([]byte(account + "\x00" + key))
+		q := "INSERT INTO whatsapp_reply_guards (key,account_id,last_attempt_at,lease_until) VALUES (?,?,?,?) ON CONFLICT (key) DO NOTHING"
+		args := []any{hex.EncodeToString(digest[:]), account, now, now.Add(2 * time.Minute)}
+		if !firstOnly {
+			q = "INSERT INTO whatsapp_reply_guards (key,account_id,last_attempt_at,lease_until) VALUES (?,?,?,?) ON CONFLICT (key) DO UPDATE SET last_attempt_at=EXCLUDED.last_attempt_at,lease_until=EXCLUDED.lease_until WHERE whatsapp_reply_guards.account_id=EXCLUDED.account_id AND whatsapp_reply_guards.last_attempt_at<=? AND whatsapp_reply_guards.lease_until<=?"
+			args = append(args, now.Add(-cooldown), now)
+		}
+		res := g.db.WithContext(ctx).Exec(q, args...)
+		if res.Error != nil || res.RowsAffected != 1 {
+			g.mu.Lock()
+			delete(g.inFlight, key)
+			g.mu.Unlock()
+			if res.Error != nil {
+				slog.Warn("WhatsApp reply guard unavailable")
+			}
+			return false
+		}
+	}
+	g.mu.Lock()
+	g.firstReplies[key] = now
+	g.mu.Unlock()
+	return true
+}
+
+func (g *GraphConnector) releaseWhatsAppReply(ctx context.Context, account, key string, attempt time.Time) {
+	if g.db == nil {
+		return
+	}
+	digest := sha256.Sum256([]byte(account + "\x00" + key))
+	// Timestamp is rounded by Postgres to microseconds; compare at that precision.
+	if e := g.db.WithContext(ctx).Exec("UPDATE whatsapp_reply_guards SET lease_until=? WHERE key=? AND account_id=? AND last_attempt_at=? ", time.Now(), hex.EncodeToString(digest[:]), account, attempt.Round(time.Microsecond)).Error; e != nil {
+		slog.Warn("WhatsApp reply lease release unavailable")
+	}
 }
 
 func (g *GraphConnector) sendWhatsAppReplySet(ctx context.Context, accountID, phoneNumberID, accessToken, recipientID, replySetID string, rule *domain.AutomationRule) (bool, error) {
@@ -361,16 +416,29 @@ func (g *GraphConnector) sendWhatsAppReplySet(ctx context.Context, accountID, ph
 		if sent {
 			time.Sleep(1500 * time.Millisecond)
 		}
+		var payload []byte
 		if item.Type == "text" {
-			err = g.sendWhatsAppMessage(ctx, phoneNumberID, accessToken, recipientID, item.Content)
+			payload, err = whatsappTextPayload(recipientID, item.Content)
 		} else {
-			err = g.sendWhatsAppMedia(ctx, phoneNumberID, accessToken, recipientID, item.Type, item.Content)
+			payload, err = whatsappMediaPayload(recipientID, item.Type, item.Content)
 		}
 		if err != nil {
-			slog.Error("whatsapp reply set step failed", "phone_number_id", phoneNumberID, "recipient", recipientID, "type", item.Type, "error", err)
-			continue
+			return sent, err
+		}
+		// Do not repeat a provider-accepted message after local persistence failure.
+		mid, e := g.executeWhatsAppRequestID(ctx, phoneNumberID, accessToken, payload, true)
+		if e != nil {
+			return sent, e
 		}
 		sent = true
+		event := usecase.ChatEvent{AccountID: accountID, PageID: phoneNumberID, SenderID: recipientID, Platform: "whatsapp", Inbound: false, MID: mid, Message: item.Content, Type: item.Type, Timestamp: strconv.FormatInt(time.Now().Unix(), 10)}
+		durable, _, e := g.chatStream.PersistWhatsAppOutboundOnce(ctx, event)
+		if e != nil {
+			return sent, e
+		}
+		if !durable && g.chatStream != nil {
+			g.chatStream.Broadcast(accountID, event)
+		}
 	}
 	return sent, nil
 }
