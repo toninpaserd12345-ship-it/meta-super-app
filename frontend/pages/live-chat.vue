@@ -4,6 +4,7 @@ import {splitChatLinks,singleNativeChatLink} from '~/utils/chat-links'
 import {formatPlainProductPrice} from '~/utils/product-price-text'
 import {displayOrderNotice} from '~/utils/chat-order-notice'
 import {canSubmitComposer,createConversationSendQueue} from '~/utils/chat-composer'
+import {verifiedChatCatalog,explicitChatCode} from '~/utils/chat-catalog'
 import {businessDateKey,formatBusinessTime} from '~/utils/business-time'
 import {initialCheckoutVariant} from '~/utils/checkout-variant'
 import {checkoutErrorCode} from '~/utils/pos-recovery'
@@ -136,6 +137,9 @@ function submitComposer(){
   if(!canReply.value||!text)return
   const code=findExactReplyCode(text)
   if(code){selectCode(code,true);return}
+  // Do not send an explicit quick code as literal text when its catalog
+  // could not be verified. Ordinary conversation remains available.
+  if(codeCatalogUnavailable.value&&explicitChatCode(text)){loadError.value=l({lo:'ໂຫຼດໂຄ້ດບໍ່ສຳເລັດ · ລອງໃໝ່ກ່ອນສົ່ງ',th:'โหลดโค้ดไม่ได้ ลองใหม่ก่อนส่ง',en:'Quick codes unavailable. Retry before sending.'});return}
   queuePlainMessage(text)
 }
 function queuePlainMessage(text:string,clearDraft=true){
@@ -276,35 +280,48 @@ watch(messagesContainer, (el) => {
 
 // Reply Sets and Product Codes for Quick Auto-reply by Admin
 const [
-  { data: replySetsData },
-  { data: productsData },
-  { data: warehouseData },
-  { data: teamData },
-  { data: channelData },
+  replyCatalog,productCatalog,warehouseCatalog,teamCatalog,channelCatalog,
 ] = await Promise.all([
   useApi<ReplySet[]>('/proxy/api/v1/replies'),
   useApi<ItemsResponse<Product>>('/proxy/api/v1/products'),
-  useApi<ItemsResponse<Warehouse>>('/proxy/api/v1/warehouses',{clientCacheTtl:0}).catch(() => ({ value: { items: [] } } as any)),
-  useApi<any[]>('/proxy/api/v1/team',{immediate:can('users:read')}).catch(() => ({ value: [] } as any)),
+  useApi<ItemsResponse<Warehouse>>('/proxy/api/v1/warehouses',{clientCacheTtl:0}),
+  useApi<any[]>('/proxy/api/v1/team',{immediate:can('users:read')}),
   useApi<ItemsResponse<{id:string;name:string;category?:string;phoneNumber?:string}>>('/proxy/api/v1/meta/pages?source=saved'),
 ])
-const replySets = computed(() => replySetsData.value || [])
-const channelNames=computed(()=>new Map((channelData.value?.items||[]).map(p=>[p.id,p.name||p.phoneNumber||p.id])))
+const verifiedReplies=computed(()=>verifiedChatCatalog<ReplySet>(replyCatalog.data.value,'replies'))
+const verifiedProducts=computed(()=>verifiedChatCatalog<Product>(productCatalog.data.value,'products'))
+const verifiedWarehouses=computed(()=>verifiedChatCatalog<Warehouse>(warehouseCatalog.data.value,'warehouses'))
+const verifiedTeam=computed(()=>verifiedChatCatalog<any>(teamCatalog.data.value,'team'))
+const verifiedChannels=computed(()=>verifiedChatCatalog<{id:string;name:string;category?:string;phoneNumber?:string}>(channelCatalog.data.value,'channels'))
+const replySets=computed(()=>verifiedReplies.value||[])
+const products=computed(()=>verifiedProducts.value||[])
+const warehouses=computed(()=>verifiedWarehouses.value||[])
+const catalogChecks=computed(()=>[
+ {label:l({lo:'ຊຸດຂໍ້ຄວາມ',th:'ชุดข้อความ',en:'Reply sets'}),result:verifiedReplies.value,request:replyCatalog,needed:canReply.value},
+ {label:l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Products'}),result:verifiedProducts.value,request:productCatalog,needed:can('orders:create')||canReply.value},
+ {label:l({lo:'ສາງ',th:'คลังสินค้า',en:'Warehouses'}),result:verifiedWarehouses.value,request:warehouseCatalog,needed:can('orders:create')},
+ {label:l({lo:'ທີມງານ',th:'ทีมงาน',en:'Team'}),result:verifiedTeam.value,request:teamCatalog,needed:can('users:read')},
+ {label:l({lo:'ຊ່ອງທາງ',th:'ช่องทาง',en:'Channels'}),result:verifiedChannels.value,request:channelCatalog,needed:true},
+])
+const catalogProblems=computed(()=>catalogChecks.value.filter(x=>x.needed&&(x.request.status.value==='error'||x.request.status.value==='success'&&x.result===null)))
+const catalogRetrying=ref(false)
+const codeCatalogUnavailable=computed(()=>!verifiedReplies.value||!verifiedProducts.value||!!replyCatalog.error.value||!!productCatalog.error.value)
+async function retryChatCatalog(){
+ if(catalogRetrying.value)return
+ catalogRetrying.value=true
+ try{await Promise.allSettled(catalogProblems.value.map(x=>x.request.refresh()))}finally{catalogRetrying.value=false}
+}
+const channelNames=computed(()=>new Map((verifiedChannels.value||[]).map(p=>[p.id,p.name||p.phoneNumber||p.id])))
 const channelLabel=(id:string)=>channelNames.value.get(id)||id||l({lo:'ບໍ່ຮູ້ຊ່ອງທາງ',th:'ไม่ทราบช่องทาง',en:'Unknown channel'})
 const savedPlatform=(id:string)=>{
- const page=(channelData.value?.items||[]).find(p=>p.id===id)
+ const page=(verifiedChannels.value||[]).find(p=>p.id===id)
  if(page?.phoneNumber||/whatsapp/i.test(page?.category||''))return 'whatsapp' as const
  if(page)return 'facebook' as const
  return 'unknown' as const
 }
-const products = computed(() => productsData.value?.items || [])
-const canInviteCustomer = computed(() => canReply.value && can('orders:create') && productsData.value?.warehouseRestricted === false)
-const warehouses = computed(() => warehouseData.value?.items || [])
-const teamMembers = computed(() => (Array.isArray(teamData?.value) ? teamData.value : []).map((m: any) => ({
-  id: m.userId || m.id,
-  name: m.user?.name || m.name || m.user?.email || m.email || 'Staff',
-  email: m.user?.email || m.email || '',
-  role: m.role || 'member'
+const canInviteCustomer=computed(()=>canReply.value&&can('orders:create')&&verifiedProducts.value!==null&&productCatalog.data.value?.warehouseRestricted===false)
+const teamMembers=computed(()=>(verifiedTeam.value||[]).map((m:any)=>({
+ id:m.userId||m.id,name:m.user?.name||m.name||m.user?.email||m.email||'Staff',email:m.user?.email||m.email||'',role:m.role||'member'
 })))
 
 const replySetsDialog = ref(false)
@@ -386,22 +403,22 @@ const CANNED_PHRASES: CannedPhrase[] = [
   },
   {
     id: 'stock_1',
-    title: { lo: 'ແຈ້ງສິນຄ້າພ້ອມສົ່ງ', th: 'แจ้งสินค้าพร้อมส่ง', en: 'In Stock Notice' },
+    title: {lo:'ກວດສາງສິນຄ້າ',th:'สอบถามเพื่อเช็กสต็อก',en:'Check stock'},
     text: {
-      lo: 'ສິນຄ້າມີພ້ອມສົ່ງເລີຍເຈົ້າ ລູກຄ້າຮັບຈັກຊຸດດີເຈົ້າ? ສັ່ງມື້ນີ້ຈັດສົ່ງໃຫ້ທັນທີເລີຍເຈົ້າ ',
-      th: 'สินค้ามีพร้อมส่งเลยค่ะ/ครับ ลูกค้ารับกี่ชิ้นดีคะ สั่งวันนี้จัดส่งให้ทันทีเลยค่ะ ',
-      en: 'The item is currently in stock and ready to ship! How many would you like?'
+      lo:'ລູກຄ້າສົນໃຈສິນຄ້າ, ສີ ແລະໄຊສ໌ໃດເຈົ້າ? ທາງຮ້ານຈະກວດຈຳນວນໃຫ້.',
+      th:'ลูกค้าสนใจสินค้า สี และไซซ์ไหนคะ ทางร้านจะตรวจสอบสต็อกให้ค่ะ',
+      en:'Which product, color and size would you like? We will check availability for you.'
     },
     category: 'product',
     icon: 'mdi-package-variant-closed-check',
   },
   {
     id: 'pay_1',
-    title: { lo: 'ແຈ້ງເລກບັນຊີ (BCEL)', th: 'แจ้งเลขบัญชีโอนเงิน', en: 'Payment Details' },
+    title: {lo:'ຂໍຫຼັກຖານໂອນເງິນ',th:'ขอหลักฐานการโอน',en:'Request payment evidence'},
     text: {
-      lo: 'ເລກບັນຊີຊຳລະເງິນເຈົ້າ:\n ທະນາຄານການຄ້າ (BCEL One)\nເລກບັນຊີ: 160-xx-xxxxxx\nຊື່ບັນຊີ: META STORE\nໂອນແລ້ວສົ່ງສະລິບຢືນຢັນໄດ້ເລີຍເດີເຈົ້າ ',
-      th: 'ช่องทางการชำระเงินนะคะ:\n ธนาคารกสิกรไทย / พร้อมเพย์\nเลขบัญชี: xxx-x-xxxxx-x\nโอนแล้วแจ้งสลิปได้เลยนะคะ ',
-      en: 'Payment Account:\nBank: BCEL One / Mobile Banking\nAccount No: 160-xx-xxxxxx\nPlease share your payment slip once transferred. Thank you!'
+      lo:'ຫາກລູກຄ້າຊຳລະເງິນແລ້ວ ລົບກວນສົ່ງຫຼັກຖານການໂອນໃຫ້ຮ້ານກວດສອບນຳເດີເຈົ້າ.',
+      th:'หากชำระเงินแล้ว รบกวนส่งหลักฐานการโอนให้ทางร้านตรวจสอบด้วยนะคะ',
+      en:'If you have paid, please send your payment receipt so we can verify it. Thank you.'
     },
     category: 'payment',
     icon: 'mdi-credit-card-outline',
@@ -419,11 +436,11 @@ const CANNED_PHRASES: CannedPhrase[] = [
   },
   {
     id: 'close_1',
-    title: { lo: 'ຂອບໃຈ & ປິດການຂາຍ', th: 'ขอบคุณปิดการขาย', en: 'Thank you & Close' },
+    title: {lo:'ຂອບໃຈລູກຄ້າ',th:'ขอบคุณลูกค้า',en:'Thank the customer'},
     text: {
-      lo: 'ທາງຮ້ານໄດ້ຮັບອໍເດີ ແລະ ດຳເນີນການຈັດກຽມເຄື່ອງຮຽບຮ້ອຍແລ້ວເຈົ້າ ຂອບໃຈຫຼາຍໆທີ່ໄວ້ວາງໃຈອຸດໜູນຮ້ານເຮົາເດີເຈົ້າ ',
-      th: 'ทางร้านได้รับยอดและเตรียมจัดส่งสินค้าเรียบร้อยแล้วนะคะ ขอบพระคุณมากค่ะ ',
-      en: 'Your order is confirmed and being prepared for shipment. Thank you so much for choosing us! '
+      lo:'ຂອບໃຈຫຼາຍໆທີ່ໄວ້ວາງໃຈຮ້ານເຮົາ. ສອບຖາມເພີ່ມເຕີມໄດ້ເລີຍເຈົ້າ.',
+      th:'ขอบคุณที่ไว้วางใจร้านเรานะคะ หากต้องการสอบถามเพิ่มเติม แจ้งได้เลยค่ะ',
+      en:'Thank you for choosing our store. Please let us know if you have any further questions.'
     },
     category: 'closing',
     icon: 'mdi-heart-outline',
@@ -1953,6 +1970,7 @@ const formatTime = (ts: string) => {
           <span>{{ sendSuccessNotice }}</span>
         </div>
 
+        <div v-if="catalogProblems.length" class="inbox-history-warning" role="status"><span>{{l({lo:'ໂຫຼດຂໍ້ມູນບໍ່ຄົບ',th:'โหลดข้อมูลไม่ครบ',en:'Some chat tools unavailable'})}}: {{catalogProblems.map(x=>x.label).join(', ')}}</span><button type="button" :disabled="catalogRetrying" @click="retryChatCatalog">{{l({lo:'ລອງໃໝ່',th:'ลองใหม่',en:'Retry'})}}</button></div>
         <div v-if="canReply && nativeLink && ['facebook','whatsapp'].includes(activeSenderSummary?.platform||'')" class="native-link-preview">
           <span><v-icon icon="mdi-link-variant" size="18"/> {{ nativeLink.host }}</span>
           <button type="button" :disabled="chatActionBlocked(currentButtonKey)" @click="sendNativeButton">{{l({lo:'ສົ່ງເປັນ Button',th:'ส่งเป็นปุ่ม',en:'Send as button'})}}</button>
