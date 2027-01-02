@@ -910,7 +910,7 @@ function cartUnitPrice(p:Product|undefined,line:{quantity:number;color:string;si
  try {
   const variants=JSON.parse(p.variants||'[]')||[]
   const variant=variants.find((v:{color:string,size:string})=>v.color===(line.color||'-')&&v.size===(line.size||'-'))
-  if(variants.length&&!variant)return 0
+  if(variants.length&&(!variant||variant.disabled))return 0
   return Number(variant?.price??p.salePrice??0)
  }catch{return 0}
 }

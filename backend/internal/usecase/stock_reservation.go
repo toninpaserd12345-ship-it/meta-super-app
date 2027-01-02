@@ -162,7 +162,7 @@ func (u *Inventory) HoldStock(ctx context.Context, a, actor string, in StockHold
 			for i < len(lines) && lines[i].ProductID == pID {
 				l := lines[i]
 				q, ok := available[l.SKU]
-				if !ok || q-held[l.SKU] < l.Quantity {
+				if !ok || !saleSKUEnabled(p, l.SKU) || q-held[l.SKU] < l.Quantity {
 					return ErrStockHeld
 				}
 				wanted += l.Quantity

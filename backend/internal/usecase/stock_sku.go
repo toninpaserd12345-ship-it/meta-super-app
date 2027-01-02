@@ -72,6 +72,27 @@ func catalogCounts(p db.ProductModel) (map[string]int64, []map[string]any, error
 	}
 	return out, entries, nil
 }
+
+// Closing a SKU affects selling only. Returns, inventory adjustments and
+// historic order references still need the original physical SKU identity.
+func saleSKUEnabled(p db.ProductModel, key string) bool {
+	counts, rows, e := catalogCounts(p)
+	if e != nil {
+		return false
+	}
+	if len(counts) == 0 {
+		return true
+	}
+	for _, v := range rows {
+		c, _ := v["color"].(string)
+		size, _ := v["size"].(string)
+		if skuKey(c, size) == key {
+			disabled, _ := v["disabled"].(bool)
+			return !disabled
+		}
+	}
+	return false
+}
 func countSum(values map[string]int64) int64 {
 	var n int64
 	for _, q := range values {

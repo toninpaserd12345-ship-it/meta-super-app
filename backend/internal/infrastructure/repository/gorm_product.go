@@ -136,8 +136,8 @@ func (r *GormRepository) SaveProduct(ctx context.Context, accountID string, prod
 		for _, v := range prior {
 			qty[identity(v)] = v["quantity"]
 		}
-		// Preserve variant identities once stock exists or location balances have
-		// been allocated. A warehouse recount is required before restructuring.
+		// Existing allocated keys are immutable. A fresh SKU may be appended at
+		// zero without touching any existing physical balance.
 		var allocated int64
 		if !isCreate {
 			if e := tx.Model(&database.WarehouseStockModel{}).Where("account_id=? AND product_id=? AND (quantity>0 OR COALESCE(sku_stock,'')<>'')", accountID, model.ID).Count(&allocated).Error; e != nil {
@@ -146,26 +146,117 @@ func (r *GormRepository) SaveProduct(ctx context.Context, accountID string, prod
 		}
 		locked := !isCreate && (allocated > 0 || old.Quantity != nil && *old.Quantity > 0)
 		seen := map[string]bool{}
+		added := []string{}
 		for _, v := range next {
+			if v == nil {
+				return errors.New("invalid SKU")
+			}
+			c, cok := v["color"].(string)
+			size, sok := v["size"].(string)
+			if !cok || !sok || len(c) > 120 || len(size) > 120 {
+				return errors.New("invalid SKU color or size")
+			}
+			v["color"], v["size"] = strings.TrimSpace(c), strings.TrimSpace(size)
+			if disabled, ok := v["disabled"]; ok {
+				if _, valid := disabled.(bool); !valid {
+					return errors.New("invalid SKU sale status")
+				}
+			}
+
 			k := identity(v)
 			if seen[k] {
 				return errors.New("duplicate SKU color and size")
 			}
 			seen[k] = true
 			oldQty, exists := qty[k]
-			if locked && !exists {
-				return errors.New("clear stock before changing SKU structure")
+			if locked && !exists && len(prior) == 0 {
+				return errors.New("allocate existing stock before converting to variant SKUs")
 			}
 			if exists {
 				v["quantity"] = oldQty
 			} else {
 				v["quantity"] = 0
+				added = append(added, k)
 			}
 		}
-		if locked && len(seen) != len(qty) {
-			return errors.New("clear stock before changing SKU structure")
+		// Removing or renaming an existing zero-stock option archives its old
+		// key so returns and historical orders still refer to a valid SKU.
+		// Nonzero keys cannot be relabelled without a separate inventory move.
+		for _, oldVariant := range prior {
+			k := identity(oldVariant)
+			if seen[k] {
+				continue
+			}
+			n, ok := qty[k].(float64)
+			if !ok || n != 0 {
+				return errors.New("close the old SKU instead of removing or renaming a stocked SKU")
+			}
+			oldVariant["disabled"] = true
+			next = append(next, oldVariant)
+			seen[k] = true
+		}
+		// Complete every already-counted warehouse allocation with zero for the
+		// new SKU. Preserve all old counts; do not invent an allocation for
+		// legacy warehouses that still need to be counted.
+		if !isCreate && len(added) > 0 && len(prior) > 0 {
+			var stocks []database.WarehouseStockModel
+			if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND product_id=?", accountID, model.ID).Find(&stocks).Error; e != nil {
+				return e
+			}
+			for _, stock := range stocks {
+				if strings.TrimSpace(stock.SKUStock) == "" {
+					continue
+				}
+				var counts map[string]int64
+				if e := json.Unmarshal([]byte(stock.SKUStock), &counts); e != nil || len(counts) != len(qty) {
+					return errors.New("count existing warehouse SKUs before adding a variant")
+				}
+				var total int64
+				for k, n := range counts {
+					if _, ok := qty[k]; !ok || n < 0 {
+						return errors.New("invalid warehouse SKU allocation")
+					}
+					total += n
+				}
+				if total != stock.Quantity {
+					return errors.New("warehouse SKU count mismatch")
+				}
+				for _, k := range added {
+					counts[k] = 0
+				}
+				b, e := json.Marshal(counts)
+				if e != nil {
+					return e
+				}
+				if e = tx.Model(&database.WarehouseStockModel{}).Where("id=? AND account_id=?", stock.ID, accountID).Update("sku_stock", string(b)).Error; e != nil {
+					return e
+				}
+			}
 		}
 		if len(next) > 0 {
+			// Legacy selectors use the color/size summary. Derive it from
+			// currently sellable options, never closed or removed rows.
+			colors, sizes := []string{}, []string{}
+			cSeen, sSeen := map[string]bool{}, map[string]bool{}
+			for _, v := range next {
+				closed, _ := v["disabled"].(bool)
+				if closed {
+					continue
+				}
+				c, _ := v["color"].(string)
+				sz, _ := v["size"].(string)
+				if c != "" && c != "-" && !cSeen[c] {
+					colors = append(colors, c)
+					cSeen[c] = true
+				}
+				if sz != "" && sz != "-" && !sSeen[sz] {
+					sizes = append(sizes, sz)
+					sSeen[sz] = true
+				}
+			}
+			model.Colors = strings.Join(colors, ",")
+			model.Sizes = strings.Join(sizes, ",")
+			product.Colors, product.Sizes = model.Colors, model.Sizes
 			raw, e := json.Marshal(next)
 			if e != nil {
 				return e

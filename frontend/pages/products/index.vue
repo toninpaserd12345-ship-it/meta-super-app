@@ -91,6 +91,9 @@ const form = reactive<Product & { code?: string; salePrice: number | null; cost:
 
 const variantsList = ref<ProductVariant[]>([])
 const variantStructureLocked = ref(false)
+const existingVariantKeys=ref<string[]>([])
+const variantRowLocked=(v:ProductVariant)=>existingVariantKeys.value.includes(skuKey(v))&&Number(v.quantity??0)>0
+const canAppendVariant=computed(()=>!variantStructureLocked.value||existingVariantKeys.value.length>0)
 const optionalNumber = (value: unknown) => String(value ?? '').trim() === '' ? null : Number(value)
 const validProductPrice = computed(() => {
   const value = optionalNumber(form.salePrice)
@@ -296,6 +299,7 @@ function showCreate() {
   })
   variantsList.value = []
   variantStructureLocked.value = false
+  existingVariantKeys.value=[]
   editorBaseline=editorSnapshot()
   dialog.value = true
 }
@@ -332,16 +336,19 @@ function showEdit(product: Product) {
     variantsList.value = []
   }
   variantStructureLocked.value = Number(product.quantity ?? 0) > 0 || variantsList.value.some(v => Number(v.quantity ?? 0) > 0)
+  existingVariantKeys.value=variantsList.value.map(skuKey)
   editorBaseline=editorSnapshot()
   dialog.value = true
 }
 
 function generateVariants() {
-  if (variantStructureLocked.value) return
+  if (!canAppendVariant.value) return
   const split = (value?: string) => [...new Set((value || '').split(',').map(s => s.trim()).filter(s => s && s !== '-'))]
-  const colors = split(form.colors)
-  const sizes = split(form.sizes)
+  let colors = split(form.colors)
+  let sizes = split(form.sizes)
   if (!colors.length && !sizes.length) return
+  if (!colors.length) colors = [...new Set(variantsList.value.filter(v=>!v.disabled).map(v=>v.color).filter(v=>v&&v!=='-'))]
+  if (!sizes.length) sizes = [...new Set(variantsList.value.filter(v=>!v.disabled).map(v=>v.size).filter(v=>v&&v!=='-'))]
   const key = (color: string, size: string) => JSON.stringify([color === '-' ? '' : String(color ?? '').trim(), size === '-' ? '' : String(size ?? '').trim()])
   const existing = new Set(variantsList.value.map(v => key(v.color, v.size)))
   const nextList = [...variantsList.value]
@@ -358,7 +365,7 @@ function generateVariants() {
 }
 
 function addCustomVariant() {
-  if (variantStructureLocked.value) return
+  if (!canAppendVariant.value) return
   variantsList.value.push({
     color: '',
     size: '',
@@ -370,7 +377,8 @@ function addCustomVariant() {
 }
 
 function removeVariant(index: number) {
-  if (variantStructureLocked.value) return
+  const row=variantsList.value[index]
+  if (!row||variantRowLocked(row)) return
   variantsList.value.splice(index, 1)
   syncVariants()
 }
@@ -395,10 +403,10 @@ function parseProductVariants(jsonStr?: string): ProductVariant[] {
 function catalogVariantOverview(p:Product){
  const variants=parseProductVariants(p.variants)
  const valid=p.quantity!=null&&Number.isFinite(p.quantity)&&variants.every(v=>Number.isInteger(v.quantity)&&v.quantity>=0)&&variants.reduce((n,v)=>n+v.quantity,0)===p.quantity
- return variants.map(v=>({color:v.color,size:v.size,quantity:!setupRequested.value&&valid?v.quantity:null}))
+ return variants.map(v=>({color:v.color,size:v.size,disabled:v.disabled,quantity:!setupRequested.value&&valid?v.quantity:null}))
 }
 function catalogPrice(p:Product){
- const prices=parseProductVariants(p.variants).map(v=>v.price??p.salePrice).filter((v):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>=0)
+ const prices=parseProductVariants(p.variants).filter(v=>!v.disabled).map(v=>v.price??p.salePrice).filter((v):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>=0)
  if(!prices.length)return p.salePrice!=null?formatAmount(p.salePrice,p.currency):p.price
  const min=Math.min(...prices),max=Math.max(...prices)
  return min===max?formatAmount(min,p.currency):`${min.toLocaleString('en-US')}–${max.toLocaleString('en-US')} ${p.currency||'LAK'}`
@@ -784,6 +792,8 @@ function closeProductPanel(){
 }
 function openCreate(){if(canCatalogWrite.value)void openProductPanel('create')}
 function openEdit(product:Product){if(canCatalogWrite.value)void openProductPanel('edit:'+product.id)}
+const variantOnly=computed(()=>panelName(route.query.panel).startsWith('variants:'))
+function openVariants(product:Product){if(canCatalogWrite.value)void openProductPanel('variants:'+product.id)}
 async function openWarehouseStock(product:Product,preferredWarehouse?:string){
  if(storedAdjustment.value&&storedAdjustment.value.productId!==product.id){
   noticeType.value='error';notice.value=l({lo:'ກວດລາຍການ Stock ຄ້າງກ່ອນ',th:'ตรวจรายการสต็อกค้างก่อน',en:'Resolve the pending stock movement first.'});return
@@ -796,14 +806,14 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
  if(panel===activeProductPanel||loading)return
  if(panel.startsWith('stock:')&&import.meta.client)readStoredAdjustment()
  const row=list.find(p=>p.id===panel.slice(panel.indexOf(':')+1))
- const allowed=panel==='create'&&write||(panel.startsWith('edit:')||panel.startsWith('share:'))&&write&&!!row||panel.startsWith('stock:')&&!!row&&(!storedAdjustment.value||storedAdjustment.value.productId===row.id)
+ const allowed=panel==='create'&&write||(panel.startsWith('edit:')||panel.startsWith('variants:')||panel.startsWith('share:'))&&write&&!!row||panel.startsWith('stock:')&&!!row&&(!storedAdjustment.value||storedAdjustment.value.productId===row.id)
  // Clear stale or unauthorized panels without exposing another record.
  activeProductPanel=panel
  dialog.value=false;stockDialog.value=false;shareDialog.value=false;shareProduct.value=null;stockLoadGeneration++;selectedProductForStock.value=null
  if(!panel)return
  if(!allowed){closeProductPanel();return}
  if(panel==='create')showCreate()
- else if(panel.startsWith('edit:')&&row)showEdit(row)
+ else if((panel.startsWith('edit:')||panel.startsWith('variants:'))&&row)showEdit(row)
  else if(panel.startsWith('stock:')&&row)void showWarehouseStock(row)
  else if(panel.startsWith('share:')&&row){shareProduct.value=row;shareDialog.value=true}
 },{immediate:true})
@@ -849,6 +859,7 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
           <v-list>
             <v-list-item v-if="canCatalogWrite" prepend-icon="mdi-link-variant" :title="l({lo:'Link ສິນຄ້າ',th:'ลิงก์สินค้า',en:'Product link'})" @click="openProductShare(product)"/>
             <v-list-item v-if="canCatalogWrite" prepend-icon="mdi-pencil-outline" :title="l({lo:'ແກ້ໄຂ',th:'แก้ไข',en:'Edit'})" @click="openEdit(product)"/>
+            <v-list-item v-if="canCatalogWrite" prepend-icon="mdi-palette-swatch-outline" :title="l({lo:'ຈັດການສີ / ໄຊສ໌',th:'จัดการสี / ไซซ์',en:'Manage colors / sizes'})" @click="openVariants(product)"/>
             <v-list-item prepend-icon="mdi-warehouse" :title="l({lo:'ສະຕັອກຕາມສາງ',th:'สต็อกตามคลัง',en:'Warehouse stock'})" @click="openWarehouseStock(product)"/>
             <v-list-item v-if="canStrategy&&productAutomations(product.id).length" prepend-icon="mdi-lightning-bolt-outline" title="Automation" @click="openAdStrategy(product)"/>
             <v-list-item v-if="product.code" prepend-icon="mdi-content-copy" :title="'#' + product.code" @click="copyCode(product.code, product.id)"/>
@@ -879,10 +890,12 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
     <AppEditorDialog :model-value="dialog" :close-on-back="false" :persistent="saving||uploading" @update:model-value="value=>{if(!value)closeProductPanel()}" max-width="640" scrollable>
       <v-card class="dialog-card">
         <v-card-title class="dialog-title">
-          {{ form.id ? l({ lo: 'ແກ້ໄຂສິນຄ້າ', th: 'แก้ไขสินค้า', en: 'Edit product' }) : l({ lo: 'ເພີ່ມສິນຄ້າໃໝ່', th: 'เพิ่มสินค้าใหม่', en: 'Add product' }) }}
+          {{ variantOnly ? l({lo:'ຈັດການສີ / ໄຊສ໌',th:'จัดการสี / ไซซ์',en:'Manage colors / sizes'}) : form.id ? l({ lo: 'ແກ້ໄຂສິນຄ້າ', th: 'แก้ไขสินค้า', en: 'Edit product' }) : l({ lo: 'ເພີ່ມສິນຄ້າໃໝ່', th: 'เพิ่มสินค้าใหม่', en: 'Add product' }) }}
         </v-card-title>
         <v-card-text class="form">
           <v-alert v-if="notice && noticeType === 'error'" type="error" variant="tonal" class="mb-3">{{ notice }}</v-alert>
+          <div v-if="variantOnly" class="product-mini-bar mb-3"><strong>{{form.name}}</strong><small>{{l({lo:'Stock ລວມ',th:'สต็อกรวม',en:'Total stock'})}}: {{form.quantity??0}}</small></div>
+          <template v-else>
           <h3 class="editor-section-title">{{l({lo:'ຂໍ້ມູນຂາຍ',th:'ข้อมูลการขาย',en:'Selling details'})}}</h3>
           <v-text-field v-model="form.name" :label="l({ lo: 'ຊື່ສິນຄ້າ *', th: 'ชื่อสินค้า *', en: 'Product name *' })" maxlength="120" counter class="mb-1"/>
 
@@ -901,16 +914,17 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
             <div class="text-caption">{{l({lo:'Stock ລວມ',th:'สต็อกรวม',en:'Total stock'})}}: {{form.quantity??0}} · {{l({lo:'ປັບຢູ່ໜ້າ Stock',th:'ปรับในหน้า Stock',en:'Managed in Stock'})}}</div>
           </div>
 
+          </template>
           <!-- Variants Section (Colors & Sizes & Quantities) -->
-          <details class="editor-section variant-builder-box" :open="variantsList.length>0 || !!form.colors || !!form.sizes">
+          <details class="editor-section variant-builder-box" :open="variantOnly || variantsList.length>0 || !!form.colors || !!form.sizes">
             <summary>{{l({lo:'ສິນຄ້າມີຫຼາຍສີ / ໄຊສ໌',th:'สินค้ามีหลายสี / ไซส์',en:'Color and size variants'})}} <span v-if="variantsList.length">· {{variantsList.length}} SKU</span></summary>
-            <p v-if="variantStructureLocked" class="text-body-2 mb-3">{{l({lo:'ສິນຄ້າຍັງມີ Stock. ປັບລາຄາ SKU ໄດ້ ແຕ່ກ່ອນປ່ຽນສີ/ໄຊສ໌ ຕ້ອງກວດ Stock ກ່ອນ.',th:'สินค้ายังมีสต็อก แก้ราคา SKU ได้ แต่ตรวจสต็อกก่อนเปลี่ยนสีหรือไซส์',en:'This product has stock. You can edit SKU prices, but review inventory before changing colors or sizes.'})}}</p>
-            <div v-if="!variantStructureLocked" class="variant-builder-header mb-2">
+            <p v-if="variantStructureLocked" class="text-body-2 mb-3">{{l({lo:'ເພີ່ມສີ/ໄຊສ໌ໃໝ່ໄດ້ໂດຍເລີ່ມ Stock 0. SKU ເກົ່າທີ່ມີ Stock ໃຫ້ປິດຂາຍ ແທນການລຶບ.',th:'เพิ่มไซซ์ใหม่ได้ เริ่มสต็อก 0; แก้ไซซ์ที่ไม่มีสต็อกได้ โดยเก็บ SKU เก่าเป็นปิดขาย',en:'Add new sizes or colors at zero stock. Close existing stocked SKUs instead of deleting them.'})}}</p>
+            <div v-if="canAppendVariant" class="variant-builder-header mb-2">
               <strong><v-icon icon="mdi-palette-swatch-outline" size="16" class="mr-1 text-primary"/>{{ l({ lo: 'ຮູບແບບສິນຄ້າ: ສີ (Colors) & ເບີ (Sizes)', th: 'รูปแบบสินค้า: สี & เบอร์/ไซส์', en: 'Product Variants (Color & Size)' }) }}</strong>
               <p class="text-caption text-grey mb-0">{{ l({ lo: 'ໃສ່ຊື່ສີ ແລະ ເບີ ຂັ້ນດ້ວຍຈຸດຈຸລະພາກ (ເຊັ່ນ: ດຳ, ຂາວ, ແດງ ແລະ 38, 39, 40)', th: 'ใส่ชื่อสีและเบอร์ คั่นด้วยจุลภาค (เช่น ดำ, ขาว, แดง และ 38, 39, 40)', en: 'Enter colors and sizes separated by commas (e.g. Black, White and 38, 39, 40)' }) }}</p>
             </div>
 
-            <div v-if="!variantStructureLocked" class="fields-2col mb-2">
+            <div v-if="canAppendVariant" class="fields-2col mb-2">
               <v-text-field
                 v-model="form.colors"
                 :label="l({ lo: 'ລາຍການສີ (Colors)', th: 'รายการสี', en: 'Colors list' })"
@@ -927,7 +941,7 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
               />
             </div>
 
-            <div v-if="!variantStructureLocked" class="variant-actions-bar mb-2">
+            <div v-if="canAppendVariant" class="variant-actions-bar mb-2">
               <v-btn
                 size="small"
                 variant="tonal"
@@ -958,13 +972,19 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
                 <span></span>
               </div>
               <div v-for="(v, idx) in variantsList" :key="idx" class="variant-table-row">
-                <input v-model="v.color" :disabled="variantStructureLocked" type="text" class="variant-input" :aria-label="l({ lo: 'ສີ', th: 'สี', en: 'Color' })" :placeholder="l({ lo: 'ສີ', th: 'สี', en: 'Color' })" @input="syncVariants"/>
-                <input v-model="v.size" :disabled="variantStructureLocked" type="text" class="variant-input" :aria-label="l({ lo: 'ເບີ', th: 'เบอร์', en: 'Size' })" :placeholder="l({ lo: 'ເບີ', th: 'เบอร์', en: 'Size' })" @input="syncVariants"/>
+                <input v-model="v.color" :disabled="variantRowLocked(v)" type="text" class="variant-input" :aria-label="l({ lo: 'ສີ', th: 'สี', en: 'Color' })" :placeholder="l({ lo: 'ສີ', th: 'สี', en: 'Color' })" @input="syncVariants"/>
+                <input v-model="v.size" :disabled="variantRowLocked(v)" type="text" class="variant-input" :aria-label="l({ lo: 'ເບີ', th: 'เบอร์', en: 'Size' })" :placeholder="l({ lo: 'ເບີ', th: 'เบอร์', en: 'Size' })" @input="syncVariants"/>
                 <NumericInput :step="form.currency==='LAK'?1:0.01" placeholder="Price" v-model.number="v.price"  min="0" class="variant-input qty-box" :aria-label="l({lo:'ລາຄາ SKU',th:'ราคา SKU',en:'SKU price'})" @input="syncVariants"/>
                 <input v-model="v.sku" type="text" class="variant-input" aria-label="SKU" placeholder="SKU" @input="syncVariants"/>
-                <button v-if="!variantStructureLocked" type="button" class="btn-del-variant" @click="removeVariant(idx)" :title="l({ lo: 'ລຶບແຖວ', th: 'ลบแถว', en: 'Remove' })">
-                  <v-icon icon="mdi-trash-can-outline" size="14"/>
-                </button>
+                <div class="variant-row-actions">
+                  <button type="button" class="variant-sale-toggle" :class="{closed:v.disabled}" :aria-pressed="!!v.disabled" @click="v.disabled=!v.disabled;syncVariants()" :aria-label="v.disabled?l({lo:'ເປີດຂາຍ',th:'เปิดขาย',en:'Reopen sale'}):l({lo:'ປິດຂາຍ',th:'ปิดขาย',en:'Close sale'})">
+                    <v-icon :icon="v.disabled?'mdi-pause-circle-outline':'mdi-check-circle-outline'" size="17"/>
+                    {{v.disabled?l({lo:'ປິດ',th:'ปิด',en:'Closed'}):l({lo:'ຂາຍ',th:'ขาย',en:'Selling'})}}
+                  </button>
+                  <button v-if="!variantRowLocked(v)" type="button" class="btn-del-variant" @click="removeVariant(idx)" :title="l({ lo: 'ລຶບແຖວ', th: 'ลบแถว', en: 'Remove' })">
+                    <v-icon icon="mdi-trash-can-outline" size="16"/>
+                  </button>
+                </div>
               </div>
               <div class="variant-table-footer">
                 <small class="text-grey">
@@ -976,7 +996,7 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
             </div>
           </details>
 
-          <details class="editor-section">
+          <details v-if="!variantOnly" class="editor-section">
             <summary>{{l({lo:'ຮູບພາບ ແລະລາຍລະອຽດ',th:'รูปภาพและรายละเอียด',en:'Images & description'})}}</summary>
           <div class="image-upload-wrapper mb-3">
             <div
@@ -1009,7 +1029,7 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
 
           <v-textarea v-model="form.description" :label="l({ lo: 'ລາຍລະອຽດສິນຄ້າ', th: 'รายละเอียดสินค้า', en: 'Product details' })" rows="3" maxlength="1000" counter/>
           </details>
-          <details class="editor-section">
+          <details v-if="!variantOnly" class="editor-section">
             <summary>{{l({lo:'ລະຫັດສິນຄ້າ / Barcode',th:'รหัสสินค้า / Barcode',en:'Product code / barcode'})}}</summary>
           <div class="fields-2col mb-2">
             <v-text-field v-model="form.code" :label="l({ lo: 'ລະຫັດສິນຄ້າ (Code)', th: 'รหัสสินค้า (Code)', en: 'Product Code' })" placeholder="P01" maxlength="50" hide-details/>
@@ -1017,7 +1037,7 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
           </div>
 
           </details>
-          <details class="editor-section"><summary>{{l({lo:'ຕົ້ນທຶນເພີ່ມ',th:'ต้นทุนเพิ่มเติม',en:'Additional costs'})}}</summary>
+          <details v-if="!variantOnly" class="editor-section"><summary>{{l({lo:'ຕົ້ນທຶນເພີ່ມ',th:'ต้นทุนเพิ่มเติม',en:'Additional costs'})}}</summary>
           <div class="fields-3col mb-2">
             <NumericField :step="form.currency==='LAK'?1:0.01" v-model.number="form.packagingCost"  min="0" :label="l({ lo: 'ຄ່າແພັກ/ໜ່ວຍ', th: 'ค่าแพ็ค/หน่วย', en: 'Packaging cost' })" :suffix="form.currency" hide-details/>
             <NumericField :step="form.currency==='LAK'?1:0.01" v-model.number="form.shippingCostStore"  min="0" :label="l({ lo: 'ຄ່າສົ່ງຮ້ານອອກ/ໜ່ວຍ', th: 'ค่าส่งร้านออก', en: 'Store shipping subsidy' })" :suffix="form.currency" hide-details/>
@@ -1025,7 +1045,7 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
           </div>
 
           </details>
-          <details class="editor-section">
+          <details v-if="!variantOnly" class="editor-section">
             <summary>{{l({lo:'ຂະໜາດຫໍ່ສຳລັບຂົນສົ່ງ',th:'ขนาดแพ็กสำหรับขนส่ง',en:'Shipping presets'})}}</summary>
           <div class="fields-2col mb-2">
             <NumericField v-model.number="form.weight"  min="0" step="0.01" :label="l({ lo: 'ນ້ຳໜັກ (kg)', th: 'น้ำหนัก (kg)', en: 'Weight (kg)' })" hide-details/>
@@ -1039,11 +1059,11 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
             <NumericField suffix="cm" v-model.number="form.packageHeightCm"  min="0.01" step="0.01" :label="l({lo:'ສູງ',th:'สูง',en:'Height'})" hide-details/>
           </div>
           </details>
-          <details class="editor-section">
+          <details v-if="!variantOnly" class="editor-section">
             <summary>{{l({lo:'ຄ່າແຈ້ງເຕືອນ Stock',th:'แจ้งเตือนสต็อก',en:'Stock alert'})}}</summary>
             <NumericField v-model.number="form.minStock"  min="0" step="1" :label="l({ lo: 'ແຈ້ງເຕືອນສະຕ໋ອກຂັ້ນຕ່ຳ', th: 'แจ้งเตือนสต็อกขั้นต่ำ', en: 'Min Stock Alert' })" hide-details/>
           </details>
-          <details class="editor-section">
+          <details v-if="!variantOnly" class="editor-section">
             <summary>{{l({lo:'ລາຄາສະແດງໃນແຊັດ',th:'ราคาแสดงในแชท',en:'Chat display price'})}}</summary>
           <v-text-field
             v-model="form.price"
@@ -1065,7 +1085,7 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
             :disabled="saving || uploading || !canCatalogWrite || !form.name.trim() || !validProductPrice"
             @click="saveProduct"
           >
-            {{ l({ lo: 'ບັນທຶກສິນຄ້າ', th: 'บันทึกสินค้า', en: 'Save product' }) }}
+            {{ variantOnly ? l({lo:'ບັນທຶກ SKU',th:'บันทึก SKU',en:'Save variants'}) : l({ lo: 'ບັນທຶກສິນຄ້າ', th: 'บันทึกสินค้า', en: 'Save product' }) }}
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -1084,6 +1104,9 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
             <strong class="text-primary">{{ selectedProductForStock.name }}</strong>
             <small v-if="selectedProductForStock.code">#{{ selectedProductForStock.code }}</small>
           </div>
+          <v-btn v-if="canCatalogWrite" block variant="tonal" color="primary" prepend-icon="mdi-plus" class="mb-3" :disabled="adjustmentLocked" @click="openVariants(selectedProductForStock)">
+            {{l({lo:'ເພີ່ມ / ຈັດການສີ ແລະ ໄຊສ໌',th:'เพิ่ม / จัดการสีและไซซ์',en:'Add / manage colors and sizes'})}}
+          </v-btn>
 
           <div v-if="stockLoading" class="py-4 text-center">
             <v-progress-circular indeterminate color="primary"/>
@@ -1129,7 +1152,7 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
             <div v-if="stockVariants.length" class="sku-stock-grid">
               <div class="sku-stock-row"><strong>SKU</strong><strong>{{l({lo:'ຄົງເຫຼືອ',th:'คงเหลือ',en:'On hand'})}}</strong><strong>{{stockReason==='count'?l({lo:'ນັບຈິງ',th:'นับจริง',en:'Counted'}):stockReason==='damaged'?l({lo:'ເສຍ',th:'เสีย',en:'Damage'}):l({lo:'ຮັບເຂົ້າ',th:'รับเข้า',en:'Receive'})}}</strong></div>
               <div v-for="v in stockVariants" :key="skuKey(v)" class="sku-stock-row">
-               <div><strong>{{[v.color,v.size].filter(x=>x&&x!=='-').join(' · ')||'Standard'}}</strong><small>{{v.sku}}</small></div>
+               <div><strong>{{[v.color,v.size].filter(x=>x&&x!=='-').join(' · ')||'Standard'}}</strong><small>{{v.sku}} <span v-if="v.disabled" class="text-grey">· {{l({lo:'ປິດຂາຍ',th:'ปิดขาย',en:'Closed'})}}</span></small></div>
                <span>{{currentLocation?(allocation[skuKey(v)]??(currentLocation.quantity?'—':0)):'—'}}</span>
                <NumericInput v-model.number="stockCounts[skuKey(v)]" min="0" max="1000000" step="1" :disabled="adjustmentLocked" :aria-label="[v.sku,v.color,v.size].filter(Boolean).join(' · ')" :placeholder="stockReason==='count'?'—':'0'"/>
               </div>
@@ -2256,7 +2279,7 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
 }
 .variant-table-header {
   display: grid;
-  grid-template-columns: 1.2fr 1.2fr 1fr 1.2fr 36px;
+  grid-template-columns: 1.2fr 1.2fr 1fr 1.2fr 104px;
   gap: 6px;
   padding: 8px 10px;
   background: var(--color-background);
@@ -2268,7 +2291,7 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
 }
 .variant-table-row {
   display: grid;
-  grid-template-columns: 1.2fr 1.2fr 1fr 1.2fr 36px;
+  grid-template-columns: 1.2fr 1.2fr 1fr 1.2fr 104px;
   gap: 6px;
   align-items: center;
   padding: 6px 10px;
@@ -2534,4 +2557,5 @@ watch([()=>route.query.panel,products,canCatalogWrite,pending],([raw,list,write,
 .variant-actions-bar :deep(.v-btn){min-height:44px}
 @media(max-width:640px){.editor-section .fields-3col{grid-template-columns:1fr}.variant-actions-bar :deep(.v-btn){width:100%}}
 .packdee-record-list :deep(.packdee-record-card){align-content:start}@media(max-width:400px){.catalog-stock-action{min-width:44px;padding-inline:8px}.catalog-stock-label{display:none}.catalog-stock-action :deep(.v-btn__prepend){margin-inline:0}}
+.variant-row-actions{display:flex;flex-wrap:wrap;gap:4px;align-items:center}.variant-sale-toggle{display:inline-flex;align-items:center;gap:3px;min-height:44px;padding:4px 6px;border:1px solid var(--color-border-subtle);border-radius:8px;color:rgb(var(--v-theme-primary));font-size:12px}@media(max-width:640px){.variant-row-actions{grid-column:1/-1;justify-content:space-between}}.variant-sale-toggle.closed{color:var(--color-text-muted,#64748b);background:var(--color-surface-muted,#f1f5f9)}
 </style>

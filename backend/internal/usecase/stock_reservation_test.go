@@ -175,3 +175,33 @@ func TestDraftStockReservationDB(t *testing.T) {
 		t.Fatalf("expired hold blocked stock: %v", e)
 	}
 }
+
+func TestClosedSKUCannotBeReservedButPhysicalStockRemains(t *testing.T) {
+	g := openOwnerLedgerFixture(t)
+	if e := g.AutoMigrate(&db.WarehouseScopePolicy{}, &db.MembershipModel{}, &db.WorkspaceAuditEvent{}); e != nil {
+		t.Fatal(e)
+	}
+	a, actor := uuid.NewString(), uuid.NewString()
+	w := db.WarehouseModel{ID: uuid.NewString(), AccountID: a, Name: "Synthetic", IsActive: true}
+	q := int64(3)
+	price := 100.
+	p := db.ProductModel{ID: uuid.NewString(), AccountID: a, Name: "Synthetic closed SKU", Quantity: &q, SalePrice: &price, Status: "active", Variants: `[{"color":"black","size":"M","quantity":2,"disabled":true},{"color":"black","size":"L","quantity":1,"disabled":false}]`}
+	raw, _ := json.Marshal(map[string]int64{skuKey("black", "M"): 2, skuKey("black", "L"): 1})
+	row := db.WarehouseStockModel{ID: uuid.NewString(), AccountID: a, WarehouseID: w.ID, ProductID: p.ID, Quantity: q, SKUStock: string(raw)}
+	insertOwnerFixtures(t, g, &w, &p, &row)
+	u := NewInventory(g)
+	hold := func(size string) error {
+		_, e := u.HoldStock(t.Context(), a, actor, StockHoldInput{RequestKey: uuid.NewString(), WarehouseID: w.ID, Items: []StockHoldItem{{ProductID: p.ID, Color: "black", Size: size, Quantity: 1}}})
+		return e
+	}
+	if e := hold("M"); !errors.Is(e, ErrStockHeld) {
+		t.Fatalf("closed variant reserved: %v", e)
+	}
+	if e := hold("L"); e != nil {
+		t.Fatalf("open variant blocked: %v", e)
+	}
+	counts, _, e := catalogCounts(p)
+	if e != nil || counts[skuKey("black", "M")] != 2 || countSum(counts) != 3 {
+		t.Fatal("physical count lost closed stock")
+	}
+}

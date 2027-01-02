@@ -18,7 +18,7 @@ const category=ref('')
 const availabilityFilter=ref<'ready'|'all'>('ready')
 const categories=computed(()=>[...new Set(products.value.map(p=>p.category).filter((x):x is string=>!!x))].sort())
 function productVariants(p:Product):ProductVariant[]{
-  try{const rows=JSON.parse(p.variants||'[]');if(Array.isArray(rows)&&rows.length)return rows.filter(v=>v&&typeof v==='object'&&typeof v.color==='string'&&typeof v.size==='string')}catch{return []}
+  try{const rows=JSON.parse(p.variants||'[]');if(Array.isArray(rows)&&rows.length)return rows.filter(v=>v&&!v.disabled&&typeof v==='object'&&typeof v.color==='string'&&typeof v.size==='string')}catch{return []}
   const colors=p.colors?.split(',').map(v=>v.trim()).filter(Boolean)||[]
   const sizes=p.sizes?.split(',').map(v=>v.trim()).filter(Boolean)||[]
   return (colors.length?colors:['']).flatMap(color=>(sizes.length?sizes:['']).map(size=>({color,size,quantity:p.quantity??0,price:p.salePrice??0})))

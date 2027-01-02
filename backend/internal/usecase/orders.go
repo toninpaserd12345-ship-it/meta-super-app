@@ -407,6 +407,10 @@ func (u *Orders) CreateOrder(ctx context.Context, accountID string, in CreateOrd
 				return fmt.Errorf("product %s not found: %w", itemIn.ProductID, err)
 			}
 
+			if !saleSKUEnabled(prod, skuKey(itemIn.Color, itemIn.Size)) {
+				return errors.New("SKU closed for sale")
+			}
+
 			if prod.Quantity != nil && *prod.Quantity < int64(itemIn.Quantity) {
 				return errors.New("insufficient stock")
 			}

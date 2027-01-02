@@ -313,7 +313,7 @@ const amendVariants=computed<{value:string;title:string;price:number}[]>(()=>{
  if(!p)return []
  try{
   const rows=JSON.parse(p.variants||'[]')
-  if(rows.length)return rows.map((v:any)=>({value:JSON.stringify([v.color==='-'?'':v.color||'',v.size==='-'?'':v.size||'']),title:[v.color,v.size].filter(x=>x&&x!=='-').join(' · ')||p.name,price:Number(v.price??p.salePrice)})).filter((v:any)=>v.price>0)
+  if(rows.length)return rows.filter((v:any)=>!v.disabled).map((v:any)=>({value:JSON.stringify([v.color==='-'?'':v.color||'',v.size==='-'?'':v.size||'']),title:[v.color,v.size].filter(x=>x&&x!=='-').join(' · ')||p.name,price:Number(v.price??p.salePrice)})).filter((v:any)=>v.price>0)
  }catch{return []}
  const colors=p.colors?.split(',').map(x=>x.trim()).filter(Boolean)||[],sizes=p.sizes?.split(',').map(x=>x.trim()).filter(Boolean)||[]
  return (colors.length?colors:['']).flatMap(color=>(sizes.length?sizes:['']).map(size=>({value:JSON.stringify([color,size]),title:[color,size].filter(Boolean).join(' · ')||p.name,price:Number(p.salePrice)}))).filter(v=>v.price>0)
@@ -779,7 +779,7 @@ function addProductToForm() {
   const c = selectedColorToAdd.value.trim()
   const s = selectedSizeToAdd.value.trim()
   let unitPrice=Number(p.salePrice??0)
-  try{const variants=JSON.parse(p.variants||"[]");if(variants.length){const v=variants.find((v:any)=>(v.color||"-")===(c||"-")&&(v.size||"-")===(s||"-"));if(!v||v.quantity<=0){noticeType.value="error";notice.value="Select an available SKU";return};unitPrice=Number(v.price??p.salePrice)}}catch{return}
+  try{const variants=JSON.parse(p.variants||"[]");if(variants.length){const v=variants.find((v:any)=>(v.color||"-")===(c||"-")&&(v.size||"-")===(s||"-"));if(!v||v.disabled||v.quantity<=0){noticeType.value="error";notice.value="Select an available SKU";return};unitPrice=Number(v.price??p.salePrice)}}catch{return}
   if(!(unitPrice>0))return
   const existing = orderForm.items.find(
     (i) => i.productId === p.id && (i.color || '') === (c || '') && (i.size || '') === (s || '')

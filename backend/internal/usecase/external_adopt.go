@@ -146,6 +146,9 @@ func (u *Anousith) AdoptExternal(ctx context.Context, a, actor string, in Extern
 			}
 			delta := 0
 			if in.StockMode == "deduct_now" {
+				if !saleSKUEnabled(p, skuKey(item.Color, item.Size)) {
+					return ErrShipmentConflict
+				}
 				delta = -item.Quantity
 				if p.Quantity != nil && *p.Quantity < int64(item.Quantity) {
 					return ErrShipmentConflict

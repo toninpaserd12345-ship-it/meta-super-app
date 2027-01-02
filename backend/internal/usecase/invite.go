@@ -219,7 +219,7 @@ func (u *Orders) CheckoutOptions(ctx context.Context, token string) (db.ProductM
 		if v.Price == nil {
 			v.Price = p.SalePrice
 		}
-		if v.Quantity > 0 && v.Price != nil && *v.Price > 0 {
+		if saleSKUEnabled(p, skuKey(v.Color, v.Size)) && v.Quantity > 0 && v.Price != nil && *v.Price > 0 {
 			valid = append(valid, v)
 		}
 	}

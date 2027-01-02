@@ -143,7 +143,7 @@ func (u *Orders) AmendOrderItems(ctx context.Context, a, id string, in AmendOrde
 				}
 			} else {
 				count := -delta
-				if p.Status != "active" || p.Quantity != nil && *p.Quantity < count || w.Quantity < count || (p.Currency != "" && p.Currency != o.Currency) || (p.Currency == "" && o.Currency != "LAK") {
+				if !saleSKUEnabled(p, skuKey(item.Color, item.Size)) || p.Status != "active" || p.Quantity != nil && *p.Quantity < count || w.Quantity < count || (p.Currency != "" && p.Currency != o.Currency) || (p.Currency == "" && o.Currency != "LAK") {
 					return item, ErrItemsInvalid
 				}
 				var tracked int64
