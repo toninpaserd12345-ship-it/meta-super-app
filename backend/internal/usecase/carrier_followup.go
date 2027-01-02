@@ -154,7 +154,13 @@ func carrierFollowup(o db.OrderModel, link db.AnousithShipment, now time.Time) *
 // Same exclusive saved-status buckets as owner dashboard. Unknown statuses
 // are review tasks; a matching link can still identify the official parcel.
 func classifyCarrierRegistry(o db.OrderModel, link db.AnousithShipment, ok bool) (bool, string) {
-	if o.DeliveryCourier != "Anousith Express" || o.CarrierSyncState != "synced" {
+	if o.DeliveryCourier != "Anousith Express" {
+		return false, ""
+	}
+	if o.CarrierSyncState != "synced" {
+		if !isExternalCarrierHistory(o) && (o.FulfillmentStatus == "delivered" || o.FulfillmentStatus == "returned") {
+			return false, "review"
+		}
 		return false, ""
 	}
 	verified := ok && o.CarrierMerchant != "" && o.CarrierParcelID != "" && numericHistoryTracking.MatchString(o.DeliveryTracking) && link.AccountID == o.AccountID && link.OrderID == o.ID && link.Merchant == o.CarrierMerchant && link.Tracking == o.DeliveryTracking && link.CarrierStatus == o.CarrierTrackingStatus
@@ -190,7 +196,7 @@ func classifyCarrierRegistry(o db.OrderModel, link db.AnousithShipment, ok bool)
 func attachCarrierFollowups(g *gorm.DB, account string, orders []db.OrderModel, now time.Time) error {
 	ids := make([]string, 0)
 	for _, o := range orders {
-		if o.DeliveryCourier == "Anousith Express" && o.CarrierSyncState == "synced" {
+		if o.DeliveryCourier == "Anousith Express" && (o.CarrierSyncState == "synced" || o.FulfillmentStatus == "delivered" || o.FulfillmentStatus == "returned") {
 			ids = append(ids, o.ID)
 		}
 	}

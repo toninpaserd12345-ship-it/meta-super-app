@@ -37,7 +37,7 @@ func TestMixedCODLedgerDB(t *testing.T) {
 		o.DeliveryTracking = tracking
 		o.CarrierTrackingStatus = status
 		o.FulfillmentStatus = fulfillment
-		insertOwnerFixtures(t, g, &o, &db.AnousithShipment{AccountID: a, OrderID: o.ID, Tracking: tracking, Merchant: "123", CarrierStatus: status})
+		insertOwnerFixtures(t, g, &o, &db.AnousithShipment{AccountID: a, OrderID: o.ID, Tracking: tracking, Merchant: "123", CarrierStatus: status, CompletionDirection: completionDirection(status, fulfillment)})
 		return o
 	}
 	returned := makeOrder("8260000000101", "COMPLETED", "delivered", 210000)

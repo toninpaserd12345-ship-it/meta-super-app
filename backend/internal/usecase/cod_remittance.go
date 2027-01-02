@@ -123,7 +123,7 @@ func (u *Orders) RecordCODRemittance(ctx context.Context, a, user string, in COD
 			if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_id=? AND id=?", a, item.OrderID).Take(&o).Error; e != nil {
 				return ErrRemittanceConflict
 			}
-			if !o.IsCOD || o.Currency != "LAK" || o.DeliveryCourier != in.Provider || o.FulfillmentStatus != "delivered" || o.PaymentStatus == "refunded" || o.CODAmount <= 0 || o.CODAmount != math.Trunc(o.CODAmount) || o.CODAmount > 1e11 {
+			if isExternalCarrierHistory(o) || o.CODMerchantAdvanceLAK > 0 || !o.IsCOD || o.Currency != "LAK" || o.DeliveryCourier != in.Provider || o.FulfillmentStatus != "delivered" || o.PaymentStatus == "refunded" || o.CODAmount <= 0 || o.CODAmount != math.Trunc(o.CODAmount) || o.CODAmount > 1e11 {
 				return ErrRemittanceConflict
 			}
 			var advances int64
@@ -133,9 +133,13 @@ func (u *Orders) RecordCODRemittance(ctx context.Context, a, user string, in COD
 			if advances > 0 {
 				return ErrRemittanceConflict
 			}
-			if len(in.Supplemental) > 0 && in.Provider == "Anousith Express" {
+			if in.Provider == "Anousith Express" {
 				var shipment db.AnousithShipment
-				if e := tx.Where("account_id=? AND order_id=?", a, o.ID).Take(&shipment).Error; e != nil || o.CarrierSubmittedAt == nil || o.CarrierSyncState != "synced" || shipment.Tracking != o.DeliveryTracking || shipment.Merchant != o.CarrierMerchant || shipment.CarrierStatus != o.CarrierTrackingStatus || shipment.CarrierStatus != "COMPLETED" {
+				if e := tx.Where("account_id=? AND order_id=?", a, o.ID).Take(&shipment).Error; e != nil {
+					return ErrRemittanceConflict
+				}
+				_, state := classifyCarrierRegistry(o, shipment, true)
+				if state != "delivered" {
 					return ErrRemittanceConflict
 				}
 			}

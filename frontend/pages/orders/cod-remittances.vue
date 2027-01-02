@@ -34,15 +34,19 @@ const selected=ref<Line[]>([]),busy=ref(false),saving=ref(false),error=ref(''),s
 const base='/api/proxy/api/v1/orders'
 let revision=0
 const outstanding=(o:Order)=>Math.max(0,Number(o.codAmount||0)-Number(o.codRecordedGrossLak||0))
-const eligible=computed(()=>orders.value.filter(o=>o.isCod&&o.currency==='LAK'&&o.fulfillmentStatus==='delivered'&&o.paymentStatus!=='refunded'&&!o.codMerchantAdvanceLak&&outstanding(o)>0&&!!o.deliveryCourier))
+const baseEligible=(o:Order)=>o.origin!=='carrier_import'&&!o.externalImportedAt&&o.isCod&&o.currency==='LAK'&&o.fulfillmentStatus==='delivered'&&o.paymentStatus!=='refunded'&&!o.codMerchantAdvanceLak&&outstanding(o)>0&&!!o.deliveryCourier
+const eligible=computed(()=>orders.value.filter(o=>baseEligible(o)&&(o.deliveryCourier!=='Anousith Express'||o.carrierRegistryState==='delivered')))
+const reviewOrders=computed(()=>orders.value.filter(o=>baseEligible(o)&&o.deliveryCourier==='Anousith Express'&&o.carrierRegistryState!=='delivered'))
+const reviewOutstanding=computed(()=>reviewOrders.value.reduce((sum,o)=>sum+outstanding(o),0))
 const providers=computed(()=>[...new Set(['Anousith Express',...eligible.value.map(o=>o.deliveryCourier)])])
 const matching=computed(()=>eligible.value.filter(o=>o.deliveryCourier===provider.value&&(!search.value||[o.orderNumber,o.deliveryTracking,o.customerPhone].some(x=>String(x||'').toLowerCase().includes(search.value.toLowerCase())))))
 const candidates=computed(()=>matching.value.slice(0,limit.value))
 const grossOutstanding=computed(()=>eligible.value.reduce((sum,o)=>sum+outstanding(o),0))
 watch([provider,search],()=>{limit.value=50})
 watch(view,()=>{confirm.value=false})
-const lineOrder=(id:string)=>orders.value.find(o=>o.id===id)
+const lineOrder=(id:string)=>eligible.value.find(o=>o.id===id)
 function toggle(o:Order){
+ if(!eligible.value.some(x=>x.id===o.id))return
  if(selected.value.some(x=>x.orderId===o.id))selected.value=selected.value.filter(x=>x.orderId!==o.id)
  else if(selected.value.length<100)selected.value.push({orderId:o.id,grossLak:outstanding(o),freightLak:0,feeLak:0})
 }
@@ -51,7 +55,7 @@ watch([()=>selected.value,()=>supplemental.value,reference,bankReference,transfe
 const int=(n:number|string)=>n!==''&&Number.isSafeInteger(Number(n))&&Number(n)>=0
 const totals=computed(()=>selected.value.reduce((r,x)=>({gross:r.gross+Number(x.grossLak||0),freight:r.freight+Number(x.freightLak||0),fee:r.fee+Number(x.feeLak||0)}),{gross:0,freight:0,fee:0}))
 const expected=computed(()=>totals.value.gross-totals.value.freight-totals.value.fee+supplementTotal.value)
-const valid=computed(()=>!!provider.value&&!!reference.value.trim()&&!!bankReference.value.trim()&&!!transferDate.value&&confirm.value&&selected.value.length+supplemental.value.length>0&&supplementsValid.value&&int(net.value)&&Number(net.value)>0&&Number(net.value)===expected.value&&selected.value.every(x=>int(x.grossLak)&&Number(x.grossLak)>0&&Number(x.grossLak)<=outstanding(lineOrder(x.orderId)!)&&int(x.freightLak)&&int(x.feeLak)&&Number(x.freightLak)+Number(x.feeLak)<=Number(x.grossLak)))
+const valid=computed(()=>!!provider.value&&!!reference.value.trim()&&!!bankReference.value.trim()&&!!transferDate.value&&confirm.value&&selected.value.length+supplemental.value.length>0&&supplementsValid.value&&int(net.value)&&Number(net.value)>0&&Number(net.value)===expected.value&&selected.value.every(x=>!!lineOrder(x.orderId)&&int(x.grossLak)&&Number(x.grossLak)>0&&Number(x.grossLak)<=outstanding(lineOrder(x.orderId)!)&&int(x.freightLak)&&int(x.feeLak)&&Number(x.freightLak)+Number(x.feeLak)<=Number(x.grossLak)))
 const money=(x:number)=>x.toLocaleString('en-US')+' LAK'
 async function load(){
  const workspace=activeAccount.value?.id
@@ -62,6 +66,7 @@ async function load(){
    const [o,b,a]=await Promise.all([$fetch<ItemsResponse<Order>>(base,{headers,retry:0}),$fetch<{items:Batch[]}>(base+'/cod-remittances',{headers,retry:0}),$fetch<{items:Advance[]}>(base+'/cod-advances',{headers,retry:0})])
    if(key!==revision||workspace!==activeAccount.value?.id)return
    orders.value=o.items||[];batches.value=b.items||[];advances.value=a.items||[];loaded.value=true
+ selected.value=selected.value.filter(x=>eligible.value.some(o=>o.id===x.orderId))
    if(view.value==='advance'&&typeof billRoute.query.order==='string'&&returnOrders.value.some(o=>o.id===billRoute.query.order)&&!advanceOrder.value)advanceOrder.value=billRoute.query.order
    if(!provider.value&&providers.value.length===1)provider.value=providers.value[0]||''
  }catch{if(key===revision)error.value=l({lo:'ໂຫຼດບິນ COD ບໍ່ສຳເລັດ.',th:'โหลดบิล COD ไม่สำเร็จ',en:'Unable to load COD records.'})}
@@ -102,6 +107,7 @@ onMounted(()=>void load())
   <v-btn to="/orders/cod-provider" variant="tonal" color="primary" prepend-icon="mdi-sync">{{l({lo:"ເບິ່ງບິນ COD Anousith",th:"ดูบิล COD Anousith",en:"Anousith COD statements"})}}</v-btn>
   <AppWorkflowTabs v-model="view" :items="views" :label="l({lo:'COD',th:'COD',en:'COD'})" :disabled="saving"/>
   <div v-if="loaded" class="cod-summary"><div><small>{{l({lo:'ສົ່ງສຳເລັດ · ລໍຮັບເງິນ',th:'ส่งสำเร็จ · รอรับเงิน',en:'Delivered · outstanding'})}}</small><strong>{{money(grossOutstanding)}}</strong><small>{{eligible.length}} {{l({lo:'ອໍເດີ',th:'ออเดอร์',en:'orders'})}}</small></div><div><small>{{l({lo:'ບັນທຶກຮັບເງິນແລ້ວ',th:'บันทึกรับเงินแล้ว',en:'Recorded receipts'})}}</small><strong>{{money(batches.reduce((sum,b)=>sum+b.netLak,0))}}</strong><small>{{batches.length}} {{l({lo:'ບິນສະຫຼຸບ',th:'บิลสรุป',en:'batches'})}}</small></div></div>
+  <NuxtLink v-if="loaded&&reviewOrders.length" :to="{path:'/orders',query:{registry:'review'}}" class="review-balance"><span>{{l({lo:'ລໍຢືນຢັນສະຖານະຂົນສົ່ງ',th:'รอยืนยันสถานะขนส่ง',en:'Carrier status under review'})}} · {{reviewOrders.length}}</span><strong>{{money(reviewOutstanding)}}</strong><small>{{l({lo:'ຍັງບໍ່ນັບເປັນ COD ຄ້າງຮັບ',th:'ยังไม่นับเป็น COD ค้างรับ',en:'Not included in outstanding COD'})}}</small></NuxtLink>
   <v-skeleton-loader v-if="busy&&!loaded" type="article" aria-busy="true"/>
   <div v-show="view==='pending'" class="sheet"><h2>{{l({lo:'ບັນທຶກຍອດໂອນຈາກຂົນສົ່ງ',th:'บันทึกยอดโอนจากขนส่ง',en:'Record carrier remittance'})}}</h2>
    <p class="muted">{{l({lo:'ໃຊ້ສະເພາະເມື່ອກວດເງິນເຂົ້າທະນາຄານແທ້ແລ້ວ. ບັນທຶກນີ້ບໍ່ແມ່ນຄຳສັ່ງໂອນເງິນ. ຮອງຮັບ LAK.',th:'ใช้เมื่อได้รับเงินจริงในธนาคาร การบันทึกไม่ใช่การโอนเงิน รองรับ LAK',en:'Record only money received and checked at the bank. This does not initiate a transfer. LAK only.'})}}</p>
@@ -167,5 +173,5 @@ onMounted(()=>void load())
 </template>
 <style scoped>
 .ledger{max-width:1100px;margin:auto;display:grid;gap:16px;padding-bottom:24px}.sheet{background:#fff;border:1px solid #dce2ea;border-radius:12px;padding:16px;min-width:0}.sheet h2{font-size:17px;margin:0 0 12px}.muted{font-size:13px;line-height:1.6;color:#5c6878}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px;margin:10px 0}label{display:grid;gap:5px;font-size:13px;min-width:0}input:not([type=checkbox]),select{width:100%;min-width:0;min-height:44px;border:1px solid #cbd5e1;border-radius:8px;padding:8px;background:#fff;font:inherit;color:inherit}input:focus,select:focus{outline:2px solid #0064e0;outline-offset:1px}.select-row,.batch{display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid #e4e8ed;font-size:14px}.select-row span,.batch div{flex:1;min-width:0;display:grid;gap:4px;overflow-wrap:anywhere}.select-row small,.batch small{font-size:12px;color:#5c6878}.select-row input,.confirm input{width:20px;height:20px;flex-shrink:0}.line{border-bottom:1px solid #e4e8ed;padding:12px 0}.totals{display:grid;grid-template-columns:1fr auto;gap:8px;margin:16px 0;padding:12px 0;border-bottom:1px solid #e4e8ed;font-size:14px}.totals strong,.batch>strong{font-variant-numeric:tabular-nums}.confirm{display:flex;align-items:center;gap:10px;margin:16px 0;min-height:44px}@media(max-width:639px){.sheet{padding:12px}.select-row>strong,.batch>strong{font-size:13px}}
-.ledger :deep(.packdee-page-header){margin-bottom:0}.cod-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid var(--color-border-subtle);border-radius:12px;background:var(--color-surface);padding:0}.cod-summary>div{display:grid;align-content:start;gap:6px;min-width:0;padding:14px}.cod-summary>div+div{border-inline-start:1px solid var(--color-border-subtle)}.cod-summary strong{font-size:20px;line-height:1.4;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.cod-summary small{font-size:12px;color:var(--color-text-secondary)}
+.ledger :deep(.packdee-page-header){margin-bottom:0}.cod-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid var(--color-border-subtle);border-radius:12px;background:var(--color-surface);padding:0}.cod-summary>div{display:grid;align-content:start;gap:6px;min-width:0;padding:14px}.cod-summary>div+div{border-inline-start:1px solid var(--color-border-subtle)}.cod-summary strong{font-size:20px;line-height:1.4;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.cod-summary small{font-size:12px;color:var(--color-text-secondary)}.review-balance{display:grid;grid-template-columns:1fr auto;gap:4px 12px;align-items:center;padding:12px;border:1px solid var(--color-border-subtle);border-radius:12px;color:inherit;text-decoration:none;background:var(--color-surface)}.review-balance small{grid-column:1/-1;color:var(--color-text-secondary)}.review-balance strong{font-variant-numeric:tabular-nums}
 </style>

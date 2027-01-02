@@ -74,7 +74,11 @@ func TestOwnerDailyDispatchEventsAndCarrierSnapshot(t *testing.T) {
 	history.ExternalImportedAt = &today
 	history.FulfillmentStatus = "delivered"
 	insertOwnerFixtures(t, g, &locked, &returning, lLocked, lReturning, &orphan, &history)
-	if e := loadOwnerDailyDispatch(g, a, today, &out); e != nil || out.CarrierAwaiting != 1 || out.CarrierBranchReceived != 2 || out.CarrierReturning != 1 || out.CarrierReview != 2 || out.CarrierDelivered != 0 || out.NewOrders != 2 {
+	unsynced := testCarrierOrder(a)
+	unsynced.CreatedAt = yesterday
+	unsynced.FulfillmentStatus = "delivered"
+	insertOwnerFixtures(t, g, &unsynced)
+	if e := loadOwnerDailyDispatch(g, a, today, &out); e != nil || out.CarrierAwaiting != 1 || out.CarrierBranchReceived != 2 || out.CarrierReturning != 1 || out.CarrierReview != 3 || out.CarrierDelivered != 0 || out.NewOrders != 2 {
 		t.Fatalf("exact provider status counts: %+v %v", out, e)
 	}
 	for i, dir := range []*int{nil, completionDirection("COMPLETED", "delivered"), completionDirection("COMPLETED", "returned")} {
@@ -91,7 +95,7 @@ func TestOwnerDailyDispatchEventsAndCarrierSnapshot(t *testing.T) {
 		l.CompletionDirection = dir
 		insertOwnerFixtures(t, g, &o, l)
 	}
-	if e := loadOwnerDailyDispatch(g, a, today, &out); e != nil || out.CarrierReview != 3 || out.CarrierDelivered != 1 || out.CarrierReturning != 2 {
+	if e := loadOwnerDailyDispatch(g, a, today, &out); e != nil || out.CarrierReview != 4 || out.CarrierDelivered != 1 || out.CarrierReturning != 2 {
 		t.Fatalf("completion buckets %+v %v", out, e)
 	}
 	var row db.OrderModel

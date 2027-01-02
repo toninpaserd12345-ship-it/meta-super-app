@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/google/uuid"
 	db "github.com/meta-super-app/backend/internal/infrastructure/database"
 	"gorm.io/driver/postgres"
@@ -21,13 +22,15 @@ func TestCODRemittanceDB(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = g.AutoMigrate(&db.OrderModel{}, &db.CashDayClose{}, &db.CODRemittanceBatch{}, &db.CODRemittanceLine{}, &db.CODAdvance{}, &db.CODSupplementLine{}, &db.MoneyEvent{}); e != nil {
+	if e = g.AutoMigrate(&db.OrderModel{}, &db.AnousithShipment{}, &db.CashDayClose{}, &db.CODRemittanceBatch{}, &db.CODRemittanceLine{}, &db.CODAdvance{}, &db.CODSupplementLine{}, &db.MoneyEvent{}); e != nil {
 		t.Fatal(e)
 	}
 	ctx := context.Background()
 	a, b := uuid.NewString(), uuid.NewString()
 	u := &Orders{db: g}
+	counter := 0
 	fixture := func(a string) db.OrderModel {
+		counter++
 		o := testCarrierOrder(a)
 		o.OrderNumber = uuid.NewString()
 		o.Currency = "LAK"
@@ -36,13 +39,41 @@ func TestCODRemittanceDB(t *testing.T) {
 		o.IsCOD = true
 		o.CODAmount = 100000
 		o.CODTransferStatus = "pending"
+		o.CarrierSyncState = "synced"
+		o.CarrierMerchant = "123"
+		o.CarrierParcelID = uuid.NewString()
+		o.CarrierTrackingStatus = "COMPLETED"
+		o.DeliveryTracking = fmt.Sprintf("826000%07d", counter)
 		if e := g.Create(&o).Error; e != nil {
+			t.Fatal(e)
+		}
+		if e := g.Create(&db.AnousithShipment{AccountID: a, OrderID: o.ID, Merchant: o.CarrierMerchant, Tracking: o.DeliveryTracking, CarrierStatus: "COMPLETED", CompletionDirection: completionDirection("COMPLETED", "delivered")}).Error; e != nil {
 			t.Fatal(e)
 		}
 		return o
 	}
 	o1, o2, foreign := fixture(a), fixture(a), fixture(b)
 	in := CODRemittanceInput{Provider: "Anousith Express", Reference: "BILL-1", BankReference: "BANK-1", TransferDate: time.Now().In(time.FixedZone("ICT", 7*3600)).Format(time.DateOnly), NetLAK: 140000, Confirmed: true, Items: []CODRemittanceItem{{OrderID: o1.ID, GrossLAK: 60000, FreightLAK: 5000, FeeLAK: 5000}, {OrderID: o2.ID, GrossLAK: 100000, FreightLAK: 5000, FeeLAK: 5000}}}
+	// Unknown legacy completion cannot be allocated to customer revenue.
+	if e = g.Model(&db.AnousithShipment{}).Where("account_id=? AND order_id=?", a, o1.ID).Update("completion_direction", nil).Error; e != nil {
+		t.Fatal(e)
+	}
+	if _, e = u.RecordCODRemittance(ctx, a, "owner", in); !errors.Is(e, ErrRemittanceConflict) {
+		t.Fatal("unknown completion accepted", e)
+	}
+	var blocked int64
+	if e = g.Model(&db.CODRemittanceBatch{}).Where("account_id=?", a).Count(&blocked).Error; e != nil || blocked != 0 {
+		t.Fatal("partial batch written", e)
+	}
+	if e = g.Model(&db.AnousithShipment{}).Where("account_id=? AND order_id=?", a, o1.ID).Update("completion_direction", 1).Error; e != nil {
+		t.Fatal(e)
+	}
+	if _, e = u.RecordCODRemittance(ctx, a, "owner", in); !errors.Is(e, ErrRemittanceConflict) {
+		t.Fatal("backward completion accepted", e)
+	}
+	if e = g.Model(&db.AnousithShipment{}).Where("account_id=? AND order_id=?", a, o1.ID).Update("completion_direction", 0).Error; e != nil {
+		t.Fatal(e)
+	}
 	batch, e := u.RecordCODRemittance(ctx, a, "owner", in)
 	if e != nil || len(batch.Lines) != 2 || batch.GrossLAK != 160000 || batch.NetLAK != 140000 {
 		t.Fatal("batch", e)
