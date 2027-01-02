@@ -53,6 +53,7 @@ interface ChatMessage {
   id: string
   inbound?:boolean
   seq_id?:number
+  review_seq?:number
   mid?:string
   provider_mid?:string
   sender_id: string
@@ -1510,7 +1511,11 @@ const mergeMessages = (items: ChatMessage[]) => {
     const key=messageKey(item),prior=byKey.get(key)
     // An SSE echo can arrive before or after the durable history record.
     // Never erase a persisted sequence with an unpersisted event.
-    byKey.set(key,{...prior,...item,id:key,seq_id:mergeChatSeq(prior?.seq_id,item.seq_id)})
+    // Read cursors keep the earliest durable sequence of a replay.
+    // Order review separately retains the latest observed durable sequence,
+    // so legacy duplicate rows cannot make a valid draft impossible to confirm.
+    const reviewSeq=Math.max(prior?.review_seq||prior?.seq_id||0,item.seq_id||0)
+    byKey.set(key,{...prior,...item,id:key,seq_id:mergeChatSeq(prior?.seq_id,item.seq_id),review_seq:reviewSeq||undefined})
   }
   const next: Record<string, ChatMessage[]> = {}
   for (const item of byKey.values()) if(item.page_id&&item.sender_id)(next[conversationKey(item.page_id,item.sender_id)] ||= []).push(item)

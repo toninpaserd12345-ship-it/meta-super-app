@@ -822,6 +822,35 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 				isSystem = true
 			}
 
+			// Persist actual inbound messages before the core webhook claim.
+			// If the chat DB is temporarily down, do not consume the MID or
+			// trigger auto-replies; Meta can safely retry. The stable chat row
+			// also ensures the Web receives its durable sequence immediately.
+			durableInbound := false
+			if !isSystem && !message.Message.IsEcho && message.Timestamp > 0 && message.Message.MID != "" && g.chatStream != nil {
+				msgType, msgContent := "text", message.Message.Text
+				if len(message.Message.Attachments) > 0 {
+					msgType = message.Message.Attachments[0].Type
+					msgContent = message.Message.Attachments[0].Payload.URL
+				}
+				if msgContent != "" {
+					senderName, senderPic := g.GetProfile(ctx, entry.ID, customerID, page.AccessToken)
+					incoming := usecase.ChatEvent{AccountID: accountID, PageID: entry.ID, SenderID: customerID, SenderName: senderName, SenderPic: senderPic, Inbound: true, MID: message.Message.MID, Timestamp: fmt.Sprintf("%d", message.Timestamp), Platform: "facebook", Type: msgType, Message: msgContent}
+					supported, _, err := g.chatStream.PersistInboundOnce(ctx, incoming)
+					if err != nil {
+						g.mu.Lock()
+						delete(g.recentEvents, key)
+						g.mu.Unlock()
+						return fmt.Errorf("%w: inbound chat persistence failed", domain.ErrMetaWebhookRetry)
+					}
+					// A durable duplicate may still need the core MID claim:
+					// a prior attempt could have persisted chat then failed
+					// before claiming automation. The core claim below is
+					// independent and prevents replaying a reply flow.
+					durableInbound = supported
+				}
+			}
+
 			// 1. Deduplicate incoming messages by Meta Message ID (MID)
 			if message.Message.MID != "" {
 				midKey := "mid:" + entry.ID + ":" + message.Message.MID
@@ -928,7 +957,7 @@ func (g *GraphConnector) ReceiveWebhook(ctx context.Context, body []byte, signat
 				}
 			}
 
-			if g.chatStream != nil {
+			if g.chatStream != nil && !durableInbound {
 				msgType := "text"
 				msgContent := message.Message.Text
 				if len(message.Message.Attachments) > 0 {

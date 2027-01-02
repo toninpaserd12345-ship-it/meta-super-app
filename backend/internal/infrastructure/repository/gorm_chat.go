@@ -44,7 +44,7 @@ func (r *GormChat) SaveMessage(ctx context.Context, msg usecase.ChatEvent) error
 // Stable primary key makes provider retries atomic in the chat DB. Check
 // existing legacy rows first so migrating does not duplicate old messages.
 func (r *GormChat) SaveInboundOnce(ctx context.Context, msg usecase.ChatEvent) (usecase.ChatEvent, bool, error) {
-	if !msg.Inbound || msg.Platform != "whatsapp" || msg.AccountID == "" || msg.PageID == "" || msg.SenderID == "" || msg.MID == "" {
+	if !msg.Inbound || (msg.Platform != "whatsapp" && msg.Platform != "facebook" && msg.Platform != "instagram") || msg.AccountID == "" || msg.PageID == "" || msg.SenderID == "" || msg.MID == "" {
 		return msg, false, errors.New("invalid inbound provider scope")
 	}
 	g := r.db.WithContext(ctx)

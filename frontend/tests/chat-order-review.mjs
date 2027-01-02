@@ -32,3 +32,8 @@ const delayedPersisted=m('late-old','change',{timestamp:String(now-3*3600000),se
 assert.equal(newChatOrderMessages(seqReview,'scope-A',[oldPersisted,persisted,delayedPersisted]).length,1)
 assert.equal(reviewedInboundSequence(seqReview,'scope-A',[oldPersisted,persisted,delayedPersisted]),9)
 console.log('PASS durable sequence watermark follows reviewed echoes only and detects late persisted messages')
+
+const replayed={...persisted,review_seq:12}
+assert.equal(reviewedInboundSequence(seqReview,'scope-A',[oldPersisted,replayed]),12)
+assert.equal(newChatOrderMessages(seqReview,'scope-A',[oldPersisted,replayed]).length,0)
+console.log('PASS legacy API duplicate receipts retain newest review sequence without changing read cursor')
