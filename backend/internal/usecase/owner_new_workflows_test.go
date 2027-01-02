@@ -43,8 +43,25 @@ func TestOwnerCapitalAndChannelFunnelDB(t *testing.T) {
 	order.CODAmount = 100
 	order.CODRecordedGrossLAK = 60
 	order.FulfillmentStatus = "delivered"
+	order.CarrierSyncState = "synced"
+	order.CarrierTrackingStatus = "COMPLETED"
+	order.CarrierMerchant = "123"
+	order.CarrierParcelID = "fixture"
+	order.DeliveryTracking = "8260000000215"
 	order.CreatedAt = now
-	insertOwnerFixtures(t, g, &warehouse, &product, &stock, &cost, &purchase, &order)
+	insertOwnerFixtures(t, g, &warehouse, &product, &stock, &cost, &purchase, &order, &db.AnousithShipment{AccountID: a, OrderID: order.ID, Tracking: order.DeliveryTracking, Merchant: order.CarrierMerchant, CarrierStatus: "COMPLETED", CompletionDirection: completionDirection("COMPLETED", "delivered")})
+	legacy := testCarrierOrder(a)
+	legacy.WarehouseID = warehouse.ID
+	legacy.IsCOD = true
+	legacy.CODAmount = 120
+	legacy.FulfillmentStatus = "delivered"
+	legacy.CarrierSyncState = "synced"
+	legacy.CarrierTrackingStatus = "COMPLETED"
+	legacy.CarrierMerchant = "123"
+	legacy.CarrierParcelID = "legacy"
+	legacy.DeliveryTracking = "8260000000216"
+	legacy.CreatedAt = now
+	insertOwnerFixtures(t, g, &legacy, &db.AnousithShipment{AccountID: a, OrderID: legacy.ID, Tracking: legacy.DeliveryTracking, Merchant: legacy.CarrierMerchant, CarrierStatus: "COMPLETED"})
 	worker := &Orders{db: g, stream: NewChatStream(ownerFixtureChat{})}
 	from := now.AddDate(0, 0, -29).Format(time.DateOnly)
 	through := now.Format(time.DateOnly)
@@ -53,7 +70,7 @@ func TestOwnerCapitalAndChannelFunnelDB(t *testing.T) {
 	if e := loadOwnerCapital(ctx, worker, g, a, f, now, &capital); e != nil {
 		t.Fatal(e)
 	}
-	if capital.StockMinor != 300 || capital.KnownStockUnits != 3 || capital.SupplierOutstandingMinor != 130 || capital.SupplierOverdueMinor != 130 || capital.CODOutstandingLAK != 40 {
+	if capital.StockMinor != 300 || capital.KnownStockUnits != 3 || capital.SupplierOutstandingMinor != 130 || capital.SupplierOverdueMinor != 130 || capital.CODOutstandingLAK != 40 || capital.CODReviewLAK != 120 {
 		t.Fatalf("capital mismatch: %+v", capital)
 	}
 	funnel, e := worker.channelFunnel(ctx, a, f, now)

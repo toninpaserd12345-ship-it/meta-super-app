@@ -79,6 +79,9 @@ func (u *Orders) channelFunnel(ctx context.Context, account string, f OwnerOverv
 	if len(orders) > 10000 {
 		return nil, ErrOwnerOverviewRange
 	}
+	if err := attachCarrierFollowups(u.db.WithContext(ctx), account, orders, now); err != nil {
+		return nil, err
+	}
 	converted := map[FunnelContact]bool{}
 	ids := []string{}
 	for _, o := range orders {
@@ -111,7 +114,7 @@ func (u *Orders) channelFunnel(ctx context.Context, account string, f OwnerOverv
 			r.ConvertedConversations++
 			converted[k] = true
 		}
-		if o.FulfillmentStatus != "delivered" || o.PaymentStatus == "refunded" {
+		if carrierReportFulfillment(o) != "delivered" || o.PaymentStatus == "refunded" || o.CODMerchantAdvanceLAK > 0 {
 			continue
 		}
 		r.Delivered++

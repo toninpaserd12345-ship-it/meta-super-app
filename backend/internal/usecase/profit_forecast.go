@@ -46,7 +46,9 @@ func (f *ProfitForecast) add(o db.OrderModel, inspected map[string]statementInsp
 		return v
 	}
 	f.Orders++
-	if o.FulfillmentStatus != "returned" && o.PaymentStatus != "refunded" {
+	if o.FulfillmentStatus == "review" {
+		f.Missing["carrier_completion_review"]++
+	} else if o.FulfillmentStatus != "returned" && o.PaymentStatus != "refunded" {
 		f.Gross += amount(o.TotalAmount)
 	}
 	if !o.CostKnown {

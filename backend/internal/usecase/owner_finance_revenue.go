@@ -15,6 +15,7 @@ type FinanceRevenueSource struct {
 	DeliveredGrossMinor  int64  `json:"deliveredGrossMinor"`
 	ShippedEstimateMinor int64  `json:"shippedEstimateMinor"`
 	ReturnedGrossMinor   int64  `json:"returnedGrossMinor"`
+	ReviewGrossMinor     int64  `json:"reviewGrossMinor"`
 	DeliveredOrders      int    `json:"deliveredOrders"`
 	ShippedOrders        int    `json:"shippedOrders"`
 	ReturnedOrders       int    `json:"returnedOrders"`
@@ -29,6 +30,7 @@ type OwnerFinanceRevenue struct {
 	DeliveredGrossMinor  int64                  `json:"deliveredGrossMinor"`
 	ShippedEstimateMinor int64                  `json:"shippedEstimateMinor"`
 	ReturnedGrossMinor   int64                  `json:"returnedGrossMinor"`
+	ReviewGrossMinor     int64                  `json:"reviewGrossMinor"`
 	DeliveredOrders      int                    `json:"deliveredOrders"`
 	ShippedOrders        int                    `json:"shippedOrders"`
 	ReturnedOrders       int                    `json:"returnedOrders"`
@@ -67,8 +69,12 @@ func loadOwnerFinanceRevenue(tx *gorm.DB, account, currency string, orders []db.
 			continue
 		}
 		r := rows[financeRevenueSource(o.Origin, o.DeliveryCourier)]
+		status := carrierReportFulfillment(o)
 		switch {
-		case o.FulfillmentStatus == "returned":
+		case status == "review":
+			r.ReviewGrossMinor += amount
+			out.ReviewGrossMinor += amount
+		case status == "returned":
 			r.ReturnedGrossMinor += amount
 			r.ReturnedOrders++
 			out.ReturnedGrossMinor += amount
@@ -76,7 +82,7 @@ func loadOwnerFinanceRevenue(tx *gorm.DB, account, currency string, orders []db.
 		case o.PaymentStatus == "refunded":
 			// A refund without a physical return is cash evidence, not a returned parcel.
 			continue
-		case o.FulfillmentStatus == "delivered":
+		case status == "delivered":
 			r.DeliveredGrossMinor += amount
 			r.DeliveredOrders++
 			out.DeliveredGrossMinor += amount

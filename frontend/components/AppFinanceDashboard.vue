@@ -17,7 +17,7 @@ type Forecast={orders:number;gross:number;productCost:number;shipping:number;fee
 type CarrierFreight={knownParcels:number;allocatedParcels?:number;originKip:number;destinationKip:number;merchantKip:number;originShopKip?:number;codDeductedKip?:number;receiverSeparateKip:number;pendingAllocationKip:number;unknownOrders:number;redispatchKip?:number;redispatchShopKip?:number;redispatchPending?:number;redispatchKnown?:number;redispatchAllocatedKip?:number}
 type Profit={inventoryLoss?:{cost:number;units:number;movements:number;unknown:number};carrierFreight?:CarrierFreight;collected?:ActualProfit;forecast?:Forecast;filter:{from:string;through:string;currency:string};operatingContribution:number|null;savedSpend:number|null;cohort:Record<string,number>;cash:Record<string,number>;missing:Record<string,number>}
 type Source={source:string;deliveredGrossMinor:number;shippedEstimateMinor:number;returnedGrossMinor:number;receiptMinor:number;codNetLak:number;refundMinor:number}
-type Revenue={sources:Source[];deliveredGrossMinor:number;shippedEstimateMinor:number;returnedGrossMinor:number;deliveredOrders:number;shippedOrders:number;returnedOrders:number}
+type Revenue={sources:Source[];reviewGrossMinor?:number;deliveredGrossMinor:number;shippedEstimateMinor:number;returnedGrossMinor:number;deliveredOrders:number;shippedOrders:number;returnedOrders:number}
 type Owner={financeRevenue?:Revenue;filter:{from:string;through:string;currency:string};cod:{remainingLak:number;legacyOrders:number;legacyGrossLak?:number;expectedOpenLak:number;expectedOpenOrders:number};capital:{codOutstandingLak:number;advanceOutstandingLak:number};queues:Record<string,{count:number}>;carrierFollowups?:{days3:number;days5:number;days7:number;returning:number;awaitingBranch?:number;needsReview?:number}}
 type CarrierTiming={provider:string;averageDeliveryDays?:number;deliveryTimesKnown:number}
 const timing=shallowRef<CarrierTiming>()
@@ -78,7 +78,7 @@ const forecast=computed(()=>profit.value?.forecast)
 const actualTotal=computed(()=>actual.value?actual.value.gross-actual.value.refunds:null)
 const actualMissing=computed(()=>Object.values(actual.value?.missing||{}).reduce((sum,n)=>sum+n,0))
 const forecastMissing=computed(()=>Object.values(forecast.value?.missing||{}).reduce((sum,n)=>sum+n,0))
-const forecastBeforeAds=computed(()=>forecast.value&&profit.value&&valid(profit.value.cash.overhead)?forecast.value.gross-forecast.value.productCost-forecast.value.shipping-forecast.value.fees-forecast.value.returnFreight-(forecast.value.redispatchFreight||0)-forecast.value.packaging-profit.value.cash.overhead-(profit.value.cash.advanceCostAllocated||0)-(profit.value.inventoryLoss?.cost||0):null)
+const forecastBeforeAds=computed(()=>forecast.value&&profit.value&&!forecast.value.missing?.['carrier_completion_review']&&valid(profit.value.cash.overhead)?forecast.value.gross-forecast.value.productCost-forecast.value.shipping-forecast.value.fees-forecast.value.returnFreight-(forecast.value.redispatchFreight||0)-forecast.value.packaging-profit.value.cash.overhead-(profit.value.cash.advanceCostAllocated||0)-(profit.value.inventoryLoss?.cost||0):null)
 const forecastNet=computed(()=>forecastBeforeAds.value!==null&&currency.value==='LAK'&&adEstimate.value!==null?forecastBeforeAds.value-adEstimate.value:null)
 const actualNetReference=computed(()=>{
  const a=actual.value
@@ -179,6 +179,7 @@ const link=(path:string)=>({path,query:period.value||{}})
     <dl class="statement-lines">
      <dt>{{tr('ມອບສິນຄ້າແລ້ວ','ส่งมอบสินค้าแล้ว','Fulfilled order value')}}</dt><dd>{{money(revenue?.deliveredGrossMinor)}}</dd>
      <dt>{{tr('ສົ່ງແລ້ວ ລໍຮັບ','ส่งแล้วรอรับ','Sent, not delivered')}}</dt><dd>{{money(revenue?.shippedEstimateMinor)}}</dd>
+     <template v-if="(revenue?.reviewGrossMinor??0)>0"><dt>{{tr('ມູນຄ່າລໍກວດ','มูลค่ารอตรวจสอบ','Value under review')}}</dt><dd>{{money(revenue?.reviewGrossMinor)}}</dd></template>
      <dt>{{tr('ມູນຄ່າເຄື່ອງຕີກັບ','มูลค่าตีกลับ','Returned sale value')}}</dt><dd>{{money(revenue?.returnedGrossMinor)}}</dd>
     </dl>
     <h4>{{tr('ຫັກຕົ້ນທຶນຄາດຄະເນ','หักต้นทุนประมาณการ','Estimated costs')}}</h4>

@@ -94,6 +94,7 @@ type OwnerCapital struct {
 	NextDueDate              *string   `json:"nextDueDate,omitempty"`
 	AdvanceOutstandingLAK    int64     `json:"advanceOutstandingLak"`
 	CODOutstandingLAK        int64     `json:"codOutstandingLak"`
+	CODReviewLAK             int64     `json:"codReviewLak"`
 	UnreadLeadAlerts         int64     `json:"unreadLeadAlerts"`
 	OpenOlderThan3Days       int64     `json:"openOlderThan3Days"`
 	OpenOlderCutoff          time.Time `json:"openOlderCutoff"`
@@ -180,6 +181,9 @@ func (u *Orders) OwnerOverview(ctx context.Context, account string, f OwnerOverv
 		}
 		if len(orders) > 10000 {
 			return ErrOwnerOverviewRange
+		}
+		if err := attachCarrierFollowups(tx, account, orders, now); err != nil {
+			return err
 		}
 		var codIDs, returnIDs []string
 		for _, o := range orders {
@@ -281,6 +285,30 @@ func isExternalCarrierHistory(o db.OrderModel) bool {
 	return o.Origin == "carrier_import" || o.ExternalImportedAt != nil
 }
 
+// Terminal outcomes for integrated shipments require the same linked evidence as the registry.
+func carrierReportFulfillment(o db.OrderModel) string {
+	if o.DeliveryCourier == "Anousith Express" {
+		switch o.FulfillmentStatus {
+		case "delivered":
+			if o.CarrierRegistryState != "delivered" {
+				return "review"
+			}
+		case "returned":
+			if o.CarrierRegistryState != "returning" {
+				return "review"
+			}
+		}
+	}
+	return o.FulfillmentStatus
+}
+
+// Trusted aliases only. This mirrors classifyCarrierRegistry's delivered condition
+// for workspace-wide SQL outside the selected-date cohort.
+func verifiedDeliveredSQL(alias string) string {
+	prefix := alias + "."
+	return "(COALESCE(" + prefix + "delivery_courier,'')<>'Anousith Express' OR (" + prefix + "carrier_sync_state='synced' AND " + prefix + "carrier_tracking_status='COMPLETED' AND " + prefix + "delivery_tracking ~ '^[0-9]{8,30}$' AND COALESCE(" + prefix + "carrier_merchant,'')<>'' AND COALESCE(" + prefix + "carrier_parcel_id,'')<>'' AND EXISTS (SELECT 1 FROM anousith_shipments s WHERE s.account_id=" + prefix + "account_id AND s.order_id=" + prefix + "id AND s.merchant=" + prefix + "carrier_merchant AND s.tracking=" + prefix + "delivery_tracking AND s.carrier_status='COMPLETED' AND s.completion_direction=0)))"
+}
+
 func summarizeOwnerCohort(out *OwnerOverview, orders []db.OrderModel, cod map[string]ownerRemittance, returned map[string]bool) map[string]bool {
 	verifiedAds := map[string]bool{}
 	scale := float64(monetaryScale(out.Filter.Currency))
@@ -294,7 +322,10 @@ func summarizeOwnerCohort(out *OwnerOverview, orders []db.OrderModel, cod map[st
 			out.COD.VerifiedGrossLAK += evidence.Gross
 			out.COD.VerifiedNetLAK += evidence.Net
 		}
-		switch o.FulfillmentStatus {
+		status := carrierReportFulfillment(o)
+		switch status {
+		case "review":
+			addOwnerQueue(out, "carrier", o)
 		case "cancelled":
 			out.Cohort.Cancelled++
 			continue
@@ -328,7 +359,7 @@ func summarizeOwnerCohort(out *OwnerOverview, orders []db.OrderModel, cod map[st
 			}
 		}
 		reversed := o.FulfillmentStatus == "returned" || o.PaymentStatus == "refunded" || o.CODMerchantAdvanceLAK > 0
-		if !reversed {
+		if !reversed && status != "review" {
 			out.Cohort.NetSalesMinor += int64(math.Round(o.TotalAmount * scale))
 		}
 		out.Cohort.CostEligibleOrders++
@@ -340,7 +371,7 @@ func summarizeOwnerCohort(out *OwnerOverview, orders []db.OrderModel, cod map[st
 			out.Cohort.VerifiedAdsOrders++
 			verifiedAds[o.AdAccount+"\x00"+o.VerifiedAd] = true
 		}
-		if !o.IsCOD || o.Currency != "LAK" || reversed {
+		if !o.IsCOD || o.Currency != "LAK" || reversed || status == "review" {
 			continue
 		}
 		remaining := max(0, int64(math.Round(o.CODAmount))-evidence.Gross)
@@ -461,7 +492,7 @@ func loadOwnerStock(tx *gorm.DB, account string, now time.Time, out *OwnerOvervi
 	}
 	if err := tx.Table("order_item_models i").Joins("JOIN order_models o ON o.id = i.order_id").
 		Where("o.account_id = ? AND o.currency = ? AND o.created_at >= ? AND o.created_at < ? AND o.fulfillment_status = ? AND o.payment_status <> ? AND COALESCE(o.origin,'')<>'carrier_import' AND o.external_imported_at IS NULL AND COALESCE(o.cod_merchant_advance_lak,0)=0 AND i.product_id IN ?",
-			account, out.Filter.Currency, today.AddDate(0, 0, -28), today, "delivered", "refunded", productIDs).
+			account, out.Filter.Currency, today.AddDate(0, 0, -28), today, "delivered", "refunded", productIDs).Where(verifiedDeliveredSQL("o")).
 		Select("i.product_id, o.warehouse_id, SUM(i.quantity) AS units, COUNT(DISTINCT date(o.created_at AT TIME ZONE 'Asia/Vientiane')) AS days").
 		Group("i.product_id, o.warehouse_id").Scan(&demand).Error; err != nil {
 		return err
@@ -514,7 +545,13 @@ func loadOwnerCapital(ctx context.Context, worker *Orders, tx *gorm.DB, account 
 	if f.Warehouse != "" {
 		cod = cod.Where("warehouse_id=?", f.Warehouse)
 	}
-	if err = cod.Select("CAST(COALESCE(SUM(GREATEST(0,cod_amount-COALESCE(cod_recorded_gross_lak,0))),0) AS BIGINT)").Scan(&out.CODOutstandingLAK).Error; err != nil {
+	amountSQL := "CAST(COALESCE(SUM(GREATEST(0,cod_amount-COALESCE(cod_recorded_gross_lak,0))),0) AS BIGINT)"
+	confirmed := verifiedDeliveredSQL("order_models")
+	if err = cod.Session(&gorm.Session{}).Where(confirmed).Select(amountSQL).Scan(&out.CODOutstandingLAK).Error; err != nil {
+		return err
+	}
+	// Missing direction is a review balance, not money confirmed owed.
+	if err = cod.Session(&gorm.Session{}).Where("NOT COALESCE(" + confirmed + ",false)").Select(amountSQL).Scan(&out.CODReviewLAK).Error; err != nil {
 		return err
 	}
 	advance := tx.Model(&db.CODAdvance{}).Where("cod_advances.account_id=?", account)

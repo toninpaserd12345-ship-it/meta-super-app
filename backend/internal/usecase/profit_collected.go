@@ -32,7 +32,7 @@ type CollectedProfit struct {
 // current workspace/merchant, exact tracking/parcel, actual forward completion,
 // COD amount and consolidated statement before treating it as collected.
 func verifiedCollectedCOD(o db.OrderModel, p carrier.MerchantParcel) (gross, net int64, ok bool) {
-	if !o.IsCOD || o.Currency != "LAK" || o.CODMerchantAdvanceLAK > 0 || o.FulfillmentStatus != "delivered" ||
+	if !o.IsCOD || o.Currency != "LAK" || o.CODMerchantAdvanceLAK > 0 || (o.FulfillmentStatus != "delivered" && o.FulfillmentStatus != "review") ||
 		o.DeliveryCourier != "Anousith Express" || o.DeliveryTracking == "" || p.TrackingID != o.DeliveryTracking ||
 		(o.CarrierParcelID != "" && p.ID.String() != o.CarrierParcelID) || p.RequestedOnly || p.StatusOnly || p.InvalidMonetaryFields ||
 		p.ItemStatus != "COMPLETED" || p.IsBackward == nil || *p.IsBackward != 0 || p.IsCOD.String() != "1" ||

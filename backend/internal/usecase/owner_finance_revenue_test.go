@@ -26,12 +26,16 @@ func TestFinanceRevenueSourceReconciliationDB(t *testing.T) {
 		return o
 	}
 	ans := create(a, "manual", "Anousith Express", "delivered", 100000)
+	ans.CarrierRegistryState = "delivered"
 	ans.IsCOD = true
 	ans.CODAmount = 100000
 	other := create(a, "live_chat", "HAL Logistics", "shipping", 200000)
 	pos := create(a, "pos", "Store Pickup", "delivered", 150000)
 	pickup := create(a, "manual", "Store Pickup", "delivered", 80000)
 	ret := create(a, "manual", "Anousith Express", "returned", 110000)
+	ret.CarrierRegistryState = "returning"
+	review := create(a, "manual", "Anousith Express", "delivered", 120000)
+	review.CarrierRegistryState = "review"
 	stale := create(a, "manual", "HAL Logistics", "delivered", 50000)
 	ext := create(a, "carrier_import", "Anousith Express", "shipping", 900000)
 	foreign := create(b, "pos", "Store Pickup", "delivered", 999999)
@@ -47,11 +51,11 @@ func TestFinanceRevenueSourceReconciliationDB(t *testing.T) {
 	record(foreign, "receipt", 999999, day)
 	batch := db.CODRemittanceBatch{ID: uuid.NewString(), AccountID: a, Provider: "Anousith Express", Reference: "fixture", BankReference: "fixture", TransferredAt: day, GrossLAK: 60000, NetLAK: 55000}
 	insertOwnerFixtures(t, g, &batch, &db.CODRemittanceLine{BatchID: batch.ID, OrderID: ans.ID, AccountID: a, GrossLAK: 60000, NetLAK: 55000, FreightLAK: 5000})
-	got, e := loadOwnerFinanceRevenue(g, a, "LAK", []db.OrderModel{ans, other, pos, pickup, ret, ext}, map[string]ownerRemittance{ans.ID: {Gross: 60000, Net: 55000}}, start, end)
+	got, e := loadOwnerFinanceRevenue(g, a, "LAK", []db.OrderModel{ans, other, pos, pickup, ret, ext, review}, map[string]ownerRemittance{ans.ID: {Gross: 60000, Net: 55000}}, start, end)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if got.DeliveredGrossMinor != 330000 || got.ShippedEstimateMinor != 200000 || got.ReturnedGrossMinor != 110000 {
+	if got.DeliveredGrossMinor != 330000 || got.ShippedEstimateMinor != 200000 || got.ReturnedGrossMinor != 110000 || got.ReviewGrossMinor != 120000 {
 		t.Fatalf("wrong sale values %+v", got)
 	}
 	sources := map[string]FinanceRevenueSource{}

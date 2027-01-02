@@ -219,6 +219,9 @@ func loadStatementCohort(tx *gorm.DB, account string, orders []db.OrderModel, ou
 	if len(orders) == 0 {
 		return nil
 	}
+	if err := attachCarrierFollowups(tx, account, orders, time.Now()); err != nil {
+		return err
+	}
 	ids := make([]string, 0, len(orders))
 	for _, o := range orders {
 		ids = append(ids, o.ID)
@@ -291,6 +294,20 @@ func loadStatementCohort(tx *gorm.DB, account string, orders []db.OrderModel, ou
 			out.Collected.KnownOrderContribution -= cost
 			out.Forecast.RedispatchFreight += cost
 		}
+		if carrierReportFulfillment(o) == "review" {
+			// Report-only state: no order or money mutation. The exact current
+			// carrier receipt and independent cash/bank ledger remain available.
+			o.FulfillmentStatus = "review"
+			before := out.Collected.Missing["carrier_completion_review"]
+			out.addOrderWithCarrierFreight(o, cash[o.ID], bank, carrierEvidence[o.DeliveryTracking], len(children[o.ID]) > 0, recovered)
+			if out.Collected.Missing == nil {
+				out.Collected.Missing = map[string]int{}
+			}
+			if out.Collected.Missing["carrier_completion_review"] == before {
+				out.Collected.Missing["carrier_completion_review"]++
+			}
+			continue
+		}
 		out.addOrderWithCarrierFreight(o, cash[o.ID], bank, carrierEvidence[o.DeliveryTracking], len(children[o.ID]) > 0, recovered)
 	}
 	if out.CarrierFreight.RedispatchPending > 0 {
@@ -353,12 +370,14 @@ func (out *ProfitStatement) addCohortOrder(o db.OrderModel, cash attributionCash
 		}
 		flag("cancelled_with_activity")
 	}
-	if o.FulfillmentStatus != "delivered" && o.FulfillmentStatus != "returned" {
+	if o.FulfillmentStatus == "review" {
+		flag("carrier_completion_review")
+	} else if o.FulfillmentStatus != "delivered" && o.FulfillmentStatus != "returned" {
 		flag("fulfillment_open")
 	}
 	if o.CODMerchantAdvanceLAK > 0 {
 		flag("merchant_advance_pending_sale")
-	} else {
+	} else if o.FulfillmentStatus != "review" {
 		c.Sales += sales
 	}
 	if !o.CostKnown {

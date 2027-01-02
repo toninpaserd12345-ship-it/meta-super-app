@@ -617,7 +617,7 @@ function visibleFulfillment(o:Order){
 }
 const providerLocked=computed(()=>!!shipmentOrder.value&&supportsAutomaticShipping(shipmentOrder.value.deliveryCourier)&&(!!shipmentOrder.value.carrierSyncState||!!shipmentOrder.value.deliveryTracking))
 const canPrepare=(o:Order)=>!o.carrierSyncState && !o.deliveryTracking && supportsAutomaticShipping(o.deliveryCourier) && ['confirmed','pending'].includes(o.fulfillmentStatus)
-const needsCOD=(o:Order)=>o.carrierRegistryState!=='review' && o.isCod && !settled(o) && o.fulfillmentStatus==='delivered' && o.paymentStatus!=='refunded'
+const needsCOD=(o:Order)=>(!supportsAutomaticShipping(o.deliveryCourier)||o.carrierRegistryState==='delivered') && o.isCod && !settled(o) && o.fulfillmentStatus==='delivered' && o.paymentStatus!=='refunded'
 const preparing=ref<Order>()
 const editMode=ref<'tracking'|'payment'>('tracking')
 const prepareLabel=computed(()=>l({lo:'ກຽມຝາກ',th:'เตรียมส่ง',en:'Prepare'}))
@@ -707,15 +707,15 @@ function matchesOrderView(order:Order,tab:string):boolean {
     if(tab==='drafts' && (!canPrepare(order)||!order.shipmentDraft))return false
     if(tab==='checkingBill'&&!['submitting','ambiguous'].includes(order.carrierSyncState||''))return false
     if(tab==='billCreated'&&order.carrierSyncState!=='accepted')return false
-    if ((tab==='awaitingCOD'||orderPaymentFilter.value==='awaitingCOD') && (!order.isCod || settled(order) || order.fulfillmentStatus!=='delivered' || order.paymentStatus==='refunded'))return false
+    if ((tab==='awaitingCOD'||orderPaymentFilter.value==='awaitingCOD') && !needsCOD(order))return false
     if ((tab==='refunded'||orderPaymentFilter.value==='refunded') && order.paymentStatus!=='refunded')return false
-    if (['confirmed','pending','returned'].includes(tab) && order.fulfillmentStatus!==tab)return false
+    if (['confirmed','pending','returned'].includes(tab) && (order.fulfillmentStatus!==tab||tab==='returned'&&supportsAutomaticShipping(order.deliveryCourier)&&order.carrierRegistryState!=='returning'))return false
     if ((tab === 'prepaid'||orderPaymentFilter.value==='prepaid') && (order.isCod || order.paymentMethod?.toLowerCase().includes('cod'))) return false
     if ((tab === 'cod'||orderPaymentFilter.value==='cod') && (!order.isCod && !order.paymentMethod?.toLowerCase().includes('cod'))) return false
     if ((tab === 'unpaid'||orderPaymentFilter.value==='unpaid') && order.paymentStatus !== 'unpaid') return false
     if ((tab === 'paid'||orderPaymentFilter.value==='paid') && order.paymentStatus !== 'paid') return false
     if (tab === 'shipping' && order.fulfillmentStatus !== 'shipping') return false
-    if (tab === 'delivered' && order.fulfillmentStatus !== 'delivered') return false
+    if (tab === 'delivered' && (order.fulfillmentStatus !== 'delivered'||supportsAutomaticShipping(order.deliveryCourier)&&order.carrierRegistryState!=='delivered')) return false
     if (tab === 'cancelled' && order.fulfillmentStatus !== 'cancelled') return false
 
     // Warehouse filter

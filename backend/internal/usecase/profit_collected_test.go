@@ -87,3 +87,17 @@ func TestPendingReturnChargeIsNotSales(t *testing.T) {
 		t.Fatalf("known fee missing with partial evidence: %+v", b)
 	}
 }
+
+func TestReviewCompletionNeverFinalizesForecast(t *testing.T) {
+	o := db.OrderModel{FulfillmentStatus: "review", DeliveryCourier: "Anousith Express", Currency: "LAK", TotalAmount: 100000, CODAmount: 100000, IsCOD: true, CostKnown: true, ProductCost: 40000}
+	var f ProfitForecast
+	f.add(o, nil)
+	if f.Gross != 0 || f.ProductCost != 40000 || f.Missing["carrier_completion_review"] != 1 {
+		t.Fatalf("review forecast %+v", f)
+	}
+	out := ProfitStatement{Missing: map[string]int{}}
+	out.addCohortOrder(o, attributionCash{}, statementCOD{Gross: 100000, Net: 100000}, nil)
+	if out.Cohort.Finalized != 0 || out.Cohort.Sales != 0 || out.Cohort.CODGross != 100000 || out.Missing["carrier_completion_review"] != 1 {
+		t.Fatalf("review cohort %+v", out)
+	}
+}
