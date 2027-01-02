@@ -63,14 +63,35 @@ type requestedWhere struct {
 }
 
 type Location struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Code       string `json:"code,omitempty"`
-	Address    string `json:"address,omitempty"`
-	District   string `json:"district,omitempty"`
-	ProvinceID string `json:"provinceId,omitempty"`
-	Province   string `json:"province,omitempty"`
+	ID         string          `json:"id"`
+	Name       string          `json:"name"`
+	Code       string          `json:"code,omitempty"`
+	Address    string          `json:"address,omitempty"`
+	District   string          `json:"district,omitempty"`
+	ProvinceID string          `json:"provinceId,omitempty"`
+	Province   string          `json:"province,omitempty"`
+	Source     json.RawMessage `json:"source,omitempty"`
 }
+
+// PublicSnapshot drops duplicate raw fields from normal API responses, while the database keeps source evidence.
+func (d Directory) PublicSnapshot() Directory {
+	d.Branches = append([]Location(nil), d.Branches...)
+	d.Provinces = append([]Location(nil), d.Provinces...)
+	for i := range d.Branches {
+		d.Branches[i].Source = nil
+	}
+	for i := range d.Provinces {
+		d.Provinces[i].Source = nil
+	}
+	if d.Branches == nil {
+		d.Branches = []Location{}
+	}
+	if d.Provinces == nil {
+		d.Provinces = []Location{}
+	}
+	return d
+}
+
 type Directory struct {
 	FetchedAt  time.Time  `json:"fetchedAt"`
 	Categories []Category `json:"categories"`
@@ -126,6 +147,34 @@ func (c Client) locations(ctx context.Context, token string, branch bool) ([]Loc
 			if loc.ID == "" || len(loc.ID) > 100 || loc.Name == "" || seen[loc.ID] {
 				continue
 			}
+			// Preserve the verified public GraphQL shape (including nested provinceID).
+			// Only the requested public fields are stored, never arbitrary response fields.
+			fields := []string{"id_state", "provinceName", "provinceCode", "province_map_lat", "province_map_lng", "addressInfo", "section"}
+			if branch {
+				fields = []string{"id_branch", "branch_name", "branch_address", "branch_code", "mainBranches", "address_info", "provinceID", "districtName", "public"}
+			}
+			source := map[string]any{}
+			for _, key := range fields {
+				if v, ok := row[key]; ok {
+					source[key] = v
+				}
+			}
+			if branch {
+				if p, ok := source["provinceID"].(map[string]any); ok {
+					nested := map[string]any{}
+					for _, k := range []string{"id_state", "provinceName"} {
+						if value, exists := p[k]; exists {
+							nested[k] = value
+						}
+					}
+					source["provinceID"] = nested
+				}
+			}
+			raw, err := json.Marshal(source)
+			if err != nil {
+				return nil, err
+			}
+			loc.Source = raw
 			seen[loc.ID] = true
 			added++
 			result = append(result, loc)
@@ -152,6 +201,9 @@ func (c Client) Directory(ctx context.Context, token string) (Directory, error) 
 	d.Branches, e = c.locations(ctx, token, true)
 	if e != nil {
 		return Directory{}, e
+	}
+	if len(d.Branches) == 0 || len(d.Provinces) == 0 {
+		return Directory{}, Unavailable
 	}
 	names := map[string]string{}
 	for _, p := range d.Provinces {

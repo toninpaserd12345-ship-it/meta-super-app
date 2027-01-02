@@ -6,6 +6,7 @@ import {displayOrderNotice} from '~/utils/chat-order-notice'
 import {canSubmitComposer,createConversationSendQueue} from '~/utils/chat-composer'
 import {verifiedChatCatalog,explicitChatCode} from '~/utils/chat-catalog'
 import {businessDateKey,formatBusinessTime} from '~/utils/business-time'
+import {suggestChatOrder} from '~/utils/chat-order-suggestion'
 import {initialCheckoutVariant} from '~/utils/checkout-variant'
 import {checkoutErrorCode} from '~/utils/pos-recovery'
 import {clearRejectedManual} from '~/utils/manual-order-recovery'
@@ -365,7 +366,7 @@ const extraItems=ref<CartLine[]>([])
 const userVariantKeys=new Set<string>()
 function useInitialVariant(line:{productId:string;color:string;size:string;quantity:number},key:string,warehouse=false){
  const p=products.value.find(p=>p.id===line.productId)
- if(userVariantKeys.has(key)||!p)return
+ if(userVariantKeys.has(key)||!p||(key==='primary'&&appliedChatSuggestion.value))return
  const result=initialCheckoutVariant(p,line.quantity,warehouse?(v)=>quickStock.available({...v,productId:line.productId}):undefined)
  line.color=result.color;line.size=result.size
 }
@@ -589,6 +590,10 @@ const joinsMessage = (a?:ChatMessage,b?:ChatMessage) => {
   const at=normalizeChatTime(a.timestamp),bt=normalizeChatTime(b.timestamp)
   return !!at&&!!bt&&bt>=at&&bt-at<=300000
 }
+const draftConsumed=ref<Record<string,number>>({})
+const chatOrderSuggestion=computed(()=>activeSender.value&&verifiedProducts.value?suggestChatOrder(activeChatMessages.value,verifiedProducts.value,Date.now(),draftConsumed.value[activeSender.value]||0,leads.value[activeSender.value]?.sourceType==="ad"?leads.value[activeSender.value]?.productId||"":""):null)
+const appliedChatSuggestion=ref<ReturnType<typeof suggestChatOrder>>(null)
+const chatDraftBranch=ref('')
 const messageGroups = computed(()=>activeChatMessages.value.map((msg,i,list)=>({msg,joinsPrevious:joinsMessage(list[i-1],msg),joinsNext:joinsMessage(msg,list[i+1])})))
 
 
@@ -893,13 +898,14 @@ async function inviteCustomer(send:boolean){
 }
 watch(()=>[quickOrderForm.warehouseId,quickOrderForm.productId,extraItems.value.length],()=>{invitation.value=''})
 watch(activeSender, () => { shippingOrder.value=undefined; quickOrderDialog.value = false; pancakeDrawerOpen.value=false })
-watch(()=>activeAccount.value?.id,()=>{linkedOrder.value=undefined;shippingOrder.value=undefined;quickOrderDialog.value=false;leads.value={};conversations.value={};activeSender.value=null;inboxPhase.value='loading';inboxProblem.value=false;conversationLimit.value=60;historyRefreshAt=0;historyTask=undefined;evtSource.value?.close();if(import.meta.client){connectLiveChat();void fetchHistoryAndLeads()}})
+watch(()=>activeAccount.value?.id,()=>{draftConsumed.value={};appliedChatSuggestion.value=null;chatDraftBranch.value='';linkedOrder.value=undefined;shippingOrder.value=undefined;quickOrderDialog.value=false;leads.value={};conversations.value={};activeSender.value=null;inboxPhase.value='loading';inboxProblem.value=false;conversationLimit.value=60;historyRefreshAt=0;historyTask=undefined;evtSource.value?.close();if(import.meta.client){connectLiveChat();void fetchHistoryAndLeads()}})
 watch(quickOrderDialog, async (open, _, cleanup) => {
   if (!open || !activeSender.value || pendingQuickOrder.value) return
   if(resumeRejectedQuick.value){quickStep.value=1;return}
   let stale = false
   cleanup(() => { stale = true })
   const lead = leads.value[activeSender.value]
+  const suggestion=chatOrderSuggestion.value;appliedChatSuggestion.value=suggestion;chatDraftBranch.value=suggestion?.branch||''
   orderError.value=''
   quickStep.value=1
   sendConfirmation.value=true
@@ -909,14 +915,24 @@ watch(quickOrderDialog, async (open, _, cleanup) => {
   extraItems.value=[];userVariantKeys.clear()
   loadError.value = ''
   rememberDestination.value=true
-  preferredDestinationName.value=lead?.defaultAnousithBranchName||''
-  Object.assign(quickOrderForm, { branchId:lead?.defaultAnousithBranchId||'',carrierCategoryId:'46',productId:'', quantity:1, notes:'', warehouseId:'',deliveryCourier:warehouses.value.find((w:Warehouse)=>w.isDefault)?.defaultCourier|| (lead?.defaultAnousithBranchId?'Anousith Express':''),deliveryTracking:'', shippingFee:0 })
+  preferredDestinationName.value=suggestion?.branch||suggestion?.branchUncertain?'':lead?.defaultAnousithBranchName||''
+  Object.assign(quickOrderForm, { branchId:suggestion?.branch||suggestion?.branchUncertain?'':lead?.defaultAnousithBranchId||'',carrierCategoryId:'46',productId:'', quantity:1, notes:'', warehouseId:'',deliveryCourier:warehouses.value.find((w:Warehouse)=>w.isDefault)?.defaultCourier|| (lead?.defaultAnousithBranchId?'Anousith Express':''),deliveryTracking:'', shippingFee:0 })
   Object.assign(recipient, { name:lead?.name || conversations.value[activeSender.value]?.find(m=>m.platform!=='system' && m.sender_name)?.sender_name || '', phone:lead?.phone || whatsappPhone(activeSenderSummary.value?.platform,activeSenderSummary.value?.senderId), address:lead?.address || '', method:'cod' })
+  if(suggestion){
+    if(suggestion.name||suggestion.nameUncertain)recipient.name=suggestion.name
+    if(suggestion.phone||suggestion.phoneUncertain)recipient.phone=suggestion.phone
+    if(suggestion.address)recipient.address=suggestion.address
+    if(suggestion.branch||suggestion.branchUncertain)quickOrderForm.deliveryCourier='Anousith Express'
+    quickOrderForm.productId=suggestion.productId;quickOrderForm.quantity=suggestion.quantity
+    await nextTick();if(stale)return
+    quickOrderForm.color=suggestion.color;quickOrderForm.size=suggestion.size
+    userVariantKeys.add('primary')
+  }
   if (lead?.id && lead.sourceType === 'ad') {
     const result = await $fetch<{productId:string}>('/api/proxy/api/v1/orders/bound/' + encodeURIComponent(lead.id)).catch(() => null)
     if (!stale && result) {
       boundId.value = result.productId
-      if (!quickOrderForm.productId) quickOrderForm.productId = result.productId
+      if (!quickOrderForm.productId&&!suggestion?.productUncertain) quickOrderForm.productId = result.productId
     }
   }
 })
@@ -950,6 +966,7 @@ const quickDeliveryAddress=computed(()=>{
 })
 const quickCartIssue=computed(()=>{
   if(!quickOrderForm.productId)return l({lo:'ເລືອກສິນຄ້າກ່ອນ',th:'เลือกสินค้าก่อน',en:'Choose a product.'})
+  if(appliedChatSuggestion.value&&cartItems.value.some(i=>i.product&&((cartColors(i.line.productId).length&&!i.line.color)||(cartSizes(i.line.productId).length&&!i.line.size))))return l({lo:'ກວດສີ ແລະໄຊສ໌ຈາກແຊັດ',th:'ตรวจสีและไซซ์จากแชต',en:'Review color and size from chat'})
   if(cartItems.value.some(i=>!i.product||!Number.isFinite(i.price)||i.price<=0||!Number.isInteger(i.line.quantity)||i.line.quantity<1))return l({lo:'ກວດສິນຄ້າ, ລາຄາ ແລະ ຈຳນວນທຸກລາຍການ',th:'ตรวจสินค้า ราคา และจำนวนทุกรายการ',en:'Check each product, price and quantity.'})
   if(cartItems.value.some(i=>(i.product?.currency||'LAK')!==(selectedOrderProduct.value?.currency||'LAK')))return l({lo:'ສິນຄ້າຕ້ອງໃຊ້ສະກຸນເງິນດຽວກັນ',th:'สินค้าต้องใช้สกุลเงินเดียวกัน',en:'All items must use the same currency.'})
   if(!quickOrderForm.reservationId&&!quickStock.loading.value&&!quickStock.failed.value&&quickWarehouse.value&&cartItems.value.some(i=>i.line.productId&&!quickStock.configured.value.includes(i.line.productId)))return l({lo:'ສິນຄ້ານີ້ຍັງບໍ່ນັບ Stock ໃນສາງ. ກວດນັບກ່ອນຂາຍ.',th:'สินค้านี้ยังไม่ได้นับสต็อกในคลัง ตรวจนับก่อนขาย',en:'Stock not counted in this warehouse. Count before selling.'})
@@ -1273,6 +1290,7 @@ const submitQuickOrder = async () => {
     }
     orderError.value=''
     quickOrderForm.reservationId='';quickOrderForm.reservationExpiresAt=''
+    if(request.payload.pageId&&key===activeSender.value)draftConsumed.value={...draftConsumed.value,[key]:Date.now()}
     linkedOrder.value=createdOrder;quickOrderDialog.value=false
     if(can('orders:update')&&supportsAutomaticShipping(createdOrder.deliveryCourier)&&!createdOrder.deliveryTracking&&!createdOrder.carrierSyncState){
       await nextTick();if(sameScope()&&key===activeSender.value)shippingOrder.value=createdOrder
@@ -1834,6 +1852,9 @@ const formatTime = (ts: string) => {
         <v-icon icon="mdi-check-circle-outline" size="17"/> {{ linkedOrder.orderNumber }} · {{ linkedOrder.fulfillmentStatus }} · {{ linkedOrder.totalAmount.toLocaleString() }} {{ linkedOrder.currency }}
         <span class="bill-link-label">{{l({lo:'ເບິ່ງບິນ',th:'ดูบิล',en:'View bill'})}}</span><v-icon icon="mdi-chevron-right" size="17"/>
       </NuxtLink>
+      <button v-if="canOrder&&chatOrderSuggestion&&!pendingQuickOrder&&quickRecoveryReady&&!submittingOrder" type="button" data-testid="chat-order-suggestion" class="linked-order chat-order-suggestion" @click="quickOrderDialog=true">
+        <v-icon icon="mdi-clipboard-text-outline" size="20"/><span><strong>{{l({lo:'ຮ່າງອໍເດີຈາກແຊັດ',th:'ร่างออเดอร์จากแชต',en:'Order draft from chat'})}}</strong><small>{{[chatOrderSuggestion.productName,chatOrderSuggestion.color,chatOrderSuggestion.size,chatOrderSuggestion.quantity?'× '+chatOrderSuggestion.quantity:''].filter(Boolean).join(' · ')||l({lo:'ຂໍ້ມູນຜູ້ຮັບ',th:'ข้อมูลผู้รับ',en:'Recipient details'})}}</small></span><span class="bill-link-label">{{l({lo:'ກວດ',th:'ตรวจสอบ',en:'Review'})}}</span><v-icon icon="mdi-chevron-right" size="18"/>
+      </button>
       <div v-if="statusNotice" class="status-notice-bar">
         <v-icon icon="mdi-check-circle" size="15"/>
         <span>{{ statusNotice }}</span>
@@ -2351,6 +2372,7 @@ const formatTime = (ts: string) => {
         </v-card-title>
         <v-card-text class="sale-fields"><fieldset :disabled="submittingOrder||!!pendingQuickOrder" class="quick-fields">
           <p class="step-progress" ref="quickStepTitle" tabindex="-1">{{quickStep}} / 2 · {{quickStep===1?l({lo:'ສິນຄ້າ',th:'สินค้า',en:'Products'}):l({lo:'ຂົນສົ່ງ & ຊຳລະ',th:'จัดส่งและชำระเงิน',en:'Delivery & payment'})}}</p>
+          <p v-if="appliedChatSuggestion" class="text-caption" data-testid="chat-draft-review">{{l({lo:'ດຶງຈາກແຊັດແລ້ວ · ກວດສິນຄ້າ ແລະຂໍ້ມູນກ່ອນຢືນຢັນ',th:'ดึงจากแชตแล้ว · ตรวจสินค้าและข้อมูลก่อนยืนยัน',en:'Filled from chat · review items and details before confirming'})}}</p>
           <section v-show="quickStep===1" data-testid="quick-order-products">
           <h3>{{l({lo:'ລາຍການຂາຍ',th:'รายการขาย',en:'Order items'})}}</h3>
           <label>{{l({lo:'ສາງຕັດ Stock',th:'คลังตัดสต็อก',en:'Stock location'})}}<select v-model="quickOrderForm.warehouseId"><option value="">{{l({lo:'ສາງຫຼັກ',th:'คลังหลัก',en:'Default warehouse'})}}</option><option v-for="w in warehouses" :key="w.id" :value="w.id">{{w.name}}</option></select></label>
@@ -2403,7 +2425,7 @@ const formatTime = (ts: string) => {
           <template v-if="quickOrderForm.deliveryCourier==='Anousith Express'">
             <AnousithPicker compact origin v-model:branch="quickOrderForm.shippingOriginBranchId" :saved="quickOriginName"/>
             <label v-if="can('settings:update')&&quickOrderForm.shippingOriginBranchId" class="remember-destination"><input type="checkbox" v-model="quickOrderForm.rememberOrigin"> {{l({lo:'ຈື່ສາຂາຕົ້ນທາງຂອງສາງນີ້',th:'จำสาขาต้นทางของคลังนี้',en:'Remember origin for this warehouse'})}}</label>
-            <AnousithPicker compact ref="quickOrderPicker" v-model:branch="quickOrderForm.branchId" v-model:category="quickOrderForm.carrierCategoryId" :saved="preferredDestinationName"/>
+            <AnousithPicker compact ref="quickOrderPicker" :suggested="chatDraftBranch" v-model:branch="quickOrderForm.branchId" v-model:category="quickOrderForm.carrierCategoryId" :saved="preferredDestinationName"/>
             <label v-if="quickOrderForm.branchId" class="remember-destination"><input type="checkbox" v-model="rememberDestination"> {{l({lo:'ຈື່ສາຂານີ້ໄວ້ສຳລັບລູກຄ້າ',th:'จำสาขานี้สำหรับลูกค้า',en:'Remember this customer’s branch'})}}</label>
           </template>
           <label v-else-if="quickOrderForm.deliveryCourier!=='Store Pickup'">{{l({lo:'ທີ່ຢູ່',th:'ที่อยู่',en:'Delivery address'})}}<textarea v-model.trim="recipient.address" rows="2"/></label>
@@ -4341,6 +4363,7 @@ const formatTime = (ts: string) => {
 }
 .chat-main .message-bubble .bubble-content.bubble-media{padding:0;background:transparent;border:0}.chat-media-wrapper .message-image{max-width:min(280px,65vw);max-height:260px;width:auto;height:auto;object-fit:contain}.chat-media-wrapper .media-view-btn{width:44px;height:44px;display:grid;place-items:center}.quick-tap-chip{min-height:44px}.quick-tap-chip .chip-text{max-width:180px;overflow:hidden;text-overflow:ellipsis}
 .chat-main .message-bubble.system-event{align-self:center;align-items:center;max-width:94%;margin:8px 0;padding:0}.chat-main .message-bubble.system-event .bubble-content{color:var(--color-text-secondary);background:var(--color-surface-soft,#f2f4f7);border:1px solid var(--color-border-subtle,#dce2ea);font-size:12px;line-height:1.5;text-align:center;padding:5px 10px;border-radius:10px}.chat-main .message-bubble.system-event .bubble-time{display:none}
+.chat-order-suggestion{min-height:44px;flex:none;display:flex;align-items:center;text-align:left;gap:8px}.chat-order-suggestion>span:nth-child(2){flex:1;min-width:0}.chat-order-suggestion strong,.chat-order-suggestion small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chat-order-suggestion small{font-weight:400}
 </style>
 
 <style scoped>.quick-fields{border:0;padding:0;margin:0;min-width:0;display:contents}.inbox-filter-toggle {display:inline-flex;align-items:center;gap:5px;min-height:44px;min-width:44px;border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-text-secondary);border-radius:8px;padding:0 9px;cursor:pointer;font-size:13px}

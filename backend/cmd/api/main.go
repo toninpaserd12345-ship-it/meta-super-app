@@ -174,6 +174,18 @@ func main() {
 
 	anousithService := usecase.NewAnousith(db, cfg.JWTSecret, anousith.Client{})
 	if anousithService != nil {
+		// A small staggered worker keeps the persistent directory fresh without per-page carrier calls.
+		go func() {
+			ticker := time.NewTicker(15 * time.Minute)
+			defer ticker.Stop()
+			for range ticker.C {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+				if e := anousithService.ProcessDirectoryRefresh(ctx); e != nil {
+					slog.Warn("carrier directory refresh deferred")
+				}
+				cancel()
+			}
+		}()
 		go func() {
 			ticker := time.NewTicker(time.Minute)
 			defer ticker.Stop()

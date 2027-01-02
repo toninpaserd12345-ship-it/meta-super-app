@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import ts from 'typescript'
+const src=ts.transpile(readFileSync(new URL('../utils/chat-order-suggestion.ts',import.meta.url),'utf8'),{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022})
+const exports={};new Function('exports',src)(exports)
+const {suggestChatOrder,matchDraftBranch}=exports
+const now=Date.parse('2027-01-02T11:00:00Z')
+const m=(message,extra={})=>({id:'msg',platform:'facebook',type:'text',inbound:true,timestamp:String(now-1000),message,...extra})
+const products=[{id:'shirt',name:'ເສື້ອ',code:'SH001',colors:'ດຳ,ຂາວ',sizes:'S,M,L'},{id:'pants',name:'ໂສ້ງ',code:'P002',colors:'ດຳ',sizes:'M,L'}]
+const input=m('ເສື້ອ ສີດຳ M 2 ໂຕ\nຊື່: Tonxay\nເບີໂທ: 020 99294588\nສາຂາ ບ້ານໂຊກຄຳ')
+const d=suggestChatOrder([input],products,now)
+assert.equal(d.productId,'shirt');assert.equal(d.color,'ດຳ');assert.equal(d.size,'M');assert.equal(d.quantity,2);assert.equal(d.name,'Tonxay');assert.equal(d.phone,'02099294588');assert.equal(d.branch,'ບ້ານໂຊກຄຳ')
+assert.equal(suggestChatOrder([m('SH001 M L')],products,now).size,'')
+assert.equal(suggestChatOrder([m('SH001')],products,now).quantity,0)
+assert.equal(suggestChatOrder([m('SH001 P002')],products,now).productId,'')
+assert.equal(suggestChatOrder([m('ສີດຳ M 2 ໂຕ')],products,now,0,'shirt').productId,'shirt')
+assert.equal(suggestChatOrder([m('Hello')],products,now,0,'shirt'),null)
+assert.equal(suggestChatOrder([m('SH001?')],products,now),null)
+assert.equal(suggestChatOrder([m('SH001',{inbound:false})],products,now),null)
+assert.equal(suggestChatOrder([m('SH001',{timestamp:String(now-3*3600000)})],products,now),null)
+assert.equal(suggestChatOrder([input,m('order',{platform:'system',type:'order_created',timestamp:String(now)})],products,now),null)
+assert.equal(suggestChatOrder([input],products,now,now),null)
+const branches=[{id:'1',name:'ສາຂາ ບ້ານໂຊກຄຳ',code:'FCS-PM-0233'},{id:'2',name:'ບ້ານອື່ນ',code:'FCS-PM-0001'}]
+assert.equal(matchDraftBranch(branches,d.branch).id,'1')
+assert.equal(matchDraftBranch(branches,'FCS-PM-0233').id,'1')
+assert.equal(matchDraftBranch([...branches,{id:'3',name:'ບ້ານໂຊກຄຳ'}],d.branch),undefined)
+assert.equal(matchDraftBranch(branches,'ໂຊກ'),undefined)
+console.log('PASS chat suggestions only use recent inbound evidence, unique product and branch, no default quantity/ambiguous variant, no replay after order')
+const cache={};new Function('exports',ts.transpile(readFileSync(new URL('../utils/directory-request.ts',import.meta.url),'utf8'),{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}))(cache)
+let calls=0
+const fetcher=async()=>++calls
+const requests=[cache.coalesceDirectoryRequest('A',fetcher),cache.coalesceDirectoryRequest('A',fetcher),cache.coalesceDirectoryRequest('B',fetcher)]
+assert.deepEqual(await Promise.all(requests),[1,1,2])
+assert.equal(await cache.coalesceDirectoryRequest('A',fetcher),3)
+await assert.rejects(cache.coalesceDirectoryRequest('A',()=>Promise.reject(Error('synthetic failure'))))
+assert.equal(await cache.coalesceDirectoryRequest('A',fetcher),4)
+console.log('PASS concurrent origin/destination lookups share one workspace request; different tenants and failed retries remain isolated')
+
+const realShape=[{id:'233',name:'ສາຂາ ໂຊກຄຳ(ເມືອງ ໄຊເສດຖາ)',code:'FCS-PM-0233',address:'ບ້ານ ໂຊກຄຳ'}]
+assert.equal(matchDraftBranch(realShape,'ບ້ານໂຊກຄຳ').id,'233')
+assert.equal(matchDraftBranch(realShape,'ໂຊກຄຳ').id,'233')
+assert.equal(matchDraftBranch([...realShape,{id:'other',name:'ສາຂາ ໂຊກຄຳ(ເມືອງອື່ນ)'}],'ໂຊກຄຳ'),undefined)
+assert.equal(matchDraftBranch([...realShape,{id:'other',name:'ສາຂາ ໂຊກຄຳ(ເມືອງອື່ນ)'}],'ໂຊກຄຳ(ເມືອງ ໄຊເສດຖາ)').id,'233')
+console.log('PASS actual Anousith branch label and village alias; same-name branches remain ambiguous')

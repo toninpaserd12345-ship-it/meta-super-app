@@ -3,12 +3,13 @@ package database
 import "time"
 
 type AnousithConnection struct {
-	AccountID  string `gorm:"type:uuid;primaryKey"`
-	Merchant   string `json:"-"`
-	Ciphertext []byte `json:"-"`
-	Revision   string `json:"-"`
-	ExpiresAt  time.Time
-	UpdatedAt  time.Time
+	AccountID                 string `gorm:"type:uuid;primaryKey"`
+	Merchant                  string `json:"-"`
+	Ciphertext                []byte `json:"-"`
+	Revision                  string `json:"-"`
+	ExpiresAt                 time.Time
+	DirectoryRefreshAttemptAt *time.Time `json:"-"`
+	UpdatedAt                 time.Time
 }
 
 type AnousithShipment struct {

@@ -347,13 +347,38 @@ func TestAnousithDB(t *testing.T) {
 	if fake.calls != after || len(directory.Branches) != 51 || directory.Branches[1].Province != "State2" {
 		t.Fatal("invalid cached directory")
 	}
-	check(g.Model(&db.AnousithDirectory{}).Where("account_id=?", a).Update("expires", time.Now().Add(-time.Hour)).Error)
-	call(a, "GET", dirURL, 200, "Branch2")
-	if fake.calls == after {
-		t.Fatal("expired cache")
+	var savedDirectory db.AnousithDirectory
+	check(g.Where("account_id=?", a).Take(&savedDirectory).Error)
+	if savedDirectory.Expires.Sub(time.Now()) < 23*time.Hour || !bytes.Contains(savedDirectory.Data, []byte(`"source":{"branch_name":"Branch1","id_branch":"1","provinceID":{"id_state":1},"public":1}`)) {
+		t.Fatal("source structure or daily TTL was not persisted")
 	}
+	if len(directory.Branches[0].Source) == 0 || len(directory.PublicSnapshot().Branches[0].Source) != 0 || len(directory.Branches[0].Source) == 0 {
+		t.Fatal("public response leaked source or mutated cached directory")
+	}
+	check(h.anousith.ProcessDirectoryRefresh(context.Background()))
+	if fake.calls != after {
+		t.Fatal("background fetched a fresh directory")
+	}
+	check(g.Model(&db.AnousithDirectory{}).Where("account_id=?", a).Update("expires", time.Now().Add(-time.Hour)).Error)
+	check(h.anousith.ProcessDirectoryRefresh(context.Background()))
+	if fake.calls == after {
+		t.Fatal("background did not refresh expired cache")
+	}
+	after = fake.calls
+	call(a, "GET", dirURL, 200, "Branch2")
+	check(h.anousith.ProcessDirectoryRefresh(context.Background()))
+	if fake.calls != after {
+		t.Fatal("redundant directory request after refresh")
+	}
+	check(g.Where("account_id=?", a).Take(&savedDirectory).Error)
 	fake.mode = "repeat"
 	call(a, "GET", dirURL+"?refresh=1", 502, "")
+	var retained db.AnousithDirectory
+	check(g.Where("account_id=?", a).Take(&retained).Error)
+	if !bytes.Equal(retained.Data, savedDirectory.Data) || !retained.Expires.Equal(savedDirectory.Expires) {
+		t.Fatal("partial provider refresh overwrote stored directory")
+	}
+
 	fake.mode = ""
 	call(a, "GET", "/api/v1/anousith/verification", 200, "true")
 	call(a, "GET", "/api/v1/anousith/requested?date=bad", 400, "")

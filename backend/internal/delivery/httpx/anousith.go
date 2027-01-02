@@ -152,7 +152,11 @@ func (h *Handler) merchantDirectory(ctx context.Context, c fiber.Ctx, a string) 
 	if refresh != "0" && refresh != "1" {
 		return nil, invalidCarrierRequest
 	}
-	return h.anousith.Directory(ctx, a, refresh == "1")
+	directory, err := h.anousith.Directory(ctx, a, refresh == "1")
+	if err != nil {
+		return nil, err
+	}
+	return directory.PublicSnapshot(), nil
 }
 func (h *Handler) merchantVerification(ctx context.Context, _ fiber.Ctx, a string) (any, error) {
 	verified, err := h.anousith.Verified(ctx, a)

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { coalesceDirectoryRequest } from "~/utils/directory-request"
+import { matchDraftBranch } from "~/utils/chat-order-suggestion"
 import { describeAnousithError } from "~/utils/anousith-error"
 interface Area {id:string;name:string;code?:string;address?:string;provinceId?:string;province?:string;district?:string}
 interface Directory {
@@ -10,7 +12,7 @@ interface Directory {
 }
 const branch=defineModel<string>('branch',{required:true})
 const category=defineModel<string>('category',{default:''})
-const props=defineProps<{saved?:string;origin?:boolean;compact?:boolean}>()
+const props=defineProps<{saved?:string;origin?:boolean;compact?:boolean;suggested?:string}>()
 const {activeAccount}=useAuth()
 const {l}=useLocale()
 const directory=shallowRef<Directory>()
@@ -43,10 +45,10 @@ async function load(refresh=false){
   const workspace=activeAccount.value?.id
   if(!workspace||pending.value)return
   const cached=directoryCache.value[workspace]
-  if(!refresh&&cached&&Date.now()-cached.at<5*60_000){directory.value=cached.value;if(!props.origin&&!category.value&&cached.value.categories.some(c=>c.id==='46'))category.value='46';return}
+  if(!refresh&&cached&&Date.now()-cached.at<30*60_000&&Date.now()<Date.parse(cached.value.fetchedAt)+24*60*60_000-60_000){directory.value=cached.value;if(!props.origin&&!category.value&&cached.value.categories.some(c=>c.id==='46'))category.value='46';return}
   pending.value=true;error.value='';diagnostic.value=''
   try{
-    const data=await $fetch<Directory>('/api/anousith/branches',{headers:{'X-Packdee-Workspace':workspace},query:{refresh:refresh?1:0},credentials:'same-origin',cache:'no-store',retry:0})
+    const data=await coalesceDirectoryRequest(workspace,()=>$fetch<Directory>('/api/anousith/branches',{headers:{'X-Packdee-Workspace':workspace},query:{refresh:refresh?1:0},credentials:'same-origin',cache:'no-store',retry:0}))
     if(workspace!==activeAccount.value?.id)return
     if(!Array.isArray(data?.branches)||!Array.isArray(data?.provinces)||!Array.isArray(data?.categories))throw {statusCode:502,data:{code:'packdee_response'}}
     const provinces=data.provinces.filter(p=>p.id&&p.id!=='35'&&!p.name.trim().startsWith('จังหวัด'))
@@ -64,6 +66,7 @@ async function load(refresh=false){
     diagnostic.value=problem.diagnostic
   }finally{pending.value=false}
 }
+watch([directory,()=>props.suggested],()=>{if(props.origin||branch.value||!props.suggested||!directory.value)return;const match=matchDraftBranch(directory.value.branches,props.suggested);if(match){branch.value=match.id;open.value=false}},{immediate:true})
 watch(()=>activeAccount.value?.id,()=>{
   directory.value=undefined
   open.value=false
@@ -88,6 +91,7 @@ function toggle(){
     <button type="button" :disabled="pending" @click="load(!!directory)"><v-icon icon="mdi-refresh" size="18"/> {{pending?'…':l({lo:'ໂຫຼດໃໝ່',th:'รีเฟรช',en:'Refresh'})}}</button>
     <button v-if="branch || category || province || district" type="button" @click="province='';district='';branch='';category='';error=''">{{l({lo:'ລ້າງ',th:'ล้าง',en:'Clear'})}}</button>
    </div>
+   <small v-if="suggested&&!branch">{{l({lo:"ສາຂາຈາກແຊັດ",th:"สาขาจากแชต",en:"Branch from chat"})}}: {{suggested}}</small>
    <small v-if="error" role="alert">{{error}} <code v-if="diagnostic">{{diagnostic}}</code></small>
    <template v-if="directory">
     <small v-if="!options.length" role="status">{{l({lo:'ບໍ່ພົບສາຂາ ກະລຸນາປ່ຽນແຂວງ ຫຼື ເມືອງ',th:'ไม่พบสาขา ลองเปลี่ยนจังหวัดหรืออำเภอ',en:'No branches here. Change province or district.'})}}</small>

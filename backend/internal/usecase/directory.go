@@ -13,7 +13,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const directoryTTL = 6 * time.Hour
+const directoryTTL = 24 * time.Hour
 
 func cachedDirectory(g *gorm.DB, a, revision string) (carrier.Directory, error) {
 	var cache db.AnousithDirectory
@@ -24,7 +24,7 @@ func cachedDirectory(g *gorm.DB, a, revision string) (carrier.Directory, error) 
 	}
 	err = json.Unmarshal(cache.Data, &d)
 	if d.FetchedAt.IsZero() {
-		d.FetchedAt = cache.Expires.Add(-directoryTTL)
+		d.FetchedAt = cache.Expires.Add(-6 * time.Hour) // historical rows without fetchedAt used the old six-hour TTL
 	}
 	return d, err
 }
@@ -187,4 +187,40 @@ func (u *Anousith) Requested(ctx context.Context, a string, date time.Time) ([]c
 		return nil, e
 	}
 	return result.([]carrier.Parcel), nil
+}
+
+// ProcessDirectoryRefresh claims at most one due connected workspace per tick.
+// The durable attempt timestamp prevents request storms across restarts, and
+// the provider cooldown is honored. A failed refresh leaves the prior snapshot
+// untouched. No login or parcel creation is attempted by this worker.
+func (u *Anousith) ProcessDirectoryRefresh(ctx context.Context) error {
+	now := time.Now()
+	var account db.AnousithConnection
+	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		q := tx.Model(&db.AnousithConnection{}).Select("anousith_connections.*").
+			Joins("LEFT JOIN anousith_directories d ON d.account_id=anousith_connections.account_id AND d.revision=anousith_connections.revision").
+			Where("octet_length(anousith_connections.ciphertext)>0").
+			Where("(d.account_id IS NULL OR d.expires<=?)", now.Add(20*time.Minute)).
+			Where("(directory_refresh_attempt_at IS NULL OR directory_refresh_attempt_at<=?)", now.Add(-time.Hour)).
+			Where("NOT EXISTS (SELECT 1 FROM anousith_cooldowns cd WHERE cd.account_id=anousith_connections.account_id AND cd.retry_at>?)", now).
+			Order("directory_refresh_attempt_at ASC NULLS FIRST, anousith_connections.account_id").
+			Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "anousith_connections"}, Options: "SKIP LOCKED"}).Limit(1)
+		if e := q.Find(&account).Error; e != nil {
+			return e
+		}
+		if account.AccountID == "" {
+			return nil
+		}
+		return tx.Model(&db.AnousithConnection{}).Where("account_id=? AND revision=?", account.AccountID, account.Revision).UpdateColumn("directory_refresh_attempt_at", now).Error
+	})
+	if err != nil || account.AccountID == "" {
+		return err
+	}
+	// A foreground open may have already refreshed while we claimed this task.
+	var count int64
+	if err = u.db.WithContext(ctx).Model(&db.AnousithDirectory{}).Where("account_id=? AND revision=? AND expires>?", account.AccountID, account.Revision, now.Add(20*time.Minute)).Count(&count).Error; err != nil || count > 0 {
+		return err
+	}
+	_, err = u.Directory(ctx, account.AccountID, true)
+	return err
 }
