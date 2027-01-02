@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import {onBeforeRouteLeave,onBeforeRouteUpdate} from 'vue-router'
+import {detailHistoryMarker,detailHistoryBack} from '~/config/navigation'
 import {formatPlainProductPrice} from "~/utils/product-price-text"
 import type { AutomationFlow, AutomationTarget, ItemsResponse, MetaAd, MetaAdAccount, MetaCampaign, MetaPage, MetaPost, Product, ReplySet } from '~/types/automation'
 
 definePageMeta({ middleware: 'auth' })
 const { can, user, activeAccount } = useAuth()
 const route=useRoute()
+const router=useRouter()
 const { t, l } = useLocale()
 const tr = (lo: string, th: string, en: string) => l({ lo, th, en })
 if (!can('pages:read')) throw createError({ statusCode: 403, statusMessage: 'Access denied' })
@@ -266,6 +269,8 @@ async function activate() {
       throw new Error(tr('ບັນທຶກແລ້ວ ແຕ່ API ຍັງລາຍງານວ່າກົດຢຸດຢູ່', 'บันทึกแล้ว แต่ API ยังรายงานว่ากฎหยุดอยู่', 'Saved, but the API still reports the rule as paused.'))
     }
     view.value = 'list'; clearDraft(); clearApiCache('/proxy/api/v1/automations'); await refreshFlows()
+    saving.value=false
+    if(route.query.autoEditor==='1')closeAutoLayer('autoEditor')
     report(tr('ເປີດໃຊ້ງານແລ້ວ', 'เปิดใช้งานแล้ว', 'Automation is active.'))
   } catch (error) { report(error instanceof Error && !('data' in error) ? error.message : errorText(error), 'error') }
   finally { saving.value = false }
@@ -311,18 +316,93 @@ function confirmAction() {
   else if (action?.kind === 'status' && action.flow) void changeStatus(action.flow, true)
   else if (action?.kind === 'delete' && action.flow) void deleteFlow(action.flow)
 }
+
+// URL contains only view selectors, never draft content. Draft remains scoped
+// to the existing actor/workspace storage and survives list/Back navigation.
+type AutoLayer='autoRule'|'autoEditor'|'autoPicker'|'autoPreview'
+const navigationScope=()=>workspaceId&&activeAccount.value?.id===workspaceId&&user.value?.id!=null?workspaceId+':'+user.value.id:''
+function layerValue(value:unknown){return typeof value==='string'?value:''}
+function openAutoLayer(key:AutoLayer,value:string){
+ const current=router.currentRoute.value
+ if(current.query[key]===value)return
+ return router.push({path:current.path,query:{...current.query,[key]:value},state:{['packdee_'+key]:detailHistoryMarker(navigationScope(),value,current.fullPath)}})
+}
+function closeAutoLayer(key:AutoLayer){
+ const current=router.currentRoute.value,value=layerValue(current.query[key])
+ if(!value)return
+ const state=router.options.history.state
+ if(detailHistoryBack(state['packdee_'+key],state.back,navigationScope(),value,current.fullPath)){router.back();return}
+ const query={...current.query};delete query[key]
+ void router.replace({path:current.path,query})
+}
+function openRule(flow:AutomationFlow){void openAutoLayer('autoRule',flow.id)}
+function navigateEditor(flow?:AutomationFlow,duplicate=false){
+ openEditor(flow,duplicate)
+ if(view.value==='edit')void openAutoLayer('autoEditor','1')
+}
+function navigateContextEditor(){openContextEditor();if(view.value==='edit')void openAutoLayer('autoEditor','1')}
+function navigateResumeDraft(){resumeDraft();if(view.value==='edit')void openAutoLayer('autoEditor','1')}
+function navigateInaccessible(){editInaccessibleTargets();if(view.value==='edit')void openAutoLayer('autoEditor','1')}
+function finishEditor(){saveDraft();if(view.value==='list')closeAutoLayer('autoEditor')}
+function navigatePicker(type:NonNullable<typeof picker.value>){openPicker(type);void openAutoLayer('autoPicker',type)}
+function choosePicker(id:string){pick(id);if(!picker.value)closeAutoLayer('autoPicker')}
+function navigatePreview(flow?:AutomationFlow){previewFlow.value=flow||null;preview.value=true;void openAutoLayer('autoPreview',flow?.id||'draft')}
+function allowAutoExit(){
+ if(saving.value||busyId.value)return false
+ if(view.value==='edit'&&!persistDraft())return false
+ return true
+}
+onBeforeRouteLeave(()=>allowAutoExit())
+onBeforeRouteUpdate((to,from)=>{
+ if(saving.value||busyId.value)return false
+ if(from.query.autoEditor==='1'&&to.query.autoEditor!=='1'&&view.value==='edit')return persistDraft()
+ return true
+})
+function syncAutoEditor(value:unknown){
+ if(value==='1'&&can('pages:connect')){
+  if(view.value!=='edit'){
+   readDraft()
+   if(savedDraft.value)resumeDraft()
+   else openEditor()
+  }
+  expandedId.value=''
+ }else if(view.value==='edit'){
+  view.value='list';requestVersion++
+ }
+ expandedId.value=view.value==='list'?layerValue(route.query.autoRule):''
+}
+watch(()=>route.query.autoEditor,syncAutoEditor)
+watch(()=>route.query.autoRule,value=>{if(view.value==='list')expandedId.value=layerValue(value)})
+watch(()=>route.query.autoPicker,value=>{
+ const selected=layerValue(value)
+ picker.value=view.value==='edit'&&['page','product','set'].includes(selected)?selected as NonNullable<typeof picker.value>:null
+ pickerSearch.value=''
+})
+watch(()=>route.query.autoPreview,value=>{
+ const selected=layerValue(value)
+ previewFlow.value=flows.value.find(flow=>flow.id===selected)||null
+ preview.value=!!previewFlow.value||selected==='draft'&&view.value==='edit'
+})
+onMounted(()=>{
+ syncAutoEditor(route.query.autoEditor)
+ if(typeof route.query.autoPicker==='string'&&view.value==='edit'&&['page','product','set'].includes(route.query.autoPicker))picker.value=route.query.autoPicker as NonNullable<typeof picker.value>
+ if(typeof route.query.autoPreview==='string'){
+  previewFlow.value=flows.value.find(flow=>flow.id===route.query.autoPreview)||null
+  preview.value=!!previewFlow.value||route.query.autoPreview==='draft'&&view.value==='edit'
+ }
+})
 </script>
 
 <template>
   <div class="automation-app" :class="{ 'packdee-focus-editor': view === 'edit' || !!detailFlow }">
     <AppPageHeader v-if="!detailFlow" :title="view === 'list' ? t('auto.title') : draft.editingId ? t('auto.editTitle') : t('auto.newTitle')">
       <v-btn v-if="view === 'list' && can('pages:connect')" class="automation-create" color="primary" variant="flat" prepend-icon="mdi-plus"
-        :aria-label="tr('ສ້າງກົດໃໝ່', 'สร้างกฎใหม่', 'New rule')" :disabled="pending || !!failed" @click="openEditor()">{{tr('ສ້າງກົດໃໝ່', 'สร้างกฎใหม่', 'New rule')}}</v-btn>
-      <v-btn v-else-if="view === 'edit'" variant="text" icon="mdi-close" :aria-label="t('common.close')" :disabled="saving" @click="saveDraft"/>
+        :aria-label="tr('ສ້າງກົດໃໝ່', 'สร้างกฎใหม่', 'New rule')" :disabled="pending || !!failed" @click="navigateEditor()">{{tr('ສ້າງກົດໃໝ່', 'สร้างกฎใหม่', 'New rule')}}</v-btn>
+      <v-btn v-else-if="view === 'edit'" variant="text" icon="mdi-close" :aria-label="t('common.close')" :disabled="saving" @click="finishEditor"/>
     </AppPageHeader>
     <v-alert v-if="notice" :type="noticeType" variant="tonal" closable class="mb-3" @click:close="notice = ''">
       {{ notice }}
-      <v-btn v-if="inaccessibleFlow && view === 'list'" variant="text" @click="editInaccessibleTargets">
+      <v-btn v-if="inaccessibleFlow && view === 'list'" variant="text" @click="navigateInaccessible">
         {{ tr('ແກ້ໄຂ Campaign / Ad', 'แก้ไขแคมเปญ / โฆษณา', 'Edit Campaign / Ad') }}
       </v-btn>
     </v-alert>
@@ -330,7 +410,7 @@ function confirmAction() {
 
     <template v-if="view === 'list' && detailFlow">
       <header class="automation-detail-head">
-        <v-btn icon="mdi-arrow-left" variant="text" :aria-label="t('common.back')" @click="expandedId = ''"/>
+        <v-btn icon="mdi-arrow-left" variant="text" :aria-label="t('common.back')" @click="closeAutoLayer('autoRule')"/>
         <div>
           <h1>{{ detailFlow.name }}</h1>
           <p><span class="packdee-status" :data-active="detailFlow.isActive">{{ flowStatus(detailFlow) }}</span> · {{ pageName(detailFlow.pageId) }}</p>
@@ -340,8 +420,8 @@ function confirmAction() {
           @update:model-value="active => detailFlow && (active ? confirmation = { kind: 'status', flow: detailFlow } : changeStatus(detailFlow, false))"/>
       </header>
       <div class="automation-detail-actions">
-        <v-btn variant="outlined" prepend-icon="mdi-pencil-outline" :disabled="!can('pages:connect') || !!busyId" @click="openEditor(detailFlow)">{{ t('common.edit') }}</v-btn>
-        <v-btn variant="outlined" prepend-icon="mdi-content-copy" :disabled="!can('pages:connect') || !!busyId" @click="openEditor(detailFlow, true)">{{ tr('ສຳເນົາ', 'ทำสำเนา', 'Duplicate') }}</v-btn>
+        <v-btn variant="outlined" prepend-icon="mdi-pencil-outline" :disabled="!can('pages:connect') || !!busyId" @click="navigateEditor(detailFlow)">{{ t('common.edit') }}</v-btn>
+        <v-btn variant="outlined" prepend-icon="mdi-content-copy" :disabled="!can('pages:connect') || !!busyId" @click="navigateEditor(detailFlow, true)">{{ tr('ສຳເນົາ', 'ทำสำเนา', 'Duplicate') }}</v-btn>
       </div>
       <section class="automation-detail-group">
         <div class="detail-pair"><span>{{ t('auto.product') }}</span><strong>{{ productName(detailFlow.productId) }}</strong></div>
@@ -366,28 +446,28 @@ function confirmAction() {
         { label: tr('ຢຸດຊົ່ວຄາວ', 'หยุดชั่วคราว', 'Paused'), value: flows.length - activeFlowCount },
       ]"/>
       <div v-if="savedDraft && can('pages:connect')" class="automation-draft">
-        <v-btn variant="text" prepend-icon="mdi-file-document-edit-outline" @click="resumeDraft">
+        <v-btn variant="text" prepend-icon="mdi-file-document-edit-outline" @click="navigateResumeDraft">
           {{ tr('ສືບຕໍ່ຮ່າງ', 'ทำร่างต่อ', 'Resume draft') }} · {{ savedDraft.name || tr('ກົດໃໝ່', 'กฎใหม่', 'New rule') }}
         </v-btn>
         <v-btn icon="mdi-close" variant="text" :aria-label="tr('ລຶບຮ່າງ', 'ลบร่าง', 'Discard draft')" @click="clearDraft"/>
       </div>
-      <div v-if="contextSet && can('pages:connect')" class="draft-banner context-reply-banner"><div><strong>{{ contextSet.name }}</strong><small>{{ tr('ໃຊ້ຊຸດຂໍ້ຄວາມນີ້ໃນກົດໃໝ່','ใช้ชุดข้อความนี้ในกฎใหม่','Use this reply set in a new rule') }}</small></div><v-btn variant="flat" color="primary" prepend-icon="mdi-plus" @click="openContextEditor">{{tr('ສ້າງຮ່າງ','สร้างร่าง','Create draft')}}</v-btn></div>
+      <div v-if="contextSet && can('pages:connect')" class="draft-banner context-reply-banner"><div><strong>{{ contextSet.name }}</strong><small>{{ tr('ໃຊ້ຊຸດຂໍ້ຄວາມນີ້ໃນກົດໃໝ່','ใช้ชุดข้อความนี้ในกฎใหม่','Use this reply set in a new rule') }}</small></div><v-btn variant="flat" color="primary" prepend-icon="mdi-plus" @click="navigateContextEditor">{{tr('ສ້າງຮ່າງ','สร้างร่าง','Create draft')}}</v-btn></div>
       <h2 v-if="!pending && filteredFlows.length" class="automation-list-title">{{ tr('ກົດຕອບກັບ', 'กฎตอบกลับ', 'Reply rules') }}</h2>
       <v-skeleton-loader v-if="pending" type="list-item-three-line, list-item-three-line"/>
       <div v-else-if="filteredFlows.length" class="packdee-record-list">
         <div v-for="flow in filteredFlows" :key="flow.id">
           <AppRecordRow :title="flow.name" icon="mdi-lightning-bolt-outline"
-            :image="flowImage(flow)" @open="expandedId = flow.id">
+            :image="flowImage(flow)" @open="openRule(flow)">
             <template #summary>
               <small><span class="packdee-status" :data-active="flow.isActive">{{ flowStatus(flow) }}</span> · {{ pageName(flow.pageId) }}</small>
             </template>
               <v-menu>
                 <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-vertical" variant="text" :aria-label="t('common.more')"/></template>
                 <v-list>
-                  <v-list-item :disabled="!can('pages:connect') || !!busyId" prepend-icon="mdi-pencil-outline" :title="t('common.edit')" @click="openEditor(flow)"/>
-                  <v-list-item :disabled="!can('pages:connect') || !!busyId" prepend-icon="mdi-content-copy" :title="tr('ສຳເນົາ', 'ทำสำเนา', 'Duplicate')" @click="openEditor(flow, true)"/>
-                  <v-list-item prepend-icon="mdi-eye-outline" :title="tr('ເບິ່ງຕົວຢ່າງ', 'ดูตัวอย่าง', 'Preview')" @click="previewFlow = flow; preview = true"/>
-                  <v-list-item prepend-icon="mdi-chevron-down" :title="t('common.details')" @click="expandedId = flow.id"/>
+                  <v-list-item :disabled="!can('pages:connect') || !!busyId" prepend-icon="mdi-pencil-outline" :title="t('common.edit')" @click="navigateEditor(flow)"/>
+                  <v-list-item :disabled="!can('pages:connect') || !!busyId" prepend-icon="mdi-content-copy" :title="tr('ສຳເນົາ', 'ทำสำเนา', 'Duplicate')" @click="navigateEditor(flow, true)"/>
+                  <v-list-item prepend-icon="mdi-eye-outline" :title="tr('ເບິ່ງຕົວຢ່າງ', 'ดูตัวอย่าง', 'Preview')" @click="navigatePreview(flow)"/>
+                  <v-list-item prepend-icon="mdi-chevron-down" :title="t('common.details')" @click="openRule(flow)"/>
                   <v-list-item :disabled="!can('pages:connect') || !!busyId" prepend-icon="mdi-delete-outline" :title="t('common.delete')" @click="confirmation = { kind: 'delete', flow }"/>
                 </v-list>
               </v-menu>
@@ -409,7 +489,7 @@ function confirmAction() {
         <div class="surface">
           <h2>{{ stepLabels[0] }}</h2>
           <v-text-field v-model="draft.name" :label="t('auto.name')" variant="outlined" maxlength="120" hide-details="auto"/>
-          <button class="select-row" @click="openPicker('page')"><v-icon icon="mdi-facebook"/><span><small>{{ t('auto.page') }}</small><strong>{{ selectedPage?.name || (draft.pageId ? pageName(draft.pageId) + ' · ' + tr('ຕ້ອງເຊື່ອມໃໝ່', 'ต้องเชื่อมใหม่', 'Reconnect required') : tr('ເລືອກເພຈ', 'เลือกเพจ', 'Select a page')) }}</strong></span><v-icon icon="mdi-chevron-right"/></button>
+          <button class="select-row" @click="navigatePicker('page')"><v-icon icon="mdi-facebook"/><span><small>{{ t('auto.page') }}</small><strong>{{ selectedPage?.name || (draft.pageId ? pageName(draft.pageId) + ' · ' + tr('ຕ້ອງເຊື່ອມໃໝ່', 'ต้องเชื่อมใหม่', 'Reconnect required') : tr('ເລືອກເພຈ', 'เลือกเพจ', 'Select a page')) }}</strong></span><v-icon icon="mdi-chevron-right"/></button>
           <p v-if="!connectedPages.length" class="help"><NuxtLink to="/meta-pages">{{ tr('ເຊື່ອມເພຈກ່ອນ', 'เชื่อมเพจก่อน', 'Connect a Facebook Page first') }}</NuxtLink></p>
           <div class="trigger-info"><v-icon icon="mdi-comment-processing-outline"/><div><strong>{{ tr('ເມື່ອລູກຄ້າຄອມເມັນ ຫຼືເລີ່ມແຊັດຈາກເປົ້າໝາຍ', 'เมื่อลูกค้าคอมเมนต์หรือเริ่มแชตจากเป้าหมาย', 'When customers comment or start a chat from a target') }}</strong><small>{{ tr('ການຈັບຄູ່ຕາມໂພສ ແລະໂຄສະນາ', 'จับคู่ตามโพสต์และโฆษณา', 'Matches posts and ad referrals') }}</small></div></div>
         </div>
@@ -441,8 +521,8 @@ function confirmAction() {
       <section class="editor-section reply-section">
         <div class="surface">
           <h2>{{ stepLabels[1] }}</h2>
-            <button class="select-row" @click="openPicker('product')"><v-icon icon="mdi-package-variant-closed"/><span><small>{{ t('auto.product') }}</small><strong>{{ selectedProduct?.name || tr('ເລືອກສິນຄ້າ', 'เลือกสินค้า', 'Select product') }}</strong></span><v-icon icon="mdi-chevron-right"/></button>
-            <button class="select-row" @click="openPicker('set')"><v-icon icon="mdi-message-text-outline"/><span><small>{{ t('auto.replySet') }}</small><strong>{{ selectedSet?.name || tr('ເລືອກຊຸດຂໍ້ຄວາມ', 'เลือกชุดข้อความ', 'Select reply set') }}</strong></span><v-icon icon="mdi-chevron-right"/></button>
+            <button class="select-row" @click="navigatePicker('product')"><v-icon icon="mdi-package-variant-closed"/><span><small>{{ t('auto.product') }}</small><strong>{{ selectedProduct?.name || tr('ເລືອກສິນຄ້າ', 'เลือกสินค้า', 'Select product') }}</strong></span><v-icon icon="mdi-chevron-right"/></button>
+            <button class="select-row" @click="navigatePicker('set')"><v-icon icon="mdi-message-text-outline"/><span><small>{{ t('auto.replySet') }}</small><strong>{{ selectedSet?.name || tr('ເລືອກຊຸດຂໍ້ຄວາມ', 'เลือกชุดข้อความ', 'Select reply set') }}</strong></span><v-icon icon="mdi-chevron-right"/></button>
             <p v-if="!validSet(selectedSet)" class="help">{{ tr('ເລືອກຊຸດທີ່ມີຂໍ້ຄວາມໃຊ້ງານໄດ້', 'เลือกชุดที่มีข้อความพร้อมใช้งาน', 'Choose a reply set with valid enabled messages.') }} <NuxtLink to="/replies">{{ t('nav.replies') }}</NuxtLink></p>
             <h3>{{ tr('ຕອບຄອມເມັນສາທາລະນະ', 'ตอบคอมเมนต์สาธารณะ', 'Public comment reply') }}</h3>
             <v-textarea v-model="draft.commentReplyText" :label="tr('ຂໍ້ຄວາມຕອບ', 'ข้อความตอบกลับ', 'Comment text')" :hint="tr('ປະວ່າງເພື່ອໃຊ້ຂໍ້ຄວາມມາດຕະຖານ', 'เว้นว่างเพื่อใช้ข้อความมาตรฐาน', 'Blank uses the default reply.')" persistent-hint variant="outlined" rows="3"/>
@@ -460,21 +540,21 @@ function confirmAction() {
           <p v-else class="help">{{ tr('ເລືອກຊຸດຂໍ້ຄວາມເພື່ອເບິ່ງຕົວຢ່າງ', 'เลือกชุดข้อความเพื่อดูตัวอย่าง', 'Choose a reply set to preview the sequence.') }}</p>
           <p class="help">{{ tr('ຮູບ, ວິດີໂອ ແລະສຽງ ໃຊ້ໃນ Chat; ບໍ່ສົ່ງເປັນໄຟລ໌ຈາກ Comment', 'รูป วิดีโอและเสียงใช้ในแชต ไม่ส่งเป็นไฟล์จากคอมเมนต์', 'Images, videos and audio are for Chat, not sent as attachments from comments.') }}</p>
           <v-alert v-if="!ready" type="warning" variant="tonal">{{ tr('ກວດຂໍ້ມູນໃຫ້ຄົບກ່ອນເປີດໃຊ້', 'ตรวจข้อมูลให้ครบก่อนเปิดใช้', 'Resolve missing or conflicting selections before activation.') }}</v-alert>
-          <v-btn v-if="messages.length" variant="outlined" prepend-icon="mdi-eye-outline" @click="previewFlow = null; preview = true">{{ tr('ທົດສອບຕົວຢ່າງ', 'ทดสอบตัวอย่าง', 'Test preview') }}</v-btn>
+          <v-btn v-if="messages.length" variant="outlined" prepend-icon="mdi-eye-outline" @click="navigatePreview()">{{ tr('ທົດສອບຕົວຢ່າງ', 'ทดสอบตัวอย่าง', 'Test preview') }}</v-btn>
         </section>
       </section>
       <footer class="editor-actions">
-        <v-btn variant="outlined" :disabled="saving || !meaningfulDraft" @click="saveDraft">{{ tr('ບັນທຶກຮ່າງ', 'บันทึกร่าง', 'Save draft') }}</v-btn>
+        <v-btn variant="outlined" :disabled="saving || !meaningfulDraft" @click="finishEditor">{{ tr('ບັນທຶກຮ່າງ', 'บันทึกร่าง', 'Save draft') }}</v-btn>
         <v-btn color="primary" variant="flat" :loading="saving" :disabled="!ready" @click="confirmation = { kind: 'activate' }">{{ tr('ເປີດໃຊ້', 'เปิดใช้งาน', 'Activate') }}</v-btn>
       </footer>
     </template>
 
-    <v-dialog :model-value="!!picker" class="auto-picker" max-width="520" scrollable @update:model-value="value => { if (!value) picker = null }">
-      <v-card><v-card-title class="dialog-head">{{ picker === 'page' ? t('auto.page') : picker === 'product' ? t('auto.product') : t('auto.replySet') }}<v-btn icon="mdi-close" variant="text" :aria-label="t('common.close')" @click="picker = null"/></v-card-title><v-card-text><v-text-field v-model="pickerSearch" :label="tr('ຄົ້ນຫາ', 'ค้นหา', 'Search')" prepend-inner-icon="mdi-magnify" variant="outlined" hide-details class="mb-3"/>
-      <button v-for="item in pickerItems" :key="item.id" class="picker-row" :disabled="item.disabled" @click="pick(item.id)"><div class="thumb"><img v-if="item.image" :src="item.image" :alt="item.name"/><v-icon v-else icon="mdi-check-circle-outline"/></div><span><strong>{{ item.name }}</strong><small>{{ item.disabled ? tr('ຂໍ້ຄວາມບໍ່ພ້ອມ', 'ข้อความไม่พร้อม', 'Invalid messages') : item.detail }}</small></span><v-icon icon="mdi-chevron-right"/></button><p v-if="!pickerItems.length" class="help">{{ tr('ບໍ່ພົບລາຍການ', 'ไม่พบรายการ', 'No results') }}</p></v-card-text></v-card>
+    <v-dialog :model-value="!!picker" :close-on-back="false" class="auto-picker" max-width="520" scrollable @update:model-value="value => { if (!value) closeAutoLayer('autoPicker') }">
+      <v-card><v-card-title class="dialog-head">{{ picker === 'page' ? t('auto.page') : picker === 'product' ? t('auto.product') : t('auto.replySet') }}<v-btn icon="mdi-close" variant="text" :aria-label="t('common.close')" @click="closeAutoLayer('autoPicker')"/></v-card-title><v-card-text><v-text-field v-model="pickerSearch" :label="tr('ຄົ້ນຫາ', 'ค้นหา', 'Search')" prepend-inner-icon="mdi-magnify" variant="outlined" hide-details class="mb-3"/>
+      <button v-for="item in pickerItems" :key="item.id" class="picker-row" :disabled="item.disabled" @click="choosePicker(item.id)"><div class="thumb"><img v-if="item.image" :src="item.image" :alt="item.name"/><v-icon v-else icon="mdi-check-circle-outline"/></div><span><strong>{{ item.name }}</strong><small>{{ item.disabled ? tr('ຂໍ້ຄວາມບໍ່ພ້ອມ', 'ข้อความไม่พร้อม', 'Invalid messages') : item.detail }}</small></span><v-icon icon="mdi-chevron-right"/></button><p v-if="!pickerItems.length" class="help">{{ tr('ບໍ່ພົບລາຍການ', 'ไม่พบรายการ', 'No results') }}</p></v-card-text></v-card>
     </v-dialog>
     <v-dialog :model-value="!!confirmation" max-width="420" @update:model-value="value => { if (!value) confirmation = null }"><v-card><v-card-title class="text-wrap">{{ confirmation?.kind === 'delete' ? t('common.delete') : tr('ຢືນຢັນເປີດໃຊ້', 'ยืนยันเปิดใช้งาน', 'Confirm activation') }}</v-card-title><v-card-text>{{ confirmation?.flow?.name || draft.name }}<p>{{ confirmation?.kind === 'delete' ? tr('ລຶບກົດນີ້ ແລະເປົ້າໝາຍທັງໝົດ?', 'ลบกฎนี้และเป้าหมายทั้งหมด?', 'Delete this rule and all its targets?') : tr('ກົດນີ້ຈະຕອບລູກຄ້າຈິງເມື່ອກົງເງື່ອນໄຂ', 'กฎนี้จะตอบลูกค้าจริงเมื่อเข้าเงื่อนไข', 'This rule will reply to real customers when a target matches.') }}</p></v-card-text><v-card-actions><v-btn variant="text" @click="confirmation = null">{{ t('common.cancel') }}</v-btn><v-spacer/><v-btn :color="confirmation?.kind === 'delete' ? 'error' : 'primary'" variant="flat" @click="confirmAction">{{ confirmation?.kind === 'delete' ? t('common.delete') : tr('ເປີດໃຊ້', 'เปิดใช้งาน', 'Activate') }}</v-btn></v-card-actions></v-card></v-dialog>
-    <v-dialog v-model="preview" max-width="460" scrollable><v-card><v-card-title class="dialog-head">{{ tr('ທົດສອບຕົວຢ່າງ', 'ทดสอบตัวอย่าง', 'Test preview') }}<v-btn icon="mdi-close" variant="text" :aria-label="t('common.close')" @click="preview = false"/></v-card-title><v-card-text><v-alert type="info" variant="tonal" class="mb-3">{{ tr('ສະແດງຕົວຢ່າງໃນເຄື່ອງ ບໍ່ສົ່ງຂໍ້ຄວາມ', 'ตัวอย่างในเครื่อง ไม่มีการส่งข้อความ', 'Local simulation; no messages are sent.') }}</v-alert><div class="public-preview mb-3"><small>{{ tr('ຄອມເມັນສາທາລະນະ', 'คอมเมนต์สาธารณะ', 'Public comment') }}</small><p>{{ (previewFlow ? previewFlow.commentReplyText : draft.commentReplyText) || tr('ຂໍ້ຄວາມມາດຕະຖານຂອງລະບົບ', 'ข้อความมาตรฐานของระบบ', 'Default comment reply') }}</p></div><div class="message-sequence"><article v-for="(message, index) in testMessages" :key="message.id || index" class="message-preview"><small>{{ index + 1 }} · {{ mediaLabel(message.type) }}</small><p v-if="message.type === 'text'">{{ renderedContent(message.content, previewFlow) }}</p><img v-else-if="message.type === 'image'" :src="message.content" :alt="mediaLabel(message.type)"/><video v-else-if="message.type === 'video'" :src="message.content" controls preload="none" playsinline/><audio v-else-if="message.type === 'audio'" :src="message.content" controls preload="none"/></article></div></v-card-text></v-card></v-dialog>
+    <v-dialog :model-value="preview" :close-on-back="false" @update:model-value="value=>{if(!value)closeAutoLayer('autoPreview')}" max-width="460" scrollable><v-card><v-card-title class="dialog-head">{{ tr('ທົດສອບຕົວຢ່າງ', 'ทดสอบตัวอย่าง', 'Test preview') }}<v-btn icon="mdi-close" variant="text" :aria-label="t('common.close')" @click="closeAutoLayer('autoPreview')"/></v-card-title><v-card-text><v-alert type="info" variant="tonal" class="mb-3">{{ tr('ສະແດງຕົວຢ່າງໃນເຄື່ອງ ບໍ່ສົ່ງຂໍ້ຄວາມ', 'ตัวอย่างในเครื่อง ไม่มีการส่งข้อความ', 'Local simulation; no messages are sent.') }}</v-alert><div class="public-preview mb-3"><small>{{ tr('ຄອມເມັນສາທາລະນະ', 'คอมเมนต์สาธารณะ', 'Public comment') }}</small><p>{{ (previewFlow ? previewFlow.commentReplyText : draft.commentReplyText) || tr('ຂໍ້ຄວາມມາດຕະຖານຂອງລະບົບ', 'ข้อความมาตรฐานของระบบ', 'Default comment reply') }}</p></div><div class="message-sequence"><article v-for="(message, index) in testMessages" :key="message.id || index" class="message-preview"><small>{{ index + 1 }} · {{ mediaLabel(message.type) }}</small><p v-if="message.type === 'text'">{{ renderedContent(message.content, previewFlow) }}</p><img v-else-if="message.type === 'image'" :src="message.content" :alt="mediaLabel(message.type)"/><video v-else-if="message.type === 'video'" :src="message.content" controls preload="none" playsinline/><audio v-else-if="message.type === 'audio'" :src="message.content" controls preload="none"/></article></div></v-card-text></v-card></v-dialog>
   </div>
 </template>
 

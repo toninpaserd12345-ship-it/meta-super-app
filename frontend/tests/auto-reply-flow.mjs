@@ -7,13 +7,14 @@ import { parse } from '@vue/compiler-sfc'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const page = await readFile(new URL('../pages/auto-replies.vue', import.meta.url), 'utf8')
-const source = parse(page).descriptor.scriptSetup.content
+const source = parse(page).descriptor.scriptSetup.content.replace("import {onBeforeRouteLeave,onBeforeRouteUpdate} from 'vue-router'","const onBeforeRouteLeave=()=>{},onBeforeRouteUpdate=()=>{};")
 const fixtures = `
 import {ref,computed,watch,nextTick,reactive} from 'vue';
 import assert from 'node:assert/strict';
 const onMounted = (fn) => fn();
 const definePageMeta = () => {};
-const qaRoute = reactive({query:{}});const useRoute=()=>qaRoute;
+const qaRoute = reactive({path:"/auto-replies",fullPath:"/auto-replies",query:{}});const useRoute=()=>qaRoute;
+const useRouter=()=>({currentRoute:{value:qaRoute},options:{history:{state:{}}},push:async()=>{},replace:async()=>{},back:()=>{}});
 const clearApiCache = () => {};
 const createError = (err) => new Error(err.statusMessage);
 const qaAccount = ref({id:'qa-tenant'});
