@@ -172,12 +172,13 @@ func (u *Anousith) applyTrackingBatch(ctx context.Context, session db.AnousithCo
 		if status == "" {
 			return nil
 		}
-		patch := map[string]any{"carrier_tracking_checked_at": now}
+		patch := map[string]any{}
 		next := carrierFulfillmentEvidence(status, evidence.Backward, order.CarrierTrackingStatus)
 		if next != "" && !(order.FulfillmentStatus == "shipping" && next == "confirmed") {
 			if e := tx.Model(&verified).Update("carrier_status", status).Error; e != nil {
 				return e
 			}
+			patch["carrier_tracking_checked_at"] = now
 			patch["fulfillment_status"] = next
 			setCarrierReceiptDate(patch, order, evidence.OriginReceived, now)
 			for k, v := range billPatch(order, link.Tracking, status) {
@@ -185,6 +186,9 @@ func (u *Anousith) applyTrackingBatch(ctx context.Context, session db.AnousithCo
 			}
 		} else if order.CarrierBillURL == "" {
 			patch["carrier_bill_url"] = AnousithBillURL(link.Tracking)
+		}
+		if len(patch) == 0 {
+			return nil
 		}
 		return tx.Model(&order).Updates(patch).Error
 	})

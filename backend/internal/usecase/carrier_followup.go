@@ -29,26 +29,34 @@ func carrierFollowup(o db.OrderModel, link db.AnousithShipment, now time.Time) *
 	if !eligibleCarrierFollowup(o) || link.AccountID != o.AccountID || link.OrderID != o.ID || link.Merchant != o.CarrierMerchant || link.Tracking != o.DeliveryTracking || link.CarrierStatus != o.CarrierTrackingStatus {
 		return nil
 	}
-	switch link.CarrierStatus {
-	case "DEST_BRANCH_RECEIVED_BACKWARD", "TRANSIT_TO_ORIGIN_BRANCH":
-		return &db.CarrierFollowup{Kind: "returning"}
-	case "ORIGIN_BRANCH_RECEIVED_BACKWARD":
-		return nil
-	case "COMPLETED":
-		return nil
-	case "REQUESTED", "LOCKED", "ORIGIN_BRANCH_RECEIVED_FORWARD", "TRANSIT_TO_DEST_BRANCH", "DEST_BRANCH_RECEIVED_FORWARD":
-	default:
-		return nil
-	}
+	// The shop handoff and branch acceptance are different events. Never use
+	// the handoff to tell a customer that a parcel is moving through the carrier.
 	if o.FulfillmentStatus == "delivered" || o.FulfillmentStatus == "returned" {
 		return nil
 	}
-	since := o.DispatchHandoffAt
-	if since == nil {
-		since = o.CarrierOriginReceivedAt
-	}
-	if since == nil || since.After(now) {
+	switch link.CarrierStatus {
+	case "ORIGIN_BRANCH_RECEIVED_BACKWARD", "COMPLETED":
 		return nil
+	case "REQUESTED", "LOCKED", "ORIGIN_BRANCH_RECEIVED_FORWARD", "TRANSIT_TO_DEST_BRANCH", "DEST_BRANCH_RECEIVED_FORWARD", "DEST_BRANCH_RECEIVED_BACKWARD", "TRANSIT_TO_ORIGIN_BRANCH":
+	default:
+		return &db.CarrierFollowup{Kind: "needs_review"}
+	}
+	checked := o.CarrierTrackingCheckedAt
+	if checked == nil || checked.After(now) || now.Sub(*checked) >= 24*time.Hour {
+		return &db.CarrierFollowup{Kind: "needs_review"}
+	}
+	switch link.CarrierStatus {
+	case "DEST_BRANCH_RECEIVED_BACKWARD", "TRANSIT_TO_ORIGIN_BRANCH":
+		return &db.CarrierFollowup{Kind: "returning"}
+	case "REQUESTED", "LOCKED":
+		if since := o.DispatchHandoffAt; since != nil && !since.After(now) && now.Sub(*since) >= 3*24*time.Hour {
+			return &db.CarrierFollowup{Kind: "awaiting_branch", Days: int(now.Sub(*since) / (24 * time.Hour)), Since: since}
+		}
+		return nil
+	}
+	since := o.CarrierOriginReceivedAt
+	if since == nil || since.After(now) || since.Before(o.CreatedAt.Add(-24*time.Hour)) {
+		return &db.CarrierFollowup{Kind: "needs_review"}
 	}
 	days := int(now.Sub(*since) / (24 * time.Hour))
 	kind := ""
@@ -95,10 +103,12 @@ func attachCarrierFollowups(g *gorm.DB, account string, orders []db.OrderModel, 
 }
 
 type CarrierFollowupCounts struct {
-	Days3     int `json:"days3"`
-	Days5     int `json:"days5"`
-	Days7     int `json:"days7"`
-	Returning int `json:"returning"`
+	Days3          int `json:"days3"`
+	Days5          int `json:"days5"`
+	Days7          int `json:"days7"`
+	Returning      int `json:"returning"`
+	AwaitingBranch int `json:"awaitingBranch"`
+	NeedsReview    int `json:"needsReview"`
 }
 
 func loadCarrierFollowupCounts(g *gorm.DB, account string, now time.Time) (CarrierFollowupCounts, error) {
@@ -121,6 +131,10 @@ func loadCarrierFollowupCounts(g *gorm.DB, account string, now time.Time) (Carri
 				out.Days7++
 			case "returning":
 				out.Returning++
+			case "awaiting_branch":
+				out.AwaitingBranch++
+			case "needs_review":
+				out.NeedsReview++
 			}
 		}
 	}

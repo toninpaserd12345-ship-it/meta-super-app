@@ -40,7 +40,7 @@ Legend: P = previous verified Production checkpoint; D = substantial local Dev o
 | 8.4 Close/export | D | Stage57 actual Dev day close269k and closed-day guard; CSV API 200 with exact mixed/currency/ICT reconciliation in PostgreSQL. Downloaded file visual not independently verified. Production bank/close and supplier evidence pending. |
 | 9.1 Phone/history | D | Actual local normalized phones, exact history, no automatic merge, workspace/currency scope (43–44); linked carrier history end to end remaining. |
 | 9.2 Customer lifecycle | D | Local history/paid redaction/public checkout; real repeat/return/lifetime correctness and consent default workflow. |
-| 9.3 Follow-up | B | Local comment and private window guard; real authorized customer reminder and 3/5/7-day actual provider trigger validation outstanding. |
+| 9.3 Follow-up | B | Stage58 actual Dev six-way follow-up queue matches dashboard; 3/5/7 from true origin receipt, awaiting branch and stale separate; copied only verified current notice, no send. Real authorized customer reminder and actual provider trigger validation outstanding. |
 | 9.4 Segments/privacy | D | Local customer insights and role-scoped data; actual segment counts, suppression/consent and cross-sell validation remaining. |
 | 10.1 Role/isolation | D | Actual Dev Sales Chat role independent from Pages, no real role grants; cashier warehouse and account isolation, direct 403; verify actual roles after release. |
 | 10.2 Staff operations | D | Local packing, order draft/handoff, exact earned commission versus forecast (49,53); actual payment and employee workflow needed. |

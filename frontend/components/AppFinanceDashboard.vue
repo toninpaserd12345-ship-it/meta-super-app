@@ -18,7 +18,7 @@ type CarrierFreight={knownParcels:number;allocatedParcels?:number;originKip:numb
 type Profit={inventoryLoss?:{cost:number;units:number;movements:number;unknown:number};carrierFreight?:CarrierFreight;collected?:ActualProfit;forecast?:Forecast;filter:{from:string;through:string;currency:string};operatingContribution:number|null;savedSpend:number|null;cohort:Record<string,number>;cash:Record<string,number>;missing:Record<string,number>}
 type Source={source:string;deliveredGrossMinor:number;shippedEstimateMinor:number;returnedGrossMinor:number;receiptMinor:number;codNetLak:number;refundMinor:number}
 type Revenue={sources:Source[];deliveredGrossMinor:number;shippedEstimateMinor:number;returnedGrossMinor:number;deliveredOrders:number;shippedOrders:number;returnedOrders:number}
-type Owner={financeRevenue?:Revenue;filter:{from:string;through:string;currency:string};cod:{remainingLak:number;legacyOrders:number;legacyGrossLak?:number;expectedOpenLak:number;expectedOpenOrders:number};capital:{codOutstandingLak:number;advanceOutstandingLak:number};queues:Record<string,{count:number}>;carrierFollowups?:{days3:number;days5:number;days7:number;returning:number}}
+type Owner={financeRevenue?:Revenue;filter:{from:string;through:string;currency:string};cod:{remainingLak:number;legacyOrders:number;legacyGrossLak?:number;expectedOpenLak:number;expectedOpenOrders:number};capital:{codOutstandingLak:number;advanceOutstandingLak:number};queues:Record<string,{count:number}>;carrierFollowups?:{days3:number;days5:number;days7:number;returning:number;awaitingBranch?:number;needsReview?:number}}
 type CarrierTiming={provider:string;averageDeliveryDays?:number;deliveryTimesKnown:number}
 const timing=shallowRef<CarrierTiming>()
 const adEstimate=ref<number|null>(null)
@@ -69,6 +69,8 @@ const ageRows=computed(()=>[
  {label:'5–6 '+tr('ມື້','วัน','days'),count:owner.value?.carrierFollowups?.days5},
  {label:'7+ '+tr('ມື້','วัน','days'),count:owner.value?.carrierFollowups?.days7},
  {label:tr('ຕີກັບ','ตีกลับ','Returning'),count:owner.value?.carrierFollowups?.returning},
+ {label:tr('ລໍສາຂາຮັບ','รอสาขารับ','Awaiting branch'),count:owner.value?.carrierFollowups?.awaitingBranch},
+ {label:tr('ກວດສອບ','ตรวจสอบ','Verify data'),count:owner.value?.carrierFollowups?.needsReview},
 ])
 
 const actual=computed(()=>profit.value?.collected)

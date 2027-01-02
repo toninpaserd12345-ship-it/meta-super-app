@@ -656,12 +656,18 @@ const followupFilterLabel=computed(()=>l({lo:'ຕິດຕາມ COD',th:'ติ
 function followupLabel(o:Order){
  const f=o.carrierFollowup
  if(!f)return ''
+ if(f.kind==='needs_review')return l({lo:'ກວດສອບຂໍ້ມູນຂົນສົ່ງ',th:'ตรวจสอบข้อมูลขนส่ง',en:'Verify carrier data'})
+ if(f.kind==='awaiting_branch')return l({lo:'ລໍສາຂາຮັບ '+f.days+' ມື້',th:'รอสาขารับ '+f.days+' วัน',en:'Awaiting branch · '+f.days+' days'})
  if(f.kind==='returning')return l({lo:'ກຳລັງຕີກັບ · ກວດສອບ',th:'กำลังตีกลับ · ตรวจสอบ',en:'Returning · review'})
  return l({lo:'ຄ້າງ '+f.days+' ມື້',th:'ค้าง '+f.days+' วัน',en:'Pending '+f.days+' days'})
 }
+function canCopyFollowup(o:Order){
+ const latest=o.carrierTrackingCheckedAt?Date.parse(o.carrierTrackingCheckedAt):NaN
+ return !!verifiedAnousithNumber(o)&&!!o.carrierFollowup&&['urgent3','urgent5','urgent7','returning'].includes(o.carrierFollowup.kind)&&Number.isFinite(latest)&&Date.now()-latest>=0&&Date.now()-latest<86400000
+}
 async function copyFollowup(o:Order){
  const tracking=verifiedAnousithNumber(o)
- if(!tracking||!o.carrierFollowup)return
+ if(!tracking||!o.carrierFollowup||!canCopyFollowup(o))return
  const latest=o.carrierTrackingCheckedAt?Date.parse(o.carrierTrackingCheckedAt):NaN
  const fresh=Number.isFinite(latest)&&Date.now()-latest>=0&&Date.now()-latest<86400000
  const atDestination=fresh&&carrierStatusKey(o)==='DEST_BRANCH_RECEIVED_FORWARD'
@@ -669,7 +675,7 @@ async function copyFollowup(o:Order){
  const message=returning
   ?l({lo:'ພັດສະດຸເລກ '+tracking+' ກຳລັງຕີກັບ. ກະລຸນາຕິດຕໍ່ຮ້ານເພື່ອກວດສອບ.',th:'พัสดุ '+tracking+' กำลังตีกลับ กรุณาติดต่อร้านเพื่อตรวจสอบ',en:'Parcel '+tracking+' is returning. Please contact the shop to review.'})
   :atDestination
-  ?l({lo:'ພັດສະດຸເລກ '+tracking+' ຮອດສາຂາປາຍທາງແລ້ວ. ກະລຸນາກວດສອບ ແລະ ຮັບພັດສະດຸ.',th:'พัสดุ '+tracking+' ถึงสาขาปลายทางแล้ว กรุณาตรวจสอบและรับพัสดุ',en:'Parcel '+tracking+' has arrived at the destination branch. Please check and collect it.'})
+  ?l({lo:'ພັດສະດຸເລກ '+tracking+' ຮອດສາຂາປາຍທາງແລ້ວ. ກະລຸນາກວດສອບການຮັບພັດສະດຸກັບຮ້ານ.',th:'พัสดุ '+tracking+' ถึงสาขาปลายทางแล้ว กรุณาตรวจสอบการรับพัสดุกับร้าน',en:'Parcel '+tracking+' has arrived at the destination branch. Please check the delivery arrangement with the shop.'})
   :l({lo:'ພັດສະດຸເລກ '+tracking+' ຍັງຢູ່ໃນການຈັດສົ່ງ. ຮ້ານກຳລັງຕິດຕາມໃຫ້.',th:'พัสดุ '+tracking+' ยังอยู่ระหว่างจัดส่ง ร้านกำลังติดตามให้',en:'Parcel '+tracking+' is still in the delivery process. We are following up.'})
  try{await navigator.clipboard.writeText(message+' '+(o.carrierBillUrl||''));noticeType.value='success';notice.value=l({lo:'ສຳເນົາແລ້ວ',th:'คัดลอกแล้ว',en:'Copied'})}
  catch{noticeType.value='error';notice.value=l({lo:'ສຳເນົາບໍ່ສຳເລັດ',th:'คัดลอกไม่สำเร็จ',en:'Unable to copy'})}
@@ -1195,7 +1201,7 @@ async function saveStatusUpdate() {
       <button v-for="lane in lanes" :key="lane" type="button" :aria-pressed="activeTab===lane" @click="activeTab=lane">{{statusNames[lane]}} · {{packingCounts[lane]||0}}</button>
     </nav>
     <button type="button" data-testid="cod-followup-toggle" class="followup-toggle" :aria-pressed="activeTab==='followup'" @click="activeTab=activeTab==='followup'?'handedOff':'followup'"><v-icon icon="mdi-clock-alert-outline" size="19"/> {{followupFilterLabel}} · {{followupCount}}</button>
-    <p v-if="activeTab==='followup'" class="followup-hint">{{l({lo:'ຄຳນວນຈາກເວລາສົ່ງມອບ ຫຼື ສາຂາຮັບຈິງ. ບໍ່ແມ່ນສະຖານະຕີກັບທີ່ຄາດເດົາ.',th:'นับจากเวลาส่งมอบหรือสาขารับจริง ไม่เดาสถานะตีกลับ',en:'Based on actual shop handoff or origin acceptance; no predicted return status.'})}}</p>
+    <p v-if="activeTab==='followup'" class="followup-hint">{{l({lo:'3/5/7 ມື້ນັບຈາກສາຂາຮັບຈິງ. ບິນລໍສາຂາຮັບ ແລະ ຂໍ້ມູນບໍ່ໃໝ່ ແຍກໄວ້ກວດສອບ.',th:'3/5/7 วันนับจากสาขารับจริง บิลรอสาขารับหรือข้อมูลไม่ล่าสุดแยกไว้ตรวจสอบ',en:'3/5/7 days from origin acceptance. Unaccepted or stale parcels are separate review tasks.'})}}</p>
     <div v-if="activeTab==='overdue'" class="report-scope" data-testid="owner-overdue-scope"><div><strong>{{l({lo:'ອໍເດີເປີດເກີນ 3 ມື້',th:'ออเดอร์เปิดเกิน 3 วัน',en:'Open orders over 3 days'})}}</strong><small v-if="overdueScope">{{formatBusinessDateTime(new Date(overdueScope.before))}}<template v-if="overdueScope.warehouse"> · {{warehouses.find(w=>w.id===overdueScope?.warehouse)?.name||l({lo:'ສາງທີ່ເລືອກ',th:'คลังที่เลือก',en:'Selected warehouse'})}}</template></small><small v-else role="alert">{{l({lo:'ຊ່ວງລາຍງານບໍ່ຖືກຕ້ອງ',th:'ช่วงรายงานไม่ถูกต้อง',en:'Invalid cutoff'})}}</small></div><button type="button" @click="clearReportScope();activeTab='all'">{{l({lo:'ທຸກອໍເດີ',th:'ทุกออเดอร์',en:'All orders'})}}</button></div>
     <div v-if="reportMode" class="report-scope" data-testid="owner-report-scope">
       <div v-if="reportScope"><strong>{{l({lo:'ອໍເດີຕາມລາຍງານ',th:'ออเดอร์ตามรายงาน',en:'Report orders'})}}</strong><small>{{reportScope.from}} – {{reportScope.through}} · {{reportScope.currency}}<template v-if="reportScope.channel"> · {{reportScope.channel==='unknown'?l({lo:'ອື່ນໆ',th:'อื่นๆ',en:'Other'}):reportScope.channel}}</template><template v-if="reportScope.warehouse"> · {{warehouses.find(w=>w.id===reportScope?.warehouse)?.name||l({lo:'ສາງທີ່ເລືອກ',th:'คลังที่เลือก',en:'Selected warehouse'})}}</template></small></div>
@@ -1263,8 +1269,8 @@ async function saveStatusUpdate() {
           <button v-if="can('pages:connect') && canPrepare(order) && !order.shipmentDraft" type="button" data-testid="prepare-shipment" @click="prepare(order)">{{prepareLabel}}</button>
           <button v-if="can('pages:connect')" type="button" @click="openStatusModal(order)">{{l({lo:'ອັບເດດສະຖານະ',th:'อัปเดตสถานะ',en:'Update status'})}}</button>
           <button type="button" data-testid="edit-shipment-draft" v-if="order.shipmentDraft && canPrepare(order) && can('pages:connect')" @click="prepare(order)">{{l({lo:'ແກ້ຮ່າງ',th:'แก้ไขร่าง',en:'Edit draft'})}}</button>
-          <NuxtLink v-if="order.carrierFollowup&&can('pages:read')&&order.pageId&&order.senderId" class="followup-chat" :to="{path:'/live-chat',query:{c:conversationKey(order.pageId,order.senderId)}}">{{l({lo:'ເປີດແຊັດ',th:'เปิดแชท',en:'Open chat'})}}</NuxtLink>
-          <button v-if="order.carrierFollowup&&can('pages:read')&&verifiedAnousithNumber(order)" type="button" @click="copyFollowup(order)">{{l({lo:'ສຳເນົາຂໍ້ຄວາມ',th:'คัดลอกข้อความ',en:'Copy message'})}}</button>
+          <NuxtLink v-if="order.carrierFollowup&&(can('pages:read')||can('chat:read'))&&order.pageId&&order.senderId" class="followup-chat" :to="{path:'/live-chat',query:{c:conversationKey(order.pageId,order.senderId)}}">{{l({lo:'ເປີດແຊັດ',th:'เปิดแชท',en:'Open chat'})}}</NuxtLink>
+          <button v-if="canCopyFollowup(order)&&(can('pages:connect')||can('chat:send'))" type="button" @click="copyFollowup(order)">{{l({lo:'ສຳເນົາຂໍ້ຄວາມ',th:'คัดลอกข้อความ',en:'Copy message'})}}</button>
           <NuxtLink v-if="order.carrierSubmittedAt&&verifiedAnousithNumber(order)&&can('orders:update')&&can('settings:update')" class="followup-chat" :to="{path:'/orders/redispatch',query:{order:order.id}}">{{l({lo:'Sync ບິນຂົນສົ່ງ',th:'Sync บิลขนส่ง',en:'Sync carrier bill'})}}</NuxtLink>
           <button type="button" aria-label="Order details" @click="openReceipt(order)"><v-icon icon="mdi-chevron-right" size="20"/></button>
         </div>

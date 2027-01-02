@@ -22,6 +22,7 @@ func TestCarrierFollowupVerifiedStages(t *testing.T) {
 	o.DeliveryCourier = "Anousith Express"
 	o.DeliveryTracking = "8260000000001"
 	o.CarrierTrackingStatus = "TRANSIT_TO_DEST_BRANCH"
+	o.CarrierTrackingCheckedAt = &now
 	o.FulfillmentStatus = "shipping"
 	o.PaymentStatus = "unpaid"
 	link := db.AnousithShipment{AccountID: a, OrderID: o.ID, Tracking: o.DeliveryTracking, Merchant: o.CarrierMerchant, CarrierStatus: o.CarrierTrackingStatus}
@@ -30,7 +31,8 @@ func TestCarrierFollowupVerifiedStages(t *testing.T) {
 		want string
 	}{{0, ""}, {2, ""}, {3, "urgent3"}, {4, "urgent3"}, {5, "urgent5"}, {6, "urgent5"}, {7, "urgent7"}, {9, "urgent7"}} {
 		since := now.Add(-time.Duration(tc.days) * 24 * time.Hour)
-		o.DispatchHandoffAt = &since
+		o.DispatchHandoffAt = &start
+		o.CarrierOriginReceivedAt = &since
 		f := carrierFollowup(o, link, now)
 		if tc.want == "" {
 			if f != nil {
@@ -40,11 +42,27 @@ func TestCarrierFollowupVerifiedStages(t *testing.T) {
 			t.Fatal(tc, f)
 		}
 	}
-	// Carrier receipt can replace missing shop handoff, but bill creation alone cannot.
-	o.DispatchHandoffAt = nil
-	if carrierFollowup(o, link, now) != nil {
-		t.Fatal("bill creation was used as handoff")
+	// Only a verified carrier receipt starts the customer follow-up clock.
+	o.CarrierOriginReceivedAt = nil
+	if f := carrierFollowup(o, link, now); f == nil || f.Kind != "needs_review" {
+		t.Fatal("handoff used as carrier receipt", f)
 	}
+	o.CarrierTrackingStatus = "REQUESTED"
+	link.CarrierStatus = o.CarrierTrackingStatus
+	if f := carrierFollowup(o, link, now); f == nil || f.Kind != "awaiting_branch" {
+		t.Fatal("unaccepted bill treated as customer delay", f)
+	}
+	o.CarrierTrackingStatus = "LOCKED"
+	link.CarrierStatus = o.CarrierTrackingStatus
+	if f := carrierFollowup(o, link, now); f == nil || f.Kind != "awaiting_branch" {
+		t.Fatal(f)
+	}
+	o.DispatchHandoffAt = nil
+	if f := carrierFollowup(o, link, now); f != nil {
+		t.Fatal("bill creation used as handoff", f)
+	}
+	o.CarrierTrackingStatus = "TRANSIT_TO_DEST_BRANCH"
+	link.CarrierStatus = o.CarrierTrackingStatus
 	patch := map[string]any{}
 	setCarrierReceiptDate(patch, o, start.Format(time.RFC3339), now)
 	at, ok := patch["carrier_origin_received_at"].(time.Time)
@@ -55,6 +73,21 @@ func TestCarrierFollowupVerifiedStages(t *testing.T) {
 	if f := carrierFollowup(o, link, now); f == nil || f.Kind != "urgent7" {
 		t.Fatal(f)
 	}
+	stale := now.Add(-24 * time.Hour)
+	o.CarrierTrackingCheckedAt = &stale
+	if f := carrierFollowup(o, link, now); f == nil || f.Kind != "needs_review" {
+		t.Fatal("stale status", f)
+	}
+	o.CarrierTrackingCheckedAt = nil
+	if f := carrierFollowup(o, link, now); f == nil || f.Kind != "needs_review" {
+		t.Fatal("missing status timestamp", f)
+	}
+	future := now.Add(time.Hour)
+	o.CarrierTrackingCheckedAt = &future
+	if f := carrierFollowup(o, link, now); f == nil || f.Kind != "needs_review" {
+		t.Fatal("future timestamp", f)
+	}
+	o.CarrierTrackingCheckedAt = &now
 	copy := o
 	copy.Origin = "carrier_import"
 	if carrierFollowup(copy, link, now) != nil {
@@ -98,6 +131,8 @@ func TestCarrierFollowupCountsDB(t *testing.T) {
 		o.CreatedAt = at
 		o.CarrierSubmittedAt = &at
 		o.DispatchHandoffAt = &at
+		o.CarrierOriginReceivedAt = &at
+		o.CarrierTrackingCheckedAt = &now
 		o.CarrierMerchant = "123"
 		o.CarrierParcelID = uuid.NewString()
 		o.CarrierSyncState = "synced"
@@ -120,7 +155,7 @@ func TestCarrierFollowupCountsDB(t *testing.T) {
 	fixture(a, 9, "TRANSIT_TO_DEST_BRANCH", "manual", false)
 	fixture(b, 7, "DEST_BRANCH_RECEIVED_FORWARD", "manual", true)
 	counts, err := loadCarrierFollowupCounts(g, a, now)
-	if err != nil || counts != (CarrierFollowupCounts{Days3: 1, Days5: 1, Days7: 1, Returning: 1}) {
+	if err != nil || counts != (CarrierFollowupCounts{AwaitingBranch: 1, Days5: 1, Days7: 1, Returning: 1}) {
 		t.Fatalf("%+v %v", counts, err)
 	}
 }
