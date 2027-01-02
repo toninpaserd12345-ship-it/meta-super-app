@@ -575,6 +575,11 @@ function packingDisplay(o:Order){
 }
 function visibleFulfillment(o:Order){
  if(o.fulfillmentStatus==='cancelled')return statusNames.value.cancelled
+ if(o.fulfillmentStatus==='delivered'){
+  if(o.origin==='pos')return l({lo:'ມອບສິນຄ້າແລ້ວ',th:'ส่งมอบสินค้าแล้ว',en:'Counter sale fulfilled'})
+  if(o.deliveryCourier==='Store Pickup')return l({lo:'ຮັບເອງແລ້ວ',th:'รับเองแล้ว',en:'Picked up'})
+  if(o.deliveryCourier==='Own Delivery')return l({lo:'ຮ້ານສົ່ງມອບແລ້ວ',th:'ร้านส่งมอบแล้ว',en:'Shop handed over'})
+ }
  const code=carrierStatusKey(o)
  if(code)return statusNames.value['carrier:'+code]||code
  if(supportsAutomaticShipping(o.deliveryCourier)){

@@ -164,3 +164,9 @@ assert.equal(isCurrentCarrierBill({itemStatus:'LOCKED'}),false)
 assert.equal(isCurrentCarrierBill({itemStatus:'COMPLETED'}),true)
 assert.equal(carrierReceiptState({...realParcel,itemStatus:'UNKNOWN'}),'unverified')
 console.log('PASS exact Anousith waiting/received filters; no LOCKED active lane; unknown not confirmed')
+
+// The receipt must not label a completed store pickup or POS as a carrier delivery.
+const orderPage=readFileSync(new URL('../pages/orders/index.vue',import.meta.url),'utf8')
+const fulfillment=orderPage.slice(orderPage.indexOf('function visibleFulfillment'),orderPage.indexOf('const providerLocked'))
+assert.match(fulfillment,/o\.deliveryCourier==='Store Pickup'.*Picked up/)
+assert.match(fulfillment,/o\.origin==='pos'.*Counter sale fulfilled/)
