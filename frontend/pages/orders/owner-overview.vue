@@ -64,7 +64,8 @@ type Overview = {
   cod: { verifiedGrossLak: number; verifiedNetLak: number; remainingLak: number; legacyOrders: number; legacyGrossLak: number }
   queues: Record<string, { count: number; orders: Link[] | null }>
   spend: { adAccount: string; timezone: string; currency: string; importedAt: string; spend: number; unmatchedSpend?: number }[]
-  lowStock: { warehouseId: string; warehouse: string; productId: string; product: string; quantity: number; threshold: number; stockDays?: number }[]
+  lowStockTotal?:number
+  lowStock: { warehouseId: string; warehouse: string; productId: string; product: string; quantity: number; onHand?:number; draftHeld?:number; threshold: number; stockDays?: number }[]
   warehouses: { id: string; name: string }[]
 }
 
@@ -200,7 +201,7 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
         <div class="owner-task-list">
           <NuxtLink v-if="snapshot.capital" to="/leads?filter=unread" class="owner-task"><v-icon icon="mdi-forum-outline" size="22"/><span>{{tr('Lead ໃໝ່ທີ່ຍັງບໍ່ກວດ','Lead ใหม่ที่ยังไม่ตรวจ','Unreviewed lead alerts')}}</span><strong :class="{attention:snapshot.capital.unreadLeadAlerts>0}">{{snapshot.capital.unreadLeadAlerts}}</strong><v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
           <NuxtLink v-if="snapshot.capital" :to="{path:'/orders',query:{work:'overdue',before:snapshot.capital.openOlderCutoff,warehouse:snapshot.filter.warehouse||undefined}}" class="owner-task"><v-icon icon="mdi-clock-outline" size="22"/><span>{{tr('ອໍເດີເປີດເກີນ 3 ມື້','ออเดอร์ค้างเกิน 3 วัน','Open orders over 3 days')}}</span><strong :class="{attention:snapshot.capital.openOlderThan3Days>0}">{{snapshot.capital.openOlderThan3Days}}</strong><v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
-          <NuxtLink to="/orders/stock-insights" class="owner-task"><v-icon icon="mdi-package-variant-closed" size="22"/><span>{{tr('Stock ຕ່ຳ','สต็อกต่ำ','Low stock')}}<small v-if="snapshot.lowStock.length>=20" class="owner-note">{{tr('ສະແດງ 20 ລາຍການທຳອິດ','แสดง 20 รายการแรก','First 20 rows')}}</small></span><strong :class="{attention:snapshot.lowStock.length>0}">{{snapshot.lowStock.length}}</strong><v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
+          <NuxtLink to="/orders/stock-insights" class="owner-task"><v-icon icon="mdi-package-variant-closed" size="22"/><span>{{tr('Stock ຕ່ຳ','สต็อกต่ำ','Low stock')}}<small v-if="(snapshot.lowStockTotal??snapshot.lowStock.length)>20" class="owner-note">{{tr('ສະແດງ 20 ລາຍການທຳອິດ','แสดง 20 รายการแรก','First 20 rows')}}</small></span><strong :class="{attention:snapshot.lowStock.length>0}">{{snapshot.lowStockTotal??snapshot.lowStock.length}}</strong><v-icon icon="mdi-chevron-right" size="18"/></NuxtLink>
           <details v-for="(queue,key) in snapshot.queues" :key="key" class="owner-work-row">
             <summary><v-icon :icon="({packing:'mdi-package-variant-closed',carrier:'mdi-truck-outline',returns:'mdi-backup-restore',cod:'mdi-cash-check'} as Record<string,string>)[key]||'mdi-clipboard-outline'" size="22"/><span>{{queueLabels[key as keyof typeof queueLabels]||key}}</span><strong :class="{attention:queue.count>0}">{{queue.count}}</strong><v-icon icon="mdi-chevron-down" size="18" aria-hidden="true"/></summary>
             <div class="owner-links" v-if="queue.orders?.length"><NuxtLink v-for="order in queue.orders" :key="order.id" :to="{path:'/orders',query:{order:order.id}}">#{{order.number}}</NuxtLink><span v-if="queue.count>queue.orders.length" class="owner-note">{{tr('ສະແດງ 5 ອໍເດີທຳອິດ','แสดง 5 ออเดอร์แรก','First five orders')}}</span></div>
@@ -298,11 +299,11 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
 
       <section class="owner-panel">
         <h2>{{ tr('ສະຕັອກຕ່ຳ', 'สต็อกต่ำ', 'Low stock') }}</h2>
-        <p class="owner-note">{{ tr('ສະຕັອກປັດຈຸບັນ · ສູງສຸດ 20 ລາຍການ · ຄາດການຈາກອໍເດີສົ່ງສຳເລັດ 28 ມື້', 'สต็อกปัจจุบัน · สูงสุด 20 รายการ · คาดการณ์จากออเดอร์ส่งสำเร็จ 28 วัน', 'Current balances · up to 20 rows · estimated from 28 days of delivered orders') }}</p>
+        <p class="owner-note">{{ tr('ພ້ອມຂາຍຫັກ Draft ຈອງ · ສູງສຸດ 20 ລາຍການ · ຄາດການຈາກ Order ທີ່ສ້າງ 28 ມື້ ແລະສົ່ງສຳເລັດ', 'พร้อมขายหลังหักดราฟต์จอง · สูงสุด 20 รายการ · คาดการณ์จากออเดอร์สร้างใน 28 วันและส่งสำเร็จ', 'Sellable after draft holds · up to 20 rows · forecast based on 28-day created-and-delivered cohort') }}</p>
         <p v-if="!snapshot.lowStock.length" class="owner-note">{{ tr('ບໍ່ພົບສິນຄ້າຕ່ຳກວ່າເກນ', 'ไม่พบสินค้าต่ำกว่าเกณฑ์', 'No stock at or below its threshold.') }}</p>
         <div v-for="row in snapshot.lowStock" :key="row.warehouseId + row.productId" class="owner-data-row">
           <div><strong>{{ row.product }}</strong><small>{{ row.warehouse }}</small></div>
-          <div><strong>{{ row.quantity }} / {{ row.threshold }}</strong><small>{{ row.stockDays == null ? tr('ປະຫວັດຍັງບໍ່ພໍ', 'ประวัติยังไม่พอ', 'Insufficient history') : tr('ຄາດວ່າພໍ', 'คาดว่าพอ', 'Estimated') + ' ' + row.stockDays.toFixed(1) + ' ' + tr('ມື້','วัน','days') }}</small></div>
+          <div><strong>{{ row.quantity }} / {{ row.threshold }}</strong><small v-if="row.draftHeld">{{tr("ໃນສາງ","ในคลัง","On hand")}} {{row.onHand}} · Draft {{row.draftHeld}}</small><small>{{ row.stockDays == null ? tr('ປະຫວັດຍັງບໍ່ພໍ', 'ประวัติยังไม่พอ', 'Insufficient history') : tr('ຄາດວ່າພໍ', 'คาดว่าพอ', 'Estimated') + ' ' + row.stockDays.toFixed(1) + ' ' + tr('ມື້','วัน','days') }}</small></div>
         </div>
         <NuxtLink to="/warehouses">{{ tr('ເບິ່ງສາງ', 'ดูคลัง', 'Open warehouses') }}</NuxtLink>
       </section>

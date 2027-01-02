@@ -74,6 +74,8 @@ type OwnerStock struct {
 	ProductID   string   `json:"productId"`
 	Product     string   `json:"product"`
 	Quantity    int64    `json:"quantity"`
+	OnHand      int64    `json:"onHand"`
+	DraftHeld   int64    `json:"draftHeld"`
 	Threshold   int64    `json:"threshold"`
 	StockDays   *float64 `json:"stockDays,omitempty"`
 }
@@ -110,6 +112,7 @@ type OwnerOverview struct {
 	Queues           map[string]OwnerQueue `json:"queues"`
 	Spend            []OwnerSpend          `json:"spend"`
 	LowStock         []OwnerStock          `json:"lowStock"`
+	LowStockTotal    int64                 `json:"lowStockTotal"`
 	Warehouses       []OwnerWarehouse      `json:"warehouses"`
 }
 
@@ -426,15 +429,20 @@ func loadOwnerSpend(tx *gorm.DB, account string, start, end time.Time, out *Owne
 }
 
 func loadOwnerStock(tx *gorm.DB, account string, now time.Time, out *OwnerOverview) error {
+	holds := activeHoldQuery(tx, account, "", "").Select("h.warehouse_id,l.product_id,SUM(l.quantity) AS held").Group("h.warehouse_id,l.product_id")
 	q := tx.Table("warehouse_stock_models s").
 		Joins("JOIN warehouse_models w ON w.id = s.warehouse_id AND w.account_id = s.account_id").
 		Joins("JOIN product_models p ON p.id = s.product_id AND p.account_id = s.account_id").
-		Where("s.account_id = ? AND p.currency = ? AND s.quantity <= s.alert_threshold", account, out.Filter.Currency)
+		Joins("LEFT JOIN (?) h ON h.warehouse_id=s.warehouse_id AND h.product_id=s.product_id", holds).
+		Where("s.account_id=? AND p.currency=? AND p.status='active' AND w.is_active=true AND GREATEST(0,s.quantity-COALESCE(h.held,0))<=s.alert_threshold", account, out.Filter.Currency)
 	if out.Filter.Warehouse != "" {
 		q = q.Where("s.warehouse_id = ?", out.Filter.Warehouse)
 	}
-	if err := q.Select("s.warehouse_id, w.name AS warehouse, s.product_id, p.name AS product, s.quantity, s.alert_threshold AS threshold").
-		Order("s.quantity, p.name, s.warehouse_id, s.product_id").Limit(20).Scan(&out.LowStock).Error; err != nil {
+	if err := q.Session(&gorm.Session{}).Count(&out.LowStockTotal).Error; err != nil {
+		return err
+	}
+	if err := q.Select("s.warehouse_id, w.name AS warehouse, s.product_id, p.name AS product, GREATEST(0,s.quantity-COALESCE(h.held,0)) AS quantity, s.quantity AS on_hand, COALESCE(h.held,0) AS draft_held, s.alert_threshold AS threshold").
+		Order("GREATEST(0,s.quantity-COALESCE(h.held,0)), p.name, s.warehouse_id, s.product_id").Limit(20).Scan(&out.LowStock).Error; err != nil {
 		return err
 	}
 	// Stock is a current physical balance. Historical rate is workspace-wide
@@ -452,7 +460,7 @@ func loadOwnerStock(tx *gorm.DB, account string, now time.Time, out *OwnerOvervi
 		Units, Days            int
 	}
 	if err := tx.Table("order_item_models i").Joins("JOIN order_models o ON o.id = i.order_id").
-		Where("o.account_id = ? AND o.currency = ? AND o.created_at >= ? AND o.created_at < ? AND o.fulfillment_status = ? AND o.payment_status <> ? AND i.product_id IN ?",
+		Where("o.account_id = ? AND o.currency = ? AND o.created_at >= ? AND o.created_at < ? AND o.fulfillment_status = ? AND o.payment_status <> ? AND COALESCE(o.origin,'')<>'carrier_import' AND o.external_imported_at IS NULL AND COALESCE(o.cod_merchant_advance_lak,0)=0 AND i.product_id IN ?",
 			account, out.Filter.Currency, today.AddDate(0, 0, -28), today, "delivered", "refunded", productIDs).
 		Select("i.product_id, o.warehouse_id, SUM(i.quantity) AS units, COUNT(DISTINCT date(o.created_at AT TIME ZONE 'Asia/Vientiane')) AS days").
 		Group("i.product_id, o.warehouse_id").Scan(&demand).Error; err != nil {
@@ -461,8 +469,8 @@ func loadOwnerStock(tx *gorm.DB, account string, now time.Time, out *OwnerOvervi
 	for i := range out.LowStock {
 		item := &out.LowStock[i]
 		for _, row := range demand {
-			if item.ProductID == row.ProductID && item.WarehouseID == row.WarehouseID && row.Units > 0 && row.Days >= 7 && item.Quantity >= 0 {
-				days := float64(item.Quantity) * 28 / float64(row.Units)
+			if item.ProductID == row.ProductID && item.WarehouseID == row.WarehouseID && row.Units > 0 && row.Days >= 7 && item.OnHand >= 0 {
+				days := float64(item.OnHand) * 28 / float64(row.Units)
 				item.StockDays = &days
 				break
 			}
