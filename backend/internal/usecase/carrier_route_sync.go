@@ -153,7 +153,13 @@ func (u *Anousith) ConfirmRouteSync(ctx context.Context, a, actor, id string, in
 			return e
 		}
 		if child == nil {
-			return tx.Model(&o).Updates(map[string]any{"carrier_current_branch": out.DestinationBranch, "carrier_current_branch_address": out.DestinationAddress, "carrier_route_observed_at": out.ObservedAt}).Error
+			patch := map[string]any{"carrier_current_branch": out.DestinationBranch, "carrier_current_branch_address": out.DestinationAddress, "carrier_route_observed_at": out.ObservedAt}
+			if out.PreviousBranch != out.DestinationBranch {
+				patch["carrier_destination_received_at"] = nil
+				patch["carrier_destination_branch"] = ""
+				patch["carrier_pickup_reset_at"] = out.ObservedAt
+			}
+			return tx.Model(&o).Updates(patch).Error
 		}
 		return tx.Model(child).Updates(map[string]any{"current_branch": out.DestinationBranch, "current_branch_address": out.DestinationAddress, "route_observed_at": out.ObservedAt}).Error
 	})

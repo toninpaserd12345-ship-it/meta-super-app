@@ -169,11 +169,11 @@ func TestMerchantTrackingDirectionEvidence(t *testing.T) {
 		if in.OperationName != "itemsFinalCustomers" || in.Query != inboxQuery {
 			t.Fatal("wrong tracking activity document")
 		}
-		body := `{"data":{"itemsFinalCustomers":{"total":4,"data":[{"_id":1,"trackingId":"RETURN","itemStatus":"COMPLETED","isBackward":1,"customerId":{"id_list":"123"}},{"_id":2,"trackingId":"PREPARE","itemStatus":"LOCKED","isBackward":0,"customerId":{"id_list":"123"}},{"_id":3,"trackingId":"FOREIGN","itemStatus":"COMPLETED","customerId":{"id_list":"999"}},{"_id":4,"trackingId":"UNKNOWN","itemStatus":"COMPLETED","customerId":{"id_list":"123"}}]}}}`
+		body := `{"data":{"itemsFinalCustomers":{"total":4,"data":[{"_id":1,"trackingId":"RETURN","itemStatus":"COMPLETED","isBackward":1,"customerId":{"id_list":"123"}},{"_id":2,"trackingId":"PREPARE","itemStatus":"LOCKED","isBackward":0,"destReceiveDate":"2027-01-01T08:00:00+07:00","destBranchId":{"branch_name":"QA destination"},"customerId":{"id_list":"123"}},{"_id":3,"trackingId":"FOREIGN","itemStatus":"COMPLETED","customerId":{"id_list":"999"}},{"_id":4,"trackingId":"UNKNOWN","itemStatus":"COMPLETED","customerId":{"id_list":"123"}}]}}}`
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 	})}
 	rows, e := c.TrackMany(context.Background(), "123", "fixture", []string{"RETURN", "PREPARE", "FOREIGN", "UNKNOWN"})
-	if e != nil || calls != 1 || len(rows) != 3 || rows["UNKNOWN"].BackwardKnown || !rows["RETURN"].BackwardKnown || !rows["PREPARE"].BackwardKnown || rows["RETURN"].Status != "COMPLETED" || !rows["RETURN"].Backward || rows["PREPARE"].Status != "LOCKED" || rows["PREPARE"].Backward || rows["FOREIGN"].Status != "" {
+	if e != nil || calls != 1 || len(rows) != 3 || rows["UNKNOWN"].BackwardKnown || !rows["RETURN"].BackwardKnown || !rows["PREPARE"].BackwardKnown || rows["PREPARE"].DestinationReceived != "2027-01-01T08:00:00+07:00" || rows["PREPARE"].DestinationBranch != "QA destination" || rows["RETURN"].Status != "COMPLETED" || !rows["RETURN"].Backward || rows["PREPARE"].Status != "LOCKED" || rows["PREPARE"].Backward || rows["FOREIGN"].Status != "" {
 		t.Fatal("incorrect tracking direction evidence", e)
 	}
 }

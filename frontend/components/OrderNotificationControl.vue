@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import {chatSoundEnabled,setChatSound,unlockChatSound} from '~/utils/chat-sound'
+import {carrierFollowupTotal,validCarrierFollowupCounts,type FollowupCounts} from '~/utils/carrier-followup'
 const {activeAccount,user,can}=useAuth();const {l}=useLocale()
 const open=ref(false),supported=ref(false),configured=ref<boolean|null>(null),publicKey=ref(''),subscribed=ref(false),busy=ref(false),sound=ref(true),notice=ref(''),loaded=ref(false)
 const api='/api/proxy/api/v1/order-notifications',binding='packdee:push-binding'
 const workspace=()=>activeAccount.value?.id||''
-type FollowupCounts={days3:number;days5:number;days7:number;returning:number;awaitingBranch:number;needsReview:number}
 const followups=ref<FollowupCounts>(),followupError=ref(false)
-const followupTotal=computed(()=>followups.value?Object.values(followups.value).reduce((a,b)=>a+b,0):0)
+const followupTotal=computed(()=>carrierFollowupTotal(followups.value))
 let followupRevision=0, followupTimer:ReturnType<typeof setInterval>|undefined
 const currentBinding=()=>`${user.value?.id||''}:${workspace()}`
 function keyBytes(value:string){const base=value.replace(/-/g,'+').replace(/_/g,'/');return Uint8Array.from(atob(base.padEnd(Math.ceil(base.length/4)*4,'=')),x=>x.charCodeAt(0))}
@@ -23,7 +23,7 @@ async function refreshFollowups(){
  try{
   const data=await $fetch<FollowupCounts>(api+'/followups',{headers:{'X-Packdee-Workspace':id},retry:0})
   if(revision!==followupRevision||owner!==currentBinding())return
-  if(!['days3','days5','days7','returning','awaitingBranch','needsReview'].every(k=>Number.isSafeInteger(data[k as keyof FollowupCounts])&&data[k as keyof FollowupCounts]>=0))throw new Error('invalid counts')
+  if(!validCarrierFollowupCounts(data))throw new Error('invalid counts')
   followups.value=data;followupError.value=false
  }catch{if(revision===followupRevision&&owner===currentBinding()){followups.value=undefined;followupError.value=true}}
 }
@@ -53,6 +53,7 @@ async function toggleSound(){sound.value=!sound.value;setChatSound(sound.value);
     <NuxtLink to="/orders?followup=1" class="notification-row followup-link" @click="open=false"><v-icon icon="mdi-clock-alert-outline" size="20"/><span>{{l({lo:'ຕິດຕາມ COD',th:'ติดตาม COD',en:'COD follow-up'})}}</span><strong>{{followups?followupTotal: '–'}}</strong></NuxtLink>
     <p v-if="followupError" role="status">{{l({lo:'ກວດ COD ບໍ່ສຳເລັດ',th:'ตรวจ COD ไม่สำเร็จ',en:'Could not check COD follow-ups'})}}</p>
     <p v-else-if="followups&&followupTotal">{{l({lo:'ຄ້າງ 3/5/7 ມື້',th:'ค้าง 3/5/7 วัน',en:'Overdue 3/5/7 days'})}}: {{followups.days3}}/{{followups.days5}}/{{followups.days7}} · {{l({lo:'ຕີກັບ',th:'ตีกลับ',en:'Returning'})}}: {{followups.returning}} · {{l({lo:'ກວດສອບ',th:'ตรวจสอบ',en:'Review'})}}: {{followups.awaitingBranch+followups.needsReview}}</p>
+    <p v-if="followups&&followups.transitOverdue!=null&&followups.pickupOverdue!=null&&followupTotal">{{l({lo:"ຂົນສົ່ງຄ້າງ",th:"ขนส่งค้าง",en:"Transit pending"})}}: {{followups.transitOverdue}} · {{l({lo:"ລໍລູກຮັບ",th:"รอลูกค้ารับ",en:"Pickup pending"})}}: {{followups.pickupOverdue}}</p>
     <button class="notification-row" type="button" :disabled="!loaded||!configured||!supported||busy" @click="togglePush"><v-icon icon="mdi-bell-outline" size="20"/><span>{{l({lo:'Order ໃໝ່ · ເຄື່ອງນີ້',th:'ออเดอร์ใหม่ · เครื่องนี้',en:'New orders · this device'})}}</span><strong>{{subscribed?l({lo:'ເປີດ',th:'เปิด',en:'On'}):l({lo:'ເປີດໃຊ້',th:'เปิดใช้',en:'Enable'})}}</strong></button>
     <p v-if="loaded&&!supported">{{l({lo:'iPhone/iPad: ເພີ່ມ Packdee ໄວ້ Home Screen ແລ້ວເປີດໃໝ່.',th:'iPhone/iPad: เพิ่ม Packdee ไปหน้าจอโฮม แล้วเปิดแอป',en:'On iPhone/iPad, add Packdee to the Home Screen and reopen.'})}}</p>
     <p v-else-if="loaded&&configured===false">{{l({lo:'Web Push ຍັງບໍ່ພ້ອມໃນ Server',th:'Web Push ยังไม่ได้ตั้งค่าที่เซิร์ฟเวอร์',en:'Web Push is not configured on the server.'})}}</p>

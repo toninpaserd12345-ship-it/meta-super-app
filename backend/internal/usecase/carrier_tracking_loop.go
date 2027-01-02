@@ -192,6 +192,7 @@ func (u *Anousith) applyTrackingBatch(ctx context.Context, session db.AnousithCo
 			patch["carrier_tracking_checked_at"] = now
 			patch["fulfillment_status"] = next
 			setCarrierReceiptDate(patch, order, evidence.OriginReceived, now)
+			setCarrierDestinationReceiptDate(patch, order, evidence.DestinationReceived, evidence.DestinationBranch, status, now)
 			for k, v := range billPatch(order, link.Tracking, status) {
 				patch[k] = v
 			}

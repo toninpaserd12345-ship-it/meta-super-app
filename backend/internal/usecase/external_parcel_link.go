@@ -76,6 +76,8 @@ func (u *Anousith) LinkExternalParcel(ctx context.Context, a, orderID, tracking 
 			return ErrShipmentConflict
 		}
 		patch := map[string]any{"carrier_parcel_id": parcel.ParcelID, "carrier_merchant": session.Merchant, "carrier_sync_state": "synced", "delivery_tracking": tracking, "carrier_tracking_status": row.ItemStatus, "carrier_tracking_checked_at": time.Now(), "carrier_bill_url": AnousithBillURL(tracking), "fulfillment_status": next}
+		setCarrierReceiptDate(patch, o, carrierDateText(row.OriginReceiveDate), time.Now())
+		setCarrierDestinationReceiptDate(patch, o, carrierDateText(row.DestReceiveDate), row.DestinationBranch.Name, row.ItemStatus, time.Now())
 		if o.CarrierBillNoticeState == "" {
 			patch["carrier_bill_notice_state"] = "manual"
 		}

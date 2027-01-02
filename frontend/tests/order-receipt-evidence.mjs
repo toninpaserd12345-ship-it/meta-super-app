@@ -193,3 +193,15 @@ for(const patch of [{paymentStatus:'refunded'},{paymentStatus:'unpaid'},{payment
 assert.match(source,/pdfReceiptRevision.value!==revision/)
 assert.match(source,/v-if="receiptShowSubtotal\(selectedOrder\)" class="pos-print-total"/)
 console.log('PASS receipt total shown once, localized payment method and recorded cash tender only')
+
+const timingSource=readFileSync(new URL('../utils/carrier-followup.ts',import.meta.url),'utf8')
+const timingExports={}
+new Function('exports',ts.transpileModule(timingSource,{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText)(timingExports)
+const {carrierFollowupTotal,validCarrierFollowupCounts}=timingExports
+const timing={days3:1,days5:1,days7:1,returning:1,awaitingBranch:1,needsReview:1,transitOverdue:2,pickupOverdue:1}
+assert.equal(carrierFollowupTotal(timing),6)
+assert.equal(validCarrierFollowupCounts(timing),true)
+assert.equal(validCarrierFollowupCounts({...timing,transitOverdue:4}),false)
+assert.equal(validCarrierFollowupCounts({...timing,pickupOverdue:undefined}),false)
+assert.equal(validCarrierFollowupCounts({...timing,transitOverdue:undefined,pickupOverdue:undefined}),true)
+console.log('PASS pickup/transit counts are overlapping breakdowns, not extra notification tasks')

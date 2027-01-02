@@ -116,6 +116,75 @@ func TestCarrierFollowupVerifiedStages(t *testing.T) {
 	}
 }
 
+func TestPickupClockFromVerifiedDestination(t *testing.T) {
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, ownerZone)
+	origin := now.Add(-10 * 24 * time.Hour)
+	o := testCarrierOrder(uuid.NewString())
+	o.CreatedAt = origin
+	o.CarrierSubmittedAt = &origin
+	o.CarrierOriginReceivedAt = &origin
+	o.Origin = "manual"
+	o.IsCOD = true
+	o.CarrierMerchant = "123"
+	o.CarrierParcelID = "55"
+	o.CarrierSyncState = "synced"
+	o.DeliveryTracking = "8260000000139"
+	o.CarrierTrackingStatus = "DEST_BRANCH_RECEIVED_FORWARD"
+	o.CarrierTrackingCheckedAt = &now
+	o.FulfillmentStatus = "shipping"
+	o.PaymentStatus = "unpaid"
+	o.BranchName = "QA Destination"
+	link := db.AnousithShipment{AccountID: o.AccountID, OrderID: o.ID, Merchant: o.CarrierMerchant, Tracking: o.DeliveryTracking, CarrierStatus: o.CarrierTrackingStatus}
+	if f := carrierFollowup(o, link, now); f == nil || f.Kind != "needs_review" || f.Basis != "destination_pickup" {
+		t.Fatalf("missing destination arrival must not use old origin: %+v", f)
+	}
+	for _, days := range []int{1, 3, 5, 7} {
+		at := now.Add(-time.Duration(days) * 24 * time.Hour)
+		patch := map[string]any{}
+		setCarrierDestinationReceiptDate(patch, o, at.Format(time.RFC3339), "QA Destination", "DEST_BRANCH_RECEIVED_FORWARD", now)
+		o.CarrierDestinationReceivedAt = &at
+		o.CarrierDestinationBranch = "QA Destination"
+		f := carrierFollowup(o, link, now)
+		if days == 1 {
+			if f != nil {
+				t.Fatalf("long transit incorrectly triggers pickup: %+v", f)
+			}
+			continue
+		}
+		if f == nil || f.Days != days || f.Basis != "destination_pickup" || f.PickupDeadlineAt == nil || !f.PickupDeadlineAt.Equal(at.Add(7*24*time.Hour)) {
+			t.Fatalf("wrong pickup clock: %+v", f)
+		}
+	}
+	patch := map[string]any{}
+	setCarrierDestinationReceiptDate(patch, o, "", "QA Destination", "DEST_BRANCH_RECEIVED_FORWARD", now)
+	if len(patch) != 0 {
+		t.Fatalf("missing field erased known same-branch evidence: %+v", patch)
+	}
+	o.CarrierCurrentBranch = "QA New Branch"
+	if f := carrierFollowup(o, link, now); f == nil || f.Kind != "needs_review" {
+		t.Fatal("old branch used as new pickup", f)
+	}
+	reset := now.Add(-time.Hour)
+	o.CarrierPickupResetAt = &reset
+	at := now.Add(-5 * 24 * time.Hour)
+	patch = map[string]any{}
+	setCarrierDestinationReceiptDate(patch, o, at.Format(time.RFC3339), "QA New Branch", "DEST_BRANCH_RECEIVED_FORWARD", now)
+	if p, ok := patch["carrier_destination_received_at"]; !ok || p != nil {
+		t.Fatalf("old date survived route change: %+v", patch)
+	}
+	newer := now.Add(-30 * time.Minute)
+	patch = map[string]any{}
+	setCarrierDestinationReceiptDate(patch, o, newer.Format(time.RFC3339), "QA New Branch", "DEST_BRANCH_RECEIVED_FORWARD", now)
+	if got, ok := patch["carrier_destination_received_at"].(time.Time); !ok || !got.Equal(newer) {
+		t.Fatalf("new route arrival rejected: %+v", patch)
+	}
+	patch = map[string]any{}
+	setCarrierDestinationReceiptDate(patch, o, "", "QA New Branch", "TRANSIT_TO_DEST_BRANCH", now)
+	if p, ok := patch["carrier_destination_received_at"]; !ok || p != nil {
+		t.Fatal("forward transit regression did not clear pickup clock")
+	}
+}
+
 func TestCarrierFollowupCountsDB(t *testing.T) {
 	g := openOwnerLedgerFixture(t)
 	if err := g.AutoMigrate(&db.AnousithShipment{}); err != nil {
@@ -137,6 +206,11 @@ func TestCarrierFollowupCountsDB(t *testing.T) {
 		o.CarrierSubmittedAt = &at
 		o.DispatchHandoffAt = &at
 		o.CarrierOriginReceivedAt = &at
+		if status == "DEST_BRANCH_RECEIVED_FORWARD" {
+			o.CarrierDestinationReceivedAt = &at
+			o.CarrierDestinationBranch = "QA Destination"
+			o.BranchName = "QA Destination"
+		}
 		o.CarrierTrackingCheckedAt = &now
 		o.CarrierMerchant = "123"
 		o.CarrierParcelID = uuid.NewString()
@@ -160,11 +234,11 @@ func TestCarrierFollowupCountsDB(t *testing.T) {
 	fixture(a, 9, "TRANSIT_TO_DEST_BRANCH", "manual", false)
 	fixture(b, 7, "DEST_BRANCH_RECEIVED_FORWARD", "manual", true)
 	counts, err := loadCarrierFollowupCounts(g, a, now)
-	if err != nil || counts != (CarrierFollowupCounts{AwaitingBranch: 1, Days5: 1, Days7: 1, Returning: 1}) {
+	if err != nil || counts != (CarrierFollowupCounts{AwaitingBranch: 1, Days5: 1, Days7: 1, Returning: 1, TransitOverdue: 1, PickupOverdue: 1}) {
 		t.Fatalf("%+v %v", counts, err)
 	}
 	scoped, err := loadScopedCarrierFollowupCounts(g, WarehouseScope{account: a, Restricted: true, WarehouseIDs: []string{w1}}, now)
-	if err != nil || scoped != (CarrierFollowupCounts{AwaitingBranch: 1, Days5: 1, Returning: 1}) {
+	if err != nil || scoped != (CarrierFollowupCounts{AwaitingBranch: 1, Days5: 1, Returning: 1, TransitOverdue: 1}) {
 		t.Fatalf("restricted %+v %v", scoped, err)
 	}
 	scoped, err = loadScopedCarrierFollowupCounts(g, WarehouseScope{account: a, Restricted: true}, now)
@@ -172,7 +246,7 @@ func TestCarrierFollowupCountsDB(t *testing.T) {
 		t.Fatalf("empty scope %+v %v", scoped, err)
 	}
 	scoped, err = loadScopedCarrierFollowupCounts(g, WarehouseScope{account: b, Restricted: true, WarehouseIDs: []string{w2}}, now)
-	if err != nil || scoped != (CarrierFollowupCounts{Days7: 1}) {
+	if err != nil || scoped != (CarrierFollowupCounts{Days7: 1, PickupOverdue: 1}) {
 		t.Fatalf("foreign account %+v %v", scoped, err)
 	}
 

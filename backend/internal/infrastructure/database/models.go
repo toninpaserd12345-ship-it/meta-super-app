@@ -365,37 +365,42 @@ type ShipmentDraft struct {
 
 // CarrierFollowup is computed from verified carrier status and actual event times.
 type CarrierFollowup struct {
-	Kind  string     `json:"kind"`
-	Days  int        `json:"days"`
-	Since *time.Time `json:"since,omitempty"`
+	Kind             string     `json:"kind"`
+	Days             int        `json:"days"`
+	Since            *time.Time `json:"since,omitempty"`
+	Basis            string     `json:"basis,omitempty"`
+	PickupDeadlineAt *time.Time `json:"pickupDeadlineAt,omitempty"`
 }
 
 type OrderModel struct {
-	DispatchDate                string           `gorm:"size:10;index" json:"dispatchDate,omitempty"`
-	PackedAt                    *time.Time       `json:"packedAt,omitempty"`
-	DispatchHandoffAt           *time.Time       `json:"dispatchHandoffAt,omitempty"`
-	CarrierOriginReceivedAt     *time.Time       `json:"carrierOriginReceivedAt,omitempty"`
-	CarrierFollowup             *CarrierFollowup `gorm:"-" json:"carrierFollowup,omitempty"`
-	CarrierRegistryState        string           `gorm:"-" json:"carrierRegistryState,omitempty"`
-	CarrierRegistryVerified     *bool            `gorm:"-" json:"carrierRegistryVerified,omitempty"`
-	CarrierBillURL              string           `json:"carrierBillUrl,omitempty"`
-	CarrierTrackingStatus       string           `json:"carrierTrackingStatus,omitempty"`
-	CarrierTrackingCheckedAt    *time.Time       `json:"carrierTrackingCheckedAt,omitempty"`
-	CarrierNextCheckAt          *time.Time       `gorm:"index" json:"-"`
-	CarrierBillNoticeState      string           `gorm:"size:24;index" json:"carrierBillNoticeState,omitempty"`
-	OrderNoticeState            string           `gorm:"size:24;index" json:"orderNoticeState,omitempty"`
-	OrderNoticeAt               *time.Time       `json:"orderNoticeAt,omitempty"`
-	OrderNoticeText             string           `gorm:"type:text" json:"-"`
-	CarrierBillNoticeAt         *time.Time       `json:"carrierBillNoticeAt,omitempty"`
-	CarrierSyncState            string           `gorm:"size:24;default:''" json:"carrierSyncState,omitempty"`
-	CarrierParcelID             string           `gorm:"size:120" json:"carrierParcelId,omitempty"`
-	ExternalStockMode           string           `json:"externalStockMode,omitempty"`
-	ExternalImportedAt          *time.Time       `json:"externalImportedAt,omitempty"`
-	CarrierMerchant             string           `gorm:"size:120" json:"-"`
-	CarrierCurrentBranch        string           `json:"carrierCurrentBranch,omitempty"`
-	CarrierCurrentBranchAddress string           `json:"carrierCurrentBranchAddress,omitempty"`
-	CarrierRouteObservedAt      *time.Time       `json:"carrierRouteObservedAt,omitempty"`
-	CarrierSubmittedAt          *time.Time       `json:"carrierSubmittedAt,omitempty"`
+	DispatchDate                 string           `gorm:"size:10;index" json:"dispatchDate,omitempty"`
+	PackedAt                     *time.Time       `json:"packedAt,omitempty"`
+	DispatchHandoffAt            *time.Time       `json:"dispatchHandoffAt,omitempty"`
+	CarrierOriginReceivedAt      *time.Time       `json:"carrierOriginReceivedAt,omitempty"`
+	CarrierDestinationReceivedAt *time.Time       `json:"carrierDestinationReceivedAt,omitempty"`
+	CarrierDestinationBranch     string           `json:"carrierDestinationBranch,omitempty"`
+	CarrierPickupResetAt         *time.Time       `json:"-"`
+	CarrierFollowup              *CarrierFollowup `gorm:"-" json:"carrierFollowup,omitempty"`
+	CarrierRegistryState         string           `gorm:"-" json:"carrierRegistryState,omitempty"`
+	CarrierRegistryVerified      *bool            `gorm:"-" json:"carrierRegistryVerified,omitempty"`
+	CarrierBillURL               string           `json:"carrierBillUrl,omitempty"`
+	CarrierTrackingStatus        string           `json:"carrierTrackingStatus,omitempty"`
+	CarrierTrackingCheckedAt     *time.Time       `json:"carrierTrackingCheckedAt,omitempty"`
+	CarrierNextCheckAt           *time.Time       `gorm:"index" json:"-"`
+	CarrierBillNoticeState       string           `gorm:"size:24;index" json:"carrierBillNoticeState,omitempty"`
+	OrderNoticeState             string           `gorm:"size:24;index" json:"orderNoticeState,omitempty"`
+	OrderNoticeAt                *time.Time       `json:"orderNoticeAt,omitempty"`
+	OrderNoticeText              string           `gorm:"type:text" json:"-"`
+	CarrierBillNoticeAt          *time.Time       `json:"carrierBillNoticeAt,omitempty"`
+	CarrierSyncState             string           `gorm:"size:24;default:''" json:"carrierSyncState,omitempty"`
+	CarrierParcelID              string           `gorm:"size:120" json:"carrierParcelId,omitempty"`
+	ExternalStockMode            string           `json:"externalStockMode,omitempty"`
+	ExternalImportedAt           *time.Time       `json:"externalImportedAt,omitempty"`
+	CarrierMerchant              string           `gorm:"size:120" json:"-"`
+	CarrierCurrentBranch         string           `json:"carrierCurrentBranch,omitempty"`
+	CarrierCurrentBranchAddress  string           `json:"carrierCurrentBranchAddress,omitempty"`
+	CarrierRouteObservedAt       *time.Time       `json:"carrierRouteObservedAt,omitempty"`
+	CarrierSubmittedAt           *time.Time       `json:"carrierSubmittedAt,omitempty"`
 
 	ShipmentDraft         *ShipmentDraft `gorm:"serializer:json;type:text" json:"shipmentDraft,omitempty"`
 	CarrierCategoryID     string         `json:"carrierCategoryId,omitempty"`

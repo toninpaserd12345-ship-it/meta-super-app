@@ -34,6 +34,7 @@ type MerchantParcel struct {
 	InvalidMonetaryFields bool        `json:"invalidMonetaryFields,omitempty"`
 	BankStatus            *string     `json:"status_pay_by_bank"`
 	OriginReceiveDate     *string     `json:"originReceiveDate"`
+	DestReceiveDate       *string     `json:"destReceiveDate"`
 	SendCompleteDate      *string     `json:"sendCompleteDate"`
 	OriginBranch          struct {
 		Name string `json:"branch_name"`

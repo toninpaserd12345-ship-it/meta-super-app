@@ -53,7 +53,7 @@ let requestVersion = 0
 
 type Link = { id: string; number: string }
 type Overview = {
- carrierFollowups?:{days3:number;days5:number;days7:number;returning:number;awaitingBranch?:number;needsReview?:number}
+ carrierFollowups?:{days3:number;days5:number;days7:number;returning:number;awaitingBranch?:number;needsReview?:number;transitOverdue?:number;pickupOverdue?:number}
  dailyDispatch?:{date:string;newOrders:number;packedToday:number;sentToday:number;pickupToday:number;awaitPacking:number;packedAwaitingHandoff:number;carrierAwaiting:number;carrierBranchReceived?:number;carrierOrigin:number;carrierTransit:number;carrierDestination:number;carrierDelivered:number;carrierReturning:number;carrierReview?:number}
   capital: {stockMinor:number;knownStockUnits:number;unknownStockUnits:number;supplierOutstandingMinor:number;supplierOverdueMinor:number;nextDueDate?:string;codOutstandingLak:number;advanceOutstandingLak?:number;unreadLeadAlerts:number;openOlderThan3Days:number;openOlderCutoff:string}
   funnel?: {rows:{channel:string;conversations:number;convertedConversations:number;orders:number;delivered:number;settled:number}[];unanswered30Days?:number}
@@ -193,7 +193,8 @@ onUnmounted(() => { requestVersion++; profitVersion++ })
       </section>
       <section v-if="snapshot.carrierFollowups" class="owner-panel" data-testid="carrier-followups">
         <header class="owner-section-head"><h2>{{tr('ຕິດຕາມ COD ຄ້າງສົ່ງ','ติดตาม COD ค้างส่ง','COD follow-up')}}</h2><NuxtLink to="/orders?followup=1">{{tr('ເບິ່ງລາຍການ','ดูรายการ','View queue')}} <v-icon icon="mdi-chevron-right" size="18"/></NuxtLink></header>
-        <p class="owner-note">{{tr('3/5/7 ມື້ນັບຈາກສາຂາຮັບຈິງ; ບິນ Packdee ທັງໝົດ','3/5/7 วันนับจากสาขารับจริง ทุกบิล Packdee','3/5/7 days from confirmed origin acceptance; all Packdee bills')}}</p>
+        <p class="owner-note">{{tr('3/5/7 ມື້: ຂົນສົ່ງນັບຈາກຕົ້ນທາງຮັບ; ລໍຮັບນັບຈາກຮອດປາຍທາງ','3/5/7 วัน: ขนส่งนับจากต้นทางรับ รอรับนับจากถึงปลายทาง','3/5/7 days: transit from origin acceptance, pickup from destination arrival')}}</p>
+        <p v-if="snapshot.carrierFollowups.transitOverdue!=null&&snapshot.carrierFollowups.pickupOverdue!=null" class="owner-note">{{tr('ຂົນສົ່ງຄ້າງ','ขนส่งค้าง','Transit pending')}} <strong>{{snapshot.carrierFollowups.transitOverdue}}</strong> · {{tr('ລໍລູກຄ້າຮັບ','รอลูกค้ารับ','Pickup pending')}} <strong>{{snapshot.carrierFollowups.pickupOverdue}}</strong></p>
         <div class="daily-dispatch-metrics"><div><strong>{{snapshot.carrierFollowups.days3}}</strong><span>3–4 {{tr('ມື້','วัน','days')}}</span></div><div><strong>{{snapshot.carrierFollowups.days5}}</strong><span>5–6 {{tr('ມື້','วัน','days')}}</span></div><div><strong>{{snapshot.carrierFollowups.days7}}</strong><span>7+ {{tr('ມື້','วัน','days')}}</span></div><div><strong>{{snapshot.carrierFollowups.returning}}</strong><span>{{tr('ກຳລັງຕີກັບ','กำลังตีกลับ','Returning')}}</span></div><div><strong>{{snapshot.carrierFollowups.awaitingBranch??0}}</strong><span>{{tr('ລໍສາຂາຮັບ','รอสาขารับ','Awaiting branch')}}</span></div><div><strong>{{snapshot.carrierFollowups.needsReview??0}}</strong><span>{{tr('ກວດສອບ','ตรวจสอบ','Verify data')}}</span></div></div>
       </section>
       <section class="owner-panel owner-queue">
