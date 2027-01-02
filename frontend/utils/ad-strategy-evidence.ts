@@ -26,3 +26,13 @@ export function scopedAdKey(kind:string,workspace?:string,actor?:string|number,a
  if(!workspace||actor==null||String(actor)==='')return null
  return 'packdee.ads.v2:'+JSON.stringify([kind,workspace,String(actor),account||'catalog'])
 }
+
+type BudgetRow={entityType:string;entityId:string;adSetId?:string;campaignId?:string;dailyBudget?:number;dailyBudgetOwnerId?:string;dailyBudgetOwnerType?:string}
+export function verifiedBudgetTarget(row:BudgetRow,currency:string){
+ const scale=currency==='LAK'?1:currency==='USD'||currency==='THB'?100:0
+ const id=row.dailyBudgetOwnerId,type=row.dailyBudgetOwnerType,raw=row.dailyBudget
+ if(!scale||!id||(type!=='campaign'&&type!=='adset')||typeof raw!=='number'||!Number.isSafeInteger(raw)||raw<=0)return null
+ const expected=type===row.entityType?row.entityId:type==='campaign'?row.campaignId:row.adSetId
+ if(id!==expected)return null
+ return {id,type,raw,scale,amount:raw/scale}
+}

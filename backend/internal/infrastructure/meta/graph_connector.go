@@ -3518,6 +3518,45 @@ func (g *GraphConnector) fetchHourlyInsightRows(ctx context.Context, token, adAc
 	return rows, nil
 }
 
+// A historical spend amount is not a daily budget. Only identify a unique
+// positive budget with the corresponding provider entity ID.
+func applyDailyBudgetEvidence(item *domain.MetaInsightItem, entity graphAdEntityDetails) {
+	item.DailyBudget = nil
+	item.DailyBudgetOwnerID = ""
+	item.DailyBudgetOwnerType = ""
+	type candidate struct {
+		value    *float64
+		id, kind string
+	}
+	var candidates []candidate
+	add := func(raw, id, kind string) {
+		if id == "" {
+			return
+		}
+		if n, e := strconv.ParseInt(raw, 10, 64); e == nil && n > 0 && n <= 9007199254740991 {
+			v := float64(n)
+			candidates = append(candidates, candidate{&v, id, kind})
+		}
+	}
+	if item.EntityType == "campaign" || item.EntityType == "adset" {
+		add(entity.DailyBudget, entity.ID, item.EntityType)
+	}
+	if item.EntityType == "ad" {
+		add(entity.AdSet.DailyBudget, entity.AdSet.ID, "adset")
+	}
+	if item.EntityType == "ad" || item.EntityType == "adset" {
+		add(entity.Campaign.DailyBudget, entity.Campaign.ID, "campaign")
+	}
+	// Multiple distinct positive budgets are not safe to infer.
+	if len(candidates) != 1 {
+		return
+	}
+	c := candidates[0]
+	item.DailyBudget = c.value
+	item.DailyBudgetOwnerID = c.id
+	item.DailyBudgetOwnerType = c.kind
+}
+
 type graphAdEntityDetails struct {
 	ID              string `json:"id"`
 	Name            string `json:"name"`
@@ -3870,13 +3909,7 @@ func (g *GraphConnector) AdsInsights(ctx context.Context, _ string, accountID, a
 			if item.AdSetName == "" && entity.AdSet.Name != "" {
 				item.AdSetName = entity.AdSet.Name
 			}
-			if entity.DailyBudget != "" {
-				item.DailyBudget = numberPointer(entity.DailyBudget)
-			} else if entity.AdSet.DailyBudget != "" {
-				item.DailyBudget = numberPointer(entity.AdSet.DailyBudget)
-			} else if entity.Campaign.DailyBudget != "" {
-				item.DailyBudget = numberPointer(entity.Campaign.DailyBudget)
-			}
+			applyDailyBudgetEvidence(&item, entity)
 			if entity.LifetimeBudget != "" {
 				item.LifetimeBudget = numberPointer(entity.LifetimeBudget)
 			}
@@ -3934,13 +3967,7 @@ func (g *GraphConnector) AdsInsights(ctx context.Context, _ string, accountID, a
 			CreatedTime:     entity.CreatedTime,
 			UpdatedTime:     entity.UpdatedTime,
 		}
-		if entity.DailyBudget != "" {
-			item.DailyBudget = numberPointer(entity.DailyBudget)
-		} else if entity.AdSet.DailyBudget != "" {
-			item.DailyBudget = numberPointer(entity.AdSet.DailyBudget)
-		} else if entity.Campaign.DailyBudget != "" {
-			item.DailyBudget = numberPointer(entity.Campaign.DailyBudget)
-		}
+		applyDailyBudgetEvidence(&item, entity)
 		if entity.LifetimeBudget != "" {
 			item.LifetimeBudget = numberPointer(entity.LifetimeBudget)
 		}

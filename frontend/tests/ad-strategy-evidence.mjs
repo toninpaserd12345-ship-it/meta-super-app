@@ -23,3 +23,12 @@ const auto=ui.slice(ui.indexOf('async function runAutoPilot('),ui.indexOf('funct
 assert.ok(!auto.includes('$fetch')&&!auto.includes('executeScaleItem')&&!auto.includes('executePauseItem'))
 assert.ok(!ui.includes('22000')&&!ui.includes('productPrice * 620'))
 console.log('PASS real catalog evidence, explicit currency, workspace/user/account scope, review-only auto suggestions')
+const {verifiedBudgetTarget}=exports
+const ad={entityType:'ad',entityId:'a',adSetId:'s',campaignId:'c',dailyBudget:1000,dailyBudgetOwnerType:'campaign',dailyBudgetOwnerId:'c'}
+assert.deepEqual(verifiedBudgetTarget(ad,'USD'),{id:'c',type:'campaign',raw:1000,scale:100,amount:10})
+assert.equal(verifiedBudgetTarget({...ad,dailyBudgetOwnerId:'wrong'},'USD'),null)
+assert.equal(verifiedBudgetTarget({...ad,dailyBudgetOwnerId:undefined},'USD'),null)
+assert.equal(verifiedBudgetTarget(ad,'UNKNOWN'),null)
+assert.equal(verifiedBudgetTarget({...ad,dailyBudget:0},'LAK'),null)
+assert.equal(verifiedBudgetTarget({...ad,dailyBudgetOwnerType:'ad',dailyBudgetOwnerId:'a'},'LAK'),null)
+console.log('PASS explicit daily budget source, owner ID and currency')

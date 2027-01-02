@@ -52,10 +52,7 @@ const strategyForm = reactive({
 })
 
 // Budget Scale Modal
-const budgetModalOpen = ref(false)
-const targetBudgetItem = ref<AdPerformanceItem | null>(null)
-const newDailyBudget = ref<number>(0)
-const updatingBudget = ref(false)
+
 
 const ready = ref(false)
 const audienceByAdSet = reactive<Record<string, MetaAudienceAnalysis>>({})
@@ -399,35 +396,8 @@ async function changeStatus(item: AdPerformanceItem, status: 'ACTIVE' | 'PAUSED'
   }
 }
 
-function promptScaleBudget(item: AdPerformanceItem) {
-  targetBudgetItem.value = item
-  // Suggest +20% from current spend or a minimum base
-  const base = Math.max(item.spend * 1.2, 100000)
-  newDailyBudget.value = Math.round(base / 10000) * 10000
-  budgetModalOpen.value = true
-}
-
-async function applyBudgetChange() {
-  if (!targetBudgetItem.value || newDailyBudget.value <= 0) return
-  updatingBudget.value = true
-  notice.value = ''
-  try {
-    await $fetch(`/api/proxy/api/v1/meta/ads/${targetBudgetItem.value.entityType}/${encodeURIComponent(targetBudgetItem.value.entityId)}/budget`, {
-      method: 'PATCH',
-      body: { dailyBudget: Math.round(newDailyBudget.value) },
-    })
-    success.value = l({
-      lo: `ເພີ່ມງົບໃຫ້ “${targetBudgetItem.value.entityName}” ເປັນ ${money(newDailyBudget.value)}/ມື້ ສຳເລັດແລ້ວ!`,
-      th: `ปรับงบประมาณให้ “${targetBudgetItem.value.entityName}” เรียบร้อยแล้ว`,
-      en: `Updated budget successfully.`,
-    })
-    budgetModalOpen.value = false
-    await loadPerformance()
-  } catch (error: any) {
-    notice.value = error?.data?.error?.message || error?.data?.message || l({ lo: 'ປັບງົບບໍ່ສຳເລັດ. ກວດສອບສິດ ads_management.', th: 'ปรับงบไม่สำเร็จ', en: 'Could not update budget.' })
-  } finally {
-    updatingBudget.value = false
-  }
+function promptScaleBudget(_item: AdPerformanceItem) {
+ void navigateTo('/ads')
 }
 
 async function loadAudience(item: AdPerformanceItem) {
@@ -907,7 +877,7 @@ onMounted(async () => {
                   class="font-weight-bold"
                   @click="promptScaleBudget(item)"
                 >
-                  Scale +20%
+                  Review budget
                 </v-btn>
                 <v-btn
                   size="x-small"
@@ -1107,7 +1077,7 @@ onMounted(async () => {
                       class="font-weight-bold"
                       @click="promptScaleBudget(item)"
                     >
-                      Scale +20%
+                      Review budget
                     </v-btn>
                     <v-btn
                       size="x-small"
@@ -1283,41 +1253,7 @@ onMounted(async () => {
     </v-card>
   </v-dialog>
 
-  <!-- Scale Budget Modal -->
-  <v-dialog v-model="budgetModalOpen" max-width="500">
-    <v-card rounded="xl">
-      <v-card-title class="dialog-title">
-        <div>
-          <small class="text-success font-weight-bold">SCALE BUDGET</small>
-          <h2>ເພີ່ມງົບປະມານໂຄສະນາ (+20%)</h2>
-        </div>
-        <v-btn icon="mdi-close" variant="text" aria-label="Close budget editor" :disabled="updatingBudget" @click="budgetModalOpen = false" />
-      </v-card-title>
-      <v-card-text class="settings-body">
-        <v-alert type="success" variant="tonal" density="compact" class="mb-4">
-          ໂຄສະນາ “{{ targetBudgetItem?.entityName }}” ມີ Real CPA ດີກວ່າເປົ້າໝາຍ. ແນະນຳເພີ່ມງົບ 15-20% ເພື່ອຂະຫຍາຍຍອດຂາຍ.
-        </v-alert>
 
-        <div class="mb-3">
-          <small class="text-medium-emphasis">ຄ່າໃຊ້ຈ່າຍສະເລ່ຍໃນຊ່ວງນີ້: {{ money(targetBudgetItem?.spend) }}</small>
-        </div>
-
-        <NumericField
-          v-model.number="newDailyBudget"
-          label="ງົບປະມານຕໍ່ມື້ໃໝ່ (Daily Budget)"
-          suffix="₭"
-          variant="outlined"
-          hint="ແນະນຳເພີ່ມ 15-20% ເພື່ອບໍ່ໃຫ້ Algorithm ຕົກໃຈ (Learning Reset)"
-          persistent-hint
-        />
-      </v-card-text>
-      <v-card-actions class="dialog-actions">
-        <v-btn variant="text" :disabled="updatingBudget" @click="budgetModalOpen = false">ຍົກເລີກ</v-btn>
-        <v-spacer />
-        <v-btn color="success" :loading="updatingBudget" @click="applyBudgetChange">ຢືນຢັນເພີ່ມງົບ</v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
 </template>
 
 <style scoped>

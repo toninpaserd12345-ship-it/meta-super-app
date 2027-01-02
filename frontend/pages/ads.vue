@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { AutomationFlow, ItemsResponse, MetaAdAccount, MetaAudienceAnalysis, MetaCampaign, MetaInsightItem, MetaInsightsReport, Product } from '~/types/automation'
-import {verifiedCatalogPrice,sameKnownCurrency,scopedAdKey} from '~/utils/ad-strategy-evidence'
+import {verifiedCatalogPrice,sameKnownCurrency,scopedAdKey,verifiedBudgetTarget} from '~/utils/ad-strategy-evidence'
 import { useAdVat } from '~/composables/useAdVat'
 import { useProductAdStrategy, type ProductAdStrategy } from '~/composables/useProductAdStrategy'
 
@@ -50,6 +50,8 @@ const baseDailyBudget = ref<number>(0)
 const newDailyBudget = ref<number>(0)
 const selectedPercent = ref<number | null>(20)
 const updatingBudget = ref(false)
+const budgetScope=ref('')
+const budgetOwner=computed(()=>targetBudgetItem.value?verifiedBudgetTarget(targetBudgetItem.value,currency.value):null)
 
 // Dual-System Auto-Pilot & Scale Tracking Engine
 interface AutoPilotConfig {
@@ -1264,28 +1266,28 @@ async function loadAccounts() {
   } finally { loadingAccounts.value = false }
 }
 
+let reportSequence=0
+const reportScope=ref('')
+const currentReportScope=()=>JSON.stringify([adStorageKey('performance'),level.value,since.value,until.value])
+const reportIsCurrent=(item:MetaInsightItem)=>reportScope.value===currentReportScope()&&!!report.value?.items.some(r=>r===item)
 async function loadPerformance() {
-  if (!adAccountId.value || !since.value || !until.value) return
-  loadingReport.value = true
-  notice.value = ''
-  success.value = ''
-  try {
-    const query = new URLSearchParams({ level: level.value, since: since.value, until: until.value })
-    const [campaignResult, insightResult] = await Promise.all([
-      $fetch<{ items: MetaCampaign[] }>(`/api/proxy/api/v1/meta/ad-accounts/${encodeURIComponent(adAccountId.value)}/campaigns`),
-      $fetch<MetaInsightsReport>(`/api/proxy/api/v1/meta/ad-accounts/${encodeURIComponent(adAccountId.value)}/insights?${query.toString()}`),
-    ])
-    campaigns.value = campaignResult.items || []
-    campaignsAccountId.value = adAccountId.value
-    report.value = insightResult
-    selectedId.value = ''
-    if (autoPilotConfig.value.enabled) {
-      runAutoPilot(false)
-    }
-  } catch (error: any) {
-    report.value = null
-    notice.value = error?.data?.error?.message || error?.data?.message || error?.statusMessage || l({ lo: 'ດຶງຂໍ້ມູນ Insights ບໍ່ສຳເລັດ. ກວດສິດ ads_read ແລ້ວລອງໃໝ່.', th: 'โหลด Insights ไม่สำเร็จ ตรวจสิทธิ์ ads_read แล้วลองใหม่', en: 'Could not load Insights. Check ads_read permission and retry.' })
-  } finally { loadingReport.value = false }
+ const scope=currentReportScope(),workspace=activeAccount.value?.id,account=adAccountId.value,seq=++reportSequence
+ reportScope.value='';report.value=null;campaigns.value=[];selectedId.value=''
+ if(!workspace||!account||!since.value||!until.value||since.value>until.value){loadingReport.value=false;return}
+ loadingReport.value=true;notice.value='';success.value=''
+ const matches=()=>seq===reportSequence&&scope===currentReportScope()
+ try {
+  const query=new URLSearchParams({level:level.value,since:since.value,until:until.value})
+  const headers={'X-Packdee-Workspace':workspace}
+  const [campaignResult,insightResult]=await Promise.all([
+   $fetch<{items:MetaCampaign[]}>(`/api/proxy/api/v1/meta/ad-accounts/${encodeURIComponent(account)}/campaigns`,{headers,retry:0}),
+   $fetch<MetaInsightsReport>(`/api/proxy/api/v1/meta/ad-accounts/${encodeURIComponent(account)}/insights?${query.toString()}`,{headers,retry:0}),
+  ])
+  if(!matches())return
+  if(insightResult.dateStart!==since.value||insightResult.dateStop!==until.value||insightResult.level!==level.value){notice.value='Meta report range does not match current filter.';return}
+  campaigns.value=campaignResult.items||[];campaignsAccountId.value=account;report.value=insightResult;reportScope.value=scope
+ }catch(error:any){if(matches())notice.value=error?.data?.error?.message||error?.data?.message||error?.statusMessage||l({lo:'ດຶງ Insights ບໍ່ສຳເລັດ',th:'โหลด Insights ไม่สำเร็จ',en:'Unable to load Insights.'})}
+ finally{if(matches())loadingReport.value=false}
 }
 
 async function loadAudience(item: MetaInsightItem) {
@@ -1328,12 +1330,15 @@ function targetingTags(audience?: MetaAudienceAnalysis) {
 }
 
 async function changeStatus(item: MetaInsightItem, status: 'ACTIVE' | 'PAUSED', confirmed = false) {
+  if(!can('pages:connect')||!reportIsCurrent(item))return false
+  const scope=currentReportScope(),workspace=activeAccount.value?.id||''
   if (status === 'PAUSED' && !confirmed && !confirm(l({ lo: `ປິດ “${item.entityName}”? ການສົ່ງໂຄສະນາຈະຢຸດຈົນກວ່າຈະເປີດຄືນ.`, th: `ปิด “${item.entityName}”? การส่งโฆษณาจะหยุดจนกว่าจะเปิดอีกครั้ง`, en: `Pause “${item.entityName}”? Delivery will stop until it is activated again.` }))) return false
   updatingId.value = item.entityId
   notice.value = ''
   success.value = ''
   try {
-    await $fetch(`/api/proxy/api/v1/meta/ads/${item.entityType}/${encodeURIComponent(item.entityId)}/status`, { method: 'PATCH', body: { status } })
+    await $fetch(`/api/proxy/api/v1/meta/ads/${item.entityType}/${encodeURIComponent(item.entityId)}/status`, { method: 'PATCH', body: { status },headers:{'X-Packdee-Workspace':workspace},retry:0 })
+    if(scope!==currentReportScope())return false
     const campaign = campaigns.value.find(value => value.id === item.entityId)
     if (campaign) campaign.effectiveStatus = status
     item.status = status
@@ -1351,42 +1356,23 @@ async function changeStatus(item: MetaInsightItem, status: 'ACTIVE' | 'PAUSED', 
 }
 
 function openBudgetModal(item: MetaInsightItem) {
-  targetBudgetItem.value = item
-  selectedPercent.value = 20
-
-  const start = new Date(since.value).getTime()
-  const end = new Date(until.value).getTime()
-  const days = Math.max(1, Math.round((end - start) / (1000 * 60 * 60 * 24)) + 1)
-
-  let base = 0
-  if (item.dailyBudget && item.dailyBudget > 0) {
-    base = item.dailyBudget / currencyOffset.value
-  } else if (item.spend && item.spend > 0) {
-    base = item.spend / days
-  } else {
-    base = currencyOffset.value === 1 ? 100000 : 10
-  }
-
-  if (currencyOffset.value === 1) {
-    base = Math.max(20000, Math.round(base / 10000) * 10000)
-  } else {
-    base = Math.max(1, Math.round(base * 100) / 100)
-  }
-
-  baseDailyBudget.value = base
-  setBudgetPercent(20)
-  budgetModalOpen.value = true
+ const target=verifiedBudgetTarget(item,currency.value)
+ if(!can('pages:connect')||!target||!reportIsCurrent(item)||!sameKnownCurrency(report.value?.currency,selectedAccount.value?.currency)){
+  notice.value=l({lo:'ບໍ່ມີງົບປະມານ Meta ທີ່ຢືນຢັນໄດ້. ກວດ Campaign/Ad Set ກ່ອນ.',th:'ไม่มีงบ Meta ที่ยืนยันได้ ตรวจ Campaign/Ad Set ก่อน',en:'No verified daily budget owner. Check campaign/ad set first.'})
+  return
+ }
+ targetBudgetItem.value=item
+ budgetScope.value=adStorageKey('budget')||''
+ baseDailyBudget.value=target.amount
+ selectedPercent.value=null
+ newDailyBudget.value=target.amount
+ budgetModalOpen.value=true
 }
-
-function setBudgetPercent(pct: number) {
-  selectedPercent.value = pct
-  let calculated = baseDailyBudget.value * (1 + pct / 100)
-  if (currencyOffset.value === 1) {
-    calculated = Math.max(20000, Math.round(calculated / 10000) * 10000)
-  } else {
-    calculated = Math.max(1, Math.round(calculated * 100) / 100)
-  }
-  newDailyBudget.value = calculated
+function setBudgetPercent(pct:number) {
+ const target=budgetOwner.value
+ if(!target)return
+ selectedPercent.value=pct
+ newDailyBudget.value=Math.round(target.raw*(1+pct/100))/target.scale
 }
 
 const budgetDiff = computed(() => {
@@ -1399,41 +1385,23 @@ const budgetDiffPercent = computed(() => {
 })
 
 async function applyBudgetChange() {
-  if (!targetBudgetItem.value || newDailyBudget.value <= 0) return
-  updatingBudget.value = true
-  notice.value = ''
-
-  const item = targetBudgetItem.value
-  let targetType: 'campaign' | 'adset' = 'campaign'
-  let targetId = item.entityId
-  let targetName = item.entityName
-
-  if (item.entityType === 'ad') {
-    if (item.adSetId) {
-      targetType = 'adset'
-      targetId = item.adSetId
-      targetName = item.adSetName || item.entityName
-    } else {
-      targetType = 'campaign'
-      targetId = item.campaignId || item.entityId
-      targetName = item.campaignName || item.entityName
-    }
-  } else if (item.entityType === 'adset') {
-    targetType = 'adset'
-    targetId = item.entityId
-  } else {
-    targetType = 'campaign'
-    targetId = item.entityId
-  }
-
-  const apiBudget = Math.round(newDailyBudget.value * currencyOffset.value)
-
+  const item=targetBudgetItem.value, target=budgetOwner.value, savedScope=budgetScope.value
+  if(!item||!target||!reportIsCurrent(item)||!can('pages:connect')||!budgetScope.value||budgetScope.value!==adStorageKey('budget')||!sameKnownCurrency(report.value?.currency,selectedAccount.value?.currency))return
+  const apiBudget=Math.round(newDailyBudget.value*target.scale)
+  if(!Number.isSafeInteger(apiBudget)||apiBudget<=0||Math.abs(apiBudget-newDailyBudget.value*target.scale)>1e-6||apiBudget===target.raw)return
+  const targetType=target.type,targetId=target.id
+  const targetName=targetType===item.entityType?item.entityName:targetType==='campaign'?(item.campaignName||targetId):(item.adSetName||targetId)
+  updatingBudget.value=true
+  notice.value=''
   try {
     await $fetch(`/api/proxy/api/v1/meta/ads/${targetType}/${encodeURIComponent(targetId)}/budget`, {
       method: 'PATCH',
       body: { dailyBudget: apiBudget },
+      headers:{'X-Packdee-Workspace':activeAccount.value?.id||''},
+      retry:0,
     })
 
+    if(savedScope!==adStorageKey('budget'))return
     recordScaleEvent(item, baseDailyBudget.value, newDailyBudget.value, budgetDiffPercent.value, 'MANUAL')
     addAutoPilotLog({
       id: 'log-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
@@ -2779,14 +2747,7 @@ onMounted(async () => {
             </span>
           </div>
           <h3 class="entity-name-display">{{ targetBudgetItem?.entityName }}</h3>
-          <p v-if="targetBudgetItem?.entityType === 'ad'" class="ad-parent-note">
-            <v-icon icon="mdi-information-outline" size="14" />
-            {{ l({
-              lo: `Meta ກຳນົດງົບຢູ່ລະດັບ Ad Set: ຈະປັບງົບໃຫ້ Ad Set “${targetBudgetItem?.adSetName || targetBudgetItem?.campaignName}”`,
-              th: `Meta กำหนดงบที่ระดับ Ad Set: จะปรับงบให้ Ad Set “${targetBudgetItem?.adSetName || targetBudgetItem?.campaignName}”`,
-              en: `Meta controls budget at Ad Set level: will update Ad Set “${targetBudgetItem?.adSetName || targetBudgetItem?.campaignName}”`,
-            }) }}
-          </p>
+          <p v-if="budgetOwner" class="ad-parent-note">Meta budget owner: {{budgetOwner.type}} · {{budgetOwner.id}}</p>
           <div class="d-flex align-center gap-3 text-caption text-medium-emphasis mt-2">
             <span>{{ l({ lo: 'ໃຊ້ຈ່າຍສະເລ່ຍຊ່ວງນີ້:', th: 'ใช้จ่ายเฉลี่ยช่วงนี้:', en: 'Recent spend:' }) }} <b>{{ money(targetBudgetItem?.spend) }}</b></span>
           </div>
@@ -2928,9 +2889,9 @@ onMounted(async () => {
           <div class="text-caption">
             <strong>{{ l({ lo: 'ຄຳແນະນຳຈາກ Algorithm ຂອງ Meta:', th: 'คำแนะนำจาก Algorithm ของ Meta:', en: 'Meta Algorithm Tip:' }) }}</strong>
             {{ l({
-              lo: 'ການປັບເພີ່ມງົບ 10% ຫາ 20% ຕໍ່ຄັ້ງ ແມ່ນວິທີທີ່ປອດໄພທີ່ສຸດ ເພື່ອປ້ອງກັນບໍ່ໃຫ້ Meta Reset Learning Phase.',
-              th: 'การปรับเพิ่มงบ 10% ถึง 20% ต่อครั้ง เป็นวิธีที่ปลอดภัยที่สุด เพื่อไม่ให้ Meta รีเซ็ต Learning Phase',
-              en: 'Adjusting budget within 10% to 20% is the safest way to avoid triggering a Learning Phase reset.',
+              lo: 'ການປັບງົບອາດກະທົບ Learning Phase. ກວດຈຳນວນເງິນ ແລະ Campaign ກ່ອນຢືນຢັນ.',
+              th: 'การเปลี่ยนงบอาจกระทบ Learning Phase ตรวจยอดและ Campaign ก่อนยืนยัน',
+              en: 'Budget changes may affect the learning phase. Verify the amount and target before confirming.',
             }) }}
           </div>
         </v-alert>
@@ -2945,7 +2906,7 @@ onMounted(async () => {
           color="primary"
           variant="flat"
           :loading="updatingBudget"
-          :disabled="!newDailyBudget || newDailyBudget <= 0"
+          :disabled="!newDailyBudget || newDailyBudget <= 0 || newDailyBudget===baseDailyBudget"
           prepend-icon="mdi-check"
           class="font-weight-bold px-4"
           @click="applyBudgetChange"

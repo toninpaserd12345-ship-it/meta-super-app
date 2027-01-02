@@ -409,6 +409,8 @@ export interface MetaInsightItem {
   engagementRateRanking?: string
   conversionRateRanking?: string
   dailyBudget?: number
+  dailyBudgetOwnerId?: string
+  dailyBudgetOwnerType?: "campaign" | "adset"
   lifetimeBudget?: number
   createdTime?: string
   updatedTime?: string
