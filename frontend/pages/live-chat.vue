@@ -915,8 +915,9 @@ watch(quickOrderDialog, async (open, _, cleanup) => {
   extraItems.value=[];userVariantKeys.clear()
   loadError.value = ''
   rememberDestination.value=true
-  preferredDestinationName.value=suggestion?.branch||suggestion?.branchUncertain?'':lead?.defaultAnousithBranchName||''
-  Object.assign(quickOrderForm, { branchId:suggestion?.branch||suggestion?.branchUncertain?'':lead?.defaultAnousithBranchId||'',carrierCategoryId:'46',productId:'', quantity:1, notes:'', warehouseId:'',deliveryCourier:warehouses.value.find((w:Warehouse)=>w.isDefault)?.defaultCourier|| (lead?.defaultAnousithBranchId?'Anousith Express':''),deliveryTracking:'', shippingFee:0 })
+  const newDestination=!!(suggestion?.branch||suggestion?.branchUncertain||suggestion?.district||suggestion?.province||suggestion?.regionUncertain)
+  preferredDestinationName.value=newDestination?'':lead?.defaultAnousithBranchName||''
+  Object.assign(quickOrderForm, { branchId:newDestination?'':lead?.defaultAnousithBranchId||'',carrierCategoryId:'46',productId:'', quantity:1, notes:'', warehouseId:'',deliveryCourier:warehouses.value.find((w:Warehouse)=>w.isDefault)?.defaultCourier|| (lead?.defaultAnousithBranchId?'Anousith Express':''),deliveryTracking:'', shippingFee:0 })
   Object.assign(recipient, { name:lead?.name || conversations.value[activeSender.value]?.find(m=>m.platform!=='system' && m.sender_name)?.sender_name || '', phone:lead?.phone || whatsappPhone(activeSenderSummary.value?.platform,activeSenderSummary.value?.senderId), address:lead?.address || '', method:'cod' })
   if(suggestion){
     if(suggestion.name||suggestion.nameUncertain)recipient.name=suggestion.name
@@ -2425,7 +2426,7 @@ const formatTime = (ts: string) => {
           <template v-if="quickOrderForm.deliveryCourier==='Anousith Express'">
             <AnousithPicker compact origin v-model:branch="quickOrderForm.shippingOriginBranchId" :saved="quickOriginName"/>
             <label v-if="can('settings:update')&&quickOrderForm.shippingOriginBranchId" class="remember-destination"><input type="checkbox" v-model="quickOrderForm.rememberOrigin"> {{l({lo:'ຈື່ສາຂາຕົ້ນທາງຂອງສາງນີ້',th:'จำสาขาต้นทางของคลังนี้',en:'Remember origin for this warehouse'})}}</label>
-            <AnousithPicker compact ref="quickOrderPicker" :suggested="chatDraftBranch" v-model:branch="quickOrderForm.branchId" v-model:category="quickOrderForm.carrierCategoryId" :saved="preferredDestinationName"/>
+            <AnousithPicker compact ref="quickOrderPicker" :suggested="chatDraftBranch" :suggested-district="appliedChatSuggestion?.district" :suggested-province="appliedChatSuggestion?.province" :suggested-region-uncertain="appliedChatSuggestion?.regionUncertain" v-model:branch="quickOrderForm.branchId" v-model:category="quickOrderForm.carrierCategoryId" :saved="preferredDestinationName"/>
             <label v-if="quickOrderForm.branchId" class="remember-destination"><input type="checkbox" v-model="rememberDestination"> {{l({lo:'ຈື່ສາຂານີ້ໄວ້ສຳລັບລູກຄ້າ',th:'จำสาขานี้สำหรับลูกค้า',en:'Remember this customer’s branch'})}}</label>
           </template>
           <label v-else-if="quickOrderForm.deliveryCourier!=='Store Pickup'">{{l({lo:'ທີ່ຢູ່',th:'ที่อยู่',en:'Delivery address'})}}<textarea v-model.trim="recipient.address" rows="2"/></label>

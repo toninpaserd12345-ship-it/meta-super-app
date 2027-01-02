@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { coalesceDirectoryRequest } from "~/utils/directory-request"
-import { matchDraftBranch } from "~/utils/chat-order-suggestion"
+import { matchDraftBranch, rankDraftBranches } from "~/utils/chat-order-suggestion"
 import { describeAnousithError } from "~/utils/anousith-error"
 interface Area {id:string;name:string;code?:string;address?:string;provinceId?:string;province?:string;district?:string}
 interface Directory {
@@ -12,7 +12,7 @@ interface Directory {
 }
 const branch=defineModel<string>('branch',{required:true})
 const category=defineModel<string>('category',{default:''})
-const props=defineProps<{saved?:string;origin?:boolean;compact?:boolean;suggested?:string}>()
+const props=defineProps<{saved?:string;origin?:boolean;compact?:boolean;suggested?:string;suggestedDistrict?:string;suggestedProvince?:string;suggestedRegionUncertain?:boolean}>()
 const {activeAccount}=useAuth()
 const {l}=useLocale()
 const directory=shallowRef<Directory>()
@@ -24,6 +24,7 @@ const diagnostic=ref('')
 const open=ref(!!props.compact&&!branch.value)
 const showFilters=ref(false)
 const directoryCache=useState<Record<string,{value:Directory;at:number}>>('packdee-anousith-directory',()=>({}))
+const nearBranches=computed(()=>!props.origin&&!branch.value&&props.suggested&&directory.value?rankDraftBranches(directory.value.branches,props.suggested,props.suggestedDistrict,props.suggestedProvince):[])
 const selected=computed(()=>directory.value?.branches.find(x=>x.id===branch.value))
 const parcel=computed(()=>directory.value?.categories.find(x=>x.id===category.value))
 const matching=computed(()=>directory.value?.branches.filter(b=>!province.value || b.provinceId===province.value) || [])
@@ -66,7 +67,7 @@ async function load(refresh=false){
     diagnostic.value=problem.diagnostic
   }finally{pending.value=false}
 }
-watch([directory,()=>props.suggested],()=>{if(props.origin||branch.value||!props.suggested||!directory.value)return;const match=matchDraftBranch(directory.value.branches,props.suggested);if(match){branch.value=match.id;open.value=false}},{immediate:true})
+watch([directory,()=>props.suggested],()=>{if(props.origin||branch.value||!props.suggested||!directory.value||props.suggestedRegionUncertain)return;const match=matchDraftBranch(directory.value.branches,props.suggested,props.suggestedDistrict,props.suggestedProvince);if(match){branch.value=match.id;open.value=false}},{immediate:true})
 watch(()=>activeAccount.value?.id,()=>{
   directory.value=undefined
   open.value=false
@@ -92,6 +93,7 @@ function toggle(){
     <button v-if="branch || category || province || district" type="button" @click="province='';district='';branch='';category='';error=''">{{l({lo:'ລ້າງ',th:'ล้าง',en:'Clear'})}}</button>
    </div>
    <small v-if="suggested&&!branch">{{l({lo:"ສາຂາຈາກແຊັດ",th:"สาขาจากแชต",en:"Branch from chat"})}}: {{suggested}}</small>
+   <div v-if="nearBranches.length" class="branch-suggestions" data-testid="near-branch-options"><small>{{l({lo:"ສາຂາທີ່ອາດຈະແມ່ນ · ກວດກ່ອນເລືອກ",th:"สาขาที่อาจตรงกัน · ตรวจสอบก่อนเลือก",en:"Possible matches · verify before selecting"})}}</small><button v-for="b in nearBranches" :key="b.id" type="button" :data-testid="'near-branch-'+b.id" @click="branch=b.id;open=false"><span><strong>{{b.name}}</strong><small>{{[b.code,b.district,b.province].filter(Boolean).join(' · ')}}</small></span><v-icon icon="mdi-chevron-right" size="18"/></button></div>
    <small v-if="error" role="alert">{{error}} <code v-if="diagnostic">{{diagnostic}}</code></small>
    <template v-if="directory">
     <small v-if="!options.length" role="status">{{l({lo:'ບໍ່ພົບສາຂາ ກະລຸນາປ່ຽນແຂວງ ຫຼື ເມືອງ',th:'ไม่พบสาขา ลองเปลี่ยนจังหวัดหรืออำเภอ',en:'No branches here. Change province or district.'})}}</small>
@@ -131,4 +133,5 @@ small{color:#52627b;line-height:1.6}small span{display:block}button:active{backg
 
 .edit-cue{font-weight:700;color:var(--color-primary,#2563eb)}
 .filter-link{min-height:36px;justify-self:start;color:var(--color-primary,#2563eb);font-size:13px;text-align:left}
+.branch-suggestions{display:grid;gap:4px}.branch-suggestions button{width:100%;border:1px solid #dce3eb;border-radius:8px;padding:8px 10px;justify-content:space-between;min-height:48px}.branch-suggestions strong,.branch-suggestions small{display:block;overflow-wrap:anywhere}
 </style>
