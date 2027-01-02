@@ -1,6 +1,6 @@
-# Packdee release readiness — 2027-01-02 14:29 ICT
+# Packdee release readiness — 2027-01-02 14:37 ICT
 
-**Current candidate:** app candidate through Stage69, procurement commit 264d17c and encrypted restore/backup guard d665ef7; local branch, not deployed. Exact full app gate 53/53 (Stage69), separate Stage 54 shell/isolated CMS recovery passed. Production remains FE 20753d8 / BE a4cb46c. **10 of 48 original production acceptance checks were previously verified; 38 remain open.** The gate is not the acceptance count. This matrix consolidates actual evidence and remaining scope rather than treating repeated bug fixes as new acceptance checkpoints. Source: OWNER_RELEASE_CHECKLIST.md, OWNER_LOCAL_QA.md, PACKDEE_SYSTEM_REVIEW_20270102.md stages 1–69. No new production acceptance is asserted.
+**Current candidate:** app candidate through Stage71, procurement commit 264d17c and encrypted restore/backup guard d665ef7; local branch, not deployed. Exact full app gate 54/54 (Stage71), separate Stage 54 shell/isolated CMS recovery passed. Production remains FE 20753d8 / BE a4cb46c. **10 of 48 original production acceptance checks were previously verified; 38 remain open.** The gate is not the acceptance count. This matrix consolidates actual evidence and remaining scope rather than treating repeated bug fixes as new acceptance checkpoints. Source: OWNER_RELEASE_CHECKLIST.md, OWNER_LOCAL_QA.md, PACKDEE_SYSTEM_REVIEW_20270102.md stages 1–71. No new production acceptance is asserted.
 
 Legend: P = previous verified Production checkpoint; D = substantial local Dev or read-only provider evidence, final actual workflow acceptance pending; B = material provider/device/access dependency remains. D does not imply all subcriteria have passed.
 
@@ -15,8 +15,8 @@ Legend: P = previous verified Production checkpoint; D = substantial local Dev o
 | 2.3 Stop/scale | D | Review-only, exact margin/known spend/unknown thresholds (35–39). Real positive cost/return evidence before recommendation acceptance. |
 | 2.4 Funnel | D | Local chat→checkout→delivery and cash scope, verified attribution; actual provider funnel and real settlement needed. |
 | 3.1 Facebook chat cold link | P | Previous real authorized own conversation. |
-| 3.2 FB/IG/WA, media/push | B | Durable signed local callbacks, attachments, media library, unread, native composer; real WA channel paused, IG/WA bytes and OS notifications/physical keyboard not proven. |
-| 3.3 Auto reply | B | Stages 33,46–48,52: rule builder and public share, exact comment queues and text template, mock provider claims; real authorized provider reply/automation and app-review permissions needed. |
+| 3.2 FB/IG/WA, media/push | B | Durable signed local callbacks, attachments, media library, unread, native composer; actual Stage71 Production 11 channels/3 active, WA still paused, IG/WA bytes and OS notifications/physical keyboard not proven. |
+| 3.3 Auto reply | B | Stages 33,46–48,52: rule builder and public share, exact comment queues and text template, mock provider claims; Stage71 actual two enabled Na shop rules, first-message configuration observed; real delivery, comment reply and app-review permissions needed. |
 | 3.4 Carrier message | P | Previously one official bill sent to authorized own conversation; no duplicate new send. |
 | 4.1 Chat order | P | Prior actual authorized Packdee order and official tracking; no repeat. |
 | 4.2 Two-step order | P | Prior real product→delivery/edit, new Dev Sales role draft stock hold/release. |
@@ -53,7 +53,7 @@ Legend: P = previous verified Production checkpoint; D = substantial local Dev o
 | 12.1 Live access | P | Prior authorized Packdee and Anousith Web session reused; current source read-only checks. |
 | 12.2 Shipping settings | D | Local branch defaults, real tracking/merchant source; new role guards, provider cooldown/reconnect. Actual settings and multi-carrier contract remaining. |
 | 12.3 Devices/attachments | B | Actual Dev UI 360/390, responsive/native system keyboard, user downloaded PDF, reusable files. Actual physical iOS/Android/PC push/sound/keyboard and carrier printer not proven. |
-| 12.4 Backup/rollback | D | Stage54 exact encrypted CMS recovery (73 public tables, seven matching counts, tamper rejected), CI preflight split DB guard. Stage70 private old Production backend a4cb46c schema → current 7dccc0d runtime migration → repeat → old runtime migration preserved seven synthetic records and tracked values. Not full old API rollback. Actual Production key custody, complete backup sets (split DB), exact-release preflight and controlled recovery/rollback pending. |
+| 12.4 Backup/rollback | D | Stage54 exact encrypted CMS recovery (73 public tables, seven matching counts, tamper rejected), CI preflight split DB guard. Stage70 private old Production backend a4cb46c schema → current 7dccc0d runtime migration → repeat → old runtime migration preserved seven synthetic records and tracked values. Not full old API rollback. Stage71 actual configured key/cert match and synthetic proof decrypt passed; exact SHA guard and shared/split encrypted synthetic backup/restore passed. Actual production configured-store backup/access, newest archive restore, full rollback and deployment unverified. |
 
 ## Next work in order
 

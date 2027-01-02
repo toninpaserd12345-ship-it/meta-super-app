@@ -15,7 +15,7 @@ on:
       - '.github/workflows/backend-ci-cd.yml'
 
 concurrency:
-  group: packdee-backend-${{ github.ref }}
+  group: packdee-production-release
   cancel-in-progress: false
 
 jobs:
@@ -124,9 +124,60 @@ jobs:
             old_cid=$(compose ps -q api)
             test -n "$old_cid"
             old_image=$(docker inspect -f '{{.Image}}' "$old_cid")
+            # BEGIN EXACT RELEASE PREFLIGHT GUARD
+            # Refuse image replacement if an exact, recent encrypted backup of all
+            # configured database stores and the current API container is missing.
+            verify_release_preflight() {
+              local dir="$HOME/packdee-release-backups" manifest now age scope file checksum path hash kind line
+              local -a fields=()
+              [[ "$release_sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+              [[ "$(compose ps -q api)" == "$old_cid" && "$(docker inspect -f '{{.State.Running}}' "$old_cid")" == true ]] || return 1
+              manifest="$dir/release-$release_sha.preflight"
+              [[ -f "$manifest" && ! -L "$manifest" ]] || return 1
+              while IFS= read -r line; do fields+=("$line"); done < "$manifest"
+              [[ ${#fields[@]} == 9 && "${fields[0]}" == "$release_sha" && "${fields[1]}" == "$old_cid" && "${fields[2]}" == "$old_image" && "${fields[3]}" =~ ^[0-9]{10}$ ]] || return 1
+              now=$(date +%s) || return 1; age=$((now-10#${fields[3]}))
+              (( age >= 0 && age <= 1800 )) || return 1
+              scope=$(docker inspect -f '{{json .Config.Env}}' "$old_cid" | python3 -c '
+            import json, sys
+            values = {}
+            for entry in json.load(sys.stdin):
+                key, sep, value = entry.partition("=")
+                if sep and key in ("DATABASE_URL", "CHAT_DATABASE_URL"):
+                    if key in values or "\n" in value or "\r" in value:
+                        raise SystemExit("Invalid DB config")
+                    values[key] = value
+            core, chat = values.get("DATABASE_URL", ""), values.get("CHAT_DATABASE_URL", "")
+            if not core:
+                raise SystemExit("Missing DB config")
+            print("split" if chat and chat != core else "shared")
+            ') || return 1
+              [[ "$scope" == "${fields[4]}" && ( "$scope" == shared || "$scope" == split ) ]] || return 1
+              [[ "$(docker image inspect -f '{{.Id}}' "packdee-rollback:pre-${release_sha:0:12}")" == "$old_image" ]] || return 1
+              for kind in core chat; do
+                if [[ "$kind" == core ]]; then file="${fields[5]}"; checksum="${fields[6]}"; else file="${fields[7]}"; checksum="${fields[8]}"; fi
+                if [[ "$kind" == chat && "$scope" == shared ]]; then [[ "$file" == - && "$checksum" == - ]] || return 1; continue; fi
+                [[ "$file" =~ ^release-${release_sha}-[0-9]{8}T[0-9]{6}Z-${kind}\.dump\.cms$ && "$checksum" =~ ^[0-9a-f]{64}$ ]] || return 1
+                path="$dir/$file"
+                [[ -s "$path" && ! -L "$path" ]] || return 1
+                hash=$(sha256sum "$path") || return 1
+                [[ "${hash%% *}" == "$checksum" ]] || return 1
+                openssl cms -cmsout -inform DER -in "$path" -noout || return 1
+              done
+              return 0
+            }
+            if ! verify_release_preflight; then
+              echo 'STOP: exact recent release preflight missing, stale, or incomplete. Current API left running.' >&2
+              exit 1
+            fi
+            # END EXACT RELEASE PREFLIGHT GUARD
             docker tag "$old_image" packdee-rollback:previous
             docker pull "$wanted"
             target=$(docker image inspect -f '{{.Id}}' "$wanted")
+            if ! verify_release_preflight; then
+              echo 'STOP: release preflight expired or API changed during image pull; no service stopped.' >&2
+              exit 1
+            fi
             # Use the immutable image built for the triggering commit, not a racing latest tag.
             docker tag "$wanted" "$repo:latest"
             replace_api() {

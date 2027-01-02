@@ -2,7 +2,9 @@ name: Packdee release preflight
 on:
   push:
     branches: [packdee-owner-complete]
-    paths: ['.github/workflows/release-preflight.yml']
+concurrency:
+  group: packdee-production-release
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
@@ -21,6 +23,7 @@ jobs:
             cd "$HOME/meta-super-app"
             command -v openssl >/dev/null
             command -v sha256sum >/dev/null
+            command -v python3 >/dev/null
             dir="$HOME/packdee-release-backups"
             mkdir -p "$dir"; chmod 700 "$dir"
             stamp=$(date -u +%Y%m%dT%H%M%SZ)
@@ -52,28 +55,80 @@ jobs:
             -----END CERTIFICATE-----
             PACKDEE_PUBLIC_CERT
             chmod 600 "$cert"
-            # Confirm currently running API and save its immutable local image for rollback.
-            cid=$(docker-compose -p meta-super-app -f docker-compose.prod.yml ps -q api)
+            # The exact candidate SHA and live container identify this backup.
+            release_sha="${{ github.sha }}"
+            [[ "$release_sha" =~ ^[0-9a-f]{40}$ ]]
+            # Invalidate only a previous marker for this SHA; keep encrypted archives.
+            rm -f "$dir/release-$release_sha.preflight"
+            compose() { docker-compose -p meta-super-app -f docker-compose.prod.yml "$@"; }
+            cid=$(compose ps -q api)
             test -n "$cid"
             test "$(docker inspect -f '{{.State.Running}}' "$cid")" = true
-            # A core-only snapshot is not a complete release backup when a
-            # separately configured chat database exists. Do not output DSNs.
-            if ! docker-compose -p meta-super-app -f docker-compose.prod.yml exec -T api sh -c 'test -z "${CHAT_DATABASE_URL:-}" || test "$CHAT_DATABASE_URL" = "${DATABASE_URL:-}"'; then
-              echo 'STOP: separate or unverified chat database. Verify encrypted backup and restore for both databases before release.' >&2
-              exit 1
-            fi
             image=$(docker inspect -f '{{.Image}}' "$cid")
-            docker tag "$image" packdee-rollback:pre-3dfe6cd
-            printf '%s\n' "$image" > "$dir/pre-3dfe6cd.image"
-            # Read-only, transaction-consistent PostgreSQL dump. Stream encrypted directly to disk.
-            out="$dir/pre-3dfe6cd-$stamp.dump.cms"
-            tmp="$out.partial"
-            trap 'rm -f "$tmp"' EXIT
-            docker-compose -p meta-super-app -f docker-compose.prod.yml exec -T postgres pg_dump -U postgres -d meta_super_app -Fc --no-owner --no-acl | openssl cms -encrypt -binary -aes-256-gcm -stream -outform DER -out "$tmp" "$cert"
-            test -s "$tmp"
-            openssl cms -cmsout -inform DER -in "$tmp" -noout
-            mv "$tmp" "$out"; chmod 600 "$out"
-            sha256sum "$out" > "$out.sha256"
-            sha256sum -c "$out.sha256"
-            test "$(docker image inspect -f '{{.Id}}' packdee-rollback:pre-3dfe6cd)" = "$image"
-            printf 'PRE-FLIGHT PASS: encrypted database backup %s; rollback image preserved. No services restarted.\n' "$(basename "$out")"
+            [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
+            rollback_tag="packdee-rollback:pre-${release_sha:0:12}"
+            docker tag "$image" "$rollback_tag"
+            # The API image is distroless: inspect the running container configuration,
+            # never execute a shell in it. Only the two DB variables leave this pipe.
+            read_db_config() {
+              docker inspect -f '{{json .Config.Env}}' "$cid" | python3 -c '
+            import json, sys
+            rows = json.load(sys.stdin)
+            values = {}
+            for entry in rows:
+                key, sep, value = entry.partition("=")
+                if sep and key in ("DATABASE_URL", "CHAT_DATABASE_URL"):
+                    if key in values or "\n" in value or "\r" in value:
+                        raise SystemExit("Invalid DB config")
+                    values[key] = value
+            core = values.get("DATABASE_URL", "")
+            chat = values.get("CHAT_DATABASE_URL", "")
+            if not core:
+                raise SystemExit("Missing DB config")
+            kind = sys.argv[1]
+            if kind == "scope":
+                print("split" if chat and chat != core else "shared")
+            elif kind == "core":
+                print(core)
+            elif kind == "chat" and chat:
+                print(chat)
+            else:
+                raise SystemExit("Unknown DB scope")
+            ' "$1"
+            }
+            scope=$(read_db_config scope)
+            [[ "$scope" == shared || "$scope" == split ]]
+            # Send the configured DSN over a local container stdin pipe; never print it,
+            # use the actual configured database instead of assuming database name/host.
+            backup_store() {
+              local kind="$1" result="$dir/release-$release_sha-$stamp-$1.dump.cms" tmp
+              tmp=$(mktemp "$dir/.packdee-encrypted.XXXXXX") || return 1
+              if ! read_db_config "$kind" |
+                compose exec -T postgres sh -c 'IFS= read -r dsn; test -n "$dsn" && exec pg_dump --dbname="$dsn" -Fc --no-owner --no-acl' 2>/dev/null |
+                openssl cms -encrypt -binary -aes-256-gcm -stream -outform DER -out "$tmp" "$cert"; then
+                rm -f "$tmp"; echo "Encrypted backup failed: $kind" >&2; return 1
+              fi
+              if ! test -s "$tmp" || ! openssl cms -cmsout -inform DER -in "$tmp" -noout || ! ln "$tmp" "$result"; then
+                rm -f "$tmp"; return 1
+              fi
+              rm -f "$tmp"
+              chmod 600 "$result" || return 1
+              sha256sum "$result" > "$result.sha256" || return 1
+              sha256sum -c "$result.sha256" >&2 || return 1
+              printf '%s' "$(basename "$result")"
+            }
+            core_file=$(backup_store core)
+            chat_file=-
+            if [[ "$scope" == split ]]; then chat_file=$(backup_store chat); fi
+            # Container/config and immutable rollback image must still match.
+            test "$(compose ps -q api)" = "$cid"
+            test "$(docker image inspect -f '{{.Id}}' "$rollback_tag")" = "$image"
+            # Publish only after every configured store has a complete encrypted artifact.
+            manifest_tmp=$(mktemp "$dir/.packdee-manifest.XXXXXX")
+            trap 'rm -f "$manifest_tmp"' EXIT
+            core_hash=$(sha256sum "$dir/$core_file"); core_hash=${core_hash%% *}
+            chat_hash=-
+            if [[ "$scope" == split ]]; then chat_hash=$(sha256sum "$dir/$chat_file"); chat_hash=${chat_hash%% *}; fi
+            printf '%s\n' "$release_sha" "$cid" "$image" "$(date +%s)" "$scope" "$core_file" "$core_hash" "$chat_file" "$chat_hash" > "$manifest_tmp"
+            mv "$manifest_tmp" "$dir/release-$release_sha.preflight"
+            printf 'PRE-FLIGHT PASS: exact candidate %s; %s encrypted snapshot(s); rollback image preserved.\n' "$release_sha" "$scope"

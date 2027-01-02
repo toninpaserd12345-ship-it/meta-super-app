@@ -24,6 +24,7 @@ if [[ -z "$PG_BIN" ]];then
 fi
 [[ -x "$PG_BIN/initdb" && -x "$PG_BIN/pg_ctl" ]] || { echo 'NOT TESTED PostgreSQL: install PostgreSQL or pass PG_BIN';exit 2; }
 mkdir "$WORK/socket"
+step release-preflight env PG_BIN="$PG_BIN" bash "$ROOT/scripts/test-release-preflight.sh"
 step init-disposable-db "$PG_BIN/initdb" -D "$WORK/db" -A trust -U "$(whoami)"
 step start-disposable-db "$PG_BIN/pg_ctl" -D "$WORK/db" -l "$WORK/postgres.log" -o "-k $WORK/socket -h ''" -w start
 PG_STARTED=1
