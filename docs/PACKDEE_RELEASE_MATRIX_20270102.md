@@ -1,6 +1,6 @@
-# Packdee release readiness — 2027-01-02 13:35 ICT
+# Packdee release readiness — 2027-01-02 13:39 ICT
 
-**Current candidate:** app candidate through Stage59, procurement commit 264d17c and encrypted restore/backup guard d665ef7; local branch, not deployed. Exact full app gate 52/52 (Stage59), separate Stage 54 shell/isolated CMS recovery passed. Production remains FE 20753d8 / BE a4cb46c. **10 of 48 original production acceptance checks were previously verified; 38 remain open.** The gate is not the acceptance count. This matrix consolidates actual evidence and remaining scope rather than treating repeated bug fixes as new acceptance checkpoints. Source: OWNER_RELEASE_CHECKLIST.md, OWNER_LOCAL_QA.md, PACKDEE_SYSTEM_REVIEW_20270102.md stages 1–59. No new production acceptance is asserted.
+**Current candidate:** app candidate through Stage60, procurement commit 264d17c and encrypted restore/backup guard d665ef7; local branch, not deployed. Exact full app gate 52/52 (Stage60), separate Stage 54 shell/isolated CMS recovery passed. Production remains FE 20753d8 / BE a4cb46c. **10 of 48 original production acceptance checks were previously verified; 38 remain open.** The gate is not the acceptance count. This matrix consolidates actual evidence and remaining scope rather than treating repeated bug fixes as new acceptance checkpoints. Source: OWNER_RELEASE_CHECKLIST.md, OWNER_LOCAL_QA.md, PACKDEE_SYSTEM_REVIEW_20270102.md stages 1–60. No new production acceptance is asserted.
 
 Legend: P = previous verified Production checkpoint; D = substantial local Dev or read-only provider evidence, final actual workflow acceptance pending; B = material provider/device/access dependency remains. D does not imply all subcriteria have passed.
 
@@ -29,7 +29,7 @@ Legend: P = previous verified Production checkpoint; D = substantial local Dev o
 | 6.1 Purchasing | D | Local supplier/PO, partial receipt, fixture invoice, Stage56 actual isolated complete PO/receipt/return. Production purchase workflow pending. |
 | 6.2 Landed costs | D | Local allocation/cost and stock receipt; exact real supplier and freight amounts pending. |
 | 6.3 Payables/returns | D | Stage56 actual isolated Web create→receive2→pay50k→return1/credit50k, due0 and stock/cost50k; exactly one cash expense, replay regression passed. Production acceptance and actual supplier evidence remain. |
-| 6.4 Replenishment | D | Stock forecast code and existing local evidence; verify actual velocity, lead time and cash assumptions. |
+| 6.4 Replenishment | D | Stage60 actual Dev on hand3/held2/sellable1, 14→37-day reorder2→4; expired holds, inactive, refunded and external exclusions DB-tested. Real velocity and supplier quotes pending. |
 | 7.1 Real booking | P | Authorized prior Anousith shipment only; no repeat. |
 | 7.2 Official bill/status | P | Actual official bill and fee and waiting-branch state previously checked. |
 | 7.3 External history/linking | D | Actual 2,030 records observed; exact local linking, cutoff, split/rekey and label allocation tests (41,51). Real linked/replacement/adopt effects pending. |
@@ -48,7 +48,7 @@ Legend: P = previous verified Production checkpoint; D = substantial local Dev o
 | 10.4 Actual staff POS | D | Actual isolated owner/cashier POS, PDF receipt and denied finance/foreign warehouse; production role acceptance and print pending. |
 | 11.1 Actual/provisional margin | B | Detailed income/cost evidence modeled; live positive Meta VAT/FX and bank/return cost remain. |
 | 11.2 Carrier performance | D | Actual carrier statuses, branch receipt counts, return source; real complete fees/remittance and drilldown validation. |
-| 11.3 Stock forecast | D | Source and local stock/cost evidence; actual reorder forecasts and lead times, unknowns review. |
+| 11.3 Stock forecast | D | Stage60 actual Dev forecast horizon and stock/hold separation; inactive stock retains valuation without reorder recommendation. Real supplier lead times and velocity remain. |
 | 11.4 Exports/alerts | D | Stage57 exact CSV signed ledger and bank-inclusive columns, actual Dev export request 200, closed-day workflow. Stage59 in-app attention counts verified; downloaded file visual and physical OS notifications/real customer alerts remain. |
 | 12.1 Live access | P | Prior authorized Packdee and Anousith Web session reused; current source read-only checks. |
 | 12.2 Shipping settings | D | Local branch defaults, real tracking/merchant source; new role guards, provider cooldown/reconnect. Actual settings and multi-carrier contract remaining. |
