@@ -482,6 +482,7 @@ const matchingCodes = computed(() => {
 
 const route = useRoute()
 const router = useRouter()
+const {memory:navMemory,scope:navScope}=useAppNavigation()
 const isMounted = ref(false)
 
 const selectConversation = (senderId: string) => {
@@ -494,23 +495,31 @@ const selectConversation = (senderId: string) => {
     nextTick(()=>{if(activeSender.value===senderId)focusComposer()})
     const target={query:{...route.query,c:senderId}}
     if(route.query.c)void router.replace(target);else void router.push(target)
-  }
+  }else if(route.query.c!==senderId){void router.replace({query:{...route.query,c:senderId}})}
 }
 
+function openComments(){
+ composerInput.value?.blur()
+ inboxTab.value='comments'
+ activeSender.value=null
+ if(route.query.c){const q={...route.query};delete q.c;void router.replace({query:q})}
+}
 const goBackToList = () => {
   composerInput.value?.blur()
   activeSender.value = null
   if (route.query.c) {
     const q = { ...route.query }
     delete q.c
-    const prior=router.options.history.state.back
-    if(typeof prior==='string'&&prior.split('?')[0]==='/live-chat'&&!new URL(prior,location.origin).searchParams.has('c'))router.back()
+    const state=router.options.history.state,prior=state.back
+    const verified=typeof state.position==='number'&&navMemory.value.scope===navScope()&&navMemory.value.entries[state.position-1]===prior
+    if(verified&&typeof prior==='string'&&prior.split('?')[0]==='/live-chat'&&!new URL(prior,location.origin).searchParams.has('c'))router.back()
     else void router.replace({ query: q })
   }
 }
 
 watch(() => route.query.c, (newC) => {
   if (newC && typeof newC === 'string') {
+    inboxTab.value='messages'
     if (activeSender.value !== newC) {
       activeSender.value = newC
     }
@@ -1100,6 +1109,25 @@ const filteredConversations = computed<ConversationSummary[]>(() => {
 
 const shownConversations=computed(()=>filteredConversations.value.slice(0,conversationLimit.value))
 watch([searchQuery,selectedStatusFilter,selectedStaffFilter,selectedChannelFilter,selectedPageFilter,readFilter,adRepliesOnly],()=>{conversationLimit.value=60})
+// Keep only presentation state, never messages, drafts, tokens or pending sends.
+// Conversation URLs still take precedence over the previous inbox mode.
+let restoreListScroll:number|undefined
+useListViewMemory('live-chat',()=>({
+ search:searchQuery.value,status:selectedStatusFilter.value,staff:selectedStaffFilter.value,channel:selectedChannelFilter.value,page:selectedPageFilter.value,read:readFilter.value,ads:adRepliesOnly.value,filters:chatFiltersOpen.value,searchOpen:mobileSearchOpen.value,tab:inboxTab.value,limit:conversationLimit.value,scroll:conversationList.value?.scrollTop??savedConversationScroll
+}),state=>{
+ const requested=typeof route.query.c==='string'&&!!route.query.c
+ if(!requested)inboxTab.value=state.tab
+ searchQuery.value=state.search;selectedStatusFilter.value=state.status;selectedStaffFilter.value=state.staff;selectedChannelFilter.value=state.channel;readFilter.value=state.read;adRepliesOnly.value=state.ads;chatFiltersOpen.value=state.filters;mobileSearchOpen.value=state.searchOpen
+ savedConversationScroll=state.scroll;restoreListScroll=state.scroll
+ // Channel-change normally resets the page; restore the saved pair in order.
+ void nextTick(()=>{selectedPageFilter.value=state.page;void nextTick(()=>{conversationLimit.value=state.limit})})
+},['c'])
+watch([conversationList,()=>shownConversations.value.length,inboxPhase,activeSender],()=>{
+ if(restoreListScroll===undefined||!conversationList.value||inboxPhase.value!=='ready'||mobileInbox.value&&activeSender.value)return
+ const top=restoreListScroll;restoreListScroll=undefined
+ void nextTick(()=>{if(conversationList.value)conversationList.value.scrollTop=top})
+},{flush:'post'})
+
 const statusCounts = computed(() => {
   const counts: Record<string, number> = { all: allConversationsList.value.length }
   for (const opt of STATUS_OPTIONS) {
@@ -1540,7 +1568,7 @@ const formatTime = (ts: string) => {
           <AppPageHeader class="desktop-inbox-head" :title="l({lo:'ກ່ອງຂໍ້ຄວາມ',th:'กล่องข้อความ',en:'Live inbox'})">
           <span class="live-state" :class="{online:liveConnected}"><i/>{{ liveConnected ? l({lo:'Real-time',th:'Real-time',en:'Live'}) : l({lo:'ກຳລັງເຊື່ອມຕໍ່...',th:'กำลังเชื่อมต่อ...',en:'Connecting'}) }}</span>
         </AppPageHeader>
-        <div class="inbox-channel-tabs" role="group" :aria-label="l({lo:'ກ່ອງຂໍ້ຄວາມ',th:'กล่องข้อความ',en:'Inbox'})"><button type="button" aria-pressed="true">{{l({lo:'ຂໍ້ຄວາມ',th:'ข้อความ',en:'Messages'})}}</button><button type="button" aria-pressed="false" @click="inboxTab='comments'">{{l({lo:'Comment',th:'ความคิดเห็น',en:'Comments'})}}</button></div>
+        <div class="inbox-channel-tabs" role="group" :aria-label="l({lo:'ກ່ອງຂໍ້ຄວາມ',th:'กล่องข้อความ',en:'Inbox'})"><button type="button" aria-pressed="true">{{l({lo:'ຂໍ້ຄວາມ',th:'ข้อความ',en:'Messages'})}}</button><button type="button" aria-pressed="false" @click="openComments">{{l({lo:'Comment',th:'ความคิดเห็น',en:'Comments'})}}</button></div>
         <AppListControls class="inbox-search-controls" v-model:search="searchQuery"
            :search-label="l({lo:'ຄົ້ນຫາແຊັດ',th:'ค้นหาแชท',en:'Search chats'})">
           <button type="button" class="inbox-filter-toggle" :aria-expanded="chatFiltersOpen" @click="chatFiltersOpen=!chatFiltersOpen"><v-icon icon="mdi-filter-variant" size="22"/><span>{{l({lo:'ກອງ',th:'กรอง',en:'Filter'})}}<template v-if="chatFilterCount"> ({{chatFilterCount}})</template></span></button>
