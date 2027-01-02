@@ -49,7 +49,7 @@ assert.equal(rank(realShape,'ທົ່ງນາສະຫວ່າງ').length,0)
 assert.equal(rank(realShape,'12345').length,0)
 assert.equal(rank([...realShape,{id:'other',name:'ສາຂາ ໂຊກຄຳ(ເມືອງອື່ນ)'}],'ໂຊກຄຳ').length,2)
 assert.equal(suggestChatOrder([m('SH001 M 2 ໂຕ\nບ້ານໂຊກຄຳ')],products,now).branch,'ບ້ານໂຊກຄຳ')
-console.log('PASS typo shortlist and unlabelled village extraction; no automatic branch selection for misspellings')
+console.log('PASS typo shortlist and unlabelled village extraction')
 const regional=[{...realShape[0],district:'ເມືອງ ໄຊເສດຖາ',province:'ນະຄອນຫຼວງ'},{id:'other',name:'ສາຂາ ໂຊກຄຳ(ເມືອງອື່ນ)',district:'ເມືອງອື່ນ',province:'ອື່ນ'}]
 assert.equal(matchDraftBranch(regional,'ບ້ານໂຊກຄຳ','ໄຊເສດຖາ','ນະຄອນຫຼວງ')?.id,'233')
 assert.equal(matchDraftBranch(regional,'ບ້ານໂຊກຄຳ','ຜິດເມືອງ'),undefined)
@@ -61,3 +61,13 @@ console.log('PASS district and province evidence disambiguate branches, unknown 
 const addressOnly=suggestChatOrder([m('ບ້ານໂຊກຄຳ')],products,now)
 assert.equal(addressOnly.branch,'ບ້ານໂຊກຄຳ');assert.equal(addressOnly.productId,'');assert.equal(addressOnly.quantity,0)
 console.log('PASS address-only chat preserves draft assistance without inventing an item or quantity')
+
+const choose=exports.chooseDraftBranch
+assert.equal(choose(regional,'ບ້ານໂຊກຄັມ','ໄຊເສດຖາ')?.id,'233')
+assert.equal(choose(regional,'ບ້ານໂຊກຄັມ'),undefined)
+assert.equal(choose(regional,'ບ້ານໂຊກຄັມ','ຜິດເມືອງ'),undefined)
+assert.equal(choose(regional,'ບ້ານໂຊກຄຳ','ໄຊເສດຖາ')?.id,'233')
+assert.equal(choose(regional,'FCS-PM-0233')?.id,'233')
+assert.equal(choose(regional,'12345'),undefined)
+assert.equal(choose([{id:'a',name:'ບ້ານໂຊກຄຳ'},{id:'b',name:'ບ້ານໂຊກຄາ'}],'ບ້ານໂຊກຄຳ')?.id,'a')
+console.log('PASS best verified branch prefilled for staff review; ties, contradictory region and unknown code never guessed')

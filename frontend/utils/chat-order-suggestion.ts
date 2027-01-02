@@ -37,7 +37,7 @@ export function matchDraftBranch<T extends Branch>(branches:T[],hint:string,dist
  return found.length===1?found[0]:undefined
 }
 // Damerau-like edit distance catches a misspelling or adjacent transposition.
-// Ranking never changes the selected branch: staff must explicitly choose.
+// Match only actual directory records; staff reviews the prefilled draft.
 function spellingDistance(a:string,b:string):number{
  const fold=(value:string)=>value.replace(/ໍາ/g,'ຳ').replace(/ํา/g,'ำ')
  const x=Array.from(fold(a)),y=Array.from(fold(b))
@@ -54,10 +54,9 @@ function spellingDistance(a:string,b:string):number{
  }
  return prior[y.length]!
 }
-export function rankDraftBranches<T extends Branch>(branches:T[],hint:string,district="",province=""):T[]{
- const regional=branches.filter(b=>inRegion(b,district,province));const candidates=regional.length?regional:branches
+function scoreDraftBranches<T extends Branch>(candidates:T[],hint:string):{b:T;d:number}[]{
  const exact=exactBranches(candidates,hint)
- if(exact.length)return exact.slice(0,3)
+ if(exact.length)return exact.map(b=>({b,d:0}))
  const value=branchClean(hint),length=Array.from(value).length
  if(length<4||length>80||/[0-9]/.test(value))return []
  const qualified=/\([^()]+\)$/u.test(value)
@@ -65,7 +64,17 @@ export function rankDraftBranches<T extends Branch>(branches:T[],hint:string,dis
  return candidates.map(b=>({b,d:Math.min(spellingDistance(value,qualified?branchClean(b.name):branchBare(b.name)),b.address&&!qualified?spellingDistance(value,branchClean(b.address)):99)}))
  .filter(x=>x.d<=cutoff&&x.d/length<=0.4)
  .sort((a,b)=>a.d-b.d||a.b.id.localeCompare(b.b.id))
- .slice(0,3).map(x=>x.b)
+}
+export function rankDraftBranches<T extends Branch>(branches:T[],hint:string,district="",province=""):T[]{
+ const regional=branches.filter(b=>inRegion(b,district,province))
+ return scoreDraftBranches(regional.length?regional:branches,hint).slice(0,3).map(x=>x.b)
+}
+// Prefill a single best match, never resolve a tie by arbitrary ID or ignore
+// explicit geographic constraints. This is a draft, not a carrier booking.
+export function chooseDraftBranch<T extends Branch>(branches:T[],hint:string,district="",province=""):T|undefined{
+ const scores=scoreDraftBranches(branches.filter(b=>inRegion(b,district,province)),hint)
+ const best=scores[0],next=scores[1]
+ return best&&(!next||best.d<next.d)?best.b:undefined
 }
 export function suggestChatOrder(messages:DraftMessage[],products:CatalogProduct[],now=Date.now(),cutoff=0,contextProductId=""){
  const sorted=messages.filter(m=>Number.isFinite(time(m.timestamp))).slice().sort((a,b)=>time(a.timestamp)-time(b.timestamp))

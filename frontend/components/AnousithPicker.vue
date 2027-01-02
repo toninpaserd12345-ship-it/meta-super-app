@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { coalesceDirectoryRequest } from "~/utils/directory-request"
-import { matchDraftBranch, rankDraftBranches } from "~/utils/chat-order-suggestion"
+import { chooseDraftBranch, rankDraftBranches } from "~/utils/chat-order-suggestion"
 import { describeAnousithError } from "~/utils/anousith-error"
 interface Area {id:string;name:string;code?:string;address?:string;provinceId?:string;province?:string;district?:string}
 interface Directory {
@@ -23,6 +23,8 @@ const error=ref('')
 const diagnostic=ref('')
 const open=ref(!!props.compact&&!branch.value)
 const showFilters=ref(false)
+const autoBranch=ref('')
+const attemptedHint=ref('')
 const directoryCache=useState<Record<string,{value:Directory;at:number}>>('packdee-anousith-directory',()=>({}))
 const nearBranches=computed(()=>!props.origin&&!branch.value&&props.suggested&&directory.value?rankDraftBranches(directory.value.branches,props.suggested,props.suggestedDistrict,props.suggestedProvince):[])
 const selected=computed(()=>directory.value?.branches.find(x=>x.id===branch.value))
@@ -67,9 +69,18 @@ async function load(refresh=false){
     diagnostic.value=problem.diagnostic
   }finally{pending.value=false}
 }
-watch([directory,()=>props.suggested],()=>{if(props.origin||branch.value||!props.suggested||!directory.value||props.suggestedRegionUncertain)return;const match=matchDraftBranch(directory.value.branches,props.suggested,props.suggestedDistrict,props.suggestedProvince);if(match){branch.value=match.id;open.value=false}},{immediate:true})
+watch([directory,()=>props.suggested,()=>props.suggestedDistrict,()=>props.suggestedProvince,()=>props.suggestedRegionUncertain],()=>{
+  if(props.origin||branch.value||!props.suggested||!directory.value||props.suggestedRegionUncertain)return
+  const key=JSON.stringify([props.suggested,props.suggestedDistrict,props.suggestedProvince])
+  if(attemptedHint.value===key)return
+  const match=chooseDraftBranch(directory.value.branches,props.suggested,props.suggestedDistrict,props.suggestedProvince)
+  if(match){attemptedHint.value=key;autoBranch.value=match.id;branch.value=match.id;open.value=false}
+},{immediate:true})
+function selectBranch(id:string){autoBranch.value='';branch.value=id}
+
 watch(()=>activeAccount.value?.id,()=>{
   directory.value=undefined
+  autoBranch.value=attemptedHint.value=''
   open.value=false
   branch.value=category.value=province.value=district.value=error.value=diagnostic.value=''
 })
@@ -84,16 +95,16 @@ function toggle(){
  <section class="directory" :aria-busy="pending">
   <button type="button" class="summary" :aria-expanded="open" @click="toggle">
    <v-icon :icon="origin?'mdi-store-outline':'mdi-map-marker-outline'" size="20"/>
-   <span><small>{{routeLabel}}</small>{{summary}}</span><small v-if="origin&&branch&&!open" class="edit-cue">{{l({lo:'ປ່ຽນ',th:'เปลี่ยน',en:'Change'})}}</small><v-icon :icon="open?'mdi-chevron-up':'mdi-chevron-down'" size="18"/>
+   <span><small>{{routeLabel}}</small>{{summary}}<small v-if="autoBranch===branch&&selected&&autoBranch" class="auto-branch" data-testid="auto-branch-selected">{{[selected.code,selected.district,selected.province].filter(Boolean).join(' · ')}} · {{l({lo:'ເລືອກຈາກແຊັດ · ກວດກ່ອນຢືນຢັນ',th:'เลือกจากแชต · ตรวจสอบก่อนยืนยัน',en:'Selected from chat · review before confirming'})}}</small></span><small v-if="origin&&branch&&!open" class="edit-cue">{{l({lo:'ປ່ຽນ',th:'เปลี่ยน',en:'Change'})}}</small><v-icon :icon="open?'mdi-chevron-up':'mdi-chevron-down'" size="18"/>
   </button>
   <div v-if="open" class="fields">
    <div role="status" v-if="pending">{{l({lo:'ກຳລັງໂຫຼດສາຂາ…',th:'กำลังโหลดสาขา…',en:'Loading directory…'})}}</div>
    <div class="actions">
     <button type="button" :disabled="pending" @click="load(!!directory)"><v-icon icon="mdi-refresh" size="18"/> {{pending?'…':l({lo:'ໂຫຼດໃໝ່',th:'รีเฟรช',en:'Refresh'})}}</button>
-    <button v-if="branch || category || province || district" type="button" @click="province='';district='';branch='';category='';error=''">{{l({lo:'ລ້າງ',th:'ล้าง',en:'Clear'})}}</button>
+    <button v-if="branch || category || province || district" type="button" @click="province='';district='';selectBranch('');category='';error=''">{{l({lo:'ລ້າງ',th:'ล้าง',en:'Clear'})}}</button>
    </div>
    <small v-if="suggested&&!branch">{{l({lo:"ສາຂາຈາກແຊັດ",th:"สาขาจากแชต",en:"Branch from chat"})}}: {{suggested}}</small>
-   <div v-if="nearBranches.length" class="branch-suggestions" data-testid="near-branch-options"><small>{{l({lo:"ສາຂາທີ່ອາດຈະແມ່ນ · ກວດກ່ອນເລືອກ",th:"สาขาที่อาจตรงกัน · ตรวจสอบก่อนเลือก",en:"Possible matches · verify before selecting"})}}</small><button v-for="b in nearBranches" :key="b.id" type="button" :data-testid="'near-branch-'+b.id" @click="branch=b.id;open=false"><span><strong>{{b.name}}</strong><small>{{[b.code,b.district,b.province].filter(Boolean).join(' · ')}}</small></span><v-icon icon="mdi-chevron-right" size="18"/></button></div>
+   <div v-if="nearBranches.length" class="branch-suggestions" data-testid="near-branch-options"><small>{{l({lo:"ສາຂາທີ່ອາດຈະແມ່ນ · ກວດກ່ອນເລືອກ",th:"สาขาที่อาจตรงกัน · ตรวจสอบก่อนเลือก",en:"Possible matches · verify before selecting"})}}</small><button v-for="b in nearBranches" :key="b.id" type="button" :data-testid="'near-branch-'+b.id" @click="selectBranch(b.id);open=false"><span><strong>{{b.name}}</strong><small>{{[b.code,b.district,b.province].filter(Boolean).join(' · ')}}</small></span><v-icon icon="mdi-chevron-right" size="18"/></button></div>
    <small v-if="error" role="alert">{{error}} <code v-if="diagnostic">{{diagnostic}}</code></small>
    <template v-if="directory">
     <small v-if="!options.length" role="status">{{l({lo:'ບໍ່ພົບສາຂາ ກະລຸນາປ່ຽນແຂວງ ຫຼື ເມືອງ',th:'ไม่พบสาขา ลองเปลี่ยนจังหวัดหรืออำเภอ',en:'No branches here. Change province or district.'})}}</small>
@@ -103,7 +114,7 @@ function toggle(){
     <v-autocomplete :model-value="province" :items="directory.provinces" item-title="name" item-value="id" :label="l({lo:'ແຂວງ',th:'จังหวัด',en:'Province'})" @update:model-value="setProvince" clearable hide-details variant="outlined" density="comfortable"/>
     <v-autocomplete v-if="districts.length" :model-value="district" :items="districts" :label="l({lo:'ເມືອງ',th:'อำเภอ',en:'District'})" @update:model-value="setDistrict" clearable hide-details variant="outlined" density="comfortable"/>
     </div>
-    <v-autocomplete :model-value="branch" :items="options" :label="origin?l({lo:'ຄົ້ນຫາສາຂາຕົ້ນທາງ',th:'ค้นหาสาขาต้นทาง',en:'Search origin branch'}):l({lo:'ສາຂາ / ລະຫັດ',th:'สาขา / รหัส',en:'Branch / code'})" @update:model-value="branch=$event || ''" clearable hide-details variant="outlined" density="comfortable">
+    <v-autocomplete :model-value="branch" :items="options" :label="origin?l({lo:'ຄົ້ນຫາສາຂາຕົ້ນທາງ',th:'ค้นหาสาขาต้นทาง',en:'Search origin branch'}):l({lo:'ສາຂາ / ລະຫັດ',th:'สาขา / รหัส',en:'Branch / code'})" @update:model-value="selectBranch($event || '')" clearable hide-details variant="outlined" density="comfortable">
       <template #item="{props:item}"><v-list-item v-bind="item" lines="three"/></template>
     </v-autocomplete>
     <small v-if="selected">{{[selected.code,selected.province,selected.district,selected.address].filter(Boolean).join(' · ')}}</small>
@@ -131,7 +142,7 @@ small{color:#52627b;line-height:1.6}small span{display:block}button:active{backg
 .directory [role=alert]{color:#9f302a}
 @media(prefers-reduced-motion:no-preference){.summary{transition:background .15s}}
 
-.edit-cue{font-weight:700;color:var(--color-primary,#2563eb)}
+.auto-branch{color:#176b50}.edit-cue{font-weight:700;color:var(--color-primary,#2563eb)}
 .filter-link{min-height:36px;justify-self:start;color:var(--color-primary,#2563eb);font-size:13px;text-align:left}
 .branch-suggestions{display:grid;gap:4px}.branch-suggestions button{width:100%;border:1px solid #dce3eb;border-radius:8px;padding:8px 10px;justify-content:space-between;min-height:48px}.branch-suggestions strong,.branch-suggestions small{display:block;overflow-wrap:anywhere}
 </style>
